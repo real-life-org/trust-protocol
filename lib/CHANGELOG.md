@@ -25,6 +25,11 @@ the wallet side of a login and no flow yet (no state, no holder act, no transpor
   inputs are checked before anything waits (`TypeError`, `RangeError`). Every call returns its own
   frozen object with its own copy of the public key. Outside the label register of Identity §6.1:
   D8 in `DEVIATIONS.md`. The root export gains the type `VerifiedService` only.
+- `jwsSignWith` writes `alg` as the header's first member whatever the other members are called
+  (an integer-like name, a `toJSON` of the caller's). Byte inputs (`jwsVerify`, `edVerify`, a
+  signer's answer, the public keys of did-log's writers) may be Uint8Arrays of another realm.
+- `dist/json-names.*` is in the package's `files`; a test now checks that every module the entry
+  points load is published.
 - One rule for a JWS header, for reading and writing: `alg` exactly `EdDSA`, no `crit`, no `b64`
   (with or without `crit`), `kid` and `typ` strings where present. `jwsSignWith` refuses a result
   that would be longer than 256 KiB before the signer is asked.

@@ -13,7 +13,7 @@
 
 import { b64uOf, fromB64u } from './core.js'
 import { platformSubtle } from './crypto.js'
-import { callerInput } from './caller-input.js'
+import { callerInput, isBytes } from './caller-input.js'
 import { namesTwice } from './json-names.js'
 
 const { read, bad } = callerInput()
@@ -120,9 +120,9 @@ export function jwsRead (compact: unknown): JwsRead {
  */
 export async function edVerify (publicKey: unknown, bytes: unknown, signature: unknown): Promise<boolean> {
   try {
-    if (!(publicKey instanceof Uint8Array) || publicKey.length !== 32) return false
-    if (!(signature instanceof Uint8Array) || signature.length !== 64) return false
-    if (!(bytes instanceof Uint8Array)) return false
+    if (!isBytes(publicKey) || publicKey.length !== 32) return false
+    if (!isBytes(signature) || signature.length !== 64) return false
+    if (!isBytes(bytes)) return false
     const k = new Uint8Array(publicKey), m = new Uint8Array(bytes), sig = new Uint8Array(signature)
     const S = platformSubtle()
     const pub = await S.importKey('raw', k, { name: 'Ed25519' }, false, ['verify'])
@@ -137,7 +137,7 @@ export async function jwsVerify (compact: unknown, publicKey: unknown): Promise<
   try {
     const r = jwsRead(compact)
     if (!r.ok) return r
-    if (!(publicKey instanceof Uint8Array) || publicKey.length !== 32) return { ok: false, reason: 'the public key is not 32 bytes' }
+    if (!isBytes(publicKey) || publicKey.length !== 32) return { ok: false, reason: 'the public key is not 32 bytes' }
     if (!await edVerify(publicKey, r.signingInput, r.signature)) return { ok: false, reason: 'the signature does not verify' }
     return { ok: true, header: r.header, payload: r.payload }
   } catch {
@@ -162,15 +162,19 @@ export async function jwsSignWith (header: Record<string, unknown>, payload: Rec
     if (!isObj(header)) bad(who, 'the header is not an object')
     if (!isObj(payload)) bad(who, 'the payload is not an object')
     if (typeof sign !== 'function') bad(who, 'sign is not a function')
-    const headerText = JSON.stringify({ alg: 'EdDSA', ...header })
+    const givenText = JSON.stringify({ alg: 'EdDSA', ...header })
     const payloadText = JSON.stringify(payload)
     // the texts decide, not the caller's objects: what they say is checked on them
-    const h: unknown = typeof headerText === 'string' ? JSON.parse(headerText) : undefined
+    const h: unknown = typeof givenText === 'string' ? JSON.parse(givenText) : undefined
     const p: unknown = typeof payloadText === 'string' ? JSON.parse(payloadText) : undefined
     if (!isObj(h)) bad(who, 'the header is not a JSON object')
     if (!isObj(p)) bad(who, 'the payload is not a JSON object')
     const problem = headerProblem(h as Record<string, unknown>)
     if (problem) bad(who, `the header: ${problem}`)
+    // `alg` first, whatever the other members are called: JSON.stringify puts integer-like names before it, and a toJSON of the caller's may order as it likes
+    const { alg: _alg, ...others } = h as Record<string, unknown>
+    const othersText = JSON.stringify(others)
+    const headerText = othersText === '{}' ? '{"alg":"EdDSA"}' : `{"alg":"EdDSA",${othersText.slice(1)}`
     const input = `${b64uText(headerText)}.${b64uText(payloadText)}`
     // before the signer is asked: a result the reader would refuse for its length is not signed
     if (input.length + 1 + SIGNATURE_CHARS > JWS_MAX_LENGTH) bad(who, `the result would be longer than ${JWS_MAX_LENGTH} characters`)
@@ -181,7 +185,7 @@ export async function jwsSignWith (header: Record<string, unknown>, payload: Rec
   try { sig = await signBytes(te.encode(o.input)) } catch (e) {
     throw new Error(`${who}: the signer failed`, { cause: e })
   }
-  if (!(sig instanceof Uint8Array) || sig.length !== 64) throw new Error(`${who}: the signer must answer a 64-byte Ed25519 signature`)
+  if (!isBytes(sig) || sig.length !== 64) throw new Error(`${who}: the signer must answer a 64-byte Ed25519 signature`)
   const compact = `${o.input}.${b64uOf(new Uint8Array(sig))}`
   const back = jwsRead(compact)
   if (!back.ok) throw new Error(`${who}: the result does not read as a JWS: ${back.reason}`)

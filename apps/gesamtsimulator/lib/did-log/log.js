@@ -33,7 +33,7 @@
 // time of every entry it writes and the verifier's clock.
 import { anchorOfEd, base58, diSignWith, diVerify, edRawOfAnchor, fromBase58, sha } from '../crypto.js';
 import { jcs } from '../core.js';
-import { callerInput, elements } from '../caller-input.js';
+import { callerInput, elements, isBytes } from '../caller-input.js';
 import { namesTwice } from '../json-names.js';
 const PLACEHOLDER = '{SCID}';
 const te = new TextEncoder();
@@ -94,7 +94,7 @@ function profileOf(who, p) {
 }
 /** A copy of a 32-byte public key from the caller's input; throws for anything else. */
 function key32(who, name, k) {
-    if (!(k instanceof Uint8Array) || k.length !== 32)
+    if (!isBytes(k) || k.length !== 32)
         bad(who, `${name} is not a 32-byte Ed25519 public key`);
     return new Uint8Array(k);
 }
@@ -160,7 +160,7 @@ export function loginKeys(doc) {
  */
 export function assertLoginKeys(who, doc, expect) {
     const got = loginKeys(doc);
-    const ok = expect instanceof Uint8Array
+    const ok = isBytes(expect)
         ? got.length === 1 && multikey(got[0].raw) === multikey(expect)
         : got.length > 0 && got.length === expect.length && got.every((k, i) => k.id === expect[i].id && multikey(k.raw) === multikey(expect[i].raw));
     if (!ok)

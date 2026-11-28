@@ -40,3 +40,15 @@ export function elements (list: readonly unknown[]): unknown[] {
   for (let i = 0; i < n; i++) out.push(list[i])
   return out
 }
+
+const typedArrayName = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)!.get as (this: unknown) => unknown
+
+/**
+ * Whether `x` is a Uint8Array, of this realm or another (a test runner's
+ * context, a frame): the type name the engine keeps for a typed array, read
+ * through the intrinsic getter, which no property of `x` can fake. Other
+ * typed arrays, DataViews, ArrayBuffers and array-likes are not.
+ */
+export function isBytes (x: unknown): x is Uint8Array {
+  return typeof x === 'object' && x !== null && typedArrayName.call(x) === 'Uint8Array'
+}
