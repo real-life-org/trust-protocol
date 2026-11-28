@@ -133,7 +133,7 @@ The texts under [`spec/`](spec/) are frozen at the version named below and are n
 
 The identity model is
 planned to change; the [direction note](spec/direction/identity.md) says
-how. <!-- now:direction-identity:long -->The library has neither identifiers with a log nor linked devices, generated personal keys or guardians.<!-- /now:direction-identity -->
+how. <!-- now:direction-identity:long -->The library's holder has neither identifiers with a log nor linked devices, generated personal keys or guardians; its experimental entry point `./did-log` writes and verifies the log of a login identifier and is used by no holder act.<!-- /now:direction-identity -->
 
 What the Access Layer text sets out, in its own words: **there are no
 admins** (privileged operations are gated by group-defined policy);

@@ -36,7 +36,7 @@ The library does not synchronize holder state between devices or apps. An
 app without access to the person's identity creates its own, and the contacts
 made under it stay with it. The identity model is planned to change, with
 a main device, linked devices and generated keys
-([direction note](https://github.com/real-life-org/trust-protocol/blob/main/spec/direction/identity.md)). <!-- now:direction-identity:long -->The library has neither identifiers with a log nor linked devices, generated personal keys or guardians.<!-- /now:direction-identity -->
+([direction note](https://github.com/real-life-org/trust-protocol/blob/main/spec/direction/identity.md)). <!-- now:direction-identity:long -->The library's holder has neither identifiers with a log nor linked devices, generated personal keys or guardians; its experimental entry point `./did-log` writes and verifies the log of a login identifier and is used by no holder act.<!-- /now:direction-identity -->
 
 ```ts
 import { createHolder, seedKeys } from '@real-life/trust-protocol'

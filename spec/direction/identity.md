@@ -3,7 +3,7 @@
 **Not built, not normative, may change.** Dated 2026-11-28.
 
 This note says where the identity model of RLTP is heading. It is not a
-specification. <!-- now:direction-identity:long -->The library has neither identifiers with a log nor linked devices, generated personal keys or guardians.<!-- /now:direction-identity --> What holds today is the library and
+specification. <!-- now:direction-identity:long -->The library's holder has neither identifiers with a log nor linked devices, generated personal keys or guardians; its experimental entry point `./did-log` writes and verifies the log of a login identifier and is used by no holder act.<!-- /now:direction-identity --> What holds today is the library and
 [`spec/status.json`](../status.json).
 
 ## What runs today
