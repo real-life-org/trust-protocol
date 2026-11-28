@@ -19,6 +19,9 @@
 // cards, member.remove, the conflict matrix beyond the above. A registered
 // operation stage 1 does not build is held without effect and keeps its
 // descendants from taking effect; an unregistered one is invalid (4060).
+// Access 3175 requires an operation's epoch and policyVersion to equal those
+// materialized from its ancestors; an operation whose values differ is
+// admitted here and judged not canonical.
 import { jcs, sameDigest } from '../core.js'
 import type { Json } from '../core.js'
 import type { Millis } from '../state.js'

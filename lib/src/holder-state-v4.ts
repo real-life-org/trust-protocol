@@ -2,8 +2,8 @@
 // Source: lib/schemas/holder-state-v4.schema.json (NON-NORMATIVE: the
 // library's storage format at codec 4, not a protocol artifact). The
 // structural projection only; the codec's validator (codec.ts) and the
-// schema carry what a type cannot. holder-state-check.ts holds this type
-// and state.ts's HolderState against each other.
+// schema carry what a type cannot. holder-state-check.ts holds the newest
+// of these types and state.ts's HolderState against each other.
 import type { Json } from './core.js'
 
 /** NON-NORMATIVE. The stored state of an @real-life/trust-protocol holder at codec 4 (lib/src/codec.ts): the library's storage format, not a protocol artifact. lib/src/holder-state-v4.ts is generated from it (scripts/build-holder-state-types.mjs). Not expressible here and checked by the codec alone: a record's id equals its key (contacts, relationships, groups, duties, rotations, prompts, acts, roster, invitations, records, introductions, offers, challenges, the inbox), an envelope's rkid equals its recipient's keyAgreement, and a set of strings (joining.surfaced, joining.declined, messages.blocked, messages.ready) is sorted. A stored acknowledgement counts as sent exactly when it names why (sentBy), and only an unsent one may be held by the adapter (held); the schema states both, and that a due answer (answerDue) comes with its number (answers). */

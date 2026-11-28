@@ -14,7 +14,7 @@
 > | §7a.1, §7a.2, §7a.4 The carrier-relationship identity: its derivation | built |  |
 > | §7a.5 Prohibitions | partly built | Checked: another nonce or another carrier gives another principal (test `carrierContext`). Not verified: that no social artifact names the principal. |
 > | §7a.3 The relationship's carrier nonce and its register entry | partly built | Built: the registration at generation 1, the refusal of a nonce the register holds, the recovery flow's move to a fresh nonce through the `rotateTo` callback its caller supplies. Not built: a change of the nonce by the holder on its own, and bringing it together across devices. |
-> | §4 The mnemonic and the root IKM | direction changed: [direction/identity.md](direction/identity.md) | The library's seed key provider derives the person's anchor keys from one root seed today. |
+> | §4 The mnemonic and the root IKM | direction changed: [direction/identity.md](direction/identity.md) | The library's seed key provider derives the person's anchor keys from one root seed today. Differences: the header of [`lib/src/keys-seed.ts`](https://github.com/real-life-org/trust-protocol/blob/main/lib/src/keys-seed.ts). |
 > | §8 Anchors as did:key | direction changed: [direction/identity.md](direction/identity.md) |  |
 > | §9 Recovery | direction changed: [direction/identity.md](direction/identity.md) | Built: the recovery of a lost carrier entry. Not built: the recovery of a whole identity from the words and a copy of its state. |
 >

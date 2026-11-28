@@ -48,9 +48,6 @@
 //     raised to it); the CAS commits only on the state it read, so an
 //     acceptance and a deletion that race are serialized and the later one
 //     decides on the mark the earlier wrote (#103)
-//   - readiness (5020) is a refusal, not a queue: message.send answers
-//     `not-ready` and the application keeps the message unsent until the
-//     contact view says canMessage; the library holds no drafts
 //   - the completion record is per tuple and inbound direction (4310), as
 //     the rule says: after a chaining, a body sent again on the new head's
 //     tuple, under its own key, is a new message there — the guarantee of
@@ -89,6 +86,9 @@
 //
 // Against Delivery §3: the handler does not recompute `ceremony.enactment`
 // of a received message/0.1.
+// Against 5020, which has the sender hold a message unsent until its tuple
+// is ready: message.send answers `not-ready` and the application keeps the
+// message; the library holds no drafts.
 import type { CommandDef, HolderModule, OutboundDraft, Refusal, TaskHandler } from '../engine.js'
 import type { HolderState, InboxEntry, Millis, Rates, Relationship, Tuple } from '../state.js'
 import type { JsonObject } from '../core.js'

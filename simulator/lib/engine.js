@@ -52,8 +52,8 @@
 //     (a tick does not); resume() re-emits only items that are due
 //     and pauses re-emission while the last step is awaiting-transport
 //     (the adapter holds the item) and never re-emits an accepted one. It
-//     gives up every non-terminal item (submitted, held or accepted) at
-//     first submission + horizonMs, never by attempt
+//     gives up every non-terminal item at first submission + horizonMs,
+//     except one accepted with `held: true` (Delivery 6140), never by attempt
 //     count, or earlier at the sender lifetime its type declared
 //     (expiresAt, Delivery 7020); nextDueAt is the earliest due
 //     re-emission, horizon or lifetime
@@ -242,8 +242,7 @@
 //     except a member key (a group/… label): an identity context of
 //     Identity §6.1 rather than a delivery address of Delivery §5 (one
 //     derivation per group, reused whenever the holder is invited to it
-//     again), it leaves `addresses` without a tombstone (a point for
-//     Delivery 0.82: addresses and identity contexts)
+//     again), it leaves `addresses` without a tombstone (Delivery 5020)
 import { jcs, b64uOf } from './core.js';
 import { CODEC, decodeState, encodeState } from './codec.js';
 import { emptyState, heldOf, toOpaque, triasOf } from './state.js';
@@ -1181,9 +1180,9 @@ class HolderEngine {
                     const trias = triasOf(it);
                     if (trias === 'delivered' || trias === 'failed')
                         continue;
-                    // the horizon applies to every non-terminal item: held, accepted or
-                    // not; a sender lifetime the type declares ends it earlier, as
-                    // failed(task-expired), never handed out again (Delivery 6110, 6115)
+                    // the horizon applies to every non-terminal item except one accepted
+                    // with held: true (6140); a sender lifetime the type declares ends it
+                    // earlier, as failed(task-expired), never handed out again (Delivery 6110, 6115)
                     const why = giveUp(it, when);
                     if (why) {
                         const { nextAttemptAt: _, ...rest } = it;
