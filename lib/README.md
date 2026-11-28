@@ -359,7 +359,7 @@ Other entry points:
 |---|---|
 | `./testing` | `InMemoryStore`, `memoryLog`, `scriptedEntropy`, `storeContract`, `emptyState`, `stateBuilder`, `freezeDeep`, `sampleState`, `openPromptModule`, the invariant checks, `forgeMapping` (deniability, Trust 6.1), `SCHEMAS` and the generated `wire` types. For tests, vectors and adapter authors; not for production holders. |
 | `./internal` | The structural `HolderState`, `encodeState` and the codec chain, the engine's module types, the pure view functions, the modules' factories and pure reads. For the library's own modules and tests; not an app contract. |
-| `./did-log` | Experimental. A did:webvh-format log of a login identifier: `create`, `rotate`, `deactivate` (signing through a `Signer`, never a private key), `verify`, `toJsonl`, `fromJsonl`, `loginKeys`, `didOf`, `didDocument`, `multikey`, `rawOfMultikey`, `keyHash`, and the profiles `vh`, `scidVh`, `webvh(host)`, `webvhSyntax`. See [A did:webvh-format log](#a-didwebvh-format-log-experimental). |
+| `./did-log` | Experimental. A did:webvh-format log of a login identifier: `create`, `rotate`, `deactivate` (signing through a `Signer`, never a private key; what they return verifies under the same profile), `verify`, `toJsonl`, `fromJsonl`, `loginKeys`, `didOf`, `didDocument`, `multikey`, `rawOfMultikey`, `keyHash`, and the profiles `vh`, `scidVh`, `webvh(host)`, `webvhSyntax`. See [A did:webvh-format log](#a-didwebvh-format-log-experimental). |
 | `./adapters/vti-mediator/software-keys` | `connectionSeed(connection)`: the 32-byte seed of a carrier context's connection DID, for a wire over OpenVTC's packages, which take raw key bytes. Released only for a context of `seedKeys(seed, { exportConnectionSeed: true })`; any other connection throws. Goes away once OpenVTC takes signing and agreement callbacks. |
 | `./adapters/vti-mediator` | The VTI mediator as a transport adapter (profile 0.30): every sealed envelope carried as a `sealed-envelope/0.1` document in the Trust Tasks TSP binding (`wrapSealed`, `readBindingEnvelope`), a counterpart's `trust-task-error` and `trust-task-next-step` bound by the carried document's `id` and applied (`readTrustTaskNextStep`; `accepted` with `held`); its submission states as `DeliveryReport`, collection and ack handling, the selective conclusion of a collection (`conclude(c, now, {keep})`, `concludable(result)`: a `failed(rate-limited)` item stays with the carrier), the sending form of §3a: every deposit names its `SendMode` (`routed`, or `direct` after the one-way switch of RLTP-VTI-3130), the send state (mode, open routed deposits) travels in `AckState.send` (a `submit()` without a digest opens nothing), a `WireError('routed-refused')` switches at once, a refusal of direct delivery in `direct` (`wire.directRefused?()`, or `WireError('direct-refused')`) is recorded as `AckState.send.directRefusedAt` and stops every hand-over across openings, a wire without `queueEmpty()` never completes a collection and so never switches, `answered(digest, now)` carries the holder's answers to a later instance, `depositAddressing(mode, self, peerConnection, carrier)` gives both layers' addressing, `MediatorCarrierAdapter.open(context, wire)` opens from a carrier context and refuses a wire whose `connectionDid` is not the context's, and `deliveryHintOf(connection)`, `readDeliveryHint(hint, C)`, `readDeliveryHints(hints, C, self)` build and read the delivery hint of §1b (total readers), and `readTrustTaskError(doc)` reads a counterpart's `trust-task-error` of a version in `TRUST_TASK_ERROR_TYPES` (0.2 to 0.6; RLTP-VTI-5015) into a verdict (§5, total), whose retry `receiverRetry(id, retryAfter)` takes. |
 
@@ -379,9 +379,15 @@ release.
   stays with the caller. They take the time of the entry as input: the
   caller passes the current time; the module reads no clock and draws no
   randomness.
+- What `create`, `rotate` and `deactivate` return, `verify` takes under the
+  same profile (with the time of the last written entry as its clock: the
+  rule "not in the future" is the verifier's); otherwise they throw and
+  return nothing. `rotate` and `deactivate` take the `profile` and verify the
+  log they continue first. Every public key they are given must be 32 bytes.
 - `loginKeys(doc)` is the one rule for which keys of a document a login can
   use; `create` and `rotate` check their result with it before signing and
-  throw otherwise.
+  throw unless it yields at least one key, the expected ones.
+  `deactivate` does not ask for one: a deactivated identifier logs no one in.
 - `verify(log, { profile, now })` copies its input, never throws, and
   answers `ok` (with the versions and the head), `invalid` or `unsupported`
   (a well-formed log with a version or a feature not built); each failure
@@ -401,7 +407,7 @@ declare const updateKey: Signer, nextKey: Signer
 declare const nextPublicKey: Uint8Array, afterNextPublicKey: Uint8Array, authKey: Uint8Array, newAuthKey: Uint8Array
 
 let log = await create({ profile: vh, updateKey, next: [nextPublicKey], authKey, time: '2026-11-28T10:00:00Z' })
-log = await rotate(log, { signer: nextKey, next: [afterNextPublicKey], authKey: newAuthKey, time: '2026-11-29T10:00:00Z' })
+log = await rotate(log, { profile: vh, signer: nextKey, next: [afterNextPublicKey], authKey: newAuthKey, time: '2026-11-29T10:00:00Z' })
 const checked = await verify(log, { profile: vh, now: new Date() })
 if (checked.ok) {
   // checked.did, checked.head.doc: the DID and its current document

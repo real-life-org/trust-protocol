@@ -17,6 +17,11 @@
 //     entry, no key authorized after `updateKeys: []`).
 // Where this code reads the text one way among several, NOTES.md says so.
 //
+// Two levels. The writers of the entry point (`create`, `rotate`,
+// `deactivate`) return only what `verify` takes under the same profile, else
+// they throw. `createUnchecked` and `append` write without that check, for
+// tests of the rules; they are not in the entry point.
+//
 // Writing signs through a capability (`Signer`), never with a private key.
 // The module reads no clock and draws no randomness: the caller passes the
 // time of every entry it writes and the verifier's clock.
@@ -114,6 +119,22 @@ const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o)) as T
 const replaceAll = <T>(o: T, from: string, to: string): T => JSON.parse(JSON.stringify(o).replaceAll(from, to)) as T
 /** The signer as the call holds it: the public key copied on entry, before anything waits. */
 const held = (s: Signer): Signer => ({ publicKey: new Uint8Array(s.publicKey), sign: (bytes) => s.sign(bytes) })
+/** A copy of a 32-byte public key from the caller's input; throws for anything else. */
+function key32 (who: string, name: string, k: unknown): Uint8Array {
+  if (!(k instanceof Uint8Array) || k.length !== 32) throw new Error(`${who}: ${name} is not a 32-byte Ed25519 public key`)
+  return new Uint8Array(k)
+}
+/** The keys of a list from the caller's input, each checked and copied. */
+function keys32 (who: string, name: string, ks: unknown): Uint8Array[] {
+  if (!Array.isArray(ks)) throw new Error(`${who}: ${name} is not a list of public keys`)
+  return ks.map((k, i) => key32(who, `${name}[${i}]`, k))
+}
+/** The signer from the caller's input: its public key checked and copied. */
+function signerOf (who: string, s: unknown): Signer {
+  if (typeof s !== 'object' || s === null || typeof (s as Signer).sign !== 'function') throw new Error(`${who}: the signer has no sign function`)
+  const publicKey = key32(who, 'the signer\'s publicKey', (s as Signer).publicKey)
+  return { publicKey, sign: (bytes) => (s as Signer).sign(bytes) }
+}
 
 /** A DID document with one Ed25519 key for `authentication`. */
 export function didDocument (did: string, authKey: Uint8Array): Record<string, unknown> {
@@ -159,12 +180,15 @@ export function loginKeys (doc: Record<string, unknown>): LoginKey[] {
   return out
 }
 
-/** The postcondition of a key change: the login can use exactly `expect` in `doc`. Throws otherwise. */
+/**
+ * The login's postcondition on a written document: the login can use exactly
+ * `expect` in `doc`, and at least one key. Throws otherwise.
+ */
 function assertLoginKeys (who: string, doc: Record<string, unknown>, expect: Uint8Array | LoginKey[]): void {
   const got = loginKeys(doc)
   const ok = expect instanceof Uint8Array
     ? got.length === 1 && multikey(got[0]!.raw) === multikey(expect)
-    : got.length === expect.length && got.every((k, i) => k.id === expect[i]!.id && multikey(k.raw) === multikey(expect[i]!.raw))
+    : got.length > 0 && got.length === expect.length && got.every((k, i) => k.id === expect[i]!.id && multikey(k.raw) === multikey(expect[i]!.raw))
   if (!ok) throw new Error(`${who}: the login cannot use the resulting document: it must find exactly the expected key under <did>#<fragment> (loginKeys)`)
 }
 
@@ -173,6 +197,31 @@ async function signEntry (body: Omit<Entry, 'proof'>, signer: Signer, created = 
   const signed = await diSignWith(anchorOfEd(signer.publicKey), signer.sign, body, created)
   const { proof, ...rest } = signed
   return { ...rest, proof: [proof as Proof] }
+}
+
+/**
+ * The writers' postcondition: what `create`, `rotate` and `deactivate` return,
+ * `verify` takes under the same profile, as the log of the same DID; else they
+ * throw with verify's reason and return nothing (also for `unsupported`).
+ * `now` is the time of the last written entry: the writer does not know the
+ * verifier's clock, so the rule "not in the future" is the consumer's to
+ * check; every other rule is checked here.
+ */
+async function assertVerifies (who: string, log: Entry[], profile: Profile, did?: string): Promise<void> {
+  const last = log[log.length - 1] as Entry
+  const r = await verify(log, { profile, now: new Date(last.versionTime), did })
+  if (!r.ok) throw new Error(`${who}: the written log does not verify: ${r.kind} at entry ${r.at + 1}: ${r.reason}`)
+}
+
+/**
+ * The log a writer continues, verified, as its own copy. The time of its
+ * entries is not compared with a clock here (the verifier's clock is the
+ * consumer's); every other rule holds, else this throws.
+ */
+async function continued (who: string, log: unknown, profile: Profile): Promise<Extract<LogCheck, { ok: true }>> {
+  const r = await verify(log, { profile, now: new Date(8.64e15) })
+  if (!r.ok) throw new Error(`${who}: the log to continue does not verify: ${r.kind} at entry ${r.at + 1}: ${r.reason}`)
+  return r
 }
 
 export interface CreateOptions {
@@ -188,12 +237,17 @@ export interface CreateOptions {
   /** `versionTime`, UTC. The caller passes the current time (both methods
    *  ask for it); fixed times are for tests only. */
   time: string
+}
+
+export interface UncheckedCreateOptions extends CreateOptions {
   /** Further parameters of the first entry, as written (for tests of rules). */
   extraParameters?: Record<string, unknown>
 }
 
-/** Write the first entry (Create, steps 1 to 6). */
-export async function create (o: CreateOptions): Promise<Entry[]> {
+/** The first entry (Create, steps 1 to 6), signed, without the writers'
+ *  postcondition. Not in the entry point `did-log`: with `extraParameters`
+ *  or a profile `verify` refuses it writes logs that break the rules. */
+export async function createUnchecked (o: UncheckedCreateOptions): Promise<Entry[]> {
   const signer = held(o.updateKey)
   const next = o.next.map((k) => new Uint8Array(k))
   const more = (o.moreUpdateKeys ?? []).map((k) => new Uint8Array(k))
@@ -216,6 +270,18 @@ export async function create (o: CreateOptions): Promise<Entry[]> {
   const entry = replaceAll(prelim, PLACEHOLDER, scid)
   entry.versionId = `1-${await hashOf(entry)}`   // versionId here is the SCID: the predecessor of the first entry
   return [await signEntry(entry, signer)]
+}
+
+/** Write the first entry (Create, steps 1 to 6). Every public key must be 32
+ *  bytes; the result verifies under `profile`, else this throws. */
+export async function create (o: CreateOptions): Promise<Entry[]> {
+  const updateKey = signerOf('create', o.updateKey)
+  const next = keys32('create', 'next', o.next)
+  const moreUpdateKeys = o.moreUpdateKeys === undefined ? undefined : keys32('create', 'moreUpdateKeys', o.moreUpdateKeys)
+  const authKey = key32('create', 'authKey', o.authKey)
+  const log = await createUnchecked({ profile: o.profile, updateKey, next, moreUpdateKeys, authKey, time: o.time })
+  await assertVerifies('create', log, o.profile, didOf(o.profile, log[0]!.parameters.scid as string))
+  return log
 }
 
 export interface AppendOptions {
@@ -242,6 +308,8 @@ export async function append (log: Entry[], o: AppendOptions): Promise<Entry[]> 
 }
 
 export interface RotateOptions {
+  /** The profile the log is written and verified under. */
+  profile: Profile
   /** A key whose hash the head committed to; it signs and becomes `updateKeys`. */
   signer: Signer
   /** The keys the new entry commits to; none turns pre-rotation off. */
@@ -274,21 +342,30 @@ function withAuthKey (doc: Record<string, unknown>, authKey: Uint8Array): Record
   return { ...doc, verificationMethod: [{ ...vm, publicKeyMultibase: multikey(authKey) }] }
 }
 
-/** A key change under pre-rotation: the committed key signs and becomes the update key. */
+/**
+ * A key change under pre-rotation: the committed key signs and becomes the
+ * update key. The log it continues must verify under `profile`; the new
+ * document must give the login at least one key (exactly the new one, or
+ * without a key change the same keys as before), and the result must verify;
+ * else this throws and returns nothing.
+ */
 export async function rotate (log: Entry[], o: RotateOptions): Promise<Entry[]> {
-  const signer = held(o.signer)
-  const next = o.next.map((k) => new Uint8Array(k))
-  const authKey = o.authKey === undefined ? undefined : new Uint8Array(o.authKey)
-  const head = log[log.length - 1] as Entry
-  const state = authKey ? withAuthKey(head.state, authKey) : head.state
-  // the result must be usable by the login, whatever the reason it is not
-  assertLoginKeys('rotate', state, authKey ?? loginKeys(head.state))
-  return append(log, {
+  const signer = signerOf('rotate', o.signer)
+  const next = keys32('rotate', 'next', o.next)
+  const authKey = o.authKey === undefined ? undefined : key32('rotate', 'authKey', o.authKey)
+  const before = await continued('rotate', log, o.profile)
+  const head = before.head.doc
+  const state = authKey ? withAuthKey(head, authKey) : head
+  // no entry whose result the login cannot use, whatever the reason
+  assertLoginKeys('rotate', state, authKey ?? loginKeys(head))
+  const out = await append(before.log, {
     parameters: { updateKeys: [multikey(signer.publicKey)], nextKeyHashes: await Promise.all(next.map((k) => keyHash(multikey(k)))) },
     state,
     signer,
     time: o.time,
   })
+  await assertVerifies('rotate', out, o.profile, before.did)
+  return out
 }
 
 /**
@@ -296,23 +373,24 @@ export async function rotate (log: Entry[], o: RotateOptions): Promise<Entry[]> 
  * committed key turns pre-rotation off, then the same key, now the active
  * one, writes `deactivated: true` with `updateKeys: []`. The second entry is
  * one second after `time` (the caller passes the current time; fixed times
- * are for tests only).
+ * are for tests only). The log it continues must verify under `profile`, and
+ * the whole result must; else this throws and returns nothing, not the first
+ * of the two entries either. `loginKeys` is not checked: a deactivated
+ * identifier logs no one in.
  */
-export async function deactivate (log: Entry[], o: { signer: Signer, time: string }): Promise<Entry[]> {
-  const signer = held(o.signer)
-  const head = log[log.length - 1] as Entry
-  let out = log
+export async function deactivate (log: Entry[], o: { profile: Profile, signer: Signer, time: string }): Promise<Entry[]> {
+  const signer = signerOf('deactivate', o.signer)
+  const before = await continued('deactivate', log, o.profile)
+  const head = before.head.doc
+  let out = before.log
   let t = o.time
-  if (committed(log).length > 0) {
-    out = await rotate(out, { signer, next: [], time: t })
+  if (before.head.nextKeyHashes.length > 0) {
+    out = await append(out, { parameters: { updateKeys: [multikey(signer.publicKey)], nextKeyHashes: [] }, state: head, signer, time: t })
     t = new Date(Date.parse(t) + 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')
   }
-  return append(out, { parameters: { deactivated: true, updateKeys: [] }, state: head.state, signer, time: t })
-}
-/** The `nextKeyHashes` in force at the head: the last entry that set it. */
-function committed (log: Entry[]): unknown[] {
-  for (let i = log.length - 1; i >= 0; i--) { const n = log[i]?.parameters.nextKeyHashes; if (Array.isArray(n)) return n }
-  return []
+  out = await append(out, { parameters: { deactivated: true, updateKeys: [] }, state: head, signer, time: t })
+  await assertVerifies('deactivate', out, o.profile, before.did)
+  return out
 }
 
 /** The JSON Lines form (one entry per line, `\n` after each). */

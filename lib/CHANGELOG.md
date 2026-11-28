@@ -10,11 +10,19 @@ Nothing in the root export or in the existing modules changes.
   (`{ publicKey, sign }`, raw Ed25519 over the hash data, `diSignWith`), never with a private key;
   the entries are byte for byte those `diSign` writes with the same key. The public key is copied
   when a call begins. The time of every entry is an input; the module reads no clock.
+- What `create`, `rotate` and `deactivate` return, `verify` takes under the same profile, as the
+  log of the same DID, with the time of the last written entry as the clock; otherwise they throw
+  with verify's reason and return nothing (also for `unsupported`, and for `deactivate` under
+  pre-rotation, never only the first of its two entries). `rotate` and `deactivate` take `profile`
+  and verify the log they continue first; an empty or broken log ends in an `Error`. Every public
+  key given to them must be 32 bytes.
 - `verify` checks a whole log (parameters, pre-rotation, the proof, `versionId`, the SCID, the entry
   hash, `versionTime`, `state.id`) on a copy of its input, never throws, and answers `ok`,
   `invalid` or `unsupported` (a well-formed log with a version or a feature not built).
 - `loginKeys` is the one rule for which keys of a document a login can use; `create` and `rotate`
-  check their result with it before signing and throw otherwise.
+  check their result with it before signing and throw unless it yields at least one key, the
+  expected ones (`rotate` without a new key on a document the login cannot use throws).
+  `deactivate` does not ask for a login key.
 - `toJsonl`, `fromJsonl` (strict: at most one final newline), `didOf`, `didDocument`, `multikey`,
   `rawOfMultikey`, `keyHash`.
 - The method's name is a parameter (`Profile`); the profiles `vh` (did:vh, an editor's draft at

@@ -29,11 +29,27 @@ fragment, no path or query, no relative id; `Multikey` controlled by the
 DID; Ed25519). A login verifier reads keys only through it. `create` and
 `rotate` call it on the new document before signing and throw unless it
 yields exactly the new key (or, without a key change, the same keys as
-before), so no entry is written whose result the login cannot use.
+before, at least one), so no entry is written whose result the login cannot
+use. `deactivate` does not ask for a login key: a deactivated identifier
+logs no one in.
 `deactivate` turns pre-rotation off and writes `deactivated: true` with
 `updateKeys: []` one second later (two entries, as Deactivate says for a DID
-under pre-rotation). `append` writes any entry, signed by any key, for the
-tests of rules; it is not in the entry point. `fromJsonl` reads JSON Lines
+under pre-rotation). `append` writes any entry, signed by any key, and
+`createUnchecked` a first entry with any parameters, for the tests of
+rules; neither is in the entry point.
+
+What `create`, `rotate` and `deactivate` return, `verify` takes under the
+same profile, as the log of the same DID; otherwise they throw with
+verify's reason and return nothing, also for `unsupported`, and for
+`deactivate` under pre-rotation never only the first of its two entries.
+`rotate` and `deactivate` verify the log they continue before they write.
+The clock of that check is the time of the last written entry: the writer
+does not know the verifier's clock, so "not in the future" is the
+verifier's rule; every other rule is checked by the writer. One consequence:
+a `versionTime` with more than three fractional digits (did:webvh allows
+any) writes no log, because the proof's `created` is the same string and
+`diVerify` takes at most three. Every public key given to a writer must be
+32 bytes. `fromJsonl` reads JSON Lines
 strictly: at most one final newline, every other line, a blank one
 included, must hold a JSON value, else the input is invalid. did:webvh 1.0
 (The DID Log File) says each entry has "all extra whitespace removed, a \n
