@@ -54,6 +54,10 @@ that named another case (last point).
   (`x-membership-welcome/0.1`) whose proof fails named RLTP-MT-2130 (the accept's proof), and one
   whose group DID is not the genesis's named RLTP-ACC-3070 (the genesis digest the invite pinned,
   which keeps it); no rule of the text names this library's welcome form.
+  Two size checks of the inviter and the invitee that the payload schemas keep from being reached
+  name RLTP-MT-2210 (the 16 384 byte budget they check) where they named RLTP-MT-2220 (the
+  Delivery plaintext limit). A second expiry check at the consent, which the prompt store had
+  already made, is removed.
 
 ## 0.25.0
 

@@ -433,7 +433,7 @@ const preludeReplyTask: TaskHandler<PreludeReplyPayload, Sealed & { invitee: str
     const inviteDoc = { id: ctx.entropy.id('doc.id'), type: INVITE_TYPE, issuer: g.memberAnchor, recipient: card.anchor, threadId, issuedAt: at, payload: { invite } }
     // its own payload schema (no rule of the text names the sender's check), then the size
     if (!membershipSchemaOk('payload-membership-invite.schema.json', inviteDoc.payload)) return refuse('validation-failed')
-    if (!withinBudget(inviteDoc)) return refuse('validation-failed', 'RLTP-MT-2220')
+    if (!withinBudget(inviteDoc)) return refuse('validation-failed', 'RLTP-MT-2210')
     const out = await sealed(ctx, inviteDoc, { contactId: a.contactId, rkid: rkidOf(s, g.memberLabel) ?? '', keyAgreement: card.keyAgreement, anchor: card.anchor, via: arr.rkid })
     return { ...out, invitee: card.anchor, credDigest: await digestDoc(invite, S), invite: inviteDoc, validUntil: until }
   },
@@ -572,7 +572,7 @@ const acceptDecision: DecisionDef<(Sealed & { acceptDigest: string }) | Refusal 
       payload: { accept: { group: inv.credentialSubject.group, subject: me.anchor, ref: r.credDigest, card, candidacy: false } },
     }
     const doc = await signDoc(ctx, r.memberLabel, me.anchor, body, at)
-    if (!withinBudget(doc)) return no('unknown-group', 'RLTP-MT-2220')
+    if (!withinBudget(doc)) return no('unknown-group', 'RLTP-MT-2210')
     const out = await sealed(ctx, doc, { contactId: r.contactId ?? 'member:' + inv.issuer, rkid: rkidOf(ctx.snapshot, r.memberLabel) ?? '', keyAgreement: inv.credentialSubject.card.keyAgreement, anchor: inv.issuer, ...(r.rkid !== undefined ? { via: r.rkid } : {}) })
     return { ...out, acceptDigest: await digestDoc(doc, ctx.crypto.subtle) }
   },
@@ -582,7 +582,6 @@ const acceptDecision: DecisionDef<(Sealed & { acceptDigest: string }) | Refusal 
     if (choice === 'decline') return { state: { ...state, joining: { ...state.joining, invites: { ...state.joining.invites, [r.credDigest]: { ...r, status: 'declined' } } } } }
     const p = prepared.value
     if (p === null || isRefusal(p)) return p ?? no('unknown-group')
-    if (when > r.validUntil + MEMBERSHIP_SKEW) return no('prompt-expired', 'RLTP-MT-3270')
     if (!p.recipient.rkid) throw new Error(`membership: no address key for ${r.memberLabel}`)
     return {
       state: { ...state, joining: { ...state.joining, invites: { ...state.joining.invites, [r.credDigest]: { ...r, status: 'accepted', acceptDigest: p.acceptDigest } } } },
