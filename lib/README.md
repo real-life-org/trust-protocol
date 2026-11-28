@@ -385,12 +385,15 @@ release.
   return nothing. `rotate` and `deactivate` take the `profile` and verify the
   log they continue first. Every public key they are given must be 32 bytes;
   a signer that fails ends them in an `Error` with the failure as its cause.
-  Options, profile and signer are read once, when the call begins: a change
-  the caller makes afterwards changes nothing.
+  The values of options, profile and signer are read once, when the call
+  begins: a change the caller makes to them afterwards changes nothing. The
+  two functions a caller hands in (`sign`, a profile's `syntax`) are called
+  with the caller's object as `this` and are the caller's code.
 - A profile's `did` must contain `{SCID}` (otherwise the DID is not bound to
   the first entry). Its `syntax` must be a pure function (the same `id`, the
   same answer); only then does the promise above hold for a profile of the
   caller's. The three profiles that ship with the module meet it.
+- An entry nests at most 32 levels; a deeper one is `invalid`.
 - `loginKeys(doc)` is the one rule for which keys of a document a login can
   use; `create` and `rotate` check their result with it before signing and
   throw unless it yields at least one key, the expected ones.

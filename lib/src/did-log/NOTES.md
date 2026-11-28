@@ -143,3 +143,9 @@ entry is not processed further. No log makes it throw.
 - The `method` of did:scid:vh:1 is `did:vh:1.0`. This is an assumption of
   this module and says nothing about what interoperates today: the did:vh
   draft says "this specification does not define that case".
+- An entry may nest at most 32 levels (the entry itself is level 1); a
+  deeper one is `invalid`. Neither method names a limit; this one is the
+  module's, so that deep nesting ends in a named result. The entries the
+  module writes have 5 levels.
+- The future limit is `now` plus the tolerance, rounded down to whole
+  milliseconds.

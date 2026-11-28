@@ -22,6 +22,9 @@ Nothing in the root export or in the existing modules changes.
   version of `method` ends the check of its entry). Nothing in the log makes it throw; unusable
   options (`now` without a finite time, a negative or non-finite `toleranceSec`, a profile of the
   wrong form) throw an `Error`.
+- An entry may nest at most 32 levels; a deeper one is `invalid`. The future limit is `now` plus the
+  tolerance in whole milliseconds. Lists of the caller are read element by element; `sign` and a
+  profile's `syntax` are called with the caller's object as `this`.
 - Options, profile and signer are read once, when a call begins and before anything waits, into
   the call's own frozen values; a change the caller makes afterwards changes nothing. A profile's
   `did` must contain `{SCID}`; `method`, `parameters`, `family` and `syntax` are checked. A

@@ -145,12 +145,24 @@ const METHOD = /^(.+:)(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 /** Read a call's input once and synchronously; an unreadable or unusable one
  *  is the caller's error, a plain Error (with the cause of a throwing getter). */
 function read<T> (who: string, f: () => T): T {
+  let own: Error | undefined
   try { return f() } catch (e) {
-    if (e instanceof Error && e.message.startsWith(`${who}: `)) throw e
-    throw new Error(`${who}: the input cannot be read`, { cause: e })
+    // only this module's own refusal passes; what the caller's getters throw is not looked into
+    if (typeof e === 'object' && e !== null && refusals.has(e)) own = e as Error
+    if (own === undefined) throw new Error(`${who}: the input cannot be read`, { cause: e })
   }
+  throw own
 }
-const bad = (who: string, what: string): never => { throw new Error(`${who}: ${what}`) }
+/** This module's refusals of an input, plain Errors; `refusals` knows the ones made here. */
+const refusals = new WeakSet<object>()
+const bad = (who: string, what: string): never => { const e = new Error(`${who}: ${what}`); refusals.add(e); throw e }
+/** The elements of a caller's list, each index read once, as an array of this module. */
+function elements (list: readonly unknown[]): unknown[] {
+  const n = list.length
+  const out: unknown[] = []
+  for (let i = 0; i < n; i++) out.push(list[i])
+  return out
+}
 const optionsOf = (who: string, o: unknown): Record<string, unknown> =>
   typeof o === 'object' && o !== null ? o as Record<string, unknown> : bad(who, 'the options are not an object')
 
@@ -162,15 +174,17 @@ function profileOf (who: string, p: unknown): HeldProfile {
   if (typeof did !== 'string' || !did.includes(PLACEHOLDER)) bad(who, 'profile.did has no {SCID}: without it the DID is not bound to the first entry')
   const m = typeof method === 'string' ? METHOD.exec(method) : null
   if (!m) bad(who, 'profile.method is not of the form <prefix>:<major>.<minor>')
-  if (!Array.isArray(parameters) || !parameters.every((x) => typeof x === 'string')) bad(who, 'profile.parameters is not a list of names')
+  const names = Array.isArray(parameters) ? elements(parameters) : null
+  if (names === null || !names.every((x) => typeof x === 'string')) bad(who, 'profile.parameters is not a list of names')
   if (family !== 'vh' && family !== 'webvh') bad(who, 'profile.family is not vh or webvh')
   if (syntax !== undefined && typeof syntax !== 'function') bad(who, 'profile.syntax is not a function')
   return Object.freeze({
     did: did as string,
     method: method as string,
-    parameters: Object.freeze([...parameters as string[]]),
+    parameters: Object.freeze(names as string[]),
     family: family as 'vh' | 'webvh',
-    syntax: syntax as Profile['syntax'],
+    // called with the caller's profile as `this`, like a signer's `sign`
+    syntax: syntax === undefined ? undefined : (id: string) => (syntax as (id: string) => SyntaxProblem).call(p, id),
     prefix: m![1] as string,
     version: Object.freeze([Number(m![2]), Number(m![3])]) as readonly [number, number],
   })
@@ -184,7 +198,7 @@ function key32 (who: string, name: string, k: unknown): Uint8Array {
 /** The keys of a list from the caller's input, each checked and copied. */
 function keys32 (who: string, name: string, ks: unknown): Uint8Array[] {
   if (!Array.isArray(ks)) bad(who, `${name} is not a list of public keys`)
-  return (ks as unknown[]).map((k, i) => key32(who, `${name}[${i}]`, k))
+  return elements(ks as unknown[]).map((k, i) => key32(who, `${name}[${i}]`, k))
 }
 /** The signer from the caller's input: the public key checked and copied,
  *  the sign function read once (and called with the signer as `this`). */
@@ -632,6 +646,20 @@ export async function verify (raw: unknown, options: VerifyOptions): Promise<Log
   return check(raw, o, new Map())
 }
 
+/** How deep an entry may nest (the entry itself is level 1). The entries this
+ *  module writes have 5 levels; a DID document with services has a few more. */
+export const MAX_DEPTH = 32
+function deeperThan (v: unknown, max: number): boolean {
+  let level: unknown[] = [v]
+  for (let d = 1; level.length > 0; d++) {
+    const next: unknown[] = []
+    for (const x of level) if (typeof x === 'object' && x !== null) for (const y of Object.values(x)) if (typeof y === 'object' && y !== null) next.push(y)
+    if (next.length > 0 && d >= max) return true
+    level = next
+  }
+  return false
+}
+
 /** `verify` on options the call already holds. */
 async function check (raw: unknown, o: CheckOptions, memo: SyntaxMemo): Promise<LogCheck> {
   const fail = (at: number, reason: string): LogCheck => ({ ok: false, kind: 'invalid', at, reason })
@@ -640,9 +668,12 @@ async function check (raw: unknown, o: CheckOptions, memo: SyntaxMemo): Promise<
   try { input = JSON.parse(JSON.stringify(raw)) } catch { return fail(0, 'not a log') }
   if (!Array.isArray(input) || input.length === 0) return fail(0, 'not a log')
   const log = input as Entry[]
+  // a rule, so that deep nesting ends in a named result and not in the depth of this runtime's stack
+  for (let i = 0; i < log.length; i++) if (deeperThan(log[i], MAX_DEPTH)) return fail(i, `entry is nested deeper than ${MAX_DEPTH} levels`)
   const profile = o.profile
   const vhRules = profile.family === 'vh'
-  const limitMs = o.nowMs + o.toleranceSec * 1000
+  // whole milliseconds: the comparison below reads the remainder as digits
+  const limitMs = Math.floor(o.nowMs + o.toleranceSec * 1000)
   // "now plus tolerance" as an instant, compared to the fraction like the order of versionTime
   const limit: Instant = { ms: Math.floor(limitMs / 1000) * 1000, frac: String(((limitMs % 1000) + 1000) % 1000).padStart(3, '0').replace(/0+$/, '') }
   const allowed = new Set(profile.parameters)

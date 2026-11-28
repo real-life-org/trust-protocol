@@ -36,7 +36,8 @@ export function webvhSyntax (id: string): { kind: 'invalid' | 'unsupported', rea
   // a name that needs IDNA is unsupported, but only once nothing else in the id is invalid
   const idna = /[^\x00-\x7f]/.test(decoded)
   const dl = decoded.split('.')
-  if (idna && dl.some((l) => /^-|-$/.test(l))) return bad('the domain is not a host name (RFC 1123)')
+  // with IDNA, the rules that do not need the conversion still hold: no label begins or ends with a hyphen, and a label that is ASCII already is a host label of at most 63 octets
+  if (idna && dl.some((l) => /^-|-$/.test(l) || (/^[\x00-\x7f]*$/.test(l) && (!/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(l) || octets(l) > 63)))) return bad('the domain is not a host name (RFC 1123)')
   if (!idna && (dl.some((l) => !/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(l) || octets(l) > 63) || octets(decoded) > 253)) return bad('the domain is not a host name (RFC 1123)')
   // an IP address: a URL parser takes a host whose last label is a number as IPv4
   if (/^(?:[0-9]+|0[xX][0-9A-Fa-f]*)$/.test(dl[dl.length - 1] as string)) return bad('the domain is an IP address')
