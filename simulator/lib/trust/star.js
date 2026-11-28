@@ -76,8 +76,8 @@
 // union must be strictly ascending (5300, 5310). A rejection (the chunk is
 // authenticated: its MAC verified) and a resource-limit discard (5365)
 // both commit as receive.ts TaskDiscarded, disposition `discarded` with
-// reason `rejected` or `resource-limit`: the assembly is dropped and its
-// salt becomes the lower bound, so no later chunk of it is acked and the
+// reason `rejected` or `resource-limit`: the assembly is dropped and the
+// discarded delivery's salt becomes the lower bound, so no later chunk of it is acked and the
 // delivery never completes (5366); the completed hwm stays. Checks before
 // the MAC (salt rules) and a failed MAC are plain refusals that touch
 // nothing, so an unauthenticated chunk can discard no assembly. Every other chunk before completion is acked on its
@@ -452,7 +452,7 @@ export function taskOf(art, limit) {
                 case 'hold': return { state: put({ ...inn, assembly: p.assembly }) };
                 case 'discard':
                     // the resource limit or a rejected delivery: the assembly dropped,
-                    // its salt the lower bound (5365, 5366); the completed hwm stays
+                    // the discarded delivery's salt the lower bound (5365, 5366); the completed hwm stays
                     return { discarded: true, reason: p.reason, ref: p.ref, state: put({ ...inn, assembly: null, lowerBound: maxDec(inn.lowerBound, p.salt) }) };
                 case 'complete': {
                     const events = [{ type: art.kind === 'star' ? 'star.accepted' : 'groupStar.accepted', contactId: p.contactId, relationshipId: rel.id, salt: p.salt }];
