@@ -359,8 +359,74 @@ Other entry points:
 |---|---|
 | `./testing` | `InMemoryStore`, `memoryLog`, `scriptedEntropy`, `storeContract`, `emptyState`, `stateBuilder`, `freezeDeep`, `sampleState`, `openPromptModule`, the invariant checks, `forgeMapping` (deniability, Trust 6.1), `SCHEMAS` and the generated `wire` types. For tests, vectors and adapter authors; not for production holders. |
 | `./internal` | The structural `HolderState`, `encodeState` and the codec chain, the engine's module types, the pure view functions, the modules' factories and pure reads. For the library's own modules and tests; not an app contract. |
+| `./did-log` | Experimental. A did:webvh-format log of a login identifier: `create`, `rotate`, `deactivate` (signing through a `Signer`, never a private key; what they return verifies under the same profile), `verify`, `toJsonl`, `fromJsonl`, `loginKeys`, `didOf`, `didDocument`, `multikey`, `rawOfMultikey`, `keyHash`, and the profiles `vh`, `scidVh`, `webvh(host)`, `webvhSyntax`. See [A did:webvh-format log](#a-didwebvh-format-log-experimental). |
 | `./adapters/vti-mediator/software-keys` | `connectionSeed(connection)`: the 32-byte seed of a carrier context's connection DID, for a wire over OpenVTC's packages, which take raw key bytes. Released only for a context of `seedKeys(seed, { exportConnectionSeed: true })`; any other connection throws. Goes away once OpenVTC takes signing and agreement callbacks. |
 | `./adapters/vti-mediator` | The VTI mediator as a transport adapter (profile 0.30): every sealed envelope carried as a `sealed-envelope/0.1` document in the Trust Tasks TSP binding (`wrapSealed`, `readBindingEnvelope`), a counterpart's `trust-task-error` and `trust-task-next-step` bound by the carried document's `id` and applied (`readTrustTaskNextStep`; `accepted` with `held`); its submission states as `DeliveryReport`, collection and ack handling, the selective conclusion of a collection (`conclude(c, now, {keep})`, `concludable(result)`: a `failed(rate-limited)` item stays with the carrier), the sending form of §3a: every deposit names its `SendMode` (`routed`, or `direct` after the one-way switch of RLTP-VTI-3130), the send state (mode, open routed deposits) travels in `AckState.send` (a `submit()` without a digest opens nothing), a `WireError('routed-refused')` switches at once, a refusal of direct delivery in `direct` (`wire.directRefused?()`, or `WireError('direct-refused')`) is recorded as `AckState.send.directRefusedAt` and stops every hand-over across openings, a wire without `queueEmpty()` never completes a collection and so never switches, `answered(digest, now)` carries the holder's answers to a later instance, `depositAddressing(mode, self, peerConnection, carrier)` gives both layers' addressing, `MediatorCarrierAdapter.open(context, wire)` opens from a carrier context and refuses a wire whose `connectionDid` is not the context's, and `deliveryHintOf(connection)`, `readDeliveryHint(hint, C)`, `readDeliveryHints(hints, C, self)` build and read the delivery hint of §1b (total readers), and `readTrustTaskError(doc)` reads a counterpart's `trust-task-error` of a version in `TRUST_TASK_ERROR_TYPES` (0.2 to 0.6; RLTP-VTI-5015) into a verdict (§5, total), whose retry `receiverRetry(id, retryAfter)` takes. |
+
+## A did:webvh-format log (experimental)
+
+`@real-life/trust-protocol/did-log` writes and verifies the log of a login
+identifier in the did:webvh 1.0 format, without witnesses, watchers or a web
+location. The method's name is a parameter (`Profile`): the profiles `vh`
+(`did:vh:{SCID}`), `scidVh` (`did:scid:vh:1:{SCID}`) and `webvh(host)`
+(`did:webvh:{SCID}:<host>`) ship with it, and none is built into the code.
+did:vh is an editor's draft at DIF; which name a login identifier takes is
+open (didwebvh#305). The module is experimental and may change in any
+release.
+
+- `create`, `rotate` and `deactivate` sign each entry through a `Signer`
+  (`{ publicKey, sign }`, raw Ed25519 over the bytes given); the private key
+  stays with the caller. They take the time of the entry as input: the
+  caller passes the current time; the module reads no clock and draws no
+  randomness.
+- What `create`, `rotate` and `deactivate` return, `verify` takes under the
+  same profile (with the time of the last written entry as its clock: the
+  rule "not in the future" is the verifier's); otherwise they throw and
+  return nothing. `rotate` and `deactivate` take the `profile` and verify the
+  log they continue first. Every public key they are given must be 32 bytes;
+  a signer that fails ends them in an `Error` with the failure as its cause.
+  The values of options, profile and signer are read once, when the call
+  begins: a change the caller makes to them afterwards changes nothing. The
+  two functions a caller hands in (`sign`, a profile's `syntax`) are called
+  with the caller's object as `this` and are the caller's code.
+- A profile's `did` must contain `{SCID}` (otherwise the DID is not bound to
+  the first entry). Its `syntax` must be a pure function (the same `id`, the
+  same answer); only then does the promise above hold for a profile of the
+  caller's. The three profiles that ship with the module meet it.
+- An entry nests at most 32 levels; a deeper one is `invalid`.
+- `loginKeys(doc)` is the one rule for which keys of a document a login can
+  use; `create` and `rotate` check their result with it before signing and
+  throw unless it yields at least one key, the expected ones.
+  `deactivate` does not ask for one: a deactivated identifier logs no one in.
+- `verify(log, { profile, now })` copies its input and answers `ok` (with
+  the versions and the head), `invalid` or `unsupported` (a version or a
+  feature not built, reported once the rest of the entry verifies; an entry
+  with an unknown version of `method` is not processed further); each
+  failure names the entry and the reason. Nothing in the log makes it throw;
+  unusable options do (a profile of the wrong form, `now` that is not a Date
+  with a finite time, a negative or non-finite `toleranceSec`, a `did` that
+  is not a string).
+- `fromJsonl` reads the JSON Lines form strictly (at most one final
+  newline); `toJsonl` writes it.
+- Not built: witnesses, watchers, `portable` (each `unsupported` when
+  the rest of the entry verifies), resolving over the web, a verifier that holds state.
+
+Where the module reads the method texts one way among several:
+`src/did-log/NOTES.md` (published with the package).
+
+```ts
+import { create, rotate, verify, vh, type Signer } from '@real-life/trust-protocol/did-log'
+
+declare const updateKey: Signer, nextKey: Signer
+declare const nextPublicKey: Uint8Array, afterNextPublicKey: Uint8Array, authKey: Uint8Array, newAuthKey: Uint8Array
+
+let log = await create({ profile: vh, updateKey, next: [nextPublicKey], authKey, time: '2026-11-28T10:00:00Z' })
+log = await rotate(log, { profile: vh, signer: nextKey, next: [afterNextPublicKey], authKey: newAuthKey, time: '2026-11-29T10:00:00Z' })
+const checked = await verify(log, { profile: vh, now: new Date() })
+if (checked.ok) {
+  // checked.did, checked.head.doc: the DID and its current document
+}
+```
 
 ## The modules and the rules they implement
 
@@ -508,6 +574,7 @@ This package uses its own semver; the specification uses castings.
 | delivery | Delivery 0.85 | transport adapters beyond `./adapters/vti-mediator`; the block of the Trust Layer's types (Message Tasks 6240: their treatments wait for the next casting of the Trust Layer) |
 | transport adapter | VTI Mediator Adapter Profile 0.30 (§1c, the displayed card's instance, is the host's and the wire's, not the library's) | a change of the carrier nonce N (RLTP-VTI-1245; profile Open Issue 10); the TSP framing, which is the wire binding's (profile §7; `binding/` in the repository); a return from `direct` to `routed` (profile Open Issue 4); sending framework refusals (profile Open Issue 17) |
 | message | Message Tasks 0.2 | holding a message unsent until its tuple is ready (5020): `sendMessage` answers `not-ready` and the app keeps the message; checking `replyTo` against the relationship's history (5120), which is the app's; multi-device (§9); `failed(task-expired)` for a message: reachable only with a retry horizon beyond P179D, which the engine does not admit (at most P90D), so an undelivered message ends as `failed(expired-by-adapter-policy)` |
+| did-log (experimental) | did:webvh 1.0; did:vh editor's draft (DIF) | witnesses, watchers, `portable`, resolving over the web, IDNA host names |
 | devices | Identity §5.5 | multi-device production: one writer per holder |
 
 ## The contract: the vectors
