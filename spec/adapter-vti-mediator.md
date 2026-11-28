@@ -5,7 +5,7 @@
 >
 > | Part | Status | Note |
 > |---|---|---|
-> | §1, §1a, §1b, §2, §3, §3a, §3b, §4, §5, §6 The adapter in the library | built |  |
+> | §1, §1a, §1b, §2, §3, §3a, §3b, §4, §5, §6 The adapter in the library | built | Differences: the header of [`lib/src/adapters/vti-mediator.ts`](https://github.com/real-life-org/trust-protocol/blob/main/lib/src/adapters/vti-mediator.ts). |
 > | §1, §8 The carrier context the key provider gives | built differently | Differences: [D7](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md). |
 > | §1c The displayed card's instance | not built | Not in the library: the host's and the wire's. |
 > | §7 TSP framing | not built | Not in the library: the TSP framing is the wire binding's; the repository's wire binding under `binding/` implements it. |
