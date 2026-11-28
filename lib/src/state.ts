@@ -75,6 +75,9 @@ export interface HolderState {
   /** shared-connect 0.1 on the holder (shared-connect-holder.ts): the enactments this holder opened or
    *  joined, each with its flow snapshot, until complete, declined or failed and then retained */
   sharedConnect: SharedConnectState
+  /** the services the person logged into, keyed by SCID: the head of each service's DID log and the
+   *  person's identifier toward it (login/state.ts). Experimental; no act fills it yet */
+  logins: LoginsState
 }
 
 /** One shared-connect enactment on the holder. `flow` is the step machine's snapshot
@@ -98,6 +101,29 @@ export interface SharedConnectEnactment {
   name: string | null
 }
 export interface SharedConnectState { enactments: Record<string, SharedConnectEnactment> }
+
+// ── login: what is kept per service ────────────────────────────────────
+
+/** The person's identifier toward one service: its DID log (did-log) as written, and the counter of
+ *  the key that holds (the `index` of `KeyProvider.loginLogKey`). Never replaced: the log stays or is
+ *  continued, the counter never falls (login/state.ts). */
+export interface LoginIdentity {
+  log: Array<Record<string, Json>>
+  index: number
+}
+/** One service the person logged into, under the SCID of its verified DID log. Of the service only
+ *  the head is kept: the number of entries of the log last taken and the `versionId` of the last
+ *  one, which is chained to the content of every entry before it. `deactivated` is written once and stays. */
+export interface LoginService {
+  did: string
+  versions: number
+  head: string
+  deactivated?: true
+  identity: LoginIdentity
+}
+/** The services the person logged into, keyed by SCID (login/state.ts). An entry arises only when
+ *  the person confirms a login, never from what a link or a host names. */
+export interface LoginsState { services: Record<string, LoginService> }
 
 // ── Message Tasks: the block and the rates ─────────────────────────────
 
@@ -902,6 +928,7 @@ export function emptyState (codec: number): HolderState {
     acts: {},
     encounter: { challenges: {}, records: {}, introductions: {}, offers: {}, designators: {}, declarations: {} },
     sharedConnect: { enactments: {} },
+    logins: { services: {} },
     joining: { preludes: {}, invites: {}, surfaced: [], declined: [] },
     messages: { blocked: [], rates: {}, ready: [], records: {}, inbox: {} },
   }

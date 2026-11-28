@@ -35,11 +35,12 @@
 // lib/test/fixtures/state-v3-lib-0.8.json).
 import { jcs } from './core.js'
 import { TASK_NAMESPACE } from './task-uri.js'
-import type { Duty, HolderState, KnownDuty } from './state.js'
+import type { Duty, HolderState, KnownDuty, LoginService } from './state.js'
+import { serviceViolations } from './login/state.js'
 import type { HolderEventType } from './events.js'
 
 /** The codec this library writes. */
-export const CODEC = 6
+export const CODEC = 7
 
 /**
  * Migrations keyed by the codec they read: MIGRATIONS[n] maps a valid
@@ -62,6 +63,8 @@ export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.
   }),
   // codec 6 (shared-connect on the holder): the shared-connect enactments slice, empty on a migrated state
   5: (state: any) => ({ ...state, codec: 6, sharedConnect: { enactments: {} } }),
+  // codec 7 (lib 0.28.0): the logins slice, empty on a migrated state
+  6: (state: any) => ({ ...state, codec: 7, logins: { services: {} } }),
 })
 
 /** A codec's structural validator: throws StateCodecError('shape') or returns. */
@@ -464,7 +467,26 @@ const codecShape = (n: number): V => obj({
   }),
   // codec 6: the shared-connect enactments (shared-connect-holder.ts)
   ...(n >= 6 ? { sharedConnect: obj({ enactments: keyed(sharedConnectEnactment, 'id') }) } : {}),
+  // codec 7: the services the person logged into, keyed by SCID, which the value does not repeat (login/state.ts)
+  ...(n >= 7 ? { logins: obj({ services: loginServices }) } : {}),
 })
+/** a non-empty array */
+const filled = (v: V): V => (x, p) => {
+  arr(v)(x, p)
+  if ((x as unknown[]).length < 1) fail(p, 'at least one element expected')
+}
+const loginServiceShape: V = obj({
+  did: str, versions: positive, head: str,
+  identity: obj({ log: filled(anyObj), index: natural }),
+}, { deactivated: lit(true) })
+/** the shape, then the rules of one service (login/state.ts): what loads is what `admit` and `advance` can continue */
+const loginServices: V = (x, p) => {
+  rec(loginServiceShape)(x, p)
+  for (const [scid, s] of Object.entries(x as Record<string, LoginService>)) {
+    const [broken] = serviceViolations(scid, s)
+    if (broken !== undefined) fail(`${p}.${scid}`, `login service: ${broken}`)
+  }
+}
 const sharedConnectEnactment: V = obj({
   id: str, role: lit('inviter', 'responder'), label: str, did: str,
   relays: arr(obj({ kind: str, address: str }, { multiaddrs: arr(str) })),
@@ -479,11 +501,13 @@ const codec3 = codecShape(3)
 const codec4 = codecShape(4)
 const codec5 = codecShape(5)
 const codec6 = codecShape(6)
+const codec7 = codecShape(7)
 export const VALIDATORS: Readonly<Record<number, StateValidator>> = Object.freeze({
   3: (raw: unknown) => codec3(raw, '$'),
   4: (raw: unknown) => codec4(raw, '$'),
   5: (raw: unknown) => codec5(raw, '$'),
   6: (raw: unknown) => codec6(raw, '$'),
+  7: (raw: unknown) => codec7(raw, '$'),
 })
 
 // ── the codec ──────────────────────────────────────────────────────────

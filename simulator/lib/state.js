@@ -40,6 +40,7 @@ export function emptyState(codec) {
         acts: {},
         encounter: { challenges: {}, records: {}, introductions: {}, offers: {}, designators: {}, declarations: {} },
         sharedConnect: { enactments: {} },
+        logins: { services: {} },
         joining: { preludes: {}, invites: {}, surfaced: [], declined: [] },
         messages: { blocked: [], rates: {}, ready: [], records: {}, inbox: {} },
     };

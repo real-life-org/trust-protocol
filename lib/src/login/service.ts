@@ -65,6 +65,8 @@ export interface ServiceFacts {
   readonly method: 'did:webvh'
   readonly origin: string
   readonly logUrl: string
+  /** the `versionId` of every entry of the verified log, in order (frozen) */
+  readonly versionIds: readonly string[]
   /** the number of entries of the verified log */
   readonly versions: number
   /** the `versionId` of its head */
@@ -117,6 +119,7 @@ export async function verifyService (did: unknown, logText: unknown, now: Date):
       method: 'did:webvh' as const,
       origin: where.origin,
       logUrl: where.logUrl,
+      versionIds: Object.freeze(r.versions.map((v) => v.versionId)),
       versions: r.versions.length,
       head: r.head.versionId,
       deactivated: r.head.deactivated,

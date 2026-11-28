@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.28.0
+
+Codec 7: the holder's state gains the slice `logins` (experimental). No holder act fills it yet.
+
+- `HolderState.logins.services`, keyed by the SCID of a service's DID log: the head of that log (the
+  number of entries and the `versionId` of the last), `deactivated: true` once it is deactivated, and
+  the person's identifier toward the service (its DID log as written and the counter of the key
+  that holds). Schema `schemas/holder-state-v7.schema.json`, the generated `HolderStateV7`, the
+  codec's validator 7.
+- Migration 6 → 7 adds the empty slice; the fixtures of codec 6 are kept and read through it, those
+  of codec 7 are `test/fixtures/state-v7*.json`, of which `state-v7.json` holds two services, one of
+  them deactivated.
+- The module `login/state` (not exported through an entry point) holds the rules of the slice:
+  `relate` and `refusal` judge a verified service log against the head held, `goesOn` whether a new
+  state of the slice may follow an old one, `violations` one state; `admit` and `advance` are the
+  only two changes. The codec's validator 7 runs the rules of one state on every service it reads or
+  writes, so a state that loads is one the two changes can continue. The invariants (`createHolder(..., { invariants: true })`) run `violations` as
+  `login-state` and `goesOn` as `login-goes-on`.
+- `ServiceFacts.versionIds`: the `versionId` of every entry of the verified service log, in order.
+
 ## 0.27.0
 
 A new entry point, `@real-life/trust-protocol/login` (experimental), with three building blocks of

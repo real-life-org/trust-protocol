@@ -491,6 +491,7 @@ Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
 |---|---|---|
 | `core` | all layers | the canonical form: JCS (RFC 8785), multibase, digest equality over decoded bytes, whole-second timestamps, calendar validity, the JSON-Schema subset validator |
 | `jws`, `login/service`, `login/keys` | none (experimental; the login profile `x-anmeldung-log/1` is not a specification text yet) | the compact JWS with EdDSA only (RFC 7515, RFC 8037): one header rule for reading and writing, base64url in its one spelling, no member named twice, at most 256 KiB; the service of a login: `locate` (did:webvh 1.0, The DID to HTTPS Transformation) and `verifyService`, the one issuer of a `VerifiedService`; the keys of the person's login identifier toward a verified service (`KeyProvider.loginLogKey`, DEVIATIONS D8) |
+| `login/state` | none (experimental, as above) | the rules of `HolderState.logins` (codec 7): `relate` and `refusal` (a verified service log against the head held), `goesOn` (a new state of the slice after an old one), `violations` (one state), and the only two changes, `admit` (the person confirms the first login at a service) and `advance` (a verified log moves the head held, or marks it deactivated); no holder act calls them yet, and no entry point exports them |
 | `crypto` | primitives | HKDF, key pairs, did:key and multikey, X25519, the `eddsa-jcs-2022` Data Integrity proof: `diSign` signs for `assertionMethod`, `diVerify` reads `assertionMethod` and `authentication` (`PROOF_PURPOSES_READ`; Delivery DO-10) |
 | `identity` | Identity 0.55 §6.1, §6.2, §5.4, §5.5 | context derivation under the closed label registry: `group/<digest>` and its generations, `pair/…`, `persona/…`, `device/<n>/<c>`; the name pipeline pinned to Unicode 15.0 |
 | `identity-state` | Identity §2, §5.4, §5.5 | the label register with monotone sets, device names and revocation marks, the community anchor's rotation as a procedure over the Log port (register before log before duties) |
@@ -533,7 +534,14 @@ A holder's state is pure JSON under a codec version. The Store port takes
 the state as opaque JSON and gives it back; the library decodes it
 (`decodeState`), the adapter never migrates.
 
-- **Codec 6** is the format this library writes: codec 5 and the
+- **Codec 7** is the format this library writes: codec 6 and the
+  services the person logged into (`logins.services`, keyed by the SCID
+  of the service's DID log: the head of that log as the number of entries
+  and the `versionId` of the last, whether it is deactivated, and the
+  person's identifier toward the service, its DID log and key counter).
+  Experimental: no holder act fills it yet. Codec 6 is read through a
+  migration that adds the empty slice.
+- **Codec 6** (lib 0.16.0 to 0.27.0): codec 5 and the
   shared-connect enactments (`sharedConnect.enactments`: the flow
   snapshot per enactment, both credentials where it completed, the
   contact it opened). Codec 5 is read through a migration that adds the
@@ -574,16 +582,20 @@ the state as opaque JSON and gives it back; the library decodes it
   invitation, the invite and accept of buffered evidence); text a person
   wrote never refuses a state. The app discards such a state and starts
   afresh.
-- `schemas/holder-state-v4.schema.json` (and `-v3` for the codec it
-  reads) describes the codec as a non-normative JSON Schema (published
-  with the package). The types `HolderStateV4` and `HolderStateV3`
-  (`./internal`) are generated from them
-  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV4`
+- `schemas/holder-state-v7.schema.json` (and `-v3` to `-v6` for the
+  codecs it reads) describes the codec as a non-normative JSON Schema
+  (published with the package). The types `HolderStateV7` to
+  `HolderStateV3` (`./internal`) are generated from them
+  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV7`
   against the library's `HolderState`, and the tests hold each schema
   against the codec's validator on the fixtures and on mutations of them.
   Rules only the codec states: a record's id equals its key, an
-  envelope's `rkid` equals its recipient's `keyAgreement`, and a set of
-  strings is sorted.
+  envelope's `rkid` equals its recipient's `keyAgreement`, a set of
+  strings is sorted, and a service of `logins` keeps the rules of
+  `login/state` (`serviceViolations`: the DID names the SCID it stands
+  under, the head is the `versionId` of entry `versions`, the identifier's
+  log has numbered entries with the members of a log entry, the key counter
+  is no greater than the entries after the first).
 
 **Writing a Store adapter.** Implement `read(): Promise<{state, version}>`
 (a deep, independent copy; `null` state and version for an empty store) and
