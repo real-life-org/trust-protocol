@@ -36,7 +36,7 @@ The library does not synchronize holder state between devices or apps. An
 app without access to the person's identity creates its own, and the contacts
 made under it stay with it. The identity model is planned to change, with
 a main device, linked devices and generated keys
-([direction note](https://github.com/real-life-org/trust-protocol/blob/main/spec/direction/identity.md)). <!-- now:direction-identity:long -->The library's holder has neither identifiers with a log nor linked devices, generated personal keys or guardians; its experimental entry point `./did-log` writes and verifies the log of a login identifier and is used by no holder act.<!-- /now:direction-identity -->
+([direction note](https://github.com/real-life-org/trust-protocol/blob/main/spec/direction/identity.md)). <!-- now:direction-identity:long -->The library's holder has neither identifiers with a log nor linked devices, generated personal keys or guardians; its experimental entry points `./did-log` and `./login` write and verify the log of a login identifier, verify a service's DID log and derive the keys of such an identifier ([D8](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md)); no holder act uses them.<!-- /now:direction-identity -->
 
 ```ts
 import { createHolder, seedKeys } from '@real-life/trust-protocol'
@@ -117,7 +117,11 @@ The entry point `@real-life/trust-protocol/did-log` (experimental) writes
 and verifies the log of a login identifier in the did:webvh format, signed
 through a signing function the app passes; the
 [library README](https://github.com/real-life-org/trust-protocol/blob/main/lib/README.md#a-didwebvh-format-log-experimental)
-describes it.
+describes it. The entry point `@real-life/trust-protocol/login`
+(experimental) holds building blocks of the login with such an identifier:
+an EdDSA-only compact JWS, the check of a service's log, and the keys of
+the identifier toward one service; the flow of the login is not in the
+library yet.
 
 The [library README](https://github.com/real-life-org/trust-protocol/blob/main/lib/README.md)
 lists every act, every export and entry point, and for each module the

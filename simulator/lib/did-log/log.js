@@ -33,6 +33,7 @@
 // time of every entry it writes and the verifier's clock.
 import { anchorOfEd, base58, diSignWith, diVerify, edRawOfAnchor, fromBase58, sha } from '../crypto.js';
 import { jcs } from '../core.js';
+import { bad, elements, read } from '../caller-input.js';
 const PLACEHOLDER = '{SCID}';
 const te = new TextEncoder();
 const SHA256 = [0x12, 0x20];
@@ -58,33 +59,7 @@ export const didOf = (profile, scid) => profile.did.replaceAll(PLACEHOLDER, scid
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const replaceAll = (o, from, to) => JSON.parse(JSON.stringify(o).replaceAll(from, to));
 const METHOD = /^(.+:)(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
-/** Read a call's input once and synchronously; an unreadable or unusable one
- *  is the caller's error, a plain Error (with the cause of a throwing getter). */
-function read(who, f) {
-    let own;
-    try {
-        return f();
-    }
-    catch (e) {
-        // only this module's own refusal passes; what the caller's getters throw is not looked into
-        if (typeof e === 'object' && e !== null && refusals.has(e))
-            own = e;
-        if (own === undefined)
-            throw new Error(`${who}: the input cannot be read`, { cause: e });
-    }
-    throw own;
-}
-/** This module's refusals of an input, plain Errors; `refusals` knows the ones made here. */
-const refusals = new WeakSet();
-const bad = (who, what) => { const e = new Error(`${who}: ${what}`); refusals.add(e); throw e; };
-/** The elements of a caller's list, each index read once, as an array of this module. */
-function elements(list) {
-    const n = list.length;
-    const out = [];
-    for (let i = 0; i < n; i++)
-        out.push(list[i]);
-    return out;
-}
+// `read`, `bad` and `elements` (caller-input.ts): a call's input read once, refusals as plain Errors
 const optionsOf = (who, o) => typeof o === 'object' && o !== null ? o : bad(who, 'the options are not an object');
 /** The caller's profile, every field read once, checked and frozen. */
 function profileOf(who, p) {

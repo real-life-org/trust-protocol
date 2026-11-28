@@ -32,6 +32,7 @@
 
 import { anchorOfEd, base58, diSignWith, diVerify, edRawOfAnchor, fromBase58, sha } from '../crypto.js'
 import { jcs } from '../core.js'
+import { bad, elements, read } from '../caller-input.js'
 
 /** What a profile's syntax check answers: why `state.id` fails, or null. */
 export type SyntaxProblem = { kind: 'invalid' | 'unsupported', reason: string } | null
@@ -142,27 +143,7 @@ interface HeldProfile extends Profile {
 }
 const METHOD = /^(.+:)(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
-/** Read a call's input once and synchronously; an unreadable or unusable one
- *  is the caller's error, a plain Error (with the cause of a throwing getter). */
-function read<T> (who: string, f: () => T): T {
-  let own: Error | undefined
-  try { return f() } catch (e) {
-    // only this module's own refusal passes; what the caller's getters throw is not looked into
-    if (typeof e === 'object' && e !== null && refusals.has(e)) own = e as Error
-    if (own === undefined) throw new Error(`${who}: the input cannot be read`, { cause: e })
-  }
-  throw own
-}
-/** This module's refusals of an input, plain Errors; `refusals` knows the ones made here. */
-const refusals = new WeakSet<object>()
-const bad = (who: string, what: string): never => { const e = new Error(`${who}: ${what}`); refusals.add(e); throw e }
-/** The elements of a caller's list, each index read once, as an array of this module. */
-function elements (list: readonly unknown[]): unknown[] {
-  const n = list.length
-  const out: unknown[] = []
-  for (let i = 0; i < n; i++) out.push(list[i])
-  return out
-}
+// `read`, `bad` and `elements` (caller-input.ts): a call's input read once, refusals as plain Errors
 const optionsOf = (who: string, o: unknown): Record<string, unknown> =>
   typeof o === 'object' && o !== null ? o as Record<string, unknown> : bad(who, 'the options are not an object')
 

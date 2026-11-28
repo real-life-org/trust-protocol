@@ -3,7 +3,7 @@
 **Not built, not normative, may change.** Dated 2026-11-28.
 
 This note says where the identity model of RLTP is heading. It is not a
-specification. <!-- now:direction-identity:long -->The library's holder has neither identifiers with a log nor linked devices, generated personal keys or guardians; its experimental entry point `./did-log` writes and verifies the log of a login identifier and is used by no holder act.<!-- /now:direction-identity --> What holds today is the library and
+specification. <!-- now:direction-identity:long -->The library's holder has neither identifiers with a log nor linked devices, generated personal keys or guardians; its experimental entry points `./did-log` and `./login` write and verify the log of a login identifier, verify a service's DID log and derive the keys of such an identifier ([D8](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md)); no holder act uses them.<!-- /now:direction-identity --> What holds today is the library and
 [`spec/status.json`](../status.json).
 
 ## What runs today

@@ -1,0 +1,29 @@
+{
+  "description": "The keys of the login identifier from the root (seedKeys.loginLogKey): secret = HKDF-SHA-256(root, salt empty, info \"rltp/v1/x-login-log/\", 32); key = Ed25519 from HKDF-SHA-256(secret, salt empty, info keyContext, 32). Generated once from lib 0.27.0 and fixed.",
+  "root": "rootIkm of vectors/identity-derivation.json",
+  "service": "service_did and service_log of test/login-log-vector.json, verified at inputs.time",
+  "service_did": "did:webvh:QmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H:dienst.example",
+  "subject_method": "did:vh",
+  "keys": [
+    {
+      "role": "update",
+      "index": 0,
+      "public_key_multibase": "z6MkhRmeWCCaTA4MNBfuV7A4VYctffqLSsQtg7Mf7Lk7sVhv"
+    },
+    {
+      "role": "update",
+      "index": 1,
+      "public_key_multibase": "z6Mkhv4R91oB2SodedSBc9PAYvZHNp26LcQ7F7Y3D9Pmrkrs"
+    },
+    {
+      "role": "auth",
+      "index": 0,
+      "public_key_multibase": "z6MkqyHsFXRk76HsZZjP78bFP4mh1WJWmwwoiBRghGC2jwJA"
+    },
+    {
+      "role": "auth",
+      "index": 1,
+      "public_key_multibase": "z6MkoDPJx3SUHp3voYeokGDtYT24preWkkKc9Jq2Qf9oN2BZ"
+    }
+  ]
+}

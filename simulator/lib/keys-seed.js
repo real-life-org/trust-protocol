@@ -32,6 +32,7 @@ import { canonicalLabel } from './identity.js';
 import { CARRIER_INFO_PREFIX, CONNECTION_INFO_PREFIX, validCarrierIdentifier } from './carrier-identity.js';
 import { bindConnectionSeed } from './connection-seed.js';
 import { CryptoUnavailableError } from './results.js';
+import { keyFromSecret, loginKeyContext } from './login/keys.js';
 /** DEVIATION D3: the HKDF info prefix of the stage-1 service identity (never the frozen prefix of Identity §7, Access 11080); the group DID follows. */
 export const SERVICE_IDENTITY_STAGE1_PREFIX = 'rltp/v1/x-service-identity-stage1/';
 /** the HKDF info prefix of the stage-1 content key of a founded group (Access 9710); the group DID follows */
@@ -40,6 +41,8 @@ export const CONTENT_KEY_STAGE1_PREFIX = 'rltp/v1/x-content-key-stage1/';
 export const SHARED_CONNECT_STAGE1_PREFIX = 'rltp/v1/x-shared-connect-stage1/';
 /** DEVIATION D6, EXPERIMENTAL: the HKDF info prefix of the identity toward a web app the person logs into (outside the label registry of Identity §6.1); the multihash of the web app's origin follows. Replaced at identity stage 3; no migration of accounts made with it is promised. */
 export const LOGIN_EXPERIMENTAL_PREFIX = 'rltp/v1/x-login-experimental/';
+/** DEVIATION D8, EXPERIMENTAL: the HKDF info prefix of the secret of the login identifiers (a DID log of the person per service they log into; outside the label registry of Identity §6.1). Each key derives from that secret under `keyContext` (login/service.ts). */
+export const LOGIN_LOG_PREFIX = 'rltp/v1/x-login-log/';
 /** The origin of a web app as the login identity takes it: `scheme://host[:port]`, https or http, nothing else. */
 export function loginOrigin(origin) {
     if (typeof origin !== 'string')
@@ -126,6 +129,9 @@ export function seedKeys(seed, options) {
     };
     // the derivation is cached; every caller gets its own frozen object, so changing one never changes another's
     const logins = new Map();
+    // DEVIATION D8: the secret of the login identifiers and the keys derived from it, kept here, never handed out
+    let loginSecret;
+    const loginLogKeys = new Map();
     return {
         async anchorOf(label) {
             const k = await derive(label);
@@ -209,6 +215,29 @@ export function seedKeys(seed, options) {
             }
             const { did, sign } = await p;
             return Object.freeze({ did, sign });
+        },
+        // DEVIATION D8, EXPERIMENTAL: a key of the person's login identifier toward one verified service
+        async loginLogKey(service, subjectMethod, role, index) {
+            // every input checked before anything waits; a service this library did not issue, or a deactivated one, is refused
+            const context = loginKeyContext(service, subjectMethod, role, index);
+            let p = loginLogKeys.get(context);
+            if (!p) {
+                p = (async () => {
+                    if (!loginSecret) {
+                        const s = hkdf(LOGIN_LOG_PREFIX);
+                        s.catch(() => { if (loginSecret === s)
+                            loginSecret = undefined; });
+                        loginSecret = s;
+                    }
+                    const k = await keyFromSecret(await loginSecret, context, S);
+                    return Object.freeze({ publicKey: k.publicKey, sign: Object.freeze(k.sign) });
+                })();
+                p.catch(() => loginLogKeys.delete(context));
+                loginLogKeys.set(context, p);
+            }
+            const k = await p;
+            // its own frozen object and its own copy of the public key per call
+            return Object.freeze({ publicKey: new Uint8Array(k.publicKey), sign: k.sign });
         },
         async carrierPrincipal(nonce, carrier) {
             const p = await carrierPair(nonce, carrier);

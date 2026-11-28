@@ -69,6 +69,9 @@
 //                     modules' factories and pure reads — for the library's
 //                     modules and tests, not an app contract
 //   ./adapters/vti-mediator   the VTI mediator's reports as DeliveryReport
+//   ./login           experimental: the compact JWS (EdDSA), the verified
+//                     service (VerifiedService), the derivation context of
+//                     the login identifier's keys
 //
 // Specification, schemas and vectors: https://trust-protocol.real-life.org
 export * from './core.js';

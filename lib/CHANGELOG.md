@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.27.0
+
+A new entry point, `@real-life/trust-protocol/login` (experimental), with three building blocks of
+the wallet side of a login and no flow yet (no state, no holder act, no transport).
+
+- The compact JWS, EdDSA with Ed25519 only: `jwsSignWith(header, payload, sign)` signs through a
+  capability over raw bytes and sets `alg` itself (an `alg` that says otherwise, a `crit`, a header
+  or payload that is not a JSON object is the caller's error); header, payload and `sign` are read
+  once, before anything waits, and what it returns, `jwsRead` takes. `jwsRead(compact)` checks the
+  form without the signature (three canonical base64url parts without padding, JSON objects with no
+  member named twice, `alg` exactly `EdDSA`, no `crit`, a 64-byte signature, at most 256 KiB) and
+  `jwsVerify(compact, publicKey)` the signature; `edVerify(publicKey, bytes, signature)` is the raw
+  Ed25519 check. None of them throws for anything in the input.
+- The verified service: `locate(did)` (did:webvh 1.0, The DID to HTTPS Transformation) and
+  `verifyService(did, logText, now)`, which verifies a service's DID log as the log of that DID and
+  only then issues a `VerifiedService`, an empty frozen object; `serviceOf(handle)` reads its facts
+  (DID, SCID, origin, log URL, number of entries, head, deactivated) and throws a `TypeError` for
+  anything this library instance did not issue; `isVerifiedService(x)`. A deactivated service gets a
+  handle marked deactivated. `keyContext` is the HKDF info of the person's keys toward a service.
+- `KeyProvider.loginLogKey(service, subjectMethod, role, index)` (optional), in `seedKeys`: a key of
+  the person's login identifier, derived from a secret `HKDF-SHA-256(root, salt empty,
+  "rltp/v1/x-login-log/")` under `keyContext`, only for a `VerifiedService` that is not deactivated;
+  inputs are checked before anything waits (`TypeError`, `RangeError`). Every call returns its own
+  frozen object with its own copy of the public key. Outside the label register of Identity §6.1:
+  D8 in `DEVIATIONS.md`. The root export gains the type `VerifiedService` only.
+- did-log reads the caller's input through helpers now shared with jws (`caller-input`); its
+  behaviour does not change.
+
 ## 0.26.0
 
 A new entry point, `@real-life/trust-protocol/did-log` (experimental): the log of a login identifier
