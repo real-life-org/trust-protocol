@@ -23,8 +23,8 @@ export interface LoginLogKey {
   readonly sign: (bytes: Uint8Array) => Promise<Uint8Array>
 }
 
-/** did:<method-name>, optionally followed by `:` and further DID characters, without `{` (no template). */
-const SUBJECT_METHOD = /^did:[a-z0-9]+(?::[!-z|}~]+)?$/
+/** did:<method-name>, optionally followed by `:`-separated segments of letters, digits, `.`, `_`, `-` (no `%`, no `/`, `?`, `#`, no template). */
+const SUBJECT_METHOD = /^did:[a-z0-9]+(?::[A-Za-z0-9._-]+)*$/
 
 /**
  * The derivation context of one request to `loginLogKey`, checked

@@ -14,7 +14,9 @@
 // The module reads no clock and draws no randomness.
 import { b64uOf, fromB64u } from './core.js';
 import { platformSubtle } from './crypto.js';
-import { bad, read } from './caller-input.js';
+import { callerInput } from './caller-input.js';
+import { namesTwice } from './json-names.js';
+const { read, bad } = callerInput();
 /**
  * The longest compact JWS `jwsRead` takes, in characters: 256 KiB. The
  * largest body the login profile fetches or answers with is the service's
@@ -22,6 +24,8 @@ import { bad, read } from './caller-input.js';
  * (16 KiB each). Anything longer is refused before it is split or decoded.
  */
 export const JWS_MAX_LENGTH = 256 * 1024;
+/** 64 bytes in base64url without padding. */
+const SIGNATURE_CHARS = 86;
 const te = new TextEncoder();
 const B64U = /^[A-Za-z0-9_-]+$/;
 const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -41,48 +45,25 @@ function partBytes(part) {
     return b64uOf(bytes) === part ? bytes : null;
 }
 /**
- * Whether a JSON text (one JSON.parse took) names a member twice in one
- * object. JSON.parse keeps the last of two equal names silently (RFC 8259
- * 4: "The names within an object SHOULD be unique"); a JWS whose header or
- * payload reads differently in two parsers is refused here. Names are
- * compared after their escapes are decoded (`"a"` and `"\u0061"` are one
- * name). Iterative: the depth of the text does not reach the stack.
+ * The one rule for a header this module reads or writes, or why not: `alg`
+ * exactly `EdDSA`; no `crit` (RFC 7515 4.1.11: an extension not understood
+ * makes the JWS invalid, and this code understands none); no `b64` (RFC
+ * 7797 asks for `crit` with it, so it cannot be honoured here, and ignoring
+ * it would read a payload another reader takes unencoded); `kid` and `typ`,
+ * where present, strings (RFC 7515 4.1.4, 4.1.9).
  */
-function namesTwice(text) {
-    const stack = []; // a Set per open object, null per open array
-    let atName = false;
-    for (let i = 0; i < text.length; i++) {
-        const c = text[i];
-        if (c === '"') {
-            let j = i + 1;
-            while (text[j] !== '"')
-                j += text[j] === '\\' ? 2 : 1;
-            const top = stack[stack.length - 1];
-            if (top && atName) {
-                const name = JSON.parse(text.slice(i, j + 1));
-                if (top.has(name))
-                    return true;
-                top.add(name);
-                atName = false;
-            }
-            i = j;
-        }
-        else if (c === '{') {
-            stack.push(new Set());
-            atName = true;
-        }
-        else if (c === '[') {
-            stack.push(null);
-            atName = false;
-        }
-        else if (c === '}' || c === ']') {
-            stack.pop();
-            atName = false;
-        }
-        else if (c === ',')
-            atName = stack[stack.length - 1] instanceof Set;
-    }
-    return false;
+function headerProblem(header) {
+    if (header.alg !== 'EdDSA')
+        return 'alg is not EdDSA';
+    if (Object.hasOwn(header, 'crit'))
+        return 'crit names an extension this code does not understand';
+    if (Object.hasOwn(header, 'b64'))
+        return 'b64 is an extension this code does not understand';
+    if (Object.hasOwn(header, 'kid') && typeof header.kid !== 'string')
+        return 'kid is not a string';
+    if (Object.hasOwn(header, 'typ') && typeof header.typ !== 'string')
+        return 'typ is not a string';
+    return null;
 }
 /** A JSON object from the bytes of one part, or why not. */
 function objectOf(bytes, what) {
@@ -134,10 +115,9 @@ export function jwsRead(compact) {
         const payload = objectOf(pb, 'payload');
         if (typeof payload === 'string')
             return no(payload);
-        if (header.alg !== 'EdDSA')
-            return no('alg is not EdDSA');
-        if (Object.hasOwn(header, 'crit'))
-            return no('crit names an extension this code does not understand');
+        const problem = headerProblem(header);
+        if (problem)
+            return no(problem);
         if (sb.length !== 64)
             return no('the signature is not 64 bytes');
         return { ok: true, header, payload, signingInput: te.encode(`${h}.${p}`), signature: sb };
@@ -214,11 +194,14 @@ export async function jwsSignWith(header, payload, sign) {
             bad(who, 'the header is not a JSON object');
         if (!isObj(p))
             bad(who, 'the payload is not a JSON object');
-        if (h.alg !== 'EdDSA')
-            bad(who, 'alg in the header is not EdDSA: this module signs EdDSA only');
-        if (Object.hasOwn(h, 'crit'))
-            bad(who, 'crit in the header: this module writes no extension');
-        return Object.freeze({ input: `${b64uText(headerText)}.${b64uText(payloadText)}`, sign });
+        const problem = headerProblem(h);
+        if (problem)
+            bad(who, `the header: ${problem}`);
+        const input = `${b64uText(headerText)}.${b64uText(payloadText)}`;
+        // before the signer is asked: a result the reader would refuse for its length is not signed
+        if (input.length + 1 + SIGNATURE_CHARS > JWS_MAX_LENGTH)
+            bad(who, `the result would be longer than ${JWS_MAX_LENGTH} characters`);
+        return Object.freeze({ input, sign });
     });
     const signBytes = o.sign;
     let sig;

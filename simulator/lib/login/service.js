@@ -45,7 +45,8 @@ export function locate(did) {
             return { error: 'not a did:webvh this code resolves: the domain is not a host name' };
         const host = decodeURIComponent(m[1]).toLowerCase();
         const port = m[2] !== undefined ? `:${Number(m[2])}` : '';
-        const path = segments.map((s) => encodeURIComponent(decodeURIComponent(s))).join('/');
+        // every character but the unreserved ones stays percent-encoded: `%21` in the DID is `%21` in the URL, not `!`
+        const path = segments.map((s) => encodeURIComponent(decodeURIComponent(s)).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
         const base = `https://${host}${port}`;
         const origin = new URL(base).origin;
         const logUrl = path ? `${base}/${path}/did.jsonl` : `${base}/.well-known/did.jsonl`;
@@ -76,16 +77,21 @@ export async function verifyService(did, logText, now) {
         if (typeof did !== 'string')
             return no('invalid', 'the DID is not a string');
         const where = locate(did);
-        if ('error' in where)
-            return no(webvhSyntax(did)?.kind === 'unsupported' ? 'unsupported' : 'invalid', where.error);
+        const notBuilt = 'error' in where && did.startsWith('did:webvh:') && webvhSyntax(did)?.kind === 'unsupported';
+        if ('error' in where && !notBuilt)
+            return no('invalid', where.error);
         if (typeof logText !== 'string')
             return no('invalid', 'the log is not text');
         const entries = fromJsonl(logText);
         if (entries === null)
-            return no('invalid', 'the log is not JSON Lines');
-        const r = await verify(entries, { profile: webvh(where.rest), now: new Date(nowMs), did });
+            return no('invalid', 'the log is not JSON Lines, or a line names a member twice');
+        // a DID this code does not resolve (IDNA) is unsupported only once the log holds otherwise: verify decides that order
+        const rest = 'error' in where ? did.slice(did.indexOf(':', 'did:webvh:'.length) + 1) : where.rest;
+        const r = await verify(entries, { profile: webvh(rest), now: new Date(nowMs), did });
         if (!r.ok)
             return no(r.kind, `entry ${r.at + 1}: ${r.reason}`);
+        if ('error' in where)
+            return no('unsupported', where.error);
         const service = Object.freeze(Object.create(null));
         issued.set(service, Object.freeze({
             did: r.did,

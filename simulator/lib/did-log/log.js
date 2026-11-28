@@ -33,7 +33,8 @@
 // time of every entry it writes and the verifier's clock.
 import { anchorOfEd, base58, diSignWith, diVerify, edRawOfAnchor, fromBase58, sha } from '../crypto.js';
 import { jcs } from '../core.js';
-import { bad, elements, read } from '../caller-input.js';
+import { callerInput, elements } from '../caller-input.js';
+import { namesTwice } from '../json-names.js';
 const PLACEHOLDER = '{SCID}';
 const te = new TextEncoder();
 const SHA256 = [0x12, 0x20];
@@ -60,6 +61,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const replaceAll = (o, from, to) => JSON.parse(JSON.stringify(o).replaceAll(from, to));
 const METHOD = /^(.+:)(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 // `read`, `bad` and `elements` (caller-input.ts): a call's input read once, refusals as plain Errors
+const { read, bad } = callerInput();
 const optionsOf = (who, o) => typeof o === 'object' && o !== null ? o : bad(who, 'the options are not an object');
 /** The caller's profile, every field read once, checked and frozen. */
 function profileOf(who, p) {
@@ -371,7 +373,15 @@ export const toJsonl = (log) => log.map((e) => JSON.stringify(e) + '\n').join(''
  */
 export function fromJsonl(text) {
     try {
-        return (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n').map((l) => JSON.parse(l));
+        const out = [];
+        for (const line of (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n')) {
+            const value = JSON.parse(line);
+            // JSON.parse keeps the last of two equal names silently; the hashes and proofs are over the canonical form (JCS, RFC 8785 3.1: names unique), so a line that says two things is no entry
+            if (namesTwice(line))
+                return null;
+            out.push(value);
+        }
+        return out;
     }
     catch {
         return null;

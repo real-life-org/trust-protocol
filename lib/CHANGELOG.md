@@ -25,8 +25,15 @@ the wallet side of a login and no flow yet (no state, no holder act, no transpor
   inputs are checked before anything waits (`TypeError`, `RangeError`). Every call returns its own
   frozen object with its own copy of the public key. Outside the label register of Identity §6.1:
   D8 in `DEVIATIONS.md`. The root export gains the type `VerifiedService` only.
-- did-log reads the caller's input through helpers now shared with jws (`caller-input`); its
-  behaviour does not change.
+- One rule for a JWS header, for reading and writing: `alg` exactly `EdDSA`, no `crit`, no `b64`
+  (with or without `crit`), `kid` and `typ` strings where present. `jwsSignWith` refuses a result
+  that would be longer than 256 KiB before the signer is asked.
+- `verifyService` answers `unsupported` (a host that needs IDNA) only once the log holds otherwise.
+  `locate` keeps `!`, `'`, `(`, `)`, `*` of a path segment percent-encoded.
+- did-log: `fromJsonl` refuses a line that names a member twice in one object (JSON.parse keeps the
+  last silently; the hashes and proofs are over the canonical form, whose names are unique). did-log
+  reads the caller's input through helpers now shared with jws (`caller-input`), each module with
+  its own register of refusals; nothing else of its behaviour changes.
 
 ## 0.26.0
 

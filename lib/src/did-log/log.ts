@@ -32,7 +32,8 @@
 
 import { anchorOfEd, base58, diSignWith, diVerify, edRawOfAnchor, fromBase58, sha } from '../crypto.js'
 import { jcs } from '../core.js'
-import { bad, elements, read } from '../caller-input.js'
+import { callerInput, elements } from '../caller-input.js'
+import { namesTwice } from '../json-names.js'
 
 /** What a profile's syntax check answers: why `state.id` fails, or null. */
 export type SyntaxProblem = { kind: 'invalid' | 'unsupported', reason: string } | null
@@ -144,6 +145,7 @@ interface HeldProfile extends Profile {
 const METHOD = /^(.+:)(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
 // `read`, `bad` and `elements` (caller-input.ts): a call's input read once, refusals as plain Errors
+const { read, bad } = callerInput()
 const optionsOf = (who: string, o: unknown): Record<string, unknown> =>
   typeof o === 'object' && o !== null ? o as Record<string, unknown> : bad(who, 'the options are not an object')
 
@@ -514,7 +516,16 @@ export const toJsonl = (log: Entry[]): string => log.map((e) => JSON.stringify(e
  * an empty or blank one included, must hold a JSON value. Nothing is skipped.
  */
 export function fromJsonl (text: string): unknown[] | null {
-  try { return (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n').map((l) => JSON.parse(l)) } catch { return null }
+  try {
+    const out: unknown[] = []
+    for (const line of (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n')) {
+      const value: unknown = JSON.parse(line)
+      // JSON.parse keeps the last of two equal names silently; the hashes and proofs are over the canonical form (JCS, RFC 8785 3.1: names unique), so a line that says two things is no entry
+      if (namesTwice(line)) return null
+      out.push(value)
+    }
+    return out
+  } catch { return null }
 }
 
 // ── verification ────────────────────────────────────────────────────────

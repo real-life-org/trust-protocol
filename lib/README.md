@@ -413,7 +413,8 @@ release.
   with a finite time, a negative or non-finite `toleranceSec`, a `did` that
   is not a string).
 - `fromJsonl` reads the JSON Lines form strictly (at most one final
-  newline); `toJsonl` writes it.
+  newline; no line that names a member twice in one object); `toJsonl`
+  writes it.
 - Not built: witnesses, watchers, `portable` (each `unsupported` when
   the rest of the entry verifies), resolving over the web, a verifier that holds state.
 
@@ -489,6 +490,7 @@ Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
 | Module | Specification | Rules |
 |---|---|---|
 | `core` | all layers | the canonical form: JCS (RFC 8785), multibase, digest equality over decoded bytes, whole-second timestamps, calendar validity, the JSON-Schema subset validator |
+| `jws`, `login/service`, `login/keys` | none (experimental; the login profile `x-anmeldung-log/1` is not a specification text yet) | the compact JWS with EdDSA only (RFC 7515, RFC 8037): one header rule for reading and writing, base64url in its one spelling, no member named twice, at most 256 KiB; the service of a login: `locate` (did:webvh 1.0, The DID to HTTPS Transformation) and `verifyService`, the one issuer of a `VerifiedService`; the keys of the person's login identifier toward a verified service (`KeyProvider.loginLogKey`, DEVIATIONS D8) |
 | `crypto` | primitives | HKDF, key pairs, did:key and multikey, X25519, the `eddsa-jcs-2022` Data Integrity proof: `diSign` signs for `assertionMethod`, `diVerify` reads `assertionMethod` and `authentication` (`PROOF_PURPOSES_READ`; Delivery DO-10) |
 | `identity` | Identity 0.55 §6.1, §6.2, §5.4, §5.5 | context derivation under the closed label registry: `group/<digest>` and its generations, `pair/…`, `persona/…`, `device/<n>/<c>`; the name pipeline pinned to Unicode 15.0 |
 | `identity-state` | Identity §2, §5.4, §5.5 | the label register with monotone sets, device names and revocation marks, the community anchor's rotation as a procedure over the Log port (register before log before duties) |

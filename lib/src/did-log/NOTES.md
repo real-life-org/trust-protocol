@@ -74,7 +74,9 @@ included, must hold a JSON value, else the input is invalid. did:webvh 1.0
 (The DID Log File) says each entry has "all extra whitespace removed, a \n
 character appended, and the result added to the DID Log file"; it says
 nothing about empty lines, so this is the stricter reading, not a rule of
-the spec.
+the spec. A line that names a member twice in one
+object is refused as well: `JSON.parse` keeps the last of two equal names silently, and the hashes
+and proofs are over the canonical form (JCS, RFC 8785 3.1), whose names are unique.
 
 Every entry is signed through a `Signer`: the Ed25519 public key and a
 function that signs the hash data (`diSignWith`). The private key stays
