@@ -33,9 +33,11 @@ export function webvhSyntax (id: string): { kind: 'invalid' | 'unsupported', rea
   if (decoded === null) return bad('invalid percent-encoding in the domain')
   // an ASCII character that no host name has is invalid, whatever else the name holds; IDNA only concerns non-ASCII
   if (/[\x00-\x2c\x2f\x3a-\x40\x5b-\x60\x7b-\x7f]/.test(decoded)) return bad('the domain has a character that a host name cannot have')
-  if (/[^\x00-\x7f]/.test(decoded)) return { kind: 'unsupported', reason: 'a domain that needs IDNA processing is not supported here' }
+  // a name that needs IDNA is unsupported, but only once nothing else in the id is invalid
+  const idna = /[^\x00-\x7f]/.test(decoded)
   const dl = decoded.split('.')
-  if (dl.some((l) => !/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(l) || octets(l) > 63) || octets(decoded) > 253) return bad('the domain is not a host name (RFC 1123)')
+  if (idna && dl.some((l) => /^-|-$/.test(l))) return bad('the domain is not a host name (RFC 1123)')
+  if (!idna && (dl.some((l) => !/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(l) || octets(l) > 63) || octets(decoded) > 253)) return bad('the domain is not a host name (RFC 1123)')
   // an IP address: a URL parser takes a host whose last label is a number as IPv4
   if (/^(?:[0-9]+|0[xX][0-9A-Fa-f]*)$/.test(dl[dl.length - 1] as string)) return bad('the domain is an IP address')
   for (const s of segments) {
@@ -44,6 +46,7 @@ export function webvhSyntax (id: string): { kind: 'invalid' | 'unsupported', rea
     if (d === null) return bad('invalid percent-encoding in a path segment')
     if (d === '.' || d === '..' || /[/\\\u0000]/.test(d) || d.trim() !== d) return bad('a path segment is not allowed')
   }
+  if (idna) return { kind: 'unsupported', reason: 'a domain that needs IDNA processing is not supported here' }
   return null
 }
 

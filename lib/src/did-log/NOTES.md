@@ -33,8 +33,8 @@ before, at least one), so no entry is written whose result the login cannot
 use. `deactivate` does not ask for a login key: a deactivated identifier
 logs no one in.
 `deactivate` turns pre-rotation off and writes `deactivated: true` with
-`updateKeys: []` one second later (two entries, as Deactivate says for a DID
-under pre-rotation). `append` writes any entry, signed by any key, and
+`updateKeys: []` exactly one second later, the fraction of `time`
+kept (two entries, as Deactivate says for a DID under pre-rotation). `append` writes any entry, signed by any key, and
 `createUnchecked` a first entry with any parameters, for the tests of
 rules; neither is in the entry point.
 
@@ -49,8 +49,27 @@ verifier's rule; every other rule is checked by the writer. One consequence:
 a `versionTime` with more than three fractional digits (did:webvh allows
 any) writes no log, because the proof's `created` is the same string and
 `diVerify` takes at most three. Every public key given to a writer must be
-32 bytes. `fromJsonl` reads JSON Lines
-strictly: at most one final newline, every other line, a blank one
+32 bytes, and a signer that fails, whatever it throws, ends the writer in
+an `Error` with the failure as its cause.
+
+Options, profile and signer are the caller's objects. Each call reads them
+once, when it begins and before anything waits, checks them and holds its
+own frozen values; it does not read the caller's objects again. A profile's
+`did` must contain `{SCID}`: a constant DID would not be bound to the first
+entry, and two unrelated logs could claim it. A profile's `syntax` must be a
+pure function (the same `id`, the same answer); only then does the writers'
+promise hold for a profile of the caller's, since the caller's own `verify`
+asks it again. One call (a `verify`, or a writer with both its checks) asks
+it at most once per `id`; an answer that throws or is not `null` or
+`{ kind, reason }` makes the entry invalid. The three profiles that ship
+with the module are pure.
+
+Nothing in the log makes `verify` throw. Unusable options are the caller's
+error and do throw: a profile of the wrong form, `now` that is not a Date
+with a finite time, a `toleranceSec` that is negative or not finite, a
+`did` that is not a string.
+
+`fromJsonl` reads JSON Lines strictly: at most one final newline, every other line, a blank one
 included, must hold a JSON value, else the input is invalid. did:webvh 1.0
 (The DID Log File) says each entry has "all extra whitespace removed, a \n
 character appended, and the result added to the DID Log file"; it says
@@ -69,8 +88,9 @@ parameters, the keys that may sign (pre-rotation or not), the proof,
 `state.id`. The log is valid only if every entry is (Applying Peer-to-Peer
 Updates resolves with the `versionId` of the last entry). The result is
 `ok`, `invalid`, or `unsupported` (did:vh `featureNotSupported`): a
-well-formed log with a version or a feature this code does not build. No
-input makes it throw.
+version or a feature this code does not build, reported once the rest of
+the entry verifies, except an unknown version of `method`, after which the
+entry is not processed further. No log makes it throw.
 
 ## Where this reads the text one way, or departs from it
 
@@ -103,7 +123,9 @@ input makes it throw.
   not an Ed25519 did:key, or duplicate ids (did:vh, The witness Parameter;
   did:webvh 1.0 states the same). An entry with an unknown `method` is not
   processed further; for the other features the rest of the entry must
-  verify first, else it is `invalid`. A lower `method` is invalid.
+  verify first, else it is `invalid`; that includes `state.id`, which must
+  be the DID before an unsupported answer of the profile's syntax check is
+  reported. A lower `method` is invalid.
 - `updateKeys: []` without pre-rotation ends the log under did:vh (its
   Authorized Keys: "every later entry fails verification, including one
   that sets a non-empty nextKeyHashes or new updateKeys"); under did:webvh
@@ -112,7 +134,8 @@ input makes it throw.
   name, labels by RFC 1123, port 1 to 65535, no IP address, path segments).
   A percent-encoded ASCII character that no host name has (`%20`, `%2F`,
   `%00`) is `invalid`. Not done: IDNA processing (a name that decodes to
-  non-ASCII, with only host-name characters in ASCII, is unsupported) and
+  non-ASCII, with only host-name characters in ASCII, is unsupported, once
+  the port, the hyphens of its labels and every path segment are valid) and
   the TLS server identity check of RFC 9525.
 - `state.id` must be the DID in every entry (no portability); did:webvh
   with portability only needs one entry to match the resolved DID, and the

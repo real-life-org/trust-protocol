@@ -24,6 +24,10 @@
 // they throw. `createUnchecked` and `append` write without that check, for
 // tests of the rules; they are not in the entry point.
 //
+// The caller's objects (options, profile, signer) are read once, when a call
+// begins and before anything waits, into the call's own frozen values; after
+// that the code does not touch them again.
+//
 // Writing signs through a capability (`Signer`), never with a private key.
 // The module reads no clock and draws no randomness: the caller passes the
 // time of every entry it writes and the verifier's clock.
@@ -53,26 +57,82 @@ export const keyHash = (mk) => mh(te.encode(mk));
 export const didOf = (profile, scid) => profile.did.replaceAll(PLACEHOLDER, scid);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const replaceAll = (o, from, to) => JSON.parse(JSON.stringify(o).replaceAll(from, to));
-/** The signer as the call holds it: the public key copied on entry, before anything waits. */
-const held = (s) => ({ publicKey: new Uint8Array(s.publicKey), sign: (bytes) => s.sign(bytes) });
+const METHOD = /^(.+:)(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+/** Read a call's input once and synchronously; an unreadable or unusable one
+ *  is the caller's error, a plain Error (with the cause of a throwing getter). */
+function read(who, f) {
+    try {
+        return f();
+    }
+    catch (e) {
+        if (e instanceof Error && e.message.startsWith(`${who}: `))
+            throw e;
+        throw new Error(`${who}: the input cannot be read`, { cause: e });
+    }
+}
+const bad = (who, what) => { throw new Error(`${who}: ${what}`); };
+const optionsOf = (who, o) => typeof o === 'object' && o !== null ? o : bad(who, 'the options are not an object');
+/** The caller's profile, every field read once, checked and frozen. */
+function profileOf(who, p) {
+    if (typeof p !== 'object' || p === null)
+        bad(who, 'the profile is not an object');
+    const q = p;
+    const did = q.did, method = q.method, parameters = q.parameters, family = q.family, syntax = q.syntax;
+    if (typeof did !== 'string' || !did.includes(PLACEHOLDER))
+        bad(who, 'profile.did has no {SCID}: without it the DID is not bound to the first entry');
+    const m = typeof method === 'string' ? METHOD.exec(method) : null;
+    if (!m)
+        bad(who, 'profile.method is not of the form <prefix>:<major>.<minor>');
+    if (!Array.isArray(parameters) || !parameters.every((x) => typeof x === 'string'))
+        bad(who, 'profile.parameters is not a list of names');
+    if (family !== 'vh' && family !== 'webvh')
+        bad(who, 'profile.family is not vh or webvh');
+    if (syntax !== undefined && typeof syntax !== 'function')
+        bad(who, 'profile.syntax is not a function');
+    return Object.freeze({
+        did: did,
+        method: method,
+        parameters: Object.freeze([...parameters]),
+        family: family,
+        syntax: syntax,
+        prefix: m[1],
+        version: Object.freeze([Number(m[2]), Number(m[3])]),
+    });
+}
 /** A copy of a 32-byte public key from the caller's input; throws for anything else. */
 function key32(who, name, k) {
     if (!(k instanceof Uint8Array) || k.length !== 32)
-        throw new Error(`${who}: ${name} is not a 32-byte Ed25519 public key`);
+        bad(who, `${name} is not a 32-byte Ed25519 public key`);
     return new Uint8Array(k);
 }
 /** The keys of a list from the caller's input, each checked and copied. */
 function keys32(who, name, ks) {
     if (!Array.isArray(ks))
-        throw new Error(`${who}: ${name} is not a list of public keys`);
+        bad(who, `${name} is not a list of public keys`);
     return ks.map((k, i) => key32(who, `${name}[${i}]`, k));
 }
-/** The signer from the caller's input: its public key checked and copied. */
+/** The signer from the caller's input: the public key checked and copied,
+ *  the sign function read once (and called with the signer as `this`). */
 function signerOf(who, s) {
-    if (typeof s !== 'object' || s === null || typeof s.sign !== 'function')
-        throw new Error(`${who}: the signer has no sign function`);
+    if (typeof s !== 'object' || s === null)
+        bad(who, 'the signer is not an object');
+    const sign = s.sign;
+    if (typeof sign !== 'function')
+        bad(who, 'the signer has no sign function');
     const publicKey = key32(who, 'the signer\'s publicKey', s.publicKey);
-    return { publicKey, sign: (bytes) => s.sign(bytes) };
+    return Object.freeze({ publicKey, sign: (bytes) => sign.call(s, bytes) });
+}
+/** The signer of the unchecked writers: the same reading, without the length check. */
+function heldSigner(s) {
+    const sign = s.sign;
+    const publicKey = new Uint8Array(s.publicKey);
+    return Object.freeze({ publicKey, sign: (bytes) => sign.call(s, bytes) });
+}
+/** The time of an entry the caller writes: a string Date can read. */
+function timeOf_(who, t) {
+    if (typeof t !== 'string' || !Number.isFinite(Date.parse(t)))
+        bad(who, 'time is not a UTC time');
+    return t;
 }
 /** A DID document with one Ed25519 key for `authentication`. */
 export function didDocument(did, authKey) {
@@ -102,9 +162,10 @@ export function loginKeys(doc) {
 }
 /**
  * The login's postcondition on a written document: the login can use exactly
- * `expect` in `doc`, and at least one key. Throws otherwise.
+ * `expect` in `doc`, and at least one key. Throws otherwise. Exported from
+ * this file for its direct test, not from the entry point.
  */
-function assertLoginKeys(who, doc, expect) {
+export function assertLoginKeys(who, doc, expect) {
     const got = loginKeys(doc);
     const ok = expect instanceof Uint8Array
         ? got.length === 1 && multikey(got[0].raw) === multikey(expect)
@@ -112,9 +173,16 @@ function assertLoginKeys(who, doc, expect) {
     if (!ok)
         throw new Error(`${who}: the login cannot use the resulting document: it must find exactly the expected key under <did>#<fragment> (loginKeys)`);
 }
-/** Sign an entry (without proof) with eddsa-jcs-2022, proofPurpose assertionMethod. */
-async function signEntry(body, signer, created = body.versionTime) {
-    const signed = await diSignWith(anchorOfEd(signer.publicKey), signer.sign, body, created);
+/** Sign an entry (without proof) with eddsa-jcs-2022, proofPurpose assertionMethod.
+ *  A signer that fails, however, ends in an Error with the failure as its cause. */
+async function signEntry(who, body, signer, created = body.versionTime) {
+    let signed;
+    try {
+        signed = await diSignWith(anchorOfEd(signer.publicKey), signer.sign, body, created);
+    }
+    catch (e) {
+        throw new Error(`${who}: the signer failed`, { cause: e });
+    }
     const { proof, ...rest } = signed;
     return { ...rest, proof: [proof] };
 }
@@ -124,11 +192,15 @@ async function signEntry(body, signer, created = body.versionTime) {
  * throw with verify's reason and return nothing (also for `unsupported`).
  * `now` is the time of the last written entry: the writer does not know the
  * verifier's clock, so the rule "not in the future" is the consumer's to
- * check; every other rule is checked here.
+ * check; every other rule is checked here. Exported from this file for its
+ * direct test, not from the entry point.
  */
-async function assertVerifies(who, log, profile, did) {
-    const last = log[log.length - 1];
-    const r = await verify(log, { profile, now: new Date(last.versionTime), did });
+export async function assertVerifies(who, log, profile, did, memo = new Map()) {
+    const held = profileOf(who, profile);
+    const nowMs = Date.parse(log[log.length - 1].versionTime);
+    if (!Number.isFinite(nowMs))
+        bad(who, 'the written log does not verify: the last versionTime is not a time');
+    const r = await check(log, { profile: held, nowMs, toleranceSec: 300, did }, memo);
     if (!r.ok)
         throw new Error(`${who}: the written log does not verify: ${r.kind} at entry ${r.at + 1}: ${r.reason}`);
 }
@@ -137,8 +209,8 @@ async function assertVerifies(who, log, profile, did) {
  * entries is not compared with a clock here (the verifier's clock is the
  * consumer's); every other rule holds, else this throws.
  */
-async function continued(who, log, profile) {
-    const r = await verify(log, { profile, now: new Date(8.64e15) });
+async function continued(who, log, profile, memo) {
+    const r = await check(log, { profile, nowMs: 8.64e15, toleranceSec: 0 }, memo);
     if (!r.ok)
         throw new Error(`${who}: the log to continue does not verify: ${r.kind} at entry ${r.at + 1}: ${r.reason}`);
     return r;
@@ -147,51 +219,65 @@ async function continued(who, log, profile) {
  *  postcondition. Not in the entry point `did-log`: with `extraParameters`
  *  or a profile `verify` refuses it writes logs that break the rules. */
 export async function createUnchecked(o) {
-    const signer = held(o.updateKey);
+    const profileDid = o.profile.did, method = o.profile.method, time = o.time;
+    const signer = heldSigner(o.updateKey);
     const next = o.next.map((k) => new Uint8Array(k));
     const more = (o.moreUpdateKeys ?? []).map((k) => new Uint8Array(k));
     const authKey = new Uint8Array(o.authKey);
     const extra = o.extraParameters === undefined ? {} : clone(o.extraParameters);
     const prelim = {
         versionId: PLACEHOLDER,
-        versionTime: o.time,
+        versionTime: time,
         parameters: {
-            method: o.profile.method,
+            method,
             scid: PLACEHOLDER,
             updateKeys: [signer.publicKey, ...more].map(multikey),
             nextKeyHashes: await Promise.all(next.map((k) => keyHash(multikey(k)))),
             ...extra,
         },
-        state: didDocument(o.profile.did, authKey),
+        state: didDocument(profileDid, authKey),
     };
     assertLoginKeys('create', prelim.state, authKey);
     const scid = await hashOf(prelim);
     const entry = replaceAll(prelim, PLACEHOLDER, scid);
     entry.versionId = `1-${await hashOf(entry)}`; // versionId here is the SCID: the predecessor of the first entry
-    return [await signEntry(entry, signer)];
+    return [await signEntry('create', entry, signer)];
 }
 /** Write the first entry (Create, steps 1 to 6). Every public key must be 32
  *  bytes; the result verifies under `profile`, else this throws. */
-export async function create(o) {
-    const updateKey = signerOf('create', o.updateKey);
-    const next = keys32('create', 'next', o.next);
-    const moreUpdateKeys = o.moreUpdateKeys === undefined ? undefined : keys32('create', 'moreUpdateKeys', o.moreUpdateKeys);
-    const authKey = key32('create', 'authKey', o.authKey);
-    const log = await createUnchecked({ profile: o.profile, updateKey, next, moreUpdateKeys, authKey, time: o.time });
+export async function create(options) {
+    const o = read('create', () => {
+        const q = optionsOf('create', options);
+        if ('extraParameters' in q)
+            bad('create', 'extraParameters is not an option of create');
+        const moreUpdateKeys = q.moreUpdateKeys;
+        return Object.freeze({
+            profile: profileOf('create', q.profile),
+            updateKey: signerOf('create', q.updateKey),
+            next: keys32('create', 'next', q.next),
+            moreUpdateKeys: moreUpdateKeys === undefined ? undefined : keys32('create', 'moreUpdateKeys', moreUpdateKeys),
+            authKey: key32('create', 'authKey', q.authKey),
+            time: timeOf_('create', q.time),
+        });
+    });
+    const log = await createUnchecked(o);
     await assertVerifies('create', log, o.profile, didOf(o.profile, log[0].parameters.scid));
     return log;
+}
+/** One entry after `log`, signed by `signer`, whatever it says. */
+async function appendEntry(who, log, parameters, state, signer, time, created) {
+    const prev = log[log.length - 1];
+    if (!prev)
+        throw new Error(`${who}: empty log`);
+    const n = Number(prev.versionId.split('-')[0]) + 1;
+    const body = { versionId: prev.versionId, versionTime: time, parameters: clone(parameters), state: clone(state) };
+    body.versionId = `${n}-${await hashOf(body)}`;
+    return [...log, await signEntry(who, body, signer, created)];
 }
 /** Append one entry, whatever it says. Nothing is checked here; `verify` does.
  *  Not in the entry point `did-log`: it writes entries that break the rules. */
 export async function append(log, o) {
-    const signer = held(o.signer);
-    const prev = log[log.length - 1];
-    if (!prev)
-        throw new Error('append: empty log');
-    const n = Number(prev.versionId.split('-')[0]) + 1;
-    const body = { versionId: prev.versionId, versionTime: o.time, parameters: clone(o.parameters), state: clone(o.state) };
-    body.versionId = `${n}-${await hashOf(body)}`;
-    return [...log, await signEntry(body, signer, o.created)];
+    return appendEntry('append', log, clone(o.parameters), clone(o.state), heldSigner(o.signer), o.time, o.created);
 }
 /**
  * The head's document with its one authentication key replaced. Every other
@@ -221,23 +307,35 @@ function withAuthKey(doc, authKey) {
  * without a key change the same keys as before), and the result must verify;
  * else this throws and returns nothing.
  */
-export async function rotate(log, o) {
-    const signer = signerOf('rotate', o.signer);
-    const next = keys32('rotate', 'next', o.next);
-    const authKey = o.authKey === undefined ? undefined : key32('rotate', 'authKey', o.authKey);
-    const before = await continued('rotate', log, o.profile);
-    const head = before.head.doc;
-    const state = authKey ? withAuthKey(head, authKey) : head;
-    // no entry whose result the login cannot use, whatever the reason
-    assertLoginKeys('rotate', state, authKey ?? loginKeys(head));
-    const out = await append(before.log, {
-        parameters: { updateKeys: [multikey(signer.publicKey)], nextKeyHashes: await Promise.all(next.map((k) => keyHash(multikey(k)))) },
-        state,
-        signer,
-        time: o.time,
+export async function rotate(log, options) {
+    const o = read('rotate', () => {
+        const q = optionsOf('rotate', options);
+        const authKey = q.authKey;
+        return Object.freeze({
+            profile: profileOf('rotate', q.profile),
+            signer: signerOf('rotate', q.signer),
+            next: keys32('rotate', 'next', q.next),
+            authKey: authKey === undefined ? undefined : key32('rotate', 'authKey', authKey),
+            time: timeOf_('rotate', q.time),
+        });
     });
-    await assertVerifies('rotate', out, o.profile, before.did);
+    const memo = new Map();
+    const before = await continued('rotate', log, o.profile, memo);
+    const head = before.head.doc;
+    const state = o.authKey ? withAuthKey(head, o.authKey) : head;
+    // no entry whose result the login cannot use, whatever the reason
+    assertLoginKeys('rotate', state, o.authKey ?? loginKeys(head));
+    const parameters = { updateKeys: [multikey(o.signer.publicKey)], nextKeyHashes: await Promise.all(o.next.map((k) => keyHash(multikey(k)))) };
+    const out = await appendEntry('rotate', before.log, parameters, state, o.signer, o.time);
+    await assertVerifies('rotate', out, o.profile, before.did, memo);
     return out;
+}
+/** One second after `t`, as written: the fraction kept, `.000` dropped. */
+function secondAfter(who, t) {
+    const ms = Date.parse(t);
+    if (!Number.isFinite(ms))
+        bad(who, 'time is not a UTC time');
+    return new Date(ms + 1000).toISOString().replace(/\.000Z$/, 'Z');
 }
 /**
  * Deactivate. Under pre-rotation this takes two entries (Deactivate): the
@@ -249,18 +347,26 @@ export async function rotate(log, o) {
  * of the two entries either. `loginKeys` is not checked: a deactivated
  * identifier logs no one in.
  */
-export async function deactivate(log, o) {
-    const signer = signerOf('deactivate', o.signer);
-    const before = await continued('deactivate', log, o.profile);
+export async function deactivate(log, options) {
+    const o = read('deactivate', () => {
+        const q = optionsOf('deactivate', options);
+        return Object.freeze({
+            profile: profileOf('deactivate', q.profile),
+            signer: signerOf('deactivate', q.signer),
+            time: timeOf_('deactivate', q.time),
+        });
+    });
+    const memo = new Map();
+    const before = await continued('deactivate', log, o.profile, memo);
     const head = before.head.doc;
     let out = before.log;
     let t = o.time;
     if (before.head.nextKeyHashes.length > 0) {
-        out = await append(out, { parameters: { updateKeys: [multikey(signer.publicKey)], nextKeyHashes: [] }, state: head, signer, time: t });
-        t = new Date(Date.parse(t) + 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+        out = await appendEntry('deactivate', out, { updateKeys: [multikey(o.signer.publicKey)], nextKeyHashes: [] }, head, o.signer, t);
+        t = secondAfter('deactivate', t);
     }
-    out = await append(out, { parameters: { deactivated: true, updateKeys: [] }, state: head, signer, time: t });
-    await assertVerifies('deactivate', out, o.profile, before.did);
+    out = await appendEntry('deactivate', out, { deactivated: true, updateKeys: [] }, head, o.signer, t);
+    await assertVerifies('deactivate', out, o.profile, before.did, memo);
     return out;
 }
 /** The JSON Lines form (one entry per line, `\n` after each). */
@@ -337,11 +443,33 @@ const VERSION_ID = /^([1-9][0-9]*)-([^-]+)$/;
  *  (did:vh: "`did:vh:` followed by a major and minor version number, each a
  *  non-negative integer with no leading zeros"), or null. */
 function versionOf(profile, method) {
-    const prefix = profile.method.slice(0, profile.method.lastIndexOf(':') + 1);
-    if (typeof method !== 'string' || !method.startsWith(prefix))
+    if (typeof method !== 'string' || !method.startsWith(profile.prefix))
         return null;
-    const m = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(method.slice(prefix.length));
+    const m = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(method.slice(profile.prefix.length));
     return m ? [Number(m[1]), Number(m[2])] : null;
+}
+/** The profile's syntax answer for `id`, asked at most once per call; a check
+ *  that throws or answers anything else than null or `{ kind, reason }` failed. */
+function syntaxOf(profile, id, memo) {
+    const known = memo.get(id);
+    if (known !== undefined)
+        return known;
+    let out = 'failed';
+    try {
+        const r = profile.syntax(id);
+        if (r === null)
+            out = null;
+        else if (isObj(r)) {
+            const kind = r.kind, reason = r.reason;
+            if ((kind === 'invalid' || kind === 'unsupported') && typeof reason === 'string')
+                out = Object.freeze({ kind, reason });
+        }
+    }
+    catch {
+        out = 'failed';
+    }
+    memo.set(id, out);
+    return out;
 }
 /**
  * Verify a whole log (Read, "For each entry", steps 1 to 9 without
@@ -351,10 +479,28 @@ function versionOf(profile, method) {
  *
  * The input is copied first (as JSON, the form a log travels in); the
  * result, and every document in it, belongs to that copy and not to the
- * caller's object. Nothing in the input makes this throw: every input ends
- * in `ok`, `invalid` or `unsupported`.
+ * caller's object. Nothing in the log makes this throw: every log ends in
+ * `ok`, `invalid` or `unsupported`. Unusable options (a profile, clock,
+ * tolerance or DID of the wrong form) are the caller's error and throw a
+ * plain Error; they are read once, before anything waits.
  */
-export async function verify(raw, o) {
+export async function verify(raw, options) {
+    const o = read('verify', () => {
+        const q = optionsOf('verify', options);
+        const now = q.now, toleranceSec = q.toleranceSec, did = q.did;
+        const nowMs = now instanceof Date ? Date.prototype.getTime.call(now) : NaN;
+        if (!Number.isFinite(nowMs))
+            bad('verify', 'now is not a Date with a finite time');
+        if (toleranceSec !== undefined && !(typeof toleranceSec === 'number' && Number.isFinite(toleranceSec) && toleranceSec >= 0))
+            bad('verify', 'toleranceSec is not a finite number from 0');
+        if (did !== undefined && typeof did !== 'string')
+            bad('verify', 'did is not a string');
+        return Object.freeze({ profile: profileOf('verify', q.profile), nowMs, toleranceSec: toleranceSec ?? 300, did: did });
+    });
+    return check(raw, o, new Map());
+}
+/** `verify` on options the call already holds. */
+async function check(raw, o, memo) {
     const fail = (at, reason) => ({ ok: false, kind: 'invalid', at, reason });
     const unsupported = (at, reason) => ({ ok: false, kind: 'unsupported', at, reason });
     let input;
@@ -367,12 +513,13 @@ export async function verify(raw, o) {
     if (!Array.isArray(input) || input.length === 0)
         return fail(0, 'not a log');
     const log = input;
-    const vhRules = o.profile.family === 'vh';
-    const limitMs = o.now.getTime() + (o.toleranceSec ?? 300) * 1000;
+    const profile = o.profile;
+    const vhRules = profile.family === 'vh';
+    const limitMs = o.nowMs + o.toleranceSec * 1000;
     // "now plus tolerance" as an instant, compared to the fraction like the order of versionTime
     const limit = { ms: Math.floor(limitMs / 1000) * 1000, frac: String(((limitMs % 1000) + 1000) % 1000).padStart(3, '0').replace(/0+$/, '') };
-    const allowed = new Set(o.profile.parameters);
-    const supported = versionOf(o.profile, o.profile.method);
+    const allowed = new Set(profile.parameters);
+    const supported = profile.version;
     const versions = [];
     let scid = '';
     let did = '';
@@ -401,10 +548,10 @@ export async function verify(raw, o) {
                 return fail(i, 'parameters is not an object');
             if (i === 0 && !('method' in p))
                 return fail(i, 'method is missing');
-            if ('method' in p && p.method !== o.profile.method) {
-                const v = versionOf(o.profile, p.method);
+            if ('method' in p && p.method !== profile.method) {
+                const v = versionOf(profile, p.method);
                 if (!v)
-                    return fail(i, `method is not of the form ${o.profile.method.slice(0, o.profile.method.lastIndexOf(':') + 1)}<major>.<minor>`);
+                    return fail(i, `method is not of the form ${profile.prefix}<major>.<minor>`);
                 if (i > 0 && (v[0] < supported[0] || (v[0] === supported[0] && v[1] < supported[1])))
                     return fail(i, 'method changes to a lower version');
                 return unsupported(i, `method ${p.method} is not supported`);
@@ -508,7 +655,7 @@ export async function verify(raw, o) {
                 const prelim = replaceAll({ ...body, versionId: PLACEHOLDER }, scid, PLACEHOLDER);
                 if (await hashOf(prelim) !== scid)
                     return fail(i, 'scid does not match the first entry');
-                did = didOf(o.profile, scid);
+                did = didOf(profile, scid);
                 if (o.did !== undefined && o.did !== did)
                     return fail(i, 'the log is not the log of this DID');
             }
@@ -522,14 +669,19 @@ export async function verify(raw, o) {
                 return fail(i, 'versionTime is not later than the previous entry\'s');
             if (before(limit, t))
                 return fail(i, 'versionTime is in the future');
-            // 6. the document
+            // 6. the document; an unsupported id only once the id is the DID
             if (!isObj(state))
                 return fail(i, 'state is not an object');
-            const bad = typeof state.id === 'string' && o.profile.syntax ? o.profile.syntax(state.id) : null;
-            if (bad)
-                return bad.kind === 'invalid' ? fail(i, `state.id is not a ${o.profile.method.split(':').slice(0, 2).join(':')} DID: ${bad.reason}`) : unsupported(i, bad.reason);
+            const syn = typeof state.id === 'string' && profile.syntax ? syntaxOf(profile, state.id, memo) : null;
+            const methodName = profile.method.split(':').slice(0, 2).join(':');
+            if (syn === 'failed')
+                return fail(i, `state.id: the syntax check of the profile failed`);
+            if (syn && syn.kind === 'invalid')
+                return fail(i, `state.id is not a ${methodName} DID: ${syn.reason}`);
             if (state.id !== did)
                 return fail(i, 'state.id is not the DID');
+            if (syn)
+                return unsupported(i, syn.reason);
             if (notBuilt)
                 return unsupported(i, notBuilt);
             // 8. collect

@@ -17,8 +17,20 @@ Nothing in the root export or in the existing modules changes.
   and verify the log they continue first; an empty or broken log ends in an `Error`. Every public
   key given to them must be 32 bytes.
 - `verify` checks a whole log (parameters, pre-rotation, the proof, `versionId`, the SCID, the entry
-  hash, `versionTime`, `state.id`) on a copy of its input, never throws, and answers `ok`,
-  `invalid` or `unsupported` (a well-formed log with a version or a feature not built).
+  hash, `versionTime`, `state.id`) on a copy of its input and answers `ok`, `invalid` or
+  `unsupported` (a version or a feature not built, once the rest of the entry verifies; an unknown
+  version of `method` ends the check of its entry). Nothing in the log makes it throw; unusable
+  options (`now` without a finite time, a negative or non-finite `toleranceSec`, a profile of the
+  wrong form) throw an `Error`.
+- Options, profile and signer are read once, when a call begins and before anything waits, into
+  the call's own frozen values; a change the caller makes afterwards changes nothing. A profile's
+  `did` must contain `{SCID}`; `method`, `parameters`, `family` and `syntax` are checked. A
+  profile's `syntax` must be a pure function; `verify` asks it at most once per `id` and takes an
+  answer that throws or is not `null` or `{ kind, reason }` as an invalid entry. A signer that fails
+  (whatever it throws) ends a writer in an `Error` with the failure as its cause. `create` refuses
+  `extraParameters`.
+- Under pre-rotation `deactivate` writes its second entry exactly one second after `time`, the
+  fraction kept.
 - `loginKeys` is the one rule for which keys of a document a login can use; `create` and `rotate`
   check their result with it before signing and throw unless it yields at least one key, the
   expected ones (`rotate` without a new key on a document the login cannot use throws).

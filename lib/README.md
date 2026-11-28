@@ -383,22 +383,33 @@ release.
   same profile (with the time of the last written entry as its clock: the
   rule "not in the future" is the verifier's); otherwise they throw and
   return nothing. `rotate` and `deactivate` take the `profile` and verify the
-  log they continue first. Every public key they are given must be 32 bytes.
+  log they continue first. Every public key they are given must be 32 bytes;
+  a signer that fails ends them in an `Error` with the failure as its cause.
+  Options, profile and signer are read once, when the call begins: a change
+  the caller makes afterwards changes nothing.
+- A profile's `did` must contain `{SCID}` (otherwise the DID is not bound to
+  the first entry). Its `syntax` must be a pure function (the same `id`, the
+  same answer); only then does the promise above hold for a profile of the
+  caller's. The three profiles that ship with the module meet it.
 - `loginKeys(doc)` is the one rule for which keys of a document a login can
   use; `create` and `rotate` check their result with it before signing and
   throw unless it yields at least one key, the expected ones.
   `deactivate` does not ask for one: a deactivated identifier logs no one in.
-- `verify(log, { profile, now })` copies its input, never throws, and
-  answers `ok` (with the versions and the head), `invalid` or `unsupported`
-  (a well-formed log with a version or a feature not built); each failure
-  names the entry and the reason.
+- `verify(log, { profile, now })` copies its input and answers `ok` (with
+  the versions and the head), `invalid` or `unsupported` (a version or a
+  feature not built, reported once the rest of the entry verifies; an entry
+  with an unknown version of `method` is not processed further); each
+  failure names the entry and the reason. Nothing in the log makes it throw;
+  unusable options do (a profile of the wrong form, `now` that is not a Date
+  with a finite time, a negative or non-finite `toleranceSec`, a `did` that
+  is not a string).
 - `fromJsonl` reads the JSON Lines form strictly (at most one final
   newline); `toJsonl` writes it.
 - Not built: witnesses, watchers, `portable` (each `unsupported` when
-  well formed), resolving over the web, a verifier that holds state.
+  the rest of the entry verifies), resolving over the web, a verifier that holds state.
 
 Where the module reads the method texts one way among several:
-`src/did-log/NOTES.md`.
+`src/did-log/NOTES.md` (published with the package).
 
 ```ts
 import { create, rotate, verify, vh, type Signer } from '@real-life/trust-protocol/did-log'

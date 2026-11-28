@@ -10,6 +10,6 @@ export {
   create, rotate, deactivate, verify, toJsonl, fromJsonl, loginKeys, didOf, didDocument, multikey, rawOfMultikey, keyHash,
 } from './did-log/log.js'
 export type {
-  Profile, Entry, Proof, Version, LogCheck, LoginKey, Signer, CreateOptions, RotateOptions, VerifyOptions,
+  Profile, SyntaxProblem, Entry, Proof, Version, LogCheck, LoginKey, Signer, CreateOptions, RotateOptions, VerifyOptions,
 } from './did-log/log.js'
 export { vh, scidVh, webvh, webvhSyntax } from './did-log/profiles.js'

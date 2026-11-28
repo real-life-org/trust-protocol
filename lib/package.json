@@ -77,7 +77,8 @@
     "schemas/holder-state-v6.schema.json",
     "dist/connection-seed.*",
     "dist/did-log.*",
-    "dist/did-log/"
+    "dist/did-log/",
+    "src/did-log/NOTES.md"
   ],
   "exports": {
     ".": {
