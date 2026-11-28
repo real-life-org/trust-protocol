@@ -68,8 +68,9 @@
 // handler's preparation (stage 8), against the snapshot stage 9 commits
 // on — the same state, by the CAS above.
 //
-// A handler's apply may answer a TaskDiscarded: the receiver discarded an
-// open assembly and holds its salt as the lower bound (5366), for one of
+// A handler's apply may answer a TaskDiscarded: the receiver dropped the
+// open assembly and holds the discarded delivery's salt as the lower bound
+// (5366), for one of
 // two reasons: `resource-limit` (Trust 5365), or `rejected` — an
 // authenticated chunk (its MAC verified) violates the assembly rules
 // (5260–5310, 5500, 5510), and the spec rejects the whole delivery, so it
