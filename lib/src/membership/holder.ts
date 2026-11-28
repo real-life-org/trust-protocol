@@ -603,8 +603,7 @@ interface Admission { step: Step, welcome: Sealed }
  *  its own log and forwards it along its edges, never to the subject
  *  (replica.ts). The welcome (this library's form, the header) names the
  *  group, carries the genesis and the members for display, and no
- *  operation id: the new member fetches the log and finds its admission by
- *  the accept's digest. null where the holder is no member, the operation
+ *  operation id: the new member fetches the log. null where the holder is no member, the operation
  *  would be oversize, or it would not make the subject a member (rules
  *  0–5): then nothing is authored and the consent stays as evidence. */
 async function admission (ctx: PrepareCtx, g: Readonly<Group>, ev: Readonly<Evidence>, acceptDigest: string): Promise<Admission | null> {
