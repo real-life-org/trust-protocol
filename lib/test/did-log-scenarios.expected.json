@@ -1,0 +1,256 @@
+{
+  "tampered entries": {
+    "cases": 42,
+    "rejected": 42,
+    "reSigned": 26,
+    "reSignedRejected": 26,
+    "reasons": {
+      "versionId: another version number (entry 1)": {
+        "as changed": "entry 1: signature does not verify",
+        "re-signed by the key that signed the entry": "entry 1: version number is not the next one"
+      },
+      "versionId: another version number (entry 2)": {
+        "as changed": "entry 2: signature does not verify",
+        "re-signed by the key that signed the entry": "entry 2: version number is not the next one"
+      },
+      "versionId: another entry hash (entry 1)": {
+        "as changed": "entry 1: signature does not verify",
+        "re-signed by the key that signed the entry": "entry 1: entryHash does not match"
+      },
+      "versionId: another entry hash (entry 2)": {
+        "as changed": "entry 2: signature does not verify",
+        "re-signed by the key that signed the entry": "entry 2: entryHash does not match"
+      },
+      "versionTime: one second later (entry 1)": {
+        "as changed": "entry 1: signature does not verify",
+        "re-signed by the key that signed the entry": "entry 1: scid does not match the first entry"
+      },
+      "versionTime: one second later (entry 2)": {
+        "as changed": "entry 2: signature does not verify",
+        "re-signed by the key that signed the entry": "entry 2: entryHash does not match"
+      },
+      "versionTime: with fractional seconds (entry 1)": {
+        "as changed": "entry 1: signature does not verify",
+        "re-signed by the key that signed the entry": "entry 1: scid does not match the first entry"
+      },
+      "versionTime: with fractional seconds (entry 2)": {
+        "as changed": "entry 2: signature does not verify",
+        "re-signed by the key that signed the entry": "entry 2: entryHash does not match"
+      },
+      "parameters.method: another method (entry 1)": {
+        "as changed": "entry 1: method is not of the form did:vh:<major>.<minor>",
+        "re-signed by the key that signed the entry": "entry 1: method is not of the form did:vh:<major>.<minor>"
+      },
+      "parameters.method: another method (entry 2)": {
+        "as changed": "entry 2: method is not of the form did:vh:<major>.<minor>",
+        "re-signed by the key that signed the entry": "entry 2: method is not of the form did:vh:<major>.<minor>"
+      },
+      "parameters.scid: another value (entry 1)": {
+        "as changed": "entry 1: signature does not verify",
+        "re-signed by the key that signed the entry": "entry 1: scid does not match the first entry"
+      },
+      "parameters.scid: another value (entry 2)": {
+        "as changed": "entry 2: scid in a later entry",
+        "re-signed by the key that signed the entry": "entry 2: scid in a later entry"
+      },
+      "parameters.updateKeys: another key (entry 1)": {
+        "as changed": "entry 1: proof is not by an authorized key",
+        "re-signed by the key that signed the entry": "entry 1: proof is not by an authorized key"
+      },
+      "parameters.updateKeys: another key (entry 2)": {
+        "as changed": "entry 2: an update key was not committed to by the previous entry",
+        "re-signed by the key that signed the entry": "entry 2: an update key was not committed to by the previous entry"
+      },
+      "parameters.nextKeyHashes: another hash (entry 1)": {
+        "as changed": "entry 1: signature does not verify",
+        "re-signed by the key that signed the entry": "entry 1: scid does not match the first entry"
+      },
+      "parameters.nextKeyHashes: another hash (entry 2)": {
+        "as changed": "entry 2: signature does not verify",
+        "re-signed by the key that signed the entry": "entry 2: entryHash does not match"
+      },
+      "parameters: portable true added (entry 1)": {
+        "as changed": "entry 1: parameter portable is not defined for this method",
+        "re-signed by the key that signed the entry": "entry 1: parameter portable is not defined for this method"
+      },
+      "parameters: portable true added (entry 2)": {
+        "as changed": "entry 2: parameter portable is not defined for this method",
+        "re-signed by the key that signed the entry": "entry 2: parameter portable is not defined for this method"
+      },
+      "parameters: an unknown parameter added (entry 1)": {
+        "as changed": "entry 1: parameter extra is not defined for this method",
+        "re-signed by the key that signed the entry": "entry 1: parameter extra is not defined for this method"
+      },
+      "parameters: an unknown parameter added (entry 2)": {
+        "as changed": "entry 2: parameter extra is not defined for this method",
+        "re-signed by the key that signed the entry": "entry 2: parameter extra is not defined for this method"
+      },
+      "state.id: another DID (entry 1)": {
+        "as changed": "entry 1: signature does not verify",
+        "re-signed by the key that signed the entry": "entry 1: scid does not match the first entry"
+      },
+      "state.id: another DID (entry 2)": {
+        "as changed": "entry 2: signature does not verify",
+        "re-signed by the key that signed the entry": "entry 2: entryHash does not match"
+      },
+      "state: another authentication key (entry 1)": {
+        "as changed": "entry 1: signature does not verify",
+        "re-signed by the key that signed the entry": "entry 1: scid does not match the first entry"
+      },
+      "state: another authentication key (entry 2)": {
+        "as changed": "entry 2: signature does not verify",
+        "re-signed by the key that signed the entry": "entry 2: entryHash does not match"
+      },
+      "proof.proofValue: one character changed (entry 1)": {
+        "as changed": "entry 1: signature does not verify",
+        "re-signed by the key that signed the entry": "not applicable"
+      },
+      "proof.proofValue: one character changed (entry 2)": {
+        "as changed": "entry 2: signature does not verify",
+        "re-signed by the key that signed the entry": "not applicable"
+      },
+      "proof.verificationMethod: another key (entry 1)": {
+        "as changed": "entry 1: proof is not by an authorized key",
+        "re-signed by the key that signed the entry": "not applicable"
+      },
+      "proof.verificationMethod: another key (entry 2)": {
+        "as changed": "entry 2: proof is not by an authorized key",
+        "re-signed by the key that signed the entry": "not applicable"
+      },
+      "proof.cryptosuite: ecdsa-jcs-2019 (entry 1)": {
+        "as changed": "entry 1: cryptosuite is not eddsa-jcs-2022",
+        "re-signed by the key that signed the entry": "not applicable"
+      },
+      "proof.cryptosuite: ecdsa-jcs-2019 (entry 2)": {
+        "as changed": "entry 2: cryptosuite is not eddsa-jcs-2022",
+        "re-signed by the key that signed the entry": "not applicable"
+      },
+      "proof.proofPurpose: authentication (entry 1)": {
+        "as changed": "entry 1: proofPurpose is not assertionMethod",
+        "re-signed by the key that signed the entry": "not applicable"
+      },
+      "proof.proofPurpose: authentication (entry 2)": {
+        "as changed": "entry 2: proofPurpose is not assertionMethod",
+        "re-signed by the key that signed the entry": "not applicable"
+      },
+      "proof.created: another time (entry 1)": {
+        "as changed": "entry 1: signature does not verify",
+        "re-signed by the key that signed the entry": "not applicable"
+      },
+      "proof.created: another time (entry 2)": {
+        "as changed": "entry 2: signature does not verify",
+        "re-signed by the key that signed the entry": "not applicable"
+      },
+      "proof: the proof twice (entry 1)": {
+        "as changed": "entry 1: proof is not a list of one proof",
+        "re-signed by the key that signed the entry": "not applicable"
+      },
+      "proof: the proof twice (entry 2)": {
+        "as changed": "entry 2: proof is not a list of one proof",
+        "re-signed by the key that signed the entry": "not applicable"
+      },
+      "proof: an object, not a list (entry 1)": {
+        "as changed": "entry 1: proof is not a list of one proof",
+        "re-signed by the key that signed the entry": "not applicable"
+      },
+      "proof: an object, not a list (entry 2)": {
+        "as changed": "entry 2: proof is not a list of one proof",
+        "re-signed by the key that signed the entry": "not applicable"
+      },
+      "entry: an extra property (entry 1)": {
+        "as changed": "entry 1: entry has other properties than versionId, versionTime, parameters, state, proof",
+        "re-signed by the key that signed the entry": "entry 1: entry has other properties than versionId, versionTime, parameters, state, proof"
+      },
+      "entry: an extra property (entry 2)": {
+        "as changed": "entry 2: entry has other properties than versionId, versionTime, parameters, state, proof",
+        "re-signed by the key that signed the entry": "entry 2: entry has other properties than versionId, versionTime, parameters, state, proof"
+      },
+      "log: the second of three entries removed (entry 2)": {
+        "as changed": "entry 2: an update key was not committed to by the previous entry",
+        "re-signed by the key that signed the entry": "not applicable"
+      },
+      "log: second and third entry swapped (entry 2)": {
+        "as changed": "entry 2: an update key was not committed to by the previous entry",
+        "re-signed by the key that signed the entry": "not applicable"
+      }
+    }
+  },
+  "rules, broken by an entry an authorized key wrote": {
+    "versionTime equal to the previous entry's": "invalid at entry 2: versionTime is not later than the previous entry's",
+    "versionTime before the previous entry's": "invalid at entry 2: versionTime is not later than the previous entry's",
+    "versionTime with fractional seconds": "invalid at entry 2: versionTime is not a UTC time in whole seconds",
+    "versionTime without a zone": "invalid at entry 2: versionTime is not a UTC time in whole seconds",
+    "versionTime in a non-UTC zone": "invalid at entry 2: versionTime is not a UTC time in whole seconds",
+    "versionTime six minutes after the verifier's clock": "invalid at entry 2: versionTime is in the future",
+    "versionTime four minutes after the verifier's clock": "valid (2 entries)",
+    "the first entry with fractional seconds": "invalid at entry 1: versionTime is not a UTC time in whole seconds",
+    "nextKeyHashes left out under pre-rotation": "invalid at entry 2: pre-rotation is active and updateKeys or nextKeyHashes is missing",
+    "scid in a later entry": "invalid at entry 2: scid in a later entry",
+    "method repeated in a later entry": "valid (2 entries)",
+    "method changed in a later entry": "unsupported at entry 2: method did:vh:1.1 is not supported",
+    "portable false under did:vh": "invalid at entry 2: parameter portable is not defined for this method",
+    "a witness configured": "unsupported at entry 2: witnesses are not supported here",
+    "a parameter set to null": "invalid at entry 2: parameter ttl is null",
+    "ttl as a string": "invalid at entry 2: ttl is not an unsigned integer",
+    "state.id another DID": "invalid at entry 2: state.id is not the DID",
+    "an entry after updateKeys [] that set new nextKeyHashes, pre-rotation off": "invalid at entry 4: no key is authorized after updateKeys [] while pre-rotation was off",
+    "method did:vh:99.0 in a later entry": "unsupported at entry 2: method did:vh:99.0 is not supported",
+    "method did:vh:0.9 in a later entry": "invalid at entry 2: method changes to a lower version",
+    "a watcher": "unsupported at entry 2: watchers are not supported here",
+    "an entry after updateKeys [] without pre-rotation": "invalid at entry 4: no key is authorized after updateKeys [] while pre-rotation was off",
+    "deactivated true in one entry under pre-rotation, update keys kept": "valid (2 entries)"
+  },
+  "rules under did:webvh where its text differs": {
+    "versionTime with fractional seconds": "valid (2 entries)",
+    "the first entry with fractional seconds": "valid (1 entries)",
+    "an empty host": "invalid at entry 1: state.id is not a did:webvh DID: the domain is not a dotted name",
+    "a host without a dot": "invalid at entry 1: state.id is not a did:webvh DID: the domain is not a dotted name",
+    "portable true in the first entry": "unsupported at entry 1: portable true is not supported here",
+    "portable false in a later entry": "valid (2 entries)",
+    "portable true in a later entry": "invalid at entry 2: portable true in a later entry",
+    "a watcher": "unsupported at entry 2: watchers are not supported here",
+    "watchers: not a URL": "invalid at entry 2: watchers is not a list of http(s) URLs",
+    "method did:webvh:1.1 in a later entry": "unsupported at entry 2: method did:webvh:1.1 is not supported",
+    "an entry after updateKeys [] that set new nextKeyHashes, pre-rotation off": "valid (4 entries)"
+  },
+  "the same keys under three names": {
+    "dids": {
+      "did:webvh (example.com)": "did:webvh:QmcaL12ddx4nYkpEX8eMSEyk1eC6gFWmKzAeDiiKGKH8Fk:example.com",
+      "did:vh": "did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ",
+      "did:scid:vh:1": "did:scid:vh:1:QmTHy9ahfSyZe46VvYpw9igCj3QfxLAgLsWAFWvV839d2r"
+    },
+    "distinctScids": 3,
+    "crossCheck": {
+      "written as did:webvh (example.com), verified as did:webvh (example.com)": "valid",
+      "written as did:webvh (example.com), verified as did:vh": "invalid: method is not of the form did:vh:<major>.<minor>",
+      "written as did:webvh (example.com), verified as did:scid:vh:1": "invalid: method is not of the form did:vh:<major>.<minor>",
+      "written as did:vh, verified as did:webvh (example.com)": "invalid: method is not of the form did:webvh:<major>.<minor>",
+      "written as did:vh, verified as did:vh": "valid",
+      "written as did:vh, verified as did:scid:vh:1": "invalid: state.id is not the DID",
+      "written as did:scid:vh:1, verified as did:webvh (example.com)": "invalid: method is not of the form did:webvh:<major>.<minor>",
+      "written as did:scid:vh:1, verified as did:vh": "invalid: state.id is not the DID",
+      "written as did:scid:vh:1, verified as did:scid:vh:1": "valid"
+    }
+  },
+  "sizes": {
+    "did:webvh (example.com): genesis, key change, pre-rotation off, deactivation": [
+      1248,
+      1168,
+      1119,
+      1070
+    ],
+    "did:vh: genesis, key change, pre-rotation off, deactivation": [
+      1186,
+      1108,
+      1060,
+      1010
+    ],
+    "did:scid:vh:1: genesis, key change, pre-rotation off, deactivation": [
+      1214,
+      1136,
+      1088,
+      1038
+    ]
+  },
+  "a did:vh log as the template writes it: genesis, key change, pre-rotation off, deactivation": "{\"versionId\":\"1-QmVe63qWP7mPaBgNKJU5HPUNfjanKSXveRSx1ZQ7ZyGCXb\",\"versionTime\":\"2026-11-01T10:00:00Z\",\"parameters\":{\"method\":\"did:vh:1.0\",\"scid\":\"QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ\",\"updateKeys\":[\"z6MkofKM88iAQJT4kRTczTYDhGKKpgCZX8paUDWvQFSqBYST\"],\"nextKeyHashes\":[\"QmYavPVDarraVWnpabq3jifXDBVDHFBTvM4YYw68uvz7iA\"]},\"state\":{\"@context\":[\"https://www.w3.org/ns/did/v1\",\"https://w3id.org/security/multikey/v1\"],\"id\":\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ\",\"verificationMethod\":[{\"id\":\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ#key-1\",\"type\":\"Multikey\",\"controller\":\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ\",\"publicKeyMultibase\":\"z6Mkwc6KfxozzGUZUM22EkQpnPCMsXbm57NpsrqtYmRDcCA4\"}],\"authentication\":[\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ#key-1\"]},\"proof\":[{\"type\":\"DataIntegrityProof\",\"cryptosuite\":\"eddsa-jcs-2022\",\"created\":\"2026-11-01T10:00:00Z\",\"verificationMethod\":\"did:key:z6MkofKM88iAQJT4kRTczTYDhGKKpgCZX8paUDWvQFSqBYST#z6MkofKM88iAQJT4kRTczTYDhGKKpgCZX8paUDWvQFSqBYST\",\"proofPurpose\":\"assertionMethod\",\"proofValue\":\"z2u5QQj28pEjRa9Vq7GJN8rvQDujezbRw9QyoQriAi8smznMutHTZan4hZkUvBG3YMoLagpaRJeJBGZRoY7sj2pQh\"}]}\n{\"versionId\":\"2-QmeFSdyp4d7gxdy5JqTczP3eFTgFeizdRRZjJTzTQyCRVS\",\"versionTime\":\"2026-11-02T10:00:00Z\",\"parameters\":{\"updateKeys\":[\"z6MktRNed1Ve2kUojigXKM1Jr9R8PS7AZiXsbVWi7bWmmFBA\"],\"nextKeyHashes\":[\"QmNURh6PbgNnWRWiScq2U6KAPEp5XViTtg551gQxzoVi2i\"]},\"state\":{\"@context\":[\"https://www.w3.org/ns/did/v1\",\"https://w3id.org/security/multikey/v1\"],\"id\":\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ\",\"verificationMethod\":[{\"id\":\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ#key-1\",\"type\":\"Multikey\",\"controller\":\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ\",\"publicKeyMultibase\":\"z6MktGNdY1vyoeWEU47Nn8tiHzFtkJdQvTr6qZaBfGo9x5Fd\"}],\"authentication\":[\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ#key-1\"]},\"proof\":[{\"type\":\"DataIntegrityProof\",\"cryptosuite\":\"eddsa-jcs-2022\",\"created\":\"2026-11-02T10:00:00Z\",\"verificationMethod\":\"did:key:z6MktRNed1Ve2kUojigXKM1Jr9R8PS7AZiXsbVWi7bWmmFBA#z6MktRNed1Ve2kUojigXKM1Jr9R8PS7AZiXsbVWi7bWmmFBA\",\"proofPurpose\":\"assertionMethod\",\"proofValue\":\"z5QWipZhzUd9zqMN2ngw9nA9CA7WLC2rnRR721mV8Rm8bYrkBuy3zir5kPjAnxNQDXZjuxCPSShhtcxaE1MuwxNjY\"}]}\n{\"versionId\":\"3-QmUYeZ2ZErhfnAyk8DKf4WA9gSxYbDaBz2SBc6jg62k9eK\",\"versionTime\":\"2026-11-03T10:00:00Z\",\"parameters\":{\"updateKeys\":[\"z6MkmeLEFZCNqA6uTN1VHqKfjq5uXYtBc96wvtTeX1phR52S\"],\"nextKeyHashes\":[]},\"state\":{\"@context\":[\"https://www.w3.org/ns/did/v1\",\"https://w3id.org/security/multikey/v1\"],\"id\":\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ\",\"verificationMethod\":[{\"id\":\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ#key-1\",\"type\":\"Multikey\",\"controller\":\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ\",\"publicKeyMultibase\":\"z6MktGNdY1vyoeWEU47Nn8tiHzFtkJdQvTr6qZaBfGo9x5Fd\"}],\"authentication\":[\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ#key-1\"]},\"proof\":[{\"type\":\"DataIntegrityProof\",\"cryptosuite\":\"eddsa-jcs-2022\",\"created\":\"2026-11-03T10:00:00Z\",\"verificationMethod\":\"did:key:z6MkmeLEFZCNqA6uTN1VHqKfjq5uXYtBc96wvtTeX1phR52S#z6MkmeLEFZCNqA6uTN1VHqKfjq5uXYtBc96wvtTeX1phR52S\",\"proofPurpose\":\"assertionMethod\",\"proofValue\":\"z4QVECSKmo8Uo2BW8EH3AMQvQDcxzsdFu7aGK6LSweyCWR1dSMJ3EfrSFFywLpWEYcUYfnQ2ofWAeahGvr7s8LhD1\"}]}\n{\"versionId\":\"4-QmPTiBbNDjic6C1XGhakMyL1qqULcskcm3KDsD7nCE8Ey4\",\"versionTime\":\"2026-11-03T10:00:01Z\",\"parameters\":{\"deactivated\":true,\"updateKeys\":[]},\"state\":{\"@context\":[\"https://www.w3.org/ns/did/v1\",\"https://w3id.org/security/multikey/v1\"],\"id\":\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ\",\"verificationMethod\":[{\"id\":\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ#key-1\",\"type\":\"Multikey\",\"controller\":\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ\",\"publicKeyMultibase\":\"z6MktGNdY1vyoeWEU47Nn8tiHzFtkJdQvTr6qZaBfGo9x5Fd\"}],\"authentication\":[\"did:vh:QmNUqdn2JX1LRFY12wnDk8iFyk2fHoALrvBNYSYqzpCbBQ#key-1\"]},\"proof\":[{\"type\":\"DataIntegrityProof\",\"cryptosuite\":\"eddsa-jcs-2022\",\"created\":\"2026-11-03T10:00:01Z\",\"verificationMethod\":\"did:key:z6MkmeLEFZCNqA6uTN1VHqKfjq5uXYtBc96wvtTeX1phR52S#z6MkmeLEFZCNqA6uTN1VHqKfjq5uXYtBc96wvtTeX1phR52S\",\"proofPurpose\":\"assertionMethod\",\"proofValue\":\"z4Cjh6PQjkQFsj94dvGBLkCrm6BbbmzmQwnuTkXEjUW4o57vQnAamtneaXhF4FiA7vSc8RxxukKVswDqt9m4ct9gA\"}]}\n"
+}

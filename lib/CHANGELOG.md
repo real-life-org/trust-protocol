@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.26.0
+
+A new entry point, `@real-life/trust-protocol/did-log` (experimental): the log of a login identifier
+in the did:webvh 1.0 format, written and verified without witnesses, watchers or a web location.
+Nothing in the root export or in the existing modules changes.
+
+- `create`, `rotate`, `deactivate` write the log and sign each entry through a `Signer`
+  (`{ publicKey, sign }`, raw Ed25519 over the hash data, `diSignWith`), never with a private key;
+  the entries are byte for byte those `diSign` writes with the same key. The public key is copied
+  when a call begins. The time of every entry is an input; the module reads no clock.
+- `verify` checks a whole log (parameters, pre-rotation, the proof, `versionId`, the SCID, the entry
+  hash, `versionTime`, `state.id`) on a copy of its input, never throws, and answers `ok`,
+  `invalid` or `unsupported` (a well-formed log with a version or a feature not built).
+- `loginKeys` is the one rule for which keys of a document a login can use; `create` and `rotate`
+  check their result with it before signing and throw otherwise.
+- `toJsonl`, `fromJsonl` (strict: at most one final newline), `didOf`, `didDocument`, `multikey`,
+  `rawOfMultikey`, `keyHash`.
+- The method's name is a parameter (`Profile`); the profiles `vh` (did:vh, an editor's draft at
+  DIF), `scidVh` (did:scid:vh:1 with the did:vh log format, an assumption) and `webvh(host)` with
+  `webvhSyntax` ship with it. Not built: witnesses, watchers, `portable`.
+
 ## 0.25.0
 
 The rest of trust-protocol#216 on the shared-connect holder, and the short messaging identity as an
