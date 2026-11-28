@@ -13,22 +13,24 @@ flow: no holder act, no state across calls; the time is always an argument.
   caller's error (TypeError).
 - `checkRequestObject(jwt, { clientId, service, nowS })`: a Request Object against a
   `VerifiedService`. The form and header rule of `jwsRead`, `typ` `oauth-authz-req+jwt`, `kid` the id
-  of a key of `ServiceFacts.keys`, the signature (`jwsVerify`); `client_id` inside equal to the one
+  of the one key in `ServiceFacts.keys`, which must be `<DID>#key-1` (`SERVICE_KEY_FRAGMENT`; a head
+  with another or a second `authentication` key is refused), the signature (`jwsVerify`); `client_id` inside equal to the one
   outside and to the service's; `iss` text where present, `aud`, no `request`, `request_uri` or
   `response_uri`, `response_type`, `response_mode`, `scope`, `id_token_type`, `redirect_uri`, `nonce`,
   `state`, `client_metadata` (`client_name` at most `CLIENT_NAME_MAX` = 200 UTF-16 code units), the
   window, and `redirect_uri` on the service's origin. A `nowS` that is not a safe integer and a
   service this library instance did not issue are TypeErrors; nothing in `jwt` or `clientId` throws.
   The claims are the call's own, deeply frozen.
-- `checkWindow(c, nowS)` and `windowHolds(w, nowMs)`: the one window rule, half-open (`exp`
-  excluded), `iat` and `nbf` at most `CLOCK_SKEW_S` = 60 s ahead. `subjectSupported(claims, method)`;
+- `checkWindow(c, nowS)` and `windowHolds(w, nowMs)`: the one window rule: `exp` later than `iat` and at most
+  `REQUEST_LIFETIME_S` = 300 s after it, half-open (`exp` excluded), `iat` and `nbf` at most `CLOCK_SKEW_S` = 60 s ahead. `subjectSupported(claims, method)`;
   `onOrigin(origin, uri)`. The constants `CLIENT_ID_PREFIX`, `SIOP_AUD`, `REQUEST_TYP`,
   `REQUEST_MEDIA_TYPE`, `ID_TOKEN_TYPE`, `DID_LOG_FIELD`, `REQUEST_LIFETIME_S`, `CLOCK_SKEW_S`,
   `CLIENT_NAME_MAX`; the type `RequestClaims`.
 - `limitedTransport(send, { timeoutMs })`: https only, no credentials, no IP literal as host (judged on
-  the host as the URL parser writes it), no redirect (a 3xx or `redirect: true` aborts), the body read
-  as a stream and ended at the first chunk past the cap, a deadline that ends the exchange also when
-  `send` ignores the signal. `fetchSend(fetch)`: the platform's `fetch` with `redirect: 'manual'`,
+  the host as the URL parser writes it), a redirect that `send` reports is not followed (a 3xx or `redirect: true`
+  aborts), the body read as a stream and ended at the first chunk past the cap the caller names (what
+  is measured is what is kept; empty chunks are bounded), a deadline at which the caller has its
+  answer, an open stream is told to stop, and whatever `send` hands over afterwards is dropped unread. `fetchSend(fetch)`: the platform's `fetch` with `redirect: 'manual'`,
   `credentials: 'omit'`, `cache: 'no-store'`, `referrerPolicy: 'no-referrer'`, `mode: 'cors'`; an
   opaque redirect is `redirect: true`. `LOGIN_LIMITS`; the types `Fetched`, `Transport`, `Send`.
 - `ServiceFacts.keys`: the keys of the `authentication` relation of the service's head (id and

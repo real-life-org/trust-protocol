@@ -470,19 +470,24 @@ and may change in any release.
   parameter, a request by value among them, is refused, and nothing is
   fetched. `checkRequestObject(jwt, { clientId, service, nowS })` checks a
   Request Object against a `VerifiedService`: the form of `jwsRead`, `typ`
-  `oauth-authz-req+jwt`, `kid` the id of a key of the service's head, the
-  signature, then every claim of the profile, the window, and
+  `oauth-authz-req+jwt`, `kid` the id of the one `authentication` key the
+  service's head names, `<DID>#key-1` (a head with another or a second key
+  is refused), the signature, then every claim of the profile, the window, and
   `redirect_uri` on the service's origin. The DID, origin and keys come
   from the service, never from the caller. `checkWindow` and `windowHolds`
-  are the one rule for the window (half-open, `exp` excluded, 60 s of skew),
+  are the one rule for the window (`exp` later than `iat` and at most 300 s
+  after it, half-open, `exp` excluded, 60 s of skew),
   `subjectSupported(claims, method)` says whether the service takes the
   wallet's DID method, `onOrigin(origin, uri)` is the one origin rule.
   None of them throws for anything from outside.
 - **The transport.** `limitedTransport(send)` wraps a way to send with the
   profile's rules for every exchange: https only, no credentials, no IP
-  literal as host, no redirect followed, the body read as a stream up to a
-  size cap (`LOGIN_LIMITS`), and a deadline that ends the exchange also when
-  `send` ignores the abort signal. `fetchSend(fetch)` is the platform's
+  literal as host, a redirect that `send` reports not followed, the body
+  read as a stream up to the size cap the caller names for the exchange
+  (`LOGIN_LIMITS` has the profile's values), and a deadline: at it the
+  caller has its answer, an open stream is told to stop, and whatever
+  `send` hands over afterwards is dropped unread. What a way to send does
+  on its own after that is not in the wrapper's hands. `fetchSend(fetch)` is the platform's
   `fetch` as such a way (`redirect: 'manual'`, no credentials, no cache, no
   referrer). Not promised: that the service's name resolves to a globally
   reachable address; that needs a fetch that checks the resolved address,

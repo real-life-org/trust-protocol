@@ -8,19 +8,33 @@
 // every exchange, an allow list and nothing wider:
 // - the URL is https, without credentials, and its host is a name, not an
 //   IP literal;
-// - no redirect is followed: a 3xx, or a redirect the platform reports
-//   without its status, aborts the exchange;
+// - a redirect the way to send reports is not followed: a 3xx, or a
+//   redirect the platform reports without its status, aborts the exchange
+//   (`fetchSend` asks the platform not to follow any; another way to send
+//   that follows one by itself and reports the last answer cannot be told
+//   from a direct answer);
 // - the body is read as a stream and the exchange ends at the first chunk
-//   past the size cap, without reading further;
+//   past the size cap the caller names for this exchange, without reading
+//   further; what is measured is what is kept;
 // - the deadline ends the exchange, also when the way to send does not heed
-//   the abort signal.
+//   the abort signal: the caller has its answer, an open stream is told to
+//   stop, and whatever the way to send hands over afterwards is dropped
+//   unread. What a way to send does on its own after that (a connection it
+//   keeps, code that never yields) is not in this module's hands.
+// The size caps and the deadline are arguments: `LOGIN_LIMITS` has the
+// profile's values, and the caller passes the one that fits each exchange.
 // Not promised: that the name resolves to a globally reachable address.
 // Only a fetch that checks the resolved address and binds the connection to
 // it can promise that; such a fetch lies outside the library (login
 // profile, section 9). `fetchSend` is the platform's `fetch`, which does not.
 //
+// `get` and `post` call the way to send before they return, with nothing
+// awaited in between: whoever checks something and then calls `post` in
+// the same synchronous step has the request started under that check.
+//
 // The module reads no clock (the deadline is a timer) and draws no
 // randomness.
+import { isBytes } from '../caller-input.js';
 /** The profile's limits: Request Object, service log and the service's answer, in bytes; one exchange, in milliseconds. */
 export const LOGIN_LIMITS = Object.freeze({ requestBytes: 16 * 1024, logBytes: 256 * 1024, replyBytes: 16 * 1024, timeoutMs: 5000 });
 /**
@@ -41,6 +55,10 @@ function ipLiteral(hostname) {
     const labels = hostname.split('.');
     return /^[0-9]+$/.test(labels[labels.length - 1]);
 }
+/** The byte length the engine keeps for a typed array, read through the intrinsic getter: no property of the object can change it. */
+const byteLengthOf = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'byteLength').get;
+/** How many empty chunks one body may hand over. */
+const MAX_EMPTY_CHUNKS = 1024;
 const TIMEOUT_RULE = 'timeoutMs is not a whole number of milliseconds from 1 to 2147483647';
 /** The rules every exchange keeps, around one way to send. `send` and `timeoutMs` are the caller's; anything else throws a TypeError. */
 export function limitedTransport(send, o = {}) {
@@ -50,7 +68,16 @@ export function limitedTransport(send, o = {}) {
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647)
         throw new TypeError(`limitedTransport: ${TIMEOUT_RULE}`);
     const sendOnce = send;
-    const exchange = async (url, method, maxBytes, body, accept) => {
+    const exchange = async (url, method, options, body) => {
+        // the options are read once, here, so that whatever they are ends in a value
+        let maxBytes, accept;
+        try {
+            maxBytes = options?.maxBytes;
+            accept = method === 'GET' ? options?.accept : undefined;
+        }
+        catch {
+            return { error: 'the options cannot be read' };
+        }
         if (typeof url !== 'string')
             return { error: 'not a URL' };
         if (!Number.isSafeInteger(maxBytes) || maxBytes < 0)
@@ -74,19 +101,25 @@ export function limitedTransport(send, o = {}) {
         if (ipLiteral(u.hostname))
             return { error: 'an IP address as host' };
         const abort = new AbortController();
+        let it;
+        // the exchange is over: by its result, or by the deadline. Nothing that arrives afterwards is looked at.
+        let over = false;
+        /** End the exchange: the signal is set and a stream that is open is told to stop. Its cleanup is not awaited: one that throws or never finishes changes nothing. */
+        const stop = () => {
+            over = true;
+            abort.abort();
+            const open = it;
+            it = undefined;
+            try {
+                Promise.resolve(open?.return?.()).catch(() => { });
+            }
+            catch { /* nothing */ }
+        };
         let timer;
-        // the deadline settles the exchange itself; aborting the signal also lets a way to send that heeds it close its connection
-        const deadline = new Promise((settle) => { timer = setTimeout(() => { abort.abort(); settle({ error: 'timeout' }); }, timeoutMs); });
+        // the deadline settles the exchange itself and stops the reading; a way to send that heeds the signal closes its connection
+        const deadline = new Promise((settle) => { timer = setTimeout(() => { stop(); settle({ error: 'timeout' }); }, timeoutMs); });
+        const late = { error: 'timeout' };
         const work = async () => {
-            let it;
-            const stop = () => {
-                abort.abort();
-                // a cleanup that throws or never finishes changes nothing: it is not awaited
-                try {
-                    Promise.resolve(it?.return?.()).catch(() => { });
-                }
-                catch { /* nothing */ }
-            };
             try {
                 const res = await sendOnce(u, {
                     method,
@@ -94,43 +127,60 @@ export function limitedTransport(send, o = {}) {
                     ...(method === 'POST' ? { body: body } : {}),
                     signal: abort.signal,
                 });
+                // a head that arrives after the deadline is not read, and its stream is not opened
+                if (over)
+                    return late;
                 const status = res?.status, redirect = res?.redirect, type = res?.type, stream = res?.body;
                 if (typeof status !== 'number' || !Number.isInteger(status)) {
-                    abort.abort();
+                    stop();
                     return { error: 'unreachable' };
                 }
                 // not followed, and not left open: the exchange is aborted, which closes the connection
                 if (redirect === true || (status >= 300 && status < 400)) {
-                    abort.abort();
+                    stop();
                     return { error: 'a redirect (not followed)' };
                 }
                 if (status === 0) {
-                    abort.abort();
+                    stop();
                     return { error: 'unreachable' };
                 }
-                it = stream[Symbol.asyncIterator]();
+                const reader = stream[Symbol.asyncIterator]();
+                it = reader;
                 const chunks = [];
-                let size = 0;
-                // read by hand: at the cap, or once the deadline has passed, the exchange ends at once, without waiting for the iterator's cleanup
+                let size = 0, empty = 0;
+                // read by hand: at the cap the exchange ends at once, without waiting for the iterator's cleanup
                 for (;;) {
-                    if (abort.signal.aborted) {
-                        stop();
-                        return { error: 'timeout' };
-                    }
-                    const n = await it.next();
-                    if (n.done)
+                    const n = await reader.next();
+                    // what a read hands over after the deadline is dropped: not measured, not copied, not put together
+                    if (over)
+                        return late;
+                    // each part of the result is read once: what is measured is what is copied
+                    const done = n?.done, value = n?.value;
+                    if (done)
                         break;
-                    if (!(n.value instanceof Uint8Array)) {
+                    if (!isBytes(value)) {
                         stop();
                         return { error: 'unreachable' };
                     }
-                    size += n.value.length;
+                    // the length the engine keeps for the array, not a property the object may carry
+                    const length = byteLengthOf.call(value);
+                    if (length === 0) {
+                        // an empty chunk adds nothing and is not kept; a stream of nothing but empty chunks would never reach the cap
+                        if (++empty > MAX_EMPTY_CHUNKS) {
+                            stop();
+                            return { error: 'unreachable' };
+                        }
+                        continue;
+                    }
+                    size += length;
                     if (size > cap) {
                         stop();
                         return { error: 'too large' };
                     }
-                    chunks.push(new Uint8Array(n.value));
+                    chunks.push(new Uint8Array(value));
                 }
+                over = true;
+                it = undefined;
                 const bytes = new Uint8Array(size);
                 let at = 0;
                 for (const c of chunks) {
@@ -140,7 +190,7 @@ export function limitedTransport(send, o = {}) {
                 return { status, type: typeof type === 'string' ? type : '', text: new TextDecoder('utf-8', { fatal: false }).decode(bytes) };
             }
             catch {
-                const timedOut = abort.signal.aborted;
+                const timedOut = over || abort.signal.aborted;
                 stop();
                 return { error: timedOut ? 'timeout' : 'unreachable' };
             }
@@ -153,8 +203,8 @@ export function limitedTransport(send, o = {}) {
         }
     };
     return Object.freeze({
-        get: (url, r) => exchange(url, 'GET', r?.maxBytes, undefined, r?.accept),
-        post: (url, body, r) => exchange(url, 'POST', r?.maxBytes, body),
+        get: (url, r) => exchange(url, 'GET', r),
+        post: (url, body, r) => exchange(url, 'POST', r, body),
     });
 }
 /** A response body as an async iterable over its reader; none is an empty one. Its `return` cancels the stream. */
@@ -167,11 +217,20 @@ function chunksOf(body) {
                     if (!reader)
                         return { done: true, value: undefined };
                     const r = await reader.read();
-                    return r.done ? { done: true, value: undefined } : { done: false, value: r.value };
+                    if (!r.done)
+                        return { done: false, value: r.value };
+                    reader.releaseLock();
+                    return { done: true, value: undefined };
                 },
                 return: async () => {
-                    if (reader)
-                        await reader.cancel();
+                    if (reader) {
+                        try {
+                            await reader.cancel();
+                        }
+                        finally {
+                            reader.releaseLock();
+                        }
+                    }
                     return { done: true, value: undefined };
                 },
             };

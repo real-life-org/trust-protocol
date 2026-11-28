@@ -666,6 +666,7 @@
   "REQUEST_LIFETIME_S",
   "REQUEST_MEDIA_TYPE",
   "REQUEST_TYP",
+  "SERVICE_KEY_FRAGMENT",
   "SIOP_AUD",
   "checkRequestObject",
   "checkWindow",

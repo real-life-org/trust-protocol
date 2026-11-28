@@ -14,8 +14,8 @@
 // - `checkRequestObject`: the Request Object against a `VerifiedService`.
 //   The DID, its origin and its keys come from `serviceOf`, never from the
 //   caller. Form and header rule are those of `jwsRead`; `typ` is
-//   `oauth-authz-req+jwt`, `kid` exactly the id of a key of the service's
-//   head. Then the claims, rule by rule, the window last but one and the
+//   `oauth-authz-req+jwt`, `kid` the id of the one key the service's head
+//   names, `<DID>#key-1`. Then the claims, rule by rule, the window last but one and the
 //   origin of `redirect_uri` last (the order of the test bench's wallet).
 // - `checkWindow` and `windowHolds`: the one rule for the window of an
 //   attempt, half-open, `exp` excluded.
@@ -49,6 +49,8 @@ export const DID_LOG_FIELD = 'did_log'
 /** Profile rules for the Request Object's time window, in seconds. */
 export const REQUEST_LIFETIME_S = 300
 export const CLOCK_SKEW_S = 60
+/** Profile rule: a service signs its requests with the one `authentication` key of its DID document, `<DID>#key-1`. */
+export const SERVICE_KEY_FRAGMENT = 'key-1'
 /** Profile rule: the longest `client_metadata.client_name`, in UTF-16 code units. */
 export const CLIENT_NAME_MAX = 200
 
@@ -76,20 +78,20 @@ export interface RequestClaims {
  * host and port)? Anything that is not such a URL is not. Never throws.
  */
 export function onOrigin (origin: unknown, uri: unknown): boolean {
-  if (typeof origin !== 'string' || typeof uri !== 'string') return false
-  try {
-    const u = new URL(uri)
-    return u.protocol === 'https:' && u.origin === origin && u.username === '' && u.password === ''
-  } catch {
-    return false
-  }
+  return typeof placed(origin, uri) === 'object'
+}
+
+/** The one rule behind `onOrigin`, with the URL it parsed (once): the URL, or why not. */
+function placed (origin: unknown, uri: unknown): URL | 'not a URL' | 'elsewhere' {
+  if (typeof origin !== 'string' || typeof uri !== 'string') return 'not a URL'
+  let u: URL
+  try { u = new URL(uri) } catch { return 'not a URL' }
+  return u.protocol === 'https:' && u.origin === origin && u.username === '' && u.password === '' ? u : 'elsewhere'
 }
 
 export type LinkRead =
   | { ok: true, clientId: string, did: string, requestUri: string, location: Location }
   | { ok: false, reason: string }
-
-const isUrl = (s: string): boolean => { try { new URL(s); return true } catch { return false } }
 
 /**
  * Read the outer link. `appLink` is the wallet's address without query and
@@ -123,9 +125,10 @@ export function readLink (link: unknown, appLink: string): LinkRead {
     if (!did.startsWith('did:webvh:')) return no('the service DID is not a did:webvh')
     const where = locate(did)
     if ('error' in where) return no(where.error)
-    if (!isUrl(requestUri)) return no('request_uri is not a URL')
-    if (!onOrigin(where.origin, requestUri)) return no('request_uri is not on the origin of the service DID')
-    return Object.freeze({ ok: true as const, clientId, did, requestUri: new URL(requestUri).href, location: Object.freeze({ ...where }) })
+    const at = placed(where.origin, requestUri)
+    if (at === 'not a URL') return no('request_uri is not a URL')
+    if (at === 'elsewhere') return no('request_uri is not on the origin of the service DID')
+    return Object.freeze({ ok: true as const, clientId, did, requestUri: at.href, location: Object.freeze({ ...where }) })
   } catch {
     return no('not a login link')
   }
@@ -157,10 +160,11 @@ export async function checkRequestObject (jwt: unknown, o: { clientId: string, s
     const read = jwsRead(jwt)
     if (!read.ok) return no(read.reason)
     if (read.header.typ !== REQUEST_TYP) return no(`typ is not ${REQUEST_TYP}`)
-    // OpenID4VP 1.0: the key is identified by `kid` among the keys of the DID document (a deactivated service has none)
-    const kid = read.header.kid
-    const key = facts.keys.find((k) => k.id === kid)
-    if (!key) return no('kid is not a key of the service DID at its current head')
+    // OpenID4VP 1.0: the key is identified by `kid` in the DID document. Profile rule: the document of the head
+    // names exactly one key for `authentication`, `<DID>#key-1`, and `kid` is its id (a deactivated service has none).
+    const key = facts.keys.length === 1 && facts.keys[0]!.id === `${facts.did}#${SERVICE_KEY_FRAGMENT}` ? facts.keys[0]! : null
+    if (key === null) return no(`the service DID does not name exactly one authentication key, #${SERVICE_KEY_FRAGMENT}, at its current head`)
+    if (read.header.kid !== key.id) return no('kid is not the key of the service DID at its current head')
     const checked = await jwsVerify(jwt, rawOfMultikey(key.multikey))
     if (!checked.ok) return no(checked.reason)
     const c = checked.payload
@@ -181,15 +185,12 @@ export async function checkRequestObject (jwt: unknown, o: { clientId: string, s
     if (!isObj(md) || !Array.isArray(md.subject_syntax_types_supported) || !md.subject_syntax_types_supported.every((x) => typeof x === 'string')) return no('client_metadata.subject_syntax_types_supported is missing')
     if (Object.hasOwn(md, 'client_name') && typeof md.client_name !== 'string') return no('client_metadata.client_name is not text')
     if (typeof md.client_name === 'string' && md.client_name.length > CLIENT_NAME_MAX) return no(`client_metadata.client_name is longer than ${CLIENT_NAME_MAX} characters`)
-    if (!Number.isInteger(c.iat) || !Number.isInteger(c.exp)) return no('iat or exp is missing')
-    const iat = c.iat as number, exp = c.exp as number
-    if (exp <= iat) return no('exp is not later than iat')
-    if (has('nbf') && !Number.isInteger(c.nbf)) return no('nbf is not a number')
-    if (exp - iat > REQUEST_LIFETIME_S) return no('valid for longer than this profile allows')
+    // the window, its form included, is one rule (`checkWindow`)
     const late = checkWindow(c as unknown as RequestClaims, nowS as number)
     if (late) return no(late)
-    if (!isUrl(c.redirect_uri as string)) return no('redirect_uri is not a URL')
-    if (!onOrigin(facts.origin, c.redirect_uri)) return no('redirect_uri is not on the HTTPS origin of the service DID')
+    const back = placed(facts.origin, c.redirect_uri)
+    if (back === 'not a URL') return no('redirect_uri is not a URL')
+    if (back === 'elsewhere') return no('redirect_uri is not on the HTTPS origin of the service DID')
     return { ok: true, claims: freezeDeep(c) as Readonly<RequestClaims> }
   } catch {
     return no('cannot be checked')
@@ -201,16 +202,21 @@ export async function checkRequestObject (jwt: unknown, o: { clientId: string, s
  * `nowS` (whole seconds), or null. The window is half-open, `iat` (with
  * skew) up to but excluding `exp`: RFC 7519 4.1.4, "the expiration time on or
  * after which the JWT MUST NOT be accepted for processing ... the current
- * date/time MUST be before the expiration date/time". Never throws: a window
- * whose `iat` or `exp` is not an integer, an `nbf` that is there and not an
- * integer, or a time that is not a safe integer never holds.
+ * date/time MUST be before the expiration date/time". The form of the window
+ * is part of the rule: `exp` later than `iat`, and at most
+ * `REQUEST_LIFETIME_S` after it. `checkRequestObject` decides with this
+ * function and nothing beside it. Never throws: a window whose `iat` or
+ * `exp` is not an integer, an `nbf` that is there and not an integer, or a
+ * time that is not a safe integer never holds.
  */
 export function checkWindow (c: Pick<RequestClaims, 'iat' | 'exp' | 'nbf'>, nowS: number): string | null {
   try {
     if (!isObj(c)) return 'not a window'
     const iat: unknown = c.iat, exp: unknown = c.exp, nbf: unknown = c.nbf
     if (!Number.isInteger(iat) || !Number.isInteger(exp)) return 'iat or exp is missing'
+    if ((exp as number) <= (iat as number)) return 'exp is not later than iat'
     if (nbf !== undefined && !Number.isInteger(nbf)) return 'nbf is not a number'
+    if ((exp as number) - (iat as number) > REQUEST_LIFETIME_S) return 'valid for longer than this profile allows'
     if (!Number.isSafeInteger(nowS)) return 'the time is not a whole number of seconds'
     if ((iat as number) > nowS + CLOCK_SKEW_S || (nbf !== undefined && (nbf as number) > nowS + CLOCK_SKEW_S)) return 'not yet valid'
     if (nowS >= (exp as number)) return 'expired'
