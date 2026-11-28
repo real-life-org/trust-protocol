@@ -229,7 +229,9 @@ promises, whose task is to break it (a trace that violates a promise, an
 omission that tips one, an assumption that does not hold on the wire);
 then the library, which runs the traces; last a short normative text for
 the flow, written once from what runs. Nothing counts as done while its
-checks have not run.
+checks have not run. If the number of blockers rises in two review rounds
+in a row, stop answering the findings one by one: examine the design of
+the part they cluster in first.
 
 A change also updates, where it touches them:
 
