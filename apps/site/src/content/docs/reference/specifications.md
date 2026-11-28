@@ -22,7 +22,7 @@ What holds, part by part, is in [`spec/status.json`](https://github.com/real-lif
 | [Membership Tasks](https://github.com/real-life-org/trust-protocol/blob/main/spec/membership-tasks.md) | Layer 4, transport of membership changes | 0.21.1-draft | Mostly built; one part built differently, two in part |
 | [Message Tasks](https://github.com/real-life-org/trust-protocol/blob/main/spec/message-tasks.md) | Layer 3, direct messages and the block | 0.2.0-draft | Partly built |
 | [Delivery Contract](https://github.com/real-life-org/trust-protocol/blob/main/spec/delivery-contract.md) | Service behind a port | 0.85.2-draft | Built, with the gaps listed |
-| [VTI mediator adapter](https://github.com/real-life-org/trust-protocol/blob/main/spec/adapter-vti-mediator.md) | Delivery profile | 0.30.0-draft | Built, with one deviation and the gaps listed |
+| [VTI mediator adapter](https://github.com/real-life-org/trust-protocol/blob/main/spec/adapter-vti-mediator.md) | Delivery profile | 0.30.0-draft | Built, with the differences and gaps listed |
 | [Replication Contract](https://github.com/real-life-org/trust-protocol/blob/main/spec/replication-contract.md) | Service behind a port | 0.26.0-draft | Not built as a contract; parts used by the group log |
 | [Personhood Predicates](https://github.com/real-life-org/trust-protocol/blob/main/spec/personhood-predicates.md) | Cross-cutting | 0.12.0-draft | Not verified |
 | [Succession](https://github.com/real-life-org/trust-protocol/blob/main/spec/succession.md) | Cross-cutting | 0.2.0-draft | Parked; direction changed ([direction](https://github.com/real-life-org/trust-protocol/blob/main/spec/direction/identity.md)) |

@@ -5,8 +5,8 @@
 >
 > | Part | Status | Note |
 > |---|---|---|
-> | §4.4, §7 Unattested exchange profile and ingest admission | partly built | Used by the stage-1 group log exchange. Differences: [D1](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md), the header of [`lib/src/access/exchange.ts`](https://github.com/real-life-org/trust-protocol/blob/main/lib/src/access/exchange.ts). |
-> | §9 Adapter registration | not built | No registered adapter. |
+> | §4.4, §6, §7 Unattested exchange profile, session authentication over the pair channel and ingest admission | partly built | Used by the stage-1 group log exchange. Differences: [D1](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md), the header of [`lib/src/access/exchange.ts`](https://github.com/real-life-org/trust-protocol/blob/main/lib/src/access/exchange.ts). |
+> | §9 Adapter registration | not built | No registered adapter. Differences: the header of [`lib/src/access/exchange.ts`](https://github.com/real-life-org/trust-protocol/blob/main/lib/src/access/exchange.ts). |
 > | §5 The sixteen promises | not verified |  |
 >
 > The group log of today runs; the future substrate of groups is under review. The text's header and status section call it converged and point to files that are not in this repository.
