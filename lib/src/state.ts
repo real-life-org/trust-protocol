@@ -99,6 +99,29 @@ export interface SharedConnectEnactment {
 }
 export interface SharedConnectState { enactments: Record<string, SharedConnectEnactment> }
 
+// ── login: what is kept per service ────────────────────────────────────
+
+/** The person's identifier toward one service: its DID log (did-log) as written, and the counter of
+ *  the key that holds (the `index` of `KeyProvider.loginLogKey`). Never replaced: the log stays or is
+ *  continued, the counter never falls (login/state.ts). */
+export interface LoginIdentity {
+  log: Array<Record<string, Json>>
+  index: number
+}
+/** One service the person logged into, under the SCID of its verified DID log. Of the service only
+ *  the head is kept: the number of entries of the log last taken and the `versionId` of the last
+ *  one, which covers every entry before it. `deactivated` is written once and stays. */
+export interface LoginService {
+  did: string
+  versions: number
+  head: string
+  deactivated?: true
+  identity: LoginIdentity
+}
+/** The services the person logged into, keyed by SCID (login/state.ts). An entry arises only when
+ *  the person confirms a login, never from what a link or a host names. */
+export interface LoginsState { services: Record<string, LoginService> }
+
 // ── Message Tasks: the block and the rates ─────────────────────────────
 
 /** What Message Tasks 0.2 keeps on the holder (message/holder.ts). The
