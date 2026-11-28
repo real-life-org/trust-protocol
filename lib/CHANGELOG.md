@@ -10,11 +10,13 @@ Codec 7: the holder's state gains the slice `logins` (experimental). No holder a
   that holds). Schema `schemas/holder-state-v7.schema.json`, the generated `HolderStateV7`, the
   codec's validator 7.
 - Migration 6 → 7 adds the empty slice; the fixtures of codec 6 are kept and read through it, those
-  of codec 7 (`test/fixtures/state-v7*.json`) hold two services, one of them deactivated.
+  of codec 7 are `test/fixtures/state-v7*.json`, of which `state-v7.json` holds two services, one of
+  them deactivated.
 - The module `login/state` (not exported through an entry point) holds the rules of the slice:
   `relate` and `refusal` judge a verified service log against the head held, `goesOn` whether a new
   state of the slice may follow an old one, `violations` one state; `admit` and `advance` are the
-  only two changes. The invariants (`createHolder(..., { invariants: true })`) run `violations` as
+  only two changes. The codec's validator 7 runs the rules of one state on every service it reads or
+  writes, so a state that loads is one the two changes can continue. The invariants (`createHolder(..., { invariants: true })`) run `violations` as
   `login-state` and `goesOn` as `login-goes-on`.
 - `ServiceFacts.versionIds`: the `versionId` of every entry of the verified service log, in order.
 

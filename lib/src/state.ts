@@ -113,7 +113,7 @@ export interface LoginIdentity {
 }
 /** One service the person logged into, under the SCID of its verified DID log. Of the service only
  *  the head is kept: the number of entries of the log last taken and the `versionId` of the last
- *  one, which covers every entry before it. `deactivated` is written once and stays. */
+ *  one, which is chained to the content of every entry before it. `deactivated` is written once and stays. */
 export interface LoginService {
   did: string
   versions: number

@@ -37,6 +37,7 @@
 // lib/test/fixtures/state-v3-lib-0.8.json).
 import { jcs } from './core.js';
 import { TASK_NAMESPACE } from './task-uri.js';
+import { serviceViolations } from './login/state.js';
 /** The codec this library writes. */
 export const CODEC = 7;
 /**
@@ -469,7 +470,7 @@ const codecShape = (n) => obj({
     // codec 6: the shared-connect enactments (shared-connect-holder.ts)
     ...(n >= 6 ? { sharedConnect: obj({ enactments: keyed(sharedConnectEnactment, 'id') }) } : {}),
     // codec 7: the services the person logged into, keyed by SCID, which the value does not repeat (login/state.ts)
-    ...(n >= 7 ? { logins: obj({ services: rec(loginService) }) } : {}),
+    ...(n >= 7 ? { logins: obj({ services: loginServices }) } : {}),
 });
 /** a non-empty array */
 const filled = (v) => (x, p) => {
@@ -477,10 +478,19 @@ const filled = (v) => (x, p) => {
     if (x.length < 1)
         fail(p, 'at least one element expected');
 };
-const loginService = obj({
+const loginServiceShape = obj({
     did: str, versions: positive, head: str,
     identity: obj({ log: filled(anyObj), index: natural }),
 }, { deactivated: lit(true) });
+/** the shape, then the rules of one service (login/state.ts): what loads is what `admit` and `advance` can continue */
+const loginServices = (x, p) => {
+    rec(loginServiceShape)(x, p);
+    for (const [scid, s] of Object.entries(x)) {
+        const [broken] = serviceViolations(scid, s);
+        if (broken !== undefined)
+            fail(`${p}.${scid}`, `login service: ${broken}`);
+    }
+};
 const sharedConnectEnactment = obj({
     id: str, role: lit('inviter', 'responder'), label: str, did: str,
     relays: arr(obj({ kind: str, address: str }, { multiaddrs: arr(str) })),

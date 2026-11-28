@@ -590,8 +590,12 @@ the state as opaque JSON and gives it back; the library decodes it
   against the library's `HolderState`, and the tests hold each schema
   against the codec's validator on the fixtures and on mutations of them.
   Rules only the codec states: a record's id equals its key, an
-  envelope's `rkid` equals its recipient's `keyAgreement`, and a set of
-  strings is sorted.
+  envelope's `rkid` equals its recipient's `keyAgreement`, a set of
+  strings is sorted, and a service of `logins` keeps the rules of
+  `login/state` (`serviceViolations`: the DID names the SCID it stands
+  under, the head is the `versionId` of entry `versions`, the identifier's
+  log has numbered entries with the members of a log entry, the key counter
+  is no greater than the entries after the first).
 
 **Writing a Store adapter.** Implement `read(): Promise<{state, version}>`
 (a deep, independent copy; `null` state and version for an empty store) and
