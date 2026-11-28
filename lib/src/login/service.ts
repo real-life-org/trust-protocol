@@ -18,7 +18,7 @@
 // randomness.
 
 import { jcs } from '../core.js'
-import { fromJsonl, verify, type Version } from '../did-log/log.js'
+import { fromJsonl, loginKeys, multikey, verify, type Version } from '../did-log/log.js'
 import { webvh, webvhSyntax } from '../did-log/profiles.js'
 
 /** The name of the login profile; it is part of the derivation context. */
@@ -72,6 +72,10 @@ export interface ServiceFacts {
   /** the `versionId` of its head */
   readonly head: string
   readonly deactivated: boolean
+  /** the keys the DID document of the head names for `authentication` (`loginKeys` of did-log): the
+   *  id of each (`<DID>#<fragment>`) and its Ed25519 public key as a Multikey. Frozen; empty for a
+   *  deactivated head. What a service signs (a Request Object) is checked against these. */
+  readonly keys: ReadonlyArray<{ readonly id: string, readonly multikey: string }>
 }
 
 declare const verifiedService: unique symbol
@@ -123,6 +127,8 @@ export async function verifyService (did: unknown, logText: unknown, now: Date):
       versions: r.versions.length,
       head: r.head.versionId,
       deactivated: r.head.deactivated,
+      // a deactivated DID keeps the document of its last head, but signs nothing any more
+      keys: Object.freeze(r.head.deactivated ? [] : loginKeys(r.head.doc).map((k) => Object.freeze({ id: k.id, multikey: multikey(k.raw) }))),
     }))
     return { ok: true, service, head: r.head, deactivated: r.head.deactivated }
   } catch {
