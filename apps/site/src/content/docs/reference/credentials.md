@@ -1,6 +1,6 @@
 ---
 title: Credentials
-description: "The three verifiable credentials of the protocol: who issues each to whom, what it does, where its rules, schema and vectors are."
+description: "Verifiable credentials in the Encounter Layer, Membership Tasks and Access Layer: who issues each to whom, what it does, where its rules, schema and vectors are."
 specs: [access-layer, encounter-layer, membership-tasks, succession, trust-layer]
 ---
 
