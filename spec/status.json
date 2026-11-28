@@ -103,9 +103,9 @@
       "evidence": ["lib/src/identity.ts", "lib/test/identity.test.mjs", "vectors/identity-derivation.json", "lib/src/holder-api.ts"]
     },
     "direction-identity": {
-      "short": "An identifier that survives a key change, linked devices and guardians are planned, not in the library.",
-      "long": "The library has neither identifiers with a log nor linked devices, generated personal keys or guardians.",
-      "evidence": ["lib/src/keys-seed.ts", "lib/src/holder-api.ts", "lib/test/multi-device-baseline.test.mjs"]
+      "short": "An identifier that survives a key change, linked devices and guardians are planned; the library's holder has none of them.",
+      "long": "The library's holder has neither identifiers with a log nor linked devices, generated personal keys or guardians; its experimental entry point `./did-log` writes and verifies the log of a login identifier and is used by no holder act.",
+      "evidence": ["lib/src/keys-seed.ts", "lib/src/holder-api.ts", "lib/src/did-log.ts", "lib/test/multi-device-baseline.test.mjs"]
     },
     "vti-adapter": {
       "short": "The library implements this adapter; the wire binding under `binding/` has live probes against a public development instance of the mediator.",
