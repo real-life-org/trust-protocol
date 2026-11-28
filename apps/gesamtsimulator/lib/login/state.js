@@ -1,0 +1,199 @@
+// GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
+// Source of truth: lib/src/*.ts. CI enforces freshness (--check).
+// login/state — what the holder keeps per service the person logged into
+// (`HolderState.logins`), and the rules of its change. Experimental.
+//
+// Of a service the holder keeps the head of its DID log, not the log:
+// `versions` entries, the last of them with the `versionId` `head`. A
+// `versionId` covers every entry before it, so a log that was verified
+// continues the head held exactly when it has at least `versions` entries
+// and its entry number `versions` carries `head` (`relate`). The log itself
+// is fetched and verified again at every login.
+//
+// Three rules, each at one place:
+//
+//   relate, refusal   how a verified log stands to the head held, and
+//                     whether a request checked under it may be answered
+//   goesOn            whether a new state of the slice may follow an old
+//                     one: no service disappears, no head goes back, a
+//                     deactivation stays, an identifier is never replaced
+//   admit, advance    the only two ways the slice changes; each checks its
+//                     result with `goesOn` and `violations` and throws if
+//                     the result breaks them (a defect of this module,
+//                     never an answer to an input)
+//
+// Nothing is kept for a service the person did not confirm: `advance` only
+// looks a service up, `admit` is the confirmation. So what a link or a host
+// names never fills the state.
+//
+// Pure and synchronous: no clock, no randomness, no key, no transport. The
+// functions never change what they are given.
+import { jcs } from '../core.js';
+/** The one rule for "the verified log is the one held or continues it". */
+export function relate(held, versionIds) {
+    if (versionIds.length < held.versions)
+        return 'behind';
+    if (versionIds[held.versions - 1] !== held.head)
+        return 'diverges';
+    return versionIds.length === held.versions ? 'same' : 'extends';
+}
+const heldOf = (logins, scid) => Object.hasOwn(logins.services, scid) ? logins.services[scid] : undefined;
+/**
+ * The one rule for the state held against a verified service log: may a
+ * request checked under `seen` be answered? An unknown service may, unless
+ * its head is deactivated. A known one may if `seen` names the DID held, its
+ * log is the one held or continues it, and neither head is deactivated.
+ * Every gate before the transport asks this function, and `admit` and
+ * `advance` decide with it.
+ */
+export function refusal(logins, seen) {
+    const held = heldOf(logins, seen.scid);
+    if (held !== undefined) {
+        if (held.did !== seen.did)
+            return 'moved';
+        const r = relate(held, seen.versionIds);
+        if (r === 'behind' || r === 'diverges')
+            return 'newer';
+        if (held.deactivated === true)
+            return 'deactivated';
+    }
+    return seen.deactivated ? 'deactivated' : null;
+}
+// ── what holds of one state ────────────────────────────────────────────
+const versionIdAt = (entry) => (entry !== null && typeof entry === 'object' ? entry.versionId : undefined);
+const numbered = (versionId, n) => typeof versionId === 'string' && versionId.startsWith(`${n}-`) && versionId.length > `${n}-`.length;
+/**
+ * What holds of the slice beyond its shape (the codec checks the shape): a
+ * service stands under the SCID its DID names, its head is the `versionId`
+ * of entry `versions`, its identifier has a log whose entries are numbered
+ * from 1, and a key counter no greater than the number of entries after the
+ * first. Returns the breaches, in the order of the keys.
+ */
+export function violations(logins) {
+    const out = [];
+    for (const scid of Object.keys(logins.services).sort()) {
+        const s = logins.services[scid];
+        if (!s.did.startsWith(`did:webvh:${scid}:`))
+            out.push(`${scid}: the DID does not name this SCID`);
+        if (!Number.isSafeInteger(s.versions) || s.versions < 1 || !numbered(s.head, s.versions))
+            out.push(`${scid}: the head is not the versionId of entry ${s.versions}`);
+        if (s.deactivated !== undefined && s.deactivated !== true)
+            out.push(`${scid}: deactivated is not true`);
+        const id = s.identity;
+        if (!Array.isArray(id.log) || id.log.length < 1) {
+            out.push(`${scid}: the identifier has no log`);
+            continue;
+        }
+        const off = id.log.findIndex((e, i) => !numbered(versionIdAt(e), i + 1));
+        if (off !== -1)
+            out.push(`${scid}: entry ${off + 1} of the identifier's log is not numbered ${off + 1}`);
+        if (!Number.isSafeInteger(id.index) || id.index < 0 || id.index > id.log.length - 1)
+            out.push(`${scid}: the key counter is not between 0 and the entries after the first`);
+    }
+    return out;
+}
+// ── what holds between two states ──────────────────────────────────────
+const sameEntry = (a, b) => a === b || jcs(a) === jcs(b);
+function identityGoesOn(before, after) {
+    if (after === before)
+        return null;
+    if (after.index < before.index)
+        return 'the key counter fell';
+    if (after.log !== before.log) {
+        if (after.log.length < before.log.length)
+            return "the identifier's log got shorter";
+        for (let i = 0; i < before.log.length; i++)
+            if (!sameEntry(before.log[i], after.log[i]))
+                return `entry ${i + 1} of the identifier's log changed`;
+    }
+    return null;
+}
+/**
+ * The one rule for "a new state may follow an old one". Every service held
+ * is still held, under the same DID; its head has not gone back (fewer
+ * entries, or another `versionId` at the same number); a deactivation
+ * stays; its identifier is the one held or continues it, entry for entry,
+ * with no lower key counter. Returns the breaches, in the order of the keys.
+ *
+ * That a head with more entries continues the one held cannot be read from
+ * two states: only the verified log shows it (`relate`), and `advance` is
+ * the one place that moves a head.
+ */
+export function goesOn(before, after) {
+    const out = [];
+    if (after.services === before.services)
+        return out;
+    for (const scid of Object.keys(before.services).sort()) {
+        const b = before.services[scid];
+        const a = heldOf(after, scid);
+        if (a === b)
+            continue;
+        if (a === undefined) {
+            out.push(`${scid}: a service held is gone`);
+            continue;
+        }
+        if (a.did !== b.did)
+            out.push(`${scid}: the DID changed`);
+        if (a.versions < b.versions || (a.versions === b.versions && a.head !== b.head))
+            out.push(`${scid}: the head went back`);
+        if (b.deactivated === true && a.deactivated !== true)
+            out.push(`${scid}: a deactivation was taken back`);
+        const id = identityGoesOn(b.identity, a.identity);
+        if (id !== null)
+            out.push(`${scid}: ${id}`);
+    }
+    return out;
+}
+/** The postcondition of both changes: the result follows the state before and holds by itself. */
+function settled(who, before, after) {
+    const broken = [...goesOn(before, after), ...violations(after)];
+    if (broken.length > 0)
+        throw new Error(`login/state ${who}: the result breaks the rules of the slice: ${broken[0]}`);
+    return after;
+}
+const headOf = (seen) => ({ versions: seen.versionIds.length, head: seen.versionIds[seen.versionIds.length - 1] });
+/**
+ * The person confirms the first login at a service: the service is kept
+ * with the head it was verified under, and the identifier written for it.
+ * Only for a service not held (`known`: an identifier is never replaced)
+ * whose head is not deactivated. `identity` is copied.
+ */
+export function admit(logins, seen, identity) {
+    if (heldOf(logins, seen.scid) !== undefined)
+        return { ok: false, why: 'known' };
+    if (refusal(logins, seen) !== null)
+        return { ok: false, why: 'deactivated' };
+    const service = {
+        did: seen.did,
+        ...headOf(seen),
+        identity: { log: structuredClone(identity.log), index: identity.index },
+    };
+    // a fresh object without a prototype chain to write through: `scid` is a key, never a path
+    const services = { ...logins.services };
+    Object.defineProperty(services, seen.scid, { value: service, enumerable: true, writable: true, configurable: true });
+    return { ok: true, logins: settled('admit', logins, { services }), change: 'admitted' };
+}
+/**
+ * A verified log of a service that is held: the head moves to it if it
+ * continues the one held, and a deactivated head is kept as such. For a
+ * service not held nothing is kept (`unknown`), a deactivation neither. A
+ * log that is not the one held and does not continue it changes nothing
+ * (`newer`), nor does one under another DID (`moved`). A service held as
+ * deactivated stays as it is.
+ */
+export function advance(logins, seen) {
+    const held = heldOf(logins, seen.scid);
+    if (held === undefined)
+        return { ok: false, why: 'unknown' };
+    const why = refusal(logins, seen);
+    if (why === 'newer' || why === 'moved')
+        return { ok: false, why };
+    if (held.deactivated === true)
+        return { ok: true, logins: logins, change: 'none' };
+    const moves = relate(held, seen.versionIds) === 'extends';
+    if (!moves && !seen.deactivated)
+        return { ok: true, logins: logins, change: 'none' };
+    const service = { ...held, ...headOf(seen), ...(seen.deactivated ? { deactivated: true } : {}) };
+    const after = { services: { ...logins.services, [seen.scid]: service } };
+    return { ok: true, logins: settled('advance', logins, after), change: seen.deactivated ? 'deactivated' : 'advanced' };
+}

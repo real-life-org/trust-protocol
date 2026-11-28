@@ -75,6 +75,9 @@ export interface HolderState {
   /** shared-connect 0.1 on the holder (shared-connect-holder.ts): the enactments this holder opened or
    *  joined, each with its flow snapshot, until complete, declined or failed and then retained */
   sharedConnect: SharedConnectState
+  /** the services the person logged into, keyed by SCID: the head of each service's DID log and the
+   *  person's identifier toward it (login/state.ts). Experimental; no act fills it yet */
+  logins: LoginsState
 }
 
 /** One shared-connect enactment on the holder. `flow` is the step machine's snapshot
@@ -925,6 +928,7 @@ export function emptyState (codec: number): HolderState {
     acts: {},
     encounter: { challenges: {}, records: {}, introductions: {}, offers: {}, designators: {}, declarations: {} },
     sharedConnect: { enactments: {} },
+    logins: { services: {} },
     joining: { preludes: {}, invites: {}, surfaced: [], declined: [] },
     messages: { blocked: [], rates: {}, ready: [], records: {}, inbox: {} },
   }

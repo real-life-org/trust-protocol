@@ -69,6 +69,8 @@
 //
 //   messages    a block names a relationship the holder holds (Message
 //               Tasks 6010)
+//   login-state the services held (`logins`) keep the rules of the slice
+//               beyond its shape (login/state.ts `violations`)
 //
 // Over one commit (transitionViolations):
 //   commitSeq   strictly +1 per commit; lastWhen never falls (4.7)
@@ -164,6 +166,9 @@
 //               record or aged at lastWhen (5290)
 //   introductions  an act leaves only past its absolute lifetime (8310)
 //   groups      a held group and its roster members stay (removal is not built)
+//   login-goes-on  the services held go on: none disappears, no head goes
+//               back, a deactivation stays, an identifier is never replaced
+//               (login/state.ts `goesOn`)
 //
 // Choices where the brief and the note leave them open (PR 5):
 //   - "effects holds only completed digests" is read as: an entry enters
@@ -186,6 +191,7 @@ import { isKnownDuty } from './codec.js';
 import { communityLabel } from './identity.js';
 import { challengeAged } from './encounter.js';
 import { ACT_EXPIRY, ACT_SKEW } from './introduction.js';
+import { goesOn as loginsGoOn, violations as loginViolations } from './login/state.js';
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const big = (d) => BigInt(d);
 const isHusk = (r) => r.chainedInto !== null;
@@ -341,6 +347,8 @@ export function stateViolations(state) {
         if (!Object.hasOwn(state.relationships, r))
             v.push({ invariant: 'messages', detail: `blocked ${r} names no relationship` });
     socialViolations(v, state);
+    for (const detail of loginViolations(state.logins))
+        v.push({ invariant: 'login-state', detail });
     const contacts = Object.values(state.contacts);
     const positions = new Set();
     for (const c of contacts) {
@@ -962,6 +970,8 @@ export function transitionViolations(before, after, op) {
         if (!Object.hasOwn(after.duties, d.id) && !dutyDrops(before, after, d, op))
             v.push({ invariant: 'duties', detail: `${d.id} (${d.kind}) disappeared by ${op.kind}${op.kind === 'act' ? ' ' + op.command : ''} without a rule` });
     }
+    for (const detail of loginsGoOn(before.logins, after.logins))
+        v.push({ invariant: 'login-goes-on', detail });
     return v;
 }
 /** Both: the commit's invariants and those of the state it leaves. */

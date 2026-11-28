@@ -75,6 +75,8 @@
     "dist/shared-connect-holder.*",
     "dist/holder-state-v6.*",
     "schemas/holder-state-v6.schema.json",
+    "dist/holder-state-v7.*",
+    "schemas/holder-state-v7.schema.json",
     "dist/connection-seed.*",
     "dist/did-log.*",
     "dist/did-log/",

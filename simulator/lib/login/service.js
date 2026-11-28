@@ -99,6 +99,7 @@ export async function verifyService(did, logText, now) {
             method: 'did:webvh',
             origin: where.origin,
             logUrl: where.logUrl,
+            versionIds: Object.freeze(r.versions.map((v) => v.versionId)),
             versions: r.versions.length,
             head: r.head.versionId,
             deactivated: r.head.deactivated,
