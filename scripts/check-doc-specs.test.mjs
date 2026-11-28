@@ -98,7 +98,7 @@ test('pages that state protocol rules are pending when those specifications chan
     assert.ok(pendingFor(spec).includes('get-started/try-it.md'), `try-it.md for ${spec}`)
   }
   assert.ok(pendingFor('encounter-layer').includes('get-started/implement.md'))
-  assert.ok(pendingFor('identity-layer').includes('get-started/implement.md'))
+  for (const spec of ['identity-layer', 'trust-layer', 'delivery-contract', 'adapter-vti-mediator']) assert.ok(pendingFor(spec).includes('get-started/implement.md'), `implement.md for ${spec}`)
 })
 
 test('pages that list registered task types are pending when a registering specification changes', () => {
