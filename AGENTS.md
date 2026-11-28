@@ -148,8 +148,11 @@ Where the library knowingly reads a specification against its text, the
 reading is documented in one of three places: a row in
 `lib/DEVIATIONS.md`, the header comment of the source file, or a named
 test; `spec/status.json` names the place at the part it concerns. A row in
-`lib/DEVIATIONS.md` carries the issue that asks for the text to settle
-it; `lib/test/deviations.test.mjs` ties rows and `DEVIATION <id>` markers
+`lib/DEVIATIONS.md` carries an issue: the public place to object to the
+reading, open until the flow it belongs to has its normative text. The
+issue states the question and links to the row; it does not restate the
+row, so what holds is said once, in the register and the place it names.
+`lib/test/deviations.test.mjs` ties rows and `DEVIATION <id>` markers
 in `lib/src/` together, and `scripts/check-deviations-issues.mjs` (CI)
 fails once such an issue is closed while its row still stands.
 
@@ -199,6 +202,34 @@ live and changes only in a change of its own that the author decides, not
 on the side of another pull request. Where a text and the library disagree, the
 library with its vectors and flows holds until the text is brought up to
 date. Never cite `spec/archive/` as the current state.
+
+A statement about the protocol is fixed by the means that fits its kind:
+
+- **Bytes on the wire** (formats, derivations, canonical forms, task
+  types): a schema and vectors, valid and invalid.
+- **Behaviour over time** (states, orders, restarts, duplicates): traces,
+  the runs of a flow as data, enumerated from a small model. The traces
+  bind: an implementation that does not reproduce them does not conform.
+  The model is the oracle, not the norm.
+- **Promises to people, attacks, what a third party learns, transitions
+  between versions, seams between layers, and what must never happen**:
+  text, read by an adversarial reviewer. A test shows what happens, not
+  what never may.
+
+The unit is a flow, one process such as two people connecting or a login
+at a service, not a layer. The layers stay the map: they say where a term,
+a wire form or a security consideration belongs. A flow's page states
+what the flow is for, its promises, its rules with the evidence for each,
+what is stated but not pinned, what the model leaves out, and the library
+version it was last run against.
+
+The order of work: the decisions; then the model and its traces; then an
+adversarial reading of the model, of what it leaves out and of the
+promises, whose task is to break it (a trace that violates a promise, an
+omission that tips one, an assumption that does not hold on the wire);
+then the library, which runs the traces; last a short normative text for
+the flow, written once from what runs. Nothing counts as done while its
+checks have not run.
 
 A change also updates, where it touches them:
 
