@@ -11,6 +11,7 @@
 > | §5.1 Device cards | not built |  |
 > | §5.3 Admission and removal | partly built | Built: admission. Not built: `member.remove`. |
 > | §5.4 Leave, pending exit, dissolve | partly built | Not built: the pending exit and its transition. Differences: [D2](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md), the header of [`lib/src/access/log.ts`](https://github.com/real-life-org/trust-protocol/blob/main/lib/src/access/log.ts). |
+> | §5.5 The group boundary (rule 5880) | built differently | Differences: the header of [`lib/src/access/exchange.ts`](https://github.com/real-life-org/trust-protocol/blob/main/lib/src/access/exchange.ts). |
 > | §7, §9.4 Key distribution and epoch transitions | not built | Beyond the genesis commitment. |
 > | §7.3 Authorization views | not built |  |
 > | `policy.change` | not built |  |

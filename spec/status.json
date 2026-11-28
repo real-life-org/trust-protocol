@@ -170,8 +170,8 @@
       "lastReconciled": "not reconciled",
       "textDigest": "sha256:ffc5423d0ec5199de5886326ac3145ce8e3c6aa7c3146d3ecaca9491886ce83f",
       "parts": [
-        { "sections": ["2", "2a", "5", "6", "6b"], "title": "Deliverable set, trust classes, stars, anchor mapping, profile", "status": "built", "evidence": ["lib/test/trust-classes.test.mjs", "lib/test/trust-star.test.mjs", "lib/test/trust-mapping.test.mjs", "lib/test/profile.test.mjs", "lib/test/trust-entries.test.mjs", "lib/README.md"], "note": "Rule 2300 (the frozen prior-candidate set): see §6a." },
-        { "sections": ["6a"], "title": "Continuity", "status": "partly-built", "differences": ["lib/src/trust/continuity.ts", "lib/test/trust-continuity.test.mjs#one-sided chaining"], "evidence": ["lib/src/trust/continuity.ts", "lib/test/trust-continuity.test.mjs", "lib/README.md"] },
+        { "sections": ["2", "2a", "5", "6", "6b"], "title": "Deliverable set, trust classes, stars, anchor mapping, profile", "status": "built", "differences": ["lib/src/trust/entries.ts", "lib/test/trust-entries.test.mjs#manual merge without entries", "lib/src/trust/profile.ts", "lib/test/profile.test.mjs#profile: a newer revision supersedes the one still owed"], "evidence": ["lib/test/trust-classes.test.mjs", "lib/test/trust-star.test.mjs", "lib/test/trust-mapping.test.mjs", "lib/test/profile.test.mjs", "lib/test/trust-entries.test.mjs", "lib/README.md"], "note": "Rule 2300 (the frozen prior-candidate set): see §6a." },
+        { "sections": ["6a"], "title": "Continuity", "status": "partly-built", "differences": ["lib/src/trust/continuity.ts", "lib/test/trust-continuity.test.mjs#one-sided chaining", "lib/src/trust/entries.ts", "lib/test/trust-entries.test.mjs#N4: the lineage-extension merge", "lib/test/trust-ported.test.mjs#trust (ported from anchor.test: review 4 — the other direction)"], "evidence": ["lib/src/trust/continuity.ts", "lib/test/trust-continuity.test.mjs", "lib/README.md"] },
         { "sections": ["8"], "title": "The Introduction Act", "status": "partly-built", "note": "Built in its three roles.", "differences": ["lib/src/introduction/holder.ts"], "evidence": ["lib/src/introduction/holder.ts", "lib/test/introduction-holder.test.mjs", "lib/README.md"] },
         { "sections": ["8.3"], "title": "The target designator", "status": "built-differently", "differences": ["lib/src/introduction/holder.ts"], "evidence": ["lib/src/introduction/holder.ts"] },
         { "sections": ["9.1"], "title": "Attestation", "status": "not-built", "note": "A documented option without an artifact." },
@@ -194,6 +194,7 @@
         { "sections": ["5.1"], "title": "Device cards", "status": "not-built", "evidence": ["lib/README.md"] },
         { "sections": ["5.3"], "title": "Admission and removal", "status": "partly-built", "note": "Built: admission. Not built: `member.remove`.", "evidence": ["lib/test/membership-holder.test.mjs", "lib/src/access/log.ts", "lib/README.md"] },
         { "sections": ["5.4"], "title": "Leave, pending exit, dissolve", "status": "partly-built", "note": "Not built: the pending exit and its transition.", "differences": ["D2", "lib/src/access/log.ts"], "evidence": ["lib/src/access/log.ts", "lib/test/access-log.test.mjs"] },
+        { "sections": ["5.5"], "title": "The group boundary (rule 5880)", "status": "built-differently", "differences": ["lib/src/access/exchange.ts"], "evidence": ["lib/src/access/exchange.ts"] },
         { "sections": ["7", "9.4"], "title": "Key distribution and epoch transitions", "status": "not-built", "note": "Beyond the genesis commitment.", "evidence": ["lib/README.md"] },
         { "sections": ["7.3"], "title": "Authorization views", "status": "not-built", "evidence": ["lib/README.md"] },
         { "title": "`policy.change`", "status": "not-built", "evidence": ["lib/README.md"] },
@@ -261,7 +262,7 @@
       "lastReconciled": "not reconciled",
       "textDigest": "sha256:3ef8e15eddb1a9c4394a713080bbf30e112d913364e00723053e417ec5ac57f5",
       "parts": [
-        { "sections": ["1", "1a", "1b", "2", "3", "3a", "3b", "4", "5", "6"], "title": "The adapter in the library", "status": "built", "evidence": ["lib/src/adapters/vti-mediator.ts", "lib/test/adapter-vti-mediator.test.mjs", "lib/README.md"] },
+        { "sections": ["1", "1a", "1b", "2", "3", "3a", "3b", "4", "5", "6"], "title": "The adapter in the library", "status": "built", "differences": ["lib/src/adapters/vti-mediator.ts"], "evidence": ["lib/src/adapters/vti-mediator.ts", "lib/test/adapter-vti-mediator.test.mjs", "lib/README.md"] },
         { "sections": ["1", "8"], "title": "The carrier context the key provider gives", "status": "built-differently", "differences": ["D7"], "evidence": ["lib/test/carrier-context.test.mjs"] },
         { "sections": ["1c"], "title": "The displayed card's instance", "status": "not-built", "note": "Not in the library: the host's and the wire's.", "evidence": ["lib/README.md"] },
         { "sections": ["7"], "title": "TSP framing", "status": "not-built", "note": "Not in the library: the TSP framing is the wire binding's; the repository's wire binding under `binding/` implements it.", "evidence": ["lib/README.md"] },
