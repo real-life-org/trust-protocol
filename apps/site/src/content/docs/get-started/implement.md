@@ -1,7 +1,7 @@
 ---
 title: Implement
 description: The library on npm, the test vectors, and the conformance runner.
-specs: [encounter-layer, identity-layer]
+specs: [encounter-layer, identity-layer, trust-layer, delivery-contract, adapter-vti-mediator]
 library: true
 ---
 
