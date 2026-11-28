@@ -68,8 +68,8 @@ export function renderHolderStateTypes (schema, n = 1) {
 // Source: lib/schemas/holder-state-v${n}.schema.json (NON-NORMATIVE: the
 // library's storage format at codec ${n}, not a protocol artifact). The
 // structural projection only; the codec's validator (codec.ts) and the
-// schema carry what a type cannot. holder-state-check.ts holds this type
-// and state.ts's HolderState against each other.
+// schema carry what a type cannot. holder-state-check.ts holds the newest
+// of these types and state.ts's HolderState against each other.
 import type { Json } from './core.js'
 
 ${doc(top.description, '')}export type HolderStateV${n} = ${render(top, 0)}
