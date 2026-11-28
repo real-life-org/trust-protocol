@@ -4,7 +4,8 @@
 
 A new entry point, `@real-life/trust-protocol/did-log` (experimental): the log of a login identifier
 in the did:webvh 1.0 format, written and verified without witnesses, watchers or a web location.
-Nothing in the root export or in the existing modules changes.
+Nothing in the root export changes; in the existing modules one refusal loses its rule reference
+(last point).
 
 - `create`, `rotate`, `deactivate` write the log and sign each entry through a `Signer`
   (`{ publicKey, sign }`, raw Ed25519 over the hash data, `diSignWith`), never with a private key;
@@ -43,6 +44,10 @@ Nothing in the root export or in the existing modules changes.
 - The method's name is a parameter (`Profile`); the profiles `vh` (did:vh, an editor's draft at
   DIF), `scidVh` (did:scid:vh:1 with the did:vh log format, an assumption) and `webvh(host)` with
   `webvhSyntax` ship with it. Not built: witnesses, watchers, `portable`.
+- Membership: evidence relayed by an anchor that is not on the roster of the group is refused
+  `failed(validation-failed)` without a rule reference. Before, the refusal named RLTP-MT-3750,
+  which is the rule for a receiver holding no state for the group; the text names no rule for an
+  unknown relayer.
 
 ## 0.25.0
 

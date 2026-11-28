@@ -114,8 +114,9 @@
 //     (the refusal names 3755), where 3750 disposes it incomplete(missing:
 //     group-state), a pending disposition this engine does not have; a
 //     relayer that is not on the roster of a group in phase `member` is
-//     refused validation-failed (the refusal names 3750; its key is
-//     unknown, so the document cannot be acknowledged)
+//     refused validation-failed without a rule reference (the text names
+//     no rule for it; its key is unknown, so the document cannot be
+//     acknowledged)
 //   - the accept's candidacy is false (the decision carries only accept
 //     or decline); surfacing a candidacy (3765) is not built
 //   - the in-library Access (localAccess): where createHolder gets no
@@ -695,7 +696,7 @@ const evidenceTask = (schema) => ({
             return refuse('validation-failed', 'RLTP-MT-3755');
         const m = g.roster[doc.issuer];
         if (!m)
-            return refuse('validation-failed', 'RLTP-MT-3750');
+            return refuse('validation-failed'); // no rule of the text names an unknown relayer
         return { keyAgreement: m.keyAgreement, ...contactOfMember(m) };
     },
     async prepare(ctx, doc, arr) {
