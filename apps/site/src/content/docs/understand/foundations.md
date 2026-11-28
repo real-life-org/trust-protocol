@@ -175,7 +175,7 @@ disclosure: a [continuity probe](term:ContinuityProbe)
 after the encounter detects possible earlier relationships from the
 shared history. The record side chooses among the matches and chains when
 it issues its mapping. The other side chains when it verifies that
-mapping. <!-- now:continuity -->In the library a re-encounter is chained into the existing relationship once the counterpart's continuity mapping verifies; two re-encounters at the same time can leave the chaining one-sided, each side keeping unchained a new relationship the other side chained. Details: the header of [`lib/src/trust/continuity.ts`](https://github.com/real-life-org/trust-protocol/blob/main/lib/src/trust/continuity.ts).<!-- /now:continuity -->
+mapping. <!-- now:continuity -->In the library, chaining requires a verified continuity mapping from the counterpart for the chosen prior relationship; two re-encounters at the same time can leave the chaining one-sided, each side keeping unchained a new relationship the other side chained. Details: the header of [`lib/src/trust/continuity.ts`](https://github.com/real-life-org/trust-protocol/blob/main/lib/src/trust/continuity.ts).<!-- /now:continuity -->
 
 Every artifact belongs to one audience class. Class P covers
 statements meant to be shown, such as the encounter credential, the
