@@ -13,8 +13,7 @@
 //
 // Codec 5 is the format of 0.13.0: codec 4 plus the group's authority log
 // at stage 1 (access/log.ts), its phase and its open sync requests, and
-// the events of joining and leaving. This library reads codecs 3, 4 and 5
-// and writes 5.
+// the events of joining and leaving.
 //
 // Codec 4 is the format of 0.10.0: codec 3 (lib 0.6.0; an acknowledgement
 // is sent when a service took it, failed, or its retries ended; it may be

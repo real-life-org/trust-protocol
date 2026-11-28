@@ -12,6 +12,10 @@
 //   connection DID      CONNECTION_INFO_PREFIX + Dc + Dn (Identity §13,
 //                       profile spec/adapter-vti-mediator.md §1)
 //
+// The epoch-0 content key of a founded group is derived from the root seed
+// under CONTENT_KEY_STAGE1_PREFIX and the group DID, where Identity §4 lets
+// nothing be derived from the root IKM except through its Sections 5 and 7.
+//
 // The provider reads no state. agree() asks the engine's release
 // (`allowed(rkid)`, from `addresses`) on EVERY call, cached key or not,
 // so a retired key is never revived from the cache. Derived keys are

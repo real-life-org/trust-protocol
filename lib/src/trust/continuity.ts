@@ -22,7 +22,8 @@
 // of the counterpart, mac1 under the prior key: the record side issues its
 // choice on a hit and holds it as a candidate (the standing mapping duty,
 // 6840); it chains when the counterpart's report or alignment naming the
-// chosen prior verifies (6970). The non-record side already chains only on
+// chosen prior verifies (6970), which chains on a match report against 6920
+// as well. The non-record side already chains only on
 // the record side's verified mapping (6900). 6900/6910 need the evidence
 // wording against 6970.
 //
