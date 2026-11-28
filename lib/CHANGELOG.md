@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.26.0
+
+A new entry point, `@real-life/trust-protocol/did-log` (experimental): the log of a login identifier
+in the did:webvh 1.0 format, written and verified without witnesses, watchers or a web location.
+Nothing in the root export or in the existing modules changes.
+
+- `create`, `rotate`, `deactivate` write the log and sign each entry through a `Signer`
+  (`{ publicKey, sign }`, raw Ed25519 over the hash data, `diSignWith`), never with a private key;
+  the entries are byte for byte those `diSign` writes with the same key. The public key is copied
+  when a call begins. The time of every entry is an input; the module reads no clock.
+- What `create`, `rotate` and `deactivate` return, `verify` takes under the same profile, as the
+  log of the same DID, with the time of the last written entry as the clock; otherwise they throw
+  with verify's reason and return nothing (also for `unsupported`, and for `deactivate` under
+  pre-rotation, never only the first of its two entries). `rotate` and `deactivate` take `profile`
+  and verify the log they continue first; an empty or broken log ends in an `Error`. Every public
+  key given to them must be 32 bytes.
+- `verify` checks a whole log (parameters, pre-rotation, the proof, `versionId`, the SCID, the entry
+  hash, `versionTime`, `state.id`) on a copy of its input and answers `ok`, `invalid` or
+  `unsupported` (a version or a feature not built, once the rest of the entry verifies; an unknown
+  version of `method` ends the check of its entry). Nothing in the log makes it throw; unusable
+  options (`now` without a finite time, a negative or non-finite `toleranceSec`, a profile of the
+  wrong form) throw an `Error`.
+- An entry may nest at most 32 levels; a deeper one is `invalid`. The future limit is `now` plus the
+  tolerance in whole milliseconds. Lists of the caller are read element by element; `sign` and a
+  profile's `syntax` are called with the caller's object as `this`.
+- Options, profile and signer are read once, when a call begins and before anything waits, into
+  the call's own frozen values; a change the caller makes afterwards changes nothing. A profile's
+  `did` must contain `{SCID}`; `method`, `parameters`, `family` and `syntax` are checked. A
+  profile's `syntax` must be a pure function; `verify` asks it at most once per `id` and takes an
+  answer that throws or is not `null` or `{ kind, reason }` as an invalid entry. A signer that fails
+  (whatever it throws) ends a writer in an `Error` with the failure as its cause. `create` refuses
+  `extraParameters`.
+- Under pre-rotation `deactivate` writes its second entry exactly one second after `time`, the
+  fraction kept.
+- `loginKeys` is the one rule for which keys of a document a login can use; `create` and `rotate`
+  check their result with it before signing and throw unless it yields at least one key, the
+  expected ones (`rotate` without a new key on a document the login cannot use throws).
+  `deactivate` does not ask for a login key.
+- `toJsonl`, `fromJsonl` (strict: at most one final newline), `didOf`, `didDocument`, `multikey`,
+  `rawOfMultikey`, `keyHash`.
+- The method's name is a parameter (`Profile`); the profiles `vh` (did:vh, an editor's draft at
+  DIF), `scidVh` (did:scid:vh:1 with the did:vh log format, an assumption) and `webvh(host)` with
+  `webvhSyntax` ship with it. Not built: witnesses, watchers, `portable`.
+
 ## 0.25.0
 
 The rest of trust-protocol#216 on the shared-connect holder, and the short messaging identity as an

@@ -113,6 +113,12 @@ the code in one place and the counterpart does not state a link; a contact
 met when any of its relationships came from an encounter, an introduction or
 an enactment that met. Trust goes only to a contact that met.
 
+The entry point `@real-life/trust-protocol/did-log` (experimental) writes
+and verifies the log of a login identifier in the did:webvh format, signed
+through a signing function the app passes; the
+[library README](https://github.com/real-life-org/trust-protocol/blob/main/lib/README.md#a-didwebvh-format-log-experimental)
+describes it.
+
 The [library README](https://github.com/real-life-org/trust-protocol/blob/main/lib/README.md)
 lists every act, every export and entry point, and for each module the
 sections of the specifications it implements.
