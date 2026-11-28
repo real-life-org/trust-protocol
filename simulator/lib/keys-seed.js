@@ -2,8 +2,8 @@
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
 // keys-seed — the library's default KeyProvider (lib Stage 2, note §3).
 //
-// Every key derives from one root seed exactly as identity.ts and
-// carrier-identity.ts derive it — the same HKDF (SHA-256, empty salt)
+// The keys listed below derive from one root seed exactly as identity.ts
+// and carrier-identity.ts derive it — the same HKDF (SHA-256, empty salt)
 // and the same info strings — so the shipped vectors stay valid:
 //
 //   anchor of a label   'rltp/anchor/ed/' + label, 'rltp/anchor/x/' + label
@@ -13,6 +13,10 @@
 //   carrier principal   CARRIER_INFO_PREFIX + Dc + Dn (Identity §7a.4)
 //   connection DID      CONNECTION_INFO_PREFIX + Dc + Dn (Identity §13,
 //                       profile spec/adapter-vti-mediator.md §1)
+//
+// The epoch-0 content key of a founded group is derived from the root seed
+// under CONTENT_KEY_STAGE1_PREFIX and the group DID, where Identity §4 lets
+// nothing be derived from the root IKM except through its Sections 5 and 7.
 //
 // The provider reads no state. agree() asks the engine's release
 // (`allowed(rkid)`, from `addresses`) on EVERY call, cached key or not,

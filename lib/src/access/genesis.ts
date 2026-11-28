@@ -2,8 +2,8 @@
 // the body as the envelope schema closes it, the two signatures (group DID
 // key and founder, 3225), and the complete validation procedure a genesis
 // runs on its own (3215–3275). Stage 1 of the group log (rltp design,
-// 2026-11): the content key the founding mints is committed (9710) and
-// kept by the founder; it is distributed only with the key port.
+// 2026-11): the content key the founding commits to (9710) is derived by
+// the key provider, never stored; it is distributed only with the key port.
 import { jcs } from '../core.js'
 import type { Json } from '../core.js'
 import { digestBytes, platformSubtle } from '../crypto.js'
