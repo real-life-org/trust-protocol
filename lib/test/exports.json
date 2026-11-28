@@ -654,6 +654,17 @@
   "withLabel",
   "withPairNonce"
  ],
+ "./login": [
+  "edVerify",
+  "isVerifiedService",
+  "jwsRead",
+  "jwsSignWith",
+  "jwsVerify",
+  "keyContext",
+  "locate",
+  "serviceOf",
+  "verifyService"
+ ],
  "./testing": [
   "InMemoryStore",
   "NEW_TUPLE",

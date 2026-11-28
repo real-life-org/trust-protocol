@@ -7,6 +7,7 @@
 import type { Json } from './core.js'
 import type { Envelope } from './delivery.js'
 import type { OpaqueHolderState } from './state.js'
+import type { VerifiedService } from './login/service.js'
 
 // ── Store (user: the engine) ───────────────────────────────────────────
 
@@ -136,6 +137,18 @@ export interface KeyProvider {
    *  Derived from the root and the origin outside the label registry of Identity §6.1; replaced
    *  at identity stage 3, no migration of accounts made with it is promised (issue #211). */
   loginIdentity? (origin: string): Promise<{ did: string, sign: (bytes: Uint8Array) => Promise<Uint8Array> }>
+  /** EXPERIMENTAL, DEVIATION D8: one key of the person's login identifier toward one service (the
+   *  person's own DID log, e.g. did:vh, one per service DID): the Ed25519 public key and a signing
+   *  callback over raw bytes; the key stays inside. `service` is a `VerifiedService` that
+   *  `verifyService` of `@real-life/trust-protocol/login` issued, never an object a host builds:
+   *  the provider reads it through `serviceOf`, which throws for anything else, and refuses a
+   *  deactivated service. `subjectMethod` is the method of the person's identifier (`did:vh`),
+   *  `role` an update key of that log or the key the login signs with, `index` 0, 1, ... The result
+   *  fits did-log's `Signer` and `jwsSignWith`. Every call returns its own frozen object with its own
+   *  copy of `publicKey`. Derived from the root outside the label registry of Identity §6.1; a
+   *  provider a host writes MUST read `service` through `serviceOf` as well. Optional until the
+   *  app's port is cast. */
+  loginLogKey? (service: VerifiedService, subjectMethod: string, role: 'update' | 'auth', index: number): Promise<{ publicKey: Uint8Array, sign: (bytes: Uint8Array) => Promise<Uint8Array> }>
 }
 
 // ── Log (user: rotation; optional) ─────────────────────────────────────

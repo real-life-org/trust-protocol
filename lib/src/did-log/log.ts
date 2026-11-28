@@ -32,6 +32,8 @@
 
 import { anchorOfEd, base58, diSignWith, diVerify, edRawOfAnchor, fromBase58, sha } from '../crypto.js'
 import { jcs } from '../core.js'
+import { callerInput, elements, isBytes } from '../caller-input.js'
+import { namesTwice } from '../json-names.js'
 
 /** What a profile's syntax check answers: why `state.id` fails, or null. */
 export type SyntaxProblem = { kind: 'invalid' | 'unsupported', reason: string } | null
@@ -142,27 +144,8 @@ interface HeldProfile extends Profile {
 }
 const METHOD = /^(.+:)(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
-/** Read a call's input once and synchronously; an unreadable or unusable one
- *  is the caller's error, a plain Error (with the cause of a throwing getter). */
-function read<T> (who: string, f: () => T): T {
-  let own: Error | undefined
-  try { return f() } catch (e) {
-    // only this module's own refusal passes; what the caller's getters throw is not looked into
-    if (typeof e === 'object' && e !== null && refusals.has(e)) own = e as Error
-    if (own === undefined) throw new Error(`${who}: the input cannot be read`, { cause: e })
-  }
-  throw own
-}
-/** This module's refusals of an input, plain Errors; `refusals` knows the ones made here. */
-const refusals = new WeakSet<object>()
-const bad = (who: string, what: string): never => { const e = new Error(`${who}: ${what}`); refusals.add(e); throw e }
-/** The elements of a caller's list, each index read once, as an array of this module. */
-function elements (list: readonly unknown[]): unknown[] {
-  const n = list.length
-  const out: unknown[] = []
-  for (let i = 0; i < n; i++) out.push(list[i])
-  return out
-}
+// `read`, `bad` and `elements` (caller-input.ts): a call's input read once, refusals as plain Errors
+const { read, bad } = callerInput()
 const optionsOf = (who: string, o: unknown): Record<string, unknown> =>
   typeof o === 'object' && o !== null ? o as Record<string, unknown> : bad(who, 'the options are not an object')
 
@@ -192,7 +175,7 @@ function profileOf (who: string, p: unknown): HeldProfile {
 
 /** A copy of a 32-byte public key from the caller's input; throws for anything else. */
 function key32 (who: string, name: string, k: unknown): Uint8Array {
-  if (!(k instanceof Uint8Array) || k.length !== 32) bad(who, `${name} is not a 32-byte Ed25519 public key`)
+  if (!isBytes(k) || k.length !== 32) bad(who, `${name} is not a 32-byte Ed25519 public key`)
   return new Uint8Array(k as Uint8Array)
 }
 /** The keys of a list from the caller's input, each checked and copied. */
@@ -272,7 +255,7 @@ export function loginKeys (doc: Record<string, unknown>): LoginKey[] {
  */
 export function assertLoginKeys (who: string, doc: Record<string, unknown>, expect: Uint8Array | LoginKey[]): void {
   const got = loginKeys(doc)
-  const ok = expect instanceof Uint8Array
+  const ok = isBytes(expect)
     ? got.length === 1 && multikey(got[0]!.raw) === multikey(expect)
     : got.length > 0 && got.length === expect.length && got.every((k, i) => k.id === expect[i]!.id && multikey(k.raw) === multikey(expect[i]!.raw))
   if (!ok) throw new Error(`${who}: the login cannot use the resulting document: it must find exactly the expected key under <did>#<fragment> (loginKeys)`)
@@ -533,7 +516,16 @@ export const toJsonl = (log: Entry[]): string => log.map((e) => JSON.stringify(e
  * an empty or blank one included, must hold a JSON value. Nothing is skipped.
  */
 export function fromJsonl (text: string): unknown[] | null {
-  try { return (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n').map((l) => JSON.parse(l)) } catch { return null }
+  try {
+    const out: unknown[] = []
+    for (const line of (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n')) {
+      const value: unknown = JSON.parse(line)
+      // JSON.parse keeps the last of two equal names silently; the hashes and proofs are over the canonical form (JCS, RFC 8785 3.1: names unique), so a line that says two things is no entry
+      if (namesTwice(line)) return null
+      out.push(value)
+    }
+    return out
+  } catch { return null }
 }
 
 // ── verification ────────────────────────────────────────────────────────

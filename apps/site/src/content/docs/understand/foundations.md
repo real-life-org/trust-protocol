@@ -98,7 +98,7 @@ transition to a new anchor.
 This model is planned to change: an identifier that keeps its name across
 a key change, a main device with linked devices, keys generated rather
 than derived from the words, and guardians who help restore the same
-identity. <!-- now:direction-identity:long -->The library's holder has neither identifiers with a log nor linked devices, generated personal keys or guardians; its experimental entry point `./did-log` writes and verifies the log of a login identifier and is used by no holder act.<!-- /now:direction-identity --> The
+identity. <!-- now:direction-identity:long -->The library's holder has neither identifiers with a log nor linked devices, generated personal keys or guardians; its experimental entry points `./did-log` and `./login` write and verify the log of a login identifier, verify a service's DID log and derive the keys of such an identifier ([D8](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md)); no holder act uses them.<!-- /now:direction-identity --> The
 [identity direction note](https://github.com/real-life-org/trust-protocol/blob/main/spec/direction/identity.md) says how, and
 [`spec/status.json`](https://github.com/real-life-org/trust-protocol/blob/main/spec/status.json) says which parts of the
 Identity Layer hold today.

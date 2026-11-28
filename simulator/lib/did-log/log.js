@@ -33,6 +33,8 @@
 // time of every entry it writes and the verifier's clock.
 import { anchorOfEd, base58, diSignWith, diVerify, edRawOfAnchor, fromBase58, sha } from '../crypto.js';
 import { jcs } from '../core.js';
+import { callerInput, elements, isBytes } from '../caller-input.js';
+import { namesTwice } from '../json-names.js';
 const PLACEHOLDER = '{SCID}';
 const te = new TextEncoder();
 const SHA256 = [0x12, 0x20];
@@ -58,33 +60,8 @@ export const didOf = (profile, scid) => profile.did.replaceAll(PLACEHOLDER, scid
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const replaceAll = (o, from, to) => JSON.parse(JSON.stringify(o).replaceAll(from, to));
 const METHOD = /^(.+:)(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
-/** Read a call's input once and synchronously; an unreadable or unusable one
- *  is the caller's error, a plain Error (with the cause of a throwing getter). */
-function read(who, f) {
-    let own;
-    try {
-        return f();
-    }
-    catch (e) {
-        // only this module's own refusal passes; what the caller's getters throw is not looked into
-        if (typeof e === 'object' && e !== null && refusals.has(e))
-            own = e;
-        if (own === undefined)
-            throw new Error(`${who}: the input cannot be read`, { cause: e });
-    }
-    throw own;
-}
-/** This module's refusals of an input, plain Errors; `refusals` knows the ones made here. */
-const refusals = new WeakSet();
-const bad = (who, what) => { const e = new Error(`${who}: ${what}`); refusals.add(e); throw e; };
-/** The elements of a caller's list, each index read once, as an array of this module. */
-function elements(list) {
-    const n = list.length;
-    const out = [];
-    for (let i = 0; i < n; i++)
-        out.push(list[i]);
-    return out;
-}
+// `read`, `bad` and `elements` (caller-input.ts): a call's input read once, refusals as plain Errors
+const { read, bad } = callerInput();
 const optionsOf = (who, o) => typeof o === 'object' && o !== null ? o : bad(who, 'the options are not an object');
 /** The caller's profile, every field read once, checked and frozen. */
 function profileOf(who, p) {
@@ -117,7 +94,7 @@ function profileOf(who, p) {
 }
 /** A copy of a 32-byte public key from the caller's input; throws for anything else. */
 function key32(who, name, k) {
-    if (!(k instanceof Uint8Array) || k.length !== 32)
+    if (!isBytes(k) || k.length !== 32)
         bad(who, `${name} is not a 32-byte Ed25519 public key`);
     return new Uint8Array(k);
 }
@@ -183,7 +160,7 @@ export function loginKeys(doc) {
  */
 export function assertLoginKeys(who, doc, expect) {
     const got = loginKeys(doc);
-    const ok = expect instanceof Uint8Array
+    const ok = isBytes(expect)
         ? got.length === 1 && multikey(got[0].raw) === multikey(expect)
         : got.length > 0 && got.length === expect.length && got.every((k, i) => k.id === expect[i].id && multikey(k.raw) === multikey(expect[i].raw));
     if (!ok)
@@ -396,7 +373,15 @@ export const toJsonl = (log) => log.map((e) => JSON.stringify(e) + '\n').join(''
  */
 export function fromJsonl(text) {
     try {
-        return (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n').map((l) => JSON.parse(l));
+        const out = [];
+        for (const line of (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n')) {
+            const value = JSON.parse(line);
+            // JSON.parse keeps the last of two equal names silently; the hashes and proofs are over the canonical form (JCS, RFC 8785 3.1: names unique), so a line that says two things is no entry
+            if (namesTwice(line))
+                return null;
+            out.push(value);
+        }
+        return out;
     }
     catch {
         return null;

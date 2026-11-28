@@ -336,6 +336,11 @@ journal, and acting anew is the human's decision. Custody:
   origin) and a signing callback, the key stays inside; `loginOrigin` checks an origin, `LOGIN_EXPERIMENTAL_PREFIX` names
   the derivation. Replaced at identity stage 3; accounts made with it are
   not migrated.
+- Experimental: `KeyProvider.loginLogKey(service, subjectMethod, role, index)` (D8), one key of
+  the person's login identifier toward one service (an update key of its DID log, or the key the
+  login signs with): the public key and a signing callback, the key stays inside. `service` is a
+  `VerifiedService` from `./login` (the type is in the root export); anything else, and a
+  deactivated service, is refused. See [The login's building blocks](#the-logins-building-blocks-experimental).
 - The views: `ContactView` (with `sharedConnect`: the origin and class of a
   shared-connect contact), `GroupView`, `PromptView`, `ProfileView`,
   `InboxMessageView`, `DeliveryStatusView`, `SharedConnectView` and their parts.
@@ -360,6 +365,7 @@ Other entry points:
 | `./testing` | `InMemoryStore`, `memoryLog`, `scriptedEntropy`, `storeContract`, `emptyState`, `stateBuilder`, `freezeDeep`, `sampleState`, `openPromptModule`, the invariant checks, `forgeMapping` (deniability, Trust 6.1), `SCHEMAS` and the generated `wire` types. For tests, vectors and adapter authors; not for production holders. |
 | `./internal` | The structural `HolderState`, `encodeState` and the codec chain, the engine's module types, the pure view functions, the modules' factories and pure reads. For the library's own modules and tests; not an app contract. |
 | `./did-log` | Experimental. A did:webvh-format log of a login identifier: `create`, `rotate`, `deactivate` (signing through a `Signer`, never a private key; what they return verifies under the same profile), `verify`, `toJsonl`, `fromJsonl`, `loginKeys`, `didOf`, `didDocument`, `multikey`, `rawOfMultikey`, `keyHash`, and the profiles `vh`, `scidVh`, `webvh(host)`, `webvhSyntax`. See [A did:webvh-format log](#a-didwebvh-format-log-experimental). |
+| `./login` | Experimental. The building blocks of the wallet side of a login, without the flow: the compact JWS (`jwsSignWith`, `jwsRead`, `jwsVerify`, `edVerify`; EdDSA only), the verified service (`locate`, `verifyService`, `serviceOf`, `isVerifiedService`) and `keyContext`. See [The login's building blocks](#the-logins-building-blocks-experimental). |
 | `./adapters/vti-mediator/software-keys` | `connectionSeed(connection)`: the 32-byte seed of a carrier context's connection DID, for a wire over OpenVTC's packages, which take raw key bytes. Released only for a context of `seedKeys(seed, { exportConnectionSeed: true })`; any other connection throws. Goes away once OpenVTC takes signing and agreement callbacks. |
 | `./adapters/vti-mediator` | The VTI mediator as a transport adapter (profile 0.30): every sealed envelope carried as a `sealed-envelope/0.1` document in the Trust Tasks TSP binding (`wrapSealed`, `readBindingEnvelope`), a counterpart's `trust-task-error` and `trust-task-next-step` bound by the carried document's `id` and applied (`readTrustTaskNextStep`; `accepted` with `held`); its submission states as `DeliveryReport`, collection and ack handling, the selective conclusion of a collection (`conclude(c, now, {keep})`, `concludable(result)`: a `failed(rate-limited)` item stays with the carrier), the sending form of §3a: every deposit names its `SendMode` (`routed`, or `direct` after the one-way switch of RLTP-VTI-3130), the send state (mode, open routed deposits) travels in `AckState.send` (a `submit()` without a digest opens nothing), a `WireError('routed-refused')` switches at once, a refusal of direct delivery in `direct` (`wire.directRefused?()`, or `WireError('direct-refused')`) is recorded as `AckState.send.directRefusedAt` and stops every hand-over across openings, a wire without `queueEmpty()` never completes a collection and so never switches, `answered(digest, now)` carries the holder's answers to a later instance, `depositAddressing(mode, self, peerConnection, carrier)` gives both layers' addressing, `MediatorCarrierAdapter.open(context, wire)` opens from a carrier context and refuses a wire whose `connectionDid` is not the context's, and `deliveryHintOf(connection)`, `readDeliveryHint(hint, C)`, `readDeliveryHints(hints, C, self)` build and read the delivery hint of §1b (total readers), and `readTrustTaskError(doc)` reads a counterpart's `trust-task-error` of a version in `TRUST_TASK_ERROR_TYPES` (0.2 to 0.6; RLTP-VTI-5015) into a verdict (§5, total), whose retry `receiverRetry(id, retryAfter)` takes. |
 
@@ -407,7 +413,8 @@ release.
   with a finite time, a negative or non-finite `toleranceSec`, a `did` that
   is not a string).
 - `fromJsonl` reads the JSON Lines form strictly (at most one final
-  newline); `toJsonl` writes it.
+  newline; no line that names a member twice in one object); `toJsonl`
+  writes it.
 - Not built: witnesses, watchers, `portable` (each `unsupported` when
   the rest of the entry verifies), resolving over the web, a verifier that holds state.
 
@@ -428,6 +435,54 @@ if (checked.ok) {
 }
 ```
 
+## The login's building blocks (experimental)
+
+`@real-life/trust-protocol/login` holds three building blocks of the wallet
+side of a login in which the person answers a service with a DID log of
+their own per service (`did:vh` as a trial), shaped after SIOPv2. The flow
+of the login (the request, its state in the holder, the transport, the
+answer) is not in the library yet. The entry point is experimental and may
+change in any release.
+
+- **The compact JWS, EdDSA only.** `jwsSignWith(header, payload, sign)`
+  signs through a capability over raw bytes and sets `alg` to `EdDSA`
+  itself; the JSON texts are `JSON.stringify` of the input, in the order
+  given. `jwsRead(compact)` checks the form without the signature: three
+  parts of canonical base64url without padding, header and payload JSON
+  objects with no member named twice, `alg` exactly `EdDSA`, no `crit`, a
+  64-byte signature, at most 256 KiB. `jwsVerify(compact, publicKey)` adds
+  the signature against a 32-byte Ed25519 key, `edVerify` is the raw check.
+  None of the three readers throws.
+- **The verified service.** `locate(did)` turns a did:webvh into the HTTPS
+  location of its log. `verifyService(did, logText, now)` verifies that log
+  (`verify` of `./did-log`) as the log of exactly that DID and, only for a
+  log it takes, issues a `VerifiedService`: an empty frozen object.
+  `serviceOf(handle)` reads what it stands for (DID, SCID, origin, log URL,
+  number of entries, head, deactivated) and throws for anything else: an
+  object built by hand, a structured clone, a proxy, a handle of a second
+  copy of the library.
+- **The keys of the login identifier.** `KeyProvider.loginLogKey(service,
+  subjectMethod, role, index)` derives them only for a `VerifiedService`
+  that is not deactivated: in `seedKeys` from a secret
+  `HKDF-SHA-256(root, "rltp/v1/x-login-log/")`, each key under
+  `keyContext` (the JCS of the service's method and SCID, the person's
+  method, the role and the counter). This lies outside the label register
+  of Identity §6.1 (D8 in `DEVIATIONS.md`). The result fits `create` of
+  `./did-log` and `jwsSignWith`.
+
+```ts
+import { verifyService, jwsSignWith } from '@real-life/trust-protocol/login'
+import { seedKeys } from '@real-life/trust-protocol'
+
+declare const root: Uint8Array, serviceDid: string, serviceLog: string
+const keys = seedKeys(root)
+const checked = await verifyService(serviceDid, serviceLog, new Date())
+if (checked.ok && !checked.deactivated && keys.loginLogKey) {
+  const auth = await keys.loginLogKey(checked.service, 'did:vh', 'auth', 0)
+  const token = await jwsSignWith({ typ: 'JWT' }, { aud: serviceDid }, auth.sign)
+}
+```
+
 ## The modules and the rules they implement
 
 Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
@@ -435,6 +490,7 @@ Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
 | Module | Specification | Rules |
 |---|---|---|
 | `core` | all layers | the canonical form: JCS (RFC 8785), multibase, digest equality over decoded bytes, whole-second timestamps, calendar validity, the JSON-Schema subset validator |
+| `jws`, `login/service`, `login/keys` | none (experimental; the login profile `x-anmeldung-log/1` is not a specification text yet) | the compact JWS with EdDSA only (RFC 7515, RFC 8037): one header rule for reading and writing, base64url in its one spelling, no member named twice, at most 256 KiB; the service of a login: `locate` (did:webvh 1.0, The DID to HTTPS Transformation) and `verifyService`, the one issuer of a `VerifiedService`; the keys of the person's login identifier toward a verified service (`KeyProvider.loginLogKey`, DEVIATIONS D8) |
 | `crypto` | primitives | HKDF, key pairs, did:key and multikey, X25519, the `eddsa-jcs-2022` Data Integrity proof: `diSign` signs for `assertionMethod`, `diVerify` reads `assertionMethod` and `authentication` (`PROOF_PURPOSES_READ`; Delivery DO-10) |
 | `identity` | Identity 0.55 §6.1, §6.2, §5.4, §5.5 | context derivation under the closed label registry: `group/<digest>` and its generations, `pair/…`, `persona/…`, `device/<n>/<c>`; the name pipeline pinned to Unicode 15.0 |
 | `identity-state` | Identity §2, §5.4, §5.5 | the label register with monotone sets, device names and revocation marks, the community anchor's rotation as a procedure over the Log port (register before log before duties) |
