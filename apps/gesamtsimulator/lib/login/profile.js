@@ -1,0 +1,275 @@
+// GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
+// Source of truth: lib/src/*.ts. CI enforces freshness (--check).
+// login/profile — the fixed values of the login profile and the reading of
+// what a service hands the wallet: the outer link (QR code or app link) and
+// the signed Request Object. Experimental.
+//
+// The profile is SIOPv2 (draft 13) with named rules taken from OpenID4VP 1.0
+// and RFC 9101; the port-experimente test bench (src/lab/anmeldung-log,
+// NOTES.md) has the table of where each rule comes from.
+//
+// - `readLink`: the link is exactly the wallet's address, `#`, and a
+//   fragment with exactly `client_id` and `request_uri`, each once and not
+//   empty, read once as application/x-www-form-urlencoded; the service DID a
+//   did:webvh that `locate` takes; `request_uri` an https URL without
+//   credentials on exactly the DID's origin. Nothing is fetched.
+// - `checkRequestObject`: the Request Object against a `VerifiedService`.
+//   The DID, its origin and its keys come from `serviceOf`, never from the
+//   caller. Form and header rule are those of `jwsRead`; `typ` is
+//   `oauth-authz-req+jwt`, `kid` exactly the id of a key of the service's
+//   head. Then the claims, rule by rule, the window last but one and the
+//   origin of `redirect_uri` last (the order of the test bench's wallet).
+// - `checkWindow` and `windowHolds`: the one rule for the window of an
+//   attempt, half-open, `exp` excluded.
+// - `subjectSupported`: whether the service takes the wallet's DID method.
+// - `onOrigin`: the one rule for "an https URL without credentials on
+//   exactly this origin", used for `request_uri` and `redirect_uri`.
+//
+// Nothing here holds state, reads a clock (the time is always an argument)
+// or draws randomness. Whatever reads input from outside never throws: every
+// input ends in a value. A TypeError is the caller's error: an `appLink`
+// with a query or fragment, a service this library instance did not issue,
+// a time that is not a safe integer.
+import { jwsRead, jwsVerify } from '../jws.js';
+import { rawOfMultikey } from '../did-log/log.js';
+import { freezeDeep } from '../util-freeze.js';
+import { locate, serviceOf } from './service.js';
+/** OpenID4VP 1.0, Client Identifier Prefixes. */
+export const CLIENT_ID_PREFIX = 'decentralized_identifier:';
+/** SIOPv2, `aud` of a Request Object, static discovery. */
+export const SIOP_AUD = 'https://self-issued.me/v2';
+/** RFC 9101 9.4.1; OpenID4VP 1.0: Wallets MUST NOT process Request Objects with another `typ`. */
+export const REQUEST_TYP = 'oauth-authz-req+jwt';
+/** RFC 9101 4: the media type a Request Object is served as. */
+export const REQUEST_MEDIA_TYPE = 'application/oauth-authz-req+jwt';
+/** SIOPv2, `id_token_type`. */
+export const ID_TOKEN_TYPE = 'subject_signed_id_token';
+/** Profile rule: the form field of the answer that carries the person's DID log, as JSON Lines (did.jsonl). */
+export const DID_LOG_FIELD = 'did_log';
+/** Profile rules for the Request Object's time window, in seconds. */
+export const REQUEST_LIFETIME_S = 300;
+export const CLOCK_SKEW_S = 60;
+/** Profile rule: the longest `client_metadata.client_name`, in UTF-16 code units. */
+export const CLIENT_NAME_MAX = 200;
+/**
+ * Is `uri` an https URL without credentials on exactly `origin` (scheme,
+ * host and port)? Anything that is not such a URL is not. Never throws.
+ */
+export function onOrigin(origin, uri) {
+    if (typeof origin !== 'string' || typeof uri !== 'string')
+        return false;
+    try {
+        const u = new URL(uri);
+        return u.protocol === 'https:' && u.origin === origin && u.username === '' && u.password === '';
+    }
+    catch {
+        return false;
+    }
+}
+const isUrl = (s) => { try {
+    new URL(s);
+    return true;
+}
+catch {
+    return false;
+} };
+/**
+ * Read the outer link. `appLink` is the wallet's address without query and
+ * fragment (the library does not fix it); one with `#` or `?` is the
+ * caller's error and throws a TypeError. Nothing in `link` makes this throw.
+ * The result's `requestUri` is the URL as the URL parser writes it, the one
+ * that was checked; the result is frozen.
+ */
+export function readLink(link, appLink) {
+    if (typeof appLink !== 'string' || appLink === '' || appLink.includes('#') || appLink.includes('?')) {
+        throw new TypeError('readLink: appLink is not the wallet\'s address without query and fragment');
+    }
+    const no = (reason) => ({ ok: false, reason });
+    try {
+        if (typeof link !== 'string' || !link.startsWith(appLink + '#'))
+            return no('not a login link');
+        const fragment = link.slice(appLink.length + 1);
+        // one reading as application/x-www-form-urlencoded. The `&` in front keeps a leading `?` part of the
+        // first name (URLSearchParams drops a leading `?` of its input); the empty sequence it adds is skipped.
+        const q = new URLSearchParams('&' + fragment);
+        const names = [];
+        q.forEach((_v, n) => { names.push(n); });
+        if (names.includes('request'))
+            return no('a request by value is not accepted');
+        if (names.some((n) => n !== 'client_id' && n !== 'request_uri'))
+            return no('a parameter other than client_id and request_uri');
+        if (fragment !== '' && fragment.split('&').includes(''))
+            return no('an empty parameter');
+        const requestUri = q.get('request_uri'), clientId = q.get('client_id');
+        if (!requestUri)
+            return no('no request_uri: an unsigned request is not accepted');
+        if (!clientId)
+            return no('no client_id');
+        if (q.getAll('client_id').length !== 1 || q.getAll('request_uri').length !== 1)
+            return no('a parameter is given twice');
+        if (!clientId.startsWith(CLIENT_ID_PREFIX))
+            return no('client_id has no decentralized_identifier prefix');
+        const did = clientId.slice(CLIENT_ID_PREFIX.length);
+        if (!did.startsWith('did:webvh:'))
+            return no('the service DID is not a did:webvh');
+        const where = locate(did);
+        if ('error' in where)
+            return no(where.error);
+        if (!isUrl(requestUri))
+            return no('request_uri is not a URL');
+        if (!onOrigin(where.origin, requestUri))
+            return no('request_uri is not on the origin of the service DID');
+        return Object.freeze({ ok: true, clientId, did, requestUri: new URL(requestUri).href, location: Object.freeze({ ...where }) });
+    }
+    catch {
+        return no('not a login link');
+    }
+}
+const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+/**
+ * Check a Request Object against a verified service at `nowS` (whole
+ * seconds). Every parameter the wallet acts on comes from the signed
+ * claims; `clientId` (from the outer link) is only compared (RFC 9101 6.3),
+ * and must be that of the service. Caller's errors, before anything else:
+ * `nowS` not a safe integer, and a `service` this library instance did not
+ * issue (`serviceOf`), both a TypeError. Nothing in `jwt` or `clientId`
+ * makes this throw. "Not supported" is not decided here
+ * (`subjectSupported`). The claims are this call's own, deeply frozen.
+ */
+export async function checkRequestObject(jwt, o) {
+    if (!isObj(o))
+        throw new TypeError('checkRequestObject: the options are not an object');
+    const nowS = o.nowS, handle = o.service, clientId = o.clientId;
+    if (!Number.isSafeInteger(nowS))
+        throw new TypeError('checkRequestObject: nowS is not a safe integer');
+    const facts = serviceOf(handle);
+    const no = (reason) => ({ ok: false, reason });
+    try {
+        const read = jwsRead(jwt);
+        if (!read.ok)
+            return no(read.reason);
+        if (read.header.typ !== REQUEST_TYP)
+            return no(`typ is not ${REQUEST_TYP}`);
+        // OpenID4VP 1.0: the key is identified by `kid` among the keys of the DID document (a deactivated service has none)
+        const kid = read.header.kid;
+        const key = facts.keys.find((k) => k.id === kid);
+        if (!key)
+            return no('kid is not a key of the service DID at its current head');
+        const checked = await jwsVerify(jwt, rawOfMultikey(key.multikey));
+        if (!checked.ok)
+            return no(checked.reason);
+        const c = checked.payload;
+        const has = (k) => Object.hasOwn(c, k);
+        if (c.client_id !== clientId)
+            return no('client_id outside and inside differ');
+        if (c.client_id !== CLIENT_ID_PREFIX + facts.did)
+            return no('client_id is not that of the verified service');
+        // every claim handed on as typed (`RequestClaims`) is checked for its type here; `iss` is written by the service and otherwise ignored
+        if (has('iss') && typeof c.iss !== 'string')
+            return no('iss is not text');
+        if (c.aud !== SIOP_AUD)
+            return no(`aud is not ${SIOP_AUD}`);
+        if (has('request') || has('request_uri'))
+            return no('a Request Object must not hold request or request_uri');
+        if (has('response_uri'))
+            return no('response_uri is not part of this profile (redirect_uri with direct_post)');
+        if (c.response_type !== 'id_token')
+            return no('response_type is not id_token');
+        if (c.response_mode !== 'direct_post')
+            return no('response_mode is not direct_post');
+        if (c.scope !== 'openid')
+            return no('scope is not openid');
+        if (typeof c.id_token_type !== 'string' || !c.id_token_type.split(' ').includes(ID_TOKEN_TYPE))
+            return no(`id_token_type does not ask for ${ID_TOKEN_TYPE}`);
+        for (const k of ['redirect_uri', 'nonce', 'state'])
+            if (typeof c[k] !== 'string' || c[k] === '')
+                return no(`${k} is missing`);
+        const md = c.client_metadata;
+        if (!isObj(md) || !Array.isArray(md.subject_syntax_types_supported) || !md.subject_syntax_types_supported.every((x) => typeof x === 'string'))
+            return no('client_metadata.subject_syntax_types_supported is missing');
+        if (Object.hasOwn(md, 'client_name') && typeof md.client_name !== 'string')
+            return no('client_metadata.client_name is not text');
+        if (typeof md.client_name === 'string' && md.client_name.length > CLIENT_NAME_MAX)
+            return no(`client_metadata.client_name is longer than ${CLIENT_NAME_MAX} characters`);
+        if (!Number.isInteger(c.iat) || !Number.isInteger(c.exp))
+            return no('iat or exp is missing');
+        const iat = c.iat, exp = c.exp;
+        if (exp <= iat)
+            return no('exp is not later than iat');
+        if (has('nbf') && !Number.isInteger(c.nbf))
+            return no('nbf is not a number');
+        if (exp - iat > REQUEST_LIFETIME_S)
+            return no('valid for longer than this profile allows');
+        const late = checkWindow(c, nowS);
+        if (late)
+            return no(late);
+        if (!isUrl(c.redirect_uri))
+            return no('redirect_uri is not a URL');
+        if (!onOrigin(facts.origin, c.redirect_uri))
+            return no('redirect_uri is not on the HTTPS origin of the service DID');
+        return { ok: true, claims: freezeDeep(c) };
+    }
+    catch {
+        return no('cannot be checked');
+    }
+}
+/**
+ * The one rule for the window of a login attempt: why it does not hold at
+ * `nowS` (whole seconds), or null. The window is half-open, `iat` (with
+ * skew) up to but excluding `exp`: RFC 7519 4.1.4, "the expiration time on or
+ * after which the JWT MUST NOT be accepted for processing ... the current
+ * date/time MUST be before the expiration date/time". Never throws: a window
+ * whose `iat` or `exp` is not an integer, an `nbf` that is there and not an
+ * integer, or a time that is not a safe integer never holds.
+ */
+export function checkWindow(c, nowS) {
+    try {
+        if (!isObj(c))
+            return 'not a window';
+        const iat = c.iat, exp = c.exp, nbf = c.nbf;
+        if (!Number.isInteger(iat) || !Number.isInteger(exp))
+            return 'iat or exp is missing';
+        if (nbf !== undefined && !Number.isInteger(nbf))
+            return 'nbf is not a number';
+        if (!Number.isSafeInteger(nowS))
+            return 'the time is not a whole number of seconds';
+        if (iat > nowS + CLOCK_SKEW_S || (nbf !== undefined && nbf > nowS + CLOCK_SKEW_S))
+            return 'not yet valid';
+        if (nowS >= exp)
+            return 'expired';
+        return null;
+    }
+    catch {
+        return 'not a window';
+    }
+}
+/** Does the window hold at `nowMs` (milliseconds): `checkWindow` at the whole second. Never throws. */
+export const windowHolds = (w, nowMs) => typeof nowMs === 'number' && checkWindow(w, Math.floor(nowMs / 1000)) === null;
+/**
+ * SIOPv2, subject_syntax_types_supported: does the service take the
+ * wallet's DID method? Yes when the list holds `did`, or `did:` with the
+ * method's name, without a further `:` part (`did:vh` for `did:vh`,
+ * `did:scid` for `did:scid:vh:1`, `did:webvh` for `did:webvh`). Never
+ * throws: claims without such a list, or a method that is not `did:<name>`
+ * with a lower-case name, give false.
+ */
+export function subjectSupported(claims, method) {
+    try {
+        if (typeof method !== 'string' || !/^did:[a-z0-9]+(:|$)/.test(method))
+            return false;
+        const syntax = method.split(':').slice(0, 2).join(':');
+        if (!isObj(claims))
+            return false;
+        const md = claims.client_metadata;
+        if (!isObj(md))
+            return false;
+        const list = md.subject_syntax_types_supported;
+        if (!Array.isArray(list))
+            return false;
+        const own = [...list];
+        return own.every((x) => typeof x === 'string') && (own.includes('did') || own.includes(syntax));
+    }
+    catch {
+        return false;
+    }
+}
