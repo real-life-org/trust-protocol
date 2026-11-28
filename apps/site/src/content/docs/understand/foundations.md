@@ -20,7 +20,7 @@ This page describes the frozen specification texts. What the library builds of t
 - [Trust Layer](https://github.com/real-life-org/trust-protocol/blob/main/spec/trust-layer.md): built, with the gaps listed
 - [Personhood Predicates](https://github.com/real-life-org/trust-protocol/blob/main/spec/personhood-predicates.md): not verified
 - [Replication Contract](https://github.com/real-life-org/trust-protocol/blob/main/spec/replication-contract.md): not built as a contract; parts used by the group log
-- [VTI mediator adapter](https://github.com/real-life-org/trust-protocol/blob/main/spec/adapter-vti-mediator.md): built, with one deviation and the gaps listed
+- [VTI mediator adapter](https://github.com/real-life-org/trust-protocol/blob/main/spec/adapter-vti-mediator.md): built, with the differences and gaps listed
 - [Succession](https://github.com/real-life-org/trust-protocol/blob/main/spec/succession.md): parked; direction changed
 
 </details>

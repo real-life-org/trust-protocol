@@ -121,7 +121,7 @@ The texts under [`spec/`](spec/) are frozen at the version named below and are n
 | [Membership Tasks](spec/membership-tasks.md) | 0.21.1-draft | Mostly built; one part built differently, two in part | not reconciled |
 | [Message Tasks](spec/message-tasks.md) | 0.2.0-draft | Partly built | not reconciled |
 | [Delivery Contract](spec/delivery-contract.md) | 0.85.2-draft | Built, with the gaps listed | not reconciled |
-| [VTI mediator adapter](spec/adapter-vti-mediator.md) | 0.30.0-draft | Built, with one deviation and the gaps listed | not reconciled |
+| [VTI mediator adapter](spec/adapter-vti-mediator.md) | 0.30.0-draft | Built, with the differences and gaps listed | not reconciled |
 | [Replication Contract](spec/replication-contract.md) | 0.26.0-draft | Not built as a contract; parts used by the group log | not reconciled |
 | [Personhood Predicates](spec/personhood-predicates.md) | 0.12.0-draft | Not verified | not reconciled |
 | [Succession](spec/succession.md) | 0.2.0-draft | Parked; direction changed ([direction](spec/direction/identity.md)) | not reconciled |
