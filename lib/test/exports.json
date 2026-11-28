@@ -493,6 +493,24 @@
  "./adapters/vti-mediator/software-keys": [
   "connectionSeed"
  ],
+ "./did-log": [
+  "create",
+  "deactivate",
+  "didDocument",
+  "didOf",
+  "fromJsonl",
+  "keyHash",
+  "loginKeys",
+  "multikey",
+  "rawOfMultikey",
+  "rotate",
+  "scidVh",
+  "toJsonl",
+  "verify",
+  "vh",
+  "webvh",
+  "webvhSyntax"
+ ],
  "./internal": [
   "ACK_DELAY",
   "ADMISSION_BOUND",
