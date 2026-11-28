@@ -563,6 +563,9 @@ const acceptDecision = {
         const p = prepared.value;
         if (p === null || isRefusal(p))
             return p ?? no('unknown-group');
+        // beside the prompt's expiry (prompts.ts): a stored prompt may lack expiresAt (the codec takes one)
+        if (when > r.validUntil + MEMBERSHIP_SKEW)
+            return no('prompt-expired');
         if (!p.recipient.rkid)
             throw new Error(`membership: no address key for ${r.memberLabel}`);
         return {

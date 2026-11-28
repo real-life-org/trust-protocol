@@ -582,6 +582,8 @@ const acceptDecision: DecisionDef<(Sealed & { acceptDigest: string }) | Refusal 
     if (choice === 'decline') return { state: { ...state, joining: { ...state.joining, invites: { ...state.joining.invites, [r.credDigest]: { ...r, status: 'declined' } } } } }
     const p = prepared.value
     if (p === null || isRefusal(p)) return p ?? no('unknown-group')
+    // beside the prompt's expiry (prompts.ts): a stored prompt may lack expiresAt (the codec takes one)
+    if (when > r.validUntil + MEMBERSHIP_SKEW) return no('prompt-expired')
     if (!p.recipient.rkid) throw new Error(`membership: no address key for ${r.memberLabel}`)
     return {
       state: { ...state, joining: { ...state.joining, invites: { ...state.joining.invites, [r.credDigest]: { ...r, status: 'accepted', acceptDigest: p.acceptDigest } } } },
