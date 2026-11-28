@@ -86,7 +86,7 @@
       "evidence": ["lib/test/multi-device-baseline.test.mjs"]
     },
     "continuity": {
-      "short": "In the library a re-encounter is chained into the existing relationship once the counterpart's continuity mapping verifies; two re-encounters at the same time can leave the chaining one-sided, each side keeping unchained a new relationship the other side chained. Details: the header of [`lib/src/trust/continuity.ts`](https://github.com/real-life-org/trust-protocol/blob/main/lib/src/trust/continuity.ts).",
+      "short": "In the library, chaining requires a verified continuity mapping from the counterpart for the chosen prior relationship; two re-encounters at the same time can leave the chaining one-sided, each side keeping unchained a new relationship the other side chained. Details: the header of [`lib/src/trust/continuity.ts`](https://github.com/real-life-org/trust-protocol/blob/main/lib/src/trust/continuity.ts).",
       "evidence": ["lib/src/trust/continuity.ts", "lib/test/trust-continuity.test.mjs"]
     },
     "direction-assumptions": {
@@ -245,6 +245,7 @@
       "textDigest": "sha256:d68a07c7cdeb0a5c43c1e0f8c3c1b1e0e46018513520abec8be94d0ad49d8b85",
       "parts": [
         { "sections": ["4.2", "4.4", "4.6", "5", "5a", "6.1", "6.2"], "title": "Acknowledgements, registry, carried document, sealed envelope, carrier port, sender status, receive stages", "status": "built", "evidence": ["lib/src/receive.ts", "lib/test/receive.test.mjs", "lib/test/engine.test.mjs", "lib/test/carrier.test.mjs", "lib/test/delivery-held.test.mjs", "lib/test/vti-sealed-envelope-vector.test.mjs", "lib/README.md"] },
+        { "sections": ["3"], "title": "The document profile: `ceremony.enactment` of a received `message/0.1`", "status": "built-differently", "differences": ["lib/src/message/holder.ts"], "evidence": ["lib/src/message/holder.ts"] },
         { "title": "Incoming documents of the Trust Layer's types under a block", "status": "not-built", "note": "Their treatment waits for the Trust Layer's next text (Message Tasks rule 6240); an outgoing introduction toward or through a blocked relationship is refused.", "evidence": ["lib/README.md", "lib/test/block-holder.test.mjs"] },
         { "title": "Transport adapters beyond the VTI mediator adapter", "status": "not-built", "evidence": ["lib/README.md"] },
         { "title": "Whether the app's transport matches the text", "status": "not-verified" }
