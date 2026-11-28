@@ -52,9 +52,9 @@
 //     (a tick does not); resume() re-emits only items that are due
 //     and pauses re-emission while the last step is awaiting-transport
 //     (the adapter holds the item) and never re-emits an accepted one. It
-//     gives up every non-terminal item at first submission + horizonMs,
-//     except one accepted with `held: true` (Delivery 6140), never by attempt
-//     count, or earlier at the sender lifetime its type declared
+//     gives up every non-terminal item except one accepted with `held: true`
+//     (Delivery 6140), never by attempt count: at first submission +
+//     horizonMs, or earlier at the sender lifetime its type declared
 //     (expiresAt, Delivery 7020); nextDueAt is the earliest due
 //     re-emission, horizon or lifetime
 //   - the holder's give-up is failed(expired-by-adapter-policy), at a
@@ -1181,8 +1181,10 @@ class HolderEngine {
                     if (trias === 'delivered' || trias === 'failed')
                         continue;
                     // the horizon applies to every non-terminal item except one accepted
-                    // with held: true (6140); a sender lifetime the type declares ends it
-                    // earlier, as failed(task-expired), never handed out again (Delivery 6110, 6115)
+                    // with held: true (6140); for such an item neither the horizon nor a
+                    // sender lifetime ends it. For any other, a sender lifetime the type
+                    // declares ends it earlier, as failed(task-expired), never handed out
+                    // again (Delivery 6110, 6115)
                     const why = giveUp(it, when);
                     if (why) {
                         const { nextAttemptAt: _, ...rest } = it;
