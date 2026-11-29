@@ -23,10 +23,12 @@ it yet (the acts of the login follow).
   with its answer, `not-sent` with the reason, `unknown`), and what it answered. `started` does not
   say that anything left the device: an error value of the transport's own checks means nothing did.
 - A gated act is not a command, and no module reaches the start of a POST: `act` does not know the
-  names, and a command's def or transition is not read for the gate's fields.
-- The gate's clock, the transport's `post`, a gated def's `prepare` and `apply` and a post's `holds`
-  are each called on the object they came on, so one that reads its own members through `this` finds
-  them.
+  names, and the clock and the start are an argument `gated` alone passes to the commit path, not a
+  member of any def or transition.
+- A gated def's `prepare` and `apply`, the gate's clock and the transport's `post` are each read
+  once when the engine is built, checked, and bound to the object they came on; a post's `holds` to
+  the post. An object literal, a class instance with private members and a port that keeps its state
+  beside its method all work.
 - The gate's clock and the `when` of the app's other calls must be one time base: a gated act
   writes `lastWhen`.
 - `ActError` gains `outside-window`.
