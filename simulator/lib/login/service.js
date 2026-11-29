@@ -19,7 +19,7 @@
 // The module reads no clock (the caller passes the verifier's) and draws no
 // randomness.
 import { jcs } from '../core.js';
-import { fromJsonl, verify } from '../did-log/log.js';
+import { fromJsonl, loginKeys, multikey, verify } from '../did-log/log.js';
 import { webvh, webvhSyntax } from '../did-log/profiles.js';
 /** The name of the login profile; it is part of the derivation context. */
 export const LOGIN_PROFILE = 'x-anmeldung-log/1';
@@ -103,6 +103,9 @@ export async function verifyService(did, logText, now) {
             versions: r.versions.length,
             head: r.head.versionId,
             deactivated: r.head.deactivated,
+            // a deactivated DID keeps the document of its last head, but signs nothing any more
+            authenticationEntries: Array.isArray(r.head.doc.authentication) ? r.head.doc.authentication.length : 0,
+            keys: Object.freeze(r.head.deactivated ? [] : loginKeys(r.head.doc).map((k) => Object.freeze({ id: k.id, multikey: multikey(k.raw) }))),
         }));
         return { ok: true, service, head: r.head, deactivated: r.head.deactivated };
     }
