@@ -13,8 +13,9 @@ flow: no holder act, no state across calls; the time is always an argument.
   caller's error (TypeError).
 - `checkRequestObject(jwt, { clientId, service, nowS })`: a Request Object against a
   `VerifiedService`. The form and header rule of `jwsRead`, `typ` `oauth-authz-req+jwt`, `kid` the id
-  of the one key in `ServiceFacts.keys`, which must be `<DID>#key-1` (`SERVICE_KEY_FRAGMENT`; a head
-  with another or a second `authentication` key is refused), the signature (`jwsVerify`); `client_id` inside equal to the one
+  of the one key in `ServiceFacts.keys`, which must be `<DID>#key-1` (`SERVICE_KEY_FRAGMENT`); a head
+  with another key, or with a second entry in `authentication`, is refused: the entries are counted as
+  written (`ServiceFacts.authenticationEntries`), also one a login cannot use, the signature (`jwsVerify`); `client_id` inside equal to the one
   outside and to the service's; `iss` text where present, `aud`, no `request`, `request_uri` or
   `response_uri`, `response_type`, `response_mode`, `scope`, `id_token_type`, `redirect_uri`, `nonce`,
   `state`, `client_metadata` (`client_name` at most `CLIENT_NAME_MAX` = 200 UTF-16 code units), the
@@ -29,12 +30,14 @@ flow: no holder act, no state across calls; the time is always an argument.
 - `limitedTransport(send, { timeoutMs })`: https only, no credentials, no IP literal as host (judged on
   the host as the URL parser writes it), a redirect that `send` reports is not followed (a 3xx or `redirect: true`
   aborts), the body read as a stream and ended at the first chunk past the cap the caller names (what
-  is measured is what is kept; empty chunks are bounded), a deadline at which the caller has its
+  is measured is what is kept; empty chunks are bounded; the loop gives way to the timers every 256
+  reads), a deadline at which the caller has its
   answer, an open stream is told to stop, and whatever `send` hands over afterwards is dropped unread. `fetchSend(fetch)`: the platform's `fetch` with `redirect: 'manual'`,
   `credentials: 'omit'`, `cache: 'no-store'`, `referrerPolicy: 'no-referrer'`, `mode: 'cors'`; an
-  opaque redirect is `redirect: true`. `LOGIN_LIMITS`; the types `Fetched`, `Transport`, `Send`.
+  opaque redirect is `redirect: true`; the body's reader is taken only when the body is read. `LOGIN_LIMITS`; the types `Fetched`, `Transport`, `Send`.
 - `ServiceFacts.keys`: the keys of the `authentication` relation of the service's head (id and
-  Multikey), frozen; none for a deactivated head.
+  Multikey), frozen; none for a deactivated head. `ServiceFacts.authenticationEntries`: how many
+  entries that relation has as written.
 
 ## 0.28.0
 

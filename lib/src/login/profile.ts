@@ -161,8 +161,9 @@ export async function checkRequestObject (jwt: unknown, o: { clientId: string, s
     if (!read.ok) return no(read.reason)
     if (read.header.typ !== REQUEST_TYP) return no(`typ is not ${REQUEST_TYP}`)
     // OpenID4VP 1.0: the key is identified by `kid` in the DID document. Profile rule: the document of the head
-    // names exactly one key for `authentication`, `<DID>#key-1`, and `kid` is its id (a deactivated service has none).
-    const key = facts.keys.length === 1 && facts.keys[0]!.id === `${facts.did}#${SERVICE_KEY_FRAGMENT}` ? facts.keys[0]! : null
+    // has exactly one entry for `authentication`, counted as written (an entry a login cannot use counts too), it
+    // is a key a login can use, `<DID>#key-1`, and `kid` is its id (a deactivated service has none).
+    const key = facts.authenticationEntries === 1 && facts.keys.length === 1 && facts.keys[0]!.id === `${facts.did}#${SERVICE_KEY_FRAGMENT}` ? facts.keys[0]! : null
     if (key === null) return no(`the service DID does not name exactly one authentication key, #${SERVICE_KEY_FRAGMENT}, at its current head`)
     if (read.header.kid !== key.id) return no('kid is not the key of the service DID at its current head')
     const checked = await jwsVerify(jwt, rawOfMultikey(key.multikey))

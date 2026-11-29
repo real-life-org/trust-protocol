@@ -76,6 +76,10 @@ export interface ServiceFacts {
    *  id of each (`<DID>#<fragment>`) and its Ed25519 public key as a Multikey. Frozen; empty for a
    *  deactivated head. What a service signs (a Request Object) is checked against these. */
   readonly keys: ReadonlyArray<{ readonly id: string, readonly multikey: string }>
+  /** how many entries the `authentication` relation of the head's DID document has, as written:
+   *  every entry, also one `keys` leaves out because a login cannot use it (another key type, an
+   *  id of another form). 0 where the document has no such list. */
+  readonly authenticationEntries: number
 }
 
 declare const verifiedService: unique symbol
@@ -128,6 +132,7 @@ export async function verifyService (did: unknown, logText: unknown, now: Date):
       head: r.head.versionId,
       deactivated: r.head.deactivated,
       // a deactivated DID keeps the document of its last head, but signs nothing any more
+      authenticationEntries: Array.isArray(r.head.doc.authentication) ? r.head.doc.authentication.length : 0,
       keys: Object.freeze(r.head.deactivated ? [] : loginKeys(r.head.doc).map((k) => Object.freeze({ id: k.id, multikey: multikey(k.raw) }))),
     }))
     return { ok: true, service, head: r.head, deactivated: r.head.deactivated }

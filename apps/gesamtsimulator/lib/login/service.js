@@ -104,6 +104,7 @@ export async function verifyService(did, logText, now) {
             head: r.head.versionId,
             deactivated: r.head.deactivated,
             // a deactivated DID keeps the document of its last head, but signs nothing any more
+            authenticationEntries: Array.isArray(r.head.doc.authentication) ? r.head.doc.authentication.length : 0,
             keys: Object.freeze(r.head.deactivated ? [] : loginKeys(r.head.doc).map((k) => Object.freeze({ id: k.id, multikey: multikey(k.raw) }))),
         }));
         return { ok: true, service, head: r.head, deactivated: r.head.deactivated };

@@ -471,8 +471,8 @@ and may change in any release.
   fetched. `checkRequestObject(jwt, { clientId, service, nowS })` checks a
   Request Object against a `VerifiedService`: the form of `jwsRead`, `typ`
   `oauth-authz-req+jwt`, `kid` the id of the one `authentication` key the
-  service's head names, `<DID>#key-1` (a head with another or a second key
-  is refused), the signature, then every claim of the profile, the window, and
+  service's head names, `<DID>#key-1` (a head with another key, or with a second
+  entry in `authentication` of whatever kind, is refused), the signature, then every claim of the profile, the window, and
   `redirect_uri` on the service's origin. The DID, origin and keys come
   from the service, never from the caller. `checkWindow` and `windowHolds`
   are the one rule for the window (`exp` later than `iat` and at most 300 s

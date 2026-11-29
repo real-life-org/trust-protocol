@@ -75,6 +75,8 @@ function ipLiteral (hostname: string): boolean {
 
 /** The byte length the engine keeps for a typed array, read through the intrinsic getter: no property of the object can change it. */
 const byteLengthOf = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'byteLength')!.get as (this: unknown) => number
+/** After how many reads the loop gives way to the timers once. */
+const YIELD_EVERY = 256
 /** How many empty chunks one body may hand over. */
 const MAX_EMPTY_CHUNKS = 1024
 
@@ -140,13 +142,19 @@ export function limitedTransport (send: Send, o: { timeoutMs?: number } = {}): T
         const chunks: Uint8Array[] = []
         let size = 0, empty = 0
         // read by hand: at the cap the exchange ends at once, without waiting for the iterator's cleanup
-        for (;;) {
+        for (let reads = 1; ; reads++) {
+          // reads that are answered at once never let a timer run: every so often the loop gives way, so that the deadline can fire
+          if (reads % YIELD_EVERY === 0) {
+            await new Promise<void>((go) => { setTimeout(go, 0) })
+            if (over) return late
+          }
           const n = await reader.next()
           // what a read hands over after the deadline is dropped: not measured, not copied, not put together
           if (over) return late
-          // each part of the result is read once: what is measured is what is copied
-          const done: unknown = n?.done, value: unknown = n?.value
-          if (done) break
+          // `done` first, as iteration does: the value of a final result is not looked at. Then the value, once:
+          // what is measured is what is copied.
+          if (n?.done) break
+          const value: unknown = n?.value
           if (!isBytes(value)) { stop(); return { error: 'unreachable' } }
           // the length the engine keeps for the array, not a property the object may carry
           const length = byteLengthOf.call(value) as number
@@ -178,11 +186,17 @@ export function limitedTransport (send: Send, o: { timeoutMs?: number } = {}): T
   })
 }
 
-/** A response body as an async iterable over its reader; none is an empty one. Its `return` cancels the stream. */
+/**
+ * A response body as an async iterable; none is an empty one. The reader is
+ * taken when the iteration is opened, not before: a body nobody reads (a
+ * redirect, an answer that is refused by its head) is never locked. Its
+ * `return` cancels the stream and gives it back at once, without waiting
+ * for the cancellation to finish.
+ */
 function chunksOf (body: ReadableStream<Uint8Array> | null): AsyncIterable<Uint8Array> {
-  const reader = body ? body.getReader() : null
   return {
     [Symbol.asyncIterator] (): AsyncIterator<Uint8Array> {
+      const reader = body ? body.getReader() : null
       return {
         next: async (): Promise<IteratorResult<Uint8Array>> => {
           if (!reader) return { done: true, value: undefined }
@@ -192,7 +206,11 @@ function chunksOf (body: ReadableStream<Uint8Array> | null): AsyncIterable<Uint8
           return { done: true, value: undefined }
         },
         return: async (): Promise<IteratorResult<Uint8Array>> => {
-          if (reader) { try { await reader.cancel() } finally { reader.releaseLock() } }
+          if (reader) {
+            const cancelled = reader.cancel()
+            try { reader.releaseLock() } catch { /* a platform that keeps the lock while a read is pending */ }
+            await cancelled.catch(() => {})
+          }
           return { done: true, value: undefined }
         },
       }
