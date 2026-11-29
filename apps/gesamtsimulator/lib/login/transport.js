@@ -6,8 +6,8 @@
 //
 // What this module promises is exactly what `limitedTransport` keeps for
 // every exchange, an allow list and nothing wider:
-// - the URL is https, without credentials, and its host is a name, not an
-//   IP literal;
+// - the URL is https, without credentials, and its host is a name: not
+//   empty, without an empty label, and not an IP literal;
 // - a redirect the way to send reports is not followed: a 3xx, or a
 //   redirect the platform reports without its status, aborts the exchange
 //   (`fetchSend` asks the platform not to follow any; another way to send
@@ -38,22 +38,28 @@ import { isBytes } from '../caller-input.js';
 /** The profile's limits: Request Object, service log and the service's answer, in bytes; one exchange, in milliseconds. */
 export const LOGIN_LIMITS = Object.freeze({ requestBytes: 16 * 1024, logBytes: 256 * 1024, replyBytes: 16 * 1024, timeoutMs: 5000 });
 /**
- * Is the host as the URL parser gives it an IP literal? IPv6 is in
- * brackets. For IPv4 it is enough to look at the last label: the WHATWG URL
- * parser (the "ends in a number" rule) hands every host whose last label is
- * a number, decimal, octal or hex, to its IPv4 parser, which either writes
- * it in dotted decimal (0x7f000001, 127.1, 0177.0.0.1 all become 127.0.0.1)
- * or refuses the whole URL. So a host that reaches this point and is an
- * address has a last label of digits only, and a name whose last label is
- * not a number (0x7f.example, 1.2.3.example) stays a name. A trailing dot
- * after a number does not reach this point either: the parser drops it
- * (8.8.8.8. becomes 8.8.8.8) or refuses the URL.
+ * Why the host of a parsed URL is not a name this module connects to, or
+ * null. The rule does not rest on what a URL parser has normalised:
+ * - a host that is empty, or has an empty label other than one trailing dot
+ *   (`a..b`, `.a`, `1.2.3.4..`), is no host name (an early Node 20 gives an
+ *   empty host for a percent-encoded address);
+ * - IPv6 is in brackets;
+ * - IPv4 by the WHATWG URL rule "ends in a number": the last label, one
+ *   trailing dot aside, is digits only or `0x` with hex digits. A parser
+ *   that follows the standard has written every such host in dotted decimal
+ *   already (0x7f000001, 127.1, 0177.0.0.1 all become 127.0.0.1) or refused
+ *   the URL; one that has not is refused here all the same.
+ * A name whose last label is not a number (0x7f.example, 1.2.3.example)
+ * stays a name.
  */
-function ipLiteral(hostname) {
+function hostProblem(hostname) {
     if (hostname.startsWith('['))
-        return true;
-    const labels = hostname.split('.');
-    return /^[0-9]+$/.test(labels[labels.length - 1]);
+        return 'an IP address as host';
+    const name = hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
+    const labels = name.split('.');
+    if (labels.includes(''))
+        return 'not a host name';
+    return /^([0-9]+|0[xX][0-9a-fA-F]*)$/.test(labels[labels.length - 1]) ? 'an IP address as host' : null;
 }
 /** The byte length the engine keeps for a typed array, read through the intrinsic getter: no property of the object can change it. */
 const byteLengthOf = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'byteLength').get;
@@ -100,8 +106,9 @@ export function limitedTransport(send, o = {}) {
             return { error: 'not https' };
         if (u.username !== '' || u.password !== '')
             return { error: 'credentials in the URL' };
-        if (ipLiteral(u.hostname))
-            return { error: 'an IP address as host' };
+        const host = hostProblem(u.hostname);
+        if (host !== null)
+            return { error: host };
         const abort = new AbortController();
         let it;
         // the exchange is over: by its result, or by the deadline. Nothing that arrives afterwards is looked at.
