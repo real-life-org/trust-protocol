@@ -261,8 +261,12 @@
 //     it must hold at the holder's time, which never runs back, and at the
 //     clock as read; before the POST at the clock as read then. A clock
 //     set back opens nothing. The gate's clock and the `when` of the app's
-//     other calls must be one time base: a gated act writes lastWhen. A conflict drops
-//     the prepared answer and prepares again; past the retry bound, and at
+//     other calls must be one time base: a gated act writes lastWhen. A conflict starts
+//     a new attempt of the same call: the prepared answer is dropped, the
+//     state read and the answer prepared anew, and the attempt decides at
+//     a time that is not before any time an earlier attempt of the call
+//     decided at, whatever the clock does meanwhile (a window that had
+//     run out for the call stays run out). Past the retry bound, and at
 //     a commit of unknown outcome, nothing is sent, and the later settling
 //     releases events only. A repeat under the same actId answers from the
 //     journal, which does not record a send: `sent` is then `unknown`, and
@@ -1970,6 +1974,9 @@ class HolderEngine implements Engine {
     // the clock as last read, beside the holder's time (which never runs back): a window has two ends, and a
     // clock set back must not open the lower one
     let clock = called
+    // the latest time this call has decided at, over all its attempts: a conflict starts a new attempt of the
+    // same call, which reads and prepares anew but never decides at an earlier time than one before it did
+    let decided = called
     // what the attempt that is running would start once its commit has landed; set anew by every apply
     const nothing = (): GatedSent => ({ state: 'not-sent', why: 'nothing-to-send' })
     let start: () => unknown = nothing
@@ -1978,16 +1985,20 @@ class HolderEngine implements Engine {
       ...(def.prepare ? { prepare: (ctx: PrepareCtx, i: unknown) => def.prepare!(ctx, i, carry) } : {}),
       apply: (state, prepared, i, at) => {
         start = nothing
+        decided = at
         const r = def.apply(state, prepared, i, carry, at)
         if (isRefusal(r)) {
           if (r.latch) throw new Error(`engine: the gated act ${name} refused with a latch`)
           return r
         }
-        const { post, ...applied } = r
-        if (post === undefined) return applied
+        // the transition goes on to the commit path as the def returned it, not as a copy: a copy would lose what
+        // it carries on its prototype. Of the gate's own it is read for `post` alone, once
+        const post: unknown = r.post
+        if (post === undefined) return r
         if (post === null || typeof post !== 'object') throw new Error(`engine: the gated act ${name} names a post that is no object`)
         // each part is read once, here: what is checked is what is sent
-        const url: unknown = post.url, body: unknown = post.body, maxBytes: unknown = post.maxBytes, holds: unknown = post.holds
+        const p = post as Record<string, unknown>
+        const url: unknown = p.url, body: unknown = p.body, maxBytes: unknown = p.maxBytes, holds: unknown = p.holds
         if (typeof url !== 'string' || typeof body !== 'string' || !Number.isSafeInteger(maxBytes) || (maxBytes as number) < 0 || typeof holds !== 'function') {
           throw new Error(`engine: the gated act ${name} names a post without url, body, maxBytes and holds`)
         }
@@ -1997,10 +2008,10 @@ class HolderEngine implements Engine {
         // preparation, both: an answer whose request is outside it commits nothing
         if (window(at) !== true || window(clock) !== true) return { ok: false, code: 'outside-window' }
         start = () => this.#startPost(gate, { url, body, maxBytes: maxBytes as number, holds: window })
-        return applied
+        return r
       },
     }
-    const run: GateRun = { fresh: () => { clock = this.#now(); return clock }, committed: () => start() }
+    const run: GateRun = { fresh: () => { clock = this.#now(); return Math.max(clock, decided) }, committed: () => start() }
     return this.#enqueue(async () => {
       // an object around the result: the answer to the POST is awaited outside the queue
       return { r: await this.#run(internal, { kind: 'act', command: name }, bound, called, actId, await hash, run) }

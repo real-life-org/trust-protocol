@@ -13,6 +13,10 @@ it yet (the acts of the login follow).
   At the decision it must hold at the holder's time and at the clock as read: otherwise the act
   refuses with `outside-window` and commits nothing. Before the POST it must hold at the clock read
   then. A clock set back opens nothing.
+- A conflict starts a new attempt of the same call. It reads and prepares anew and decides at a time
+  that is not before any time an earlier attempt of the call decided at, whatever the clock does.
+- A gated def's transition goes on to the commit path as the def returned it, not as a copy; of the
+  gate's own it is read for `post` alone.
 - The POST starts in the branch of the successful commit and nowhere else, before any listener, with
   nothing awaited between the clock, the window, the check that the engine is open (last) and the
   call of the transport's `post` (the method bound when the engine was built).
