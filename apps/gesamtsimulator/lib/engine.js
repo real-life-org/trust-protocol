@@ -516,11 +516,13 @@ class HolderEngine {
             for (const [name, d] of Object.entries(g.defs)) {
                 if (typeof d?.apply !== 'function' || (d.prepare !== undefined && typeof d.prepare !== 'function'))
                     throw new TypeError(`gated act ${name} needs an apply function`);
-                defs[name] = Object.freeze({ ...(d.prepare ? { prepare: d.prepare } : {}), apply: d.apply });
+                // as a command: a frozen copy with everything the def carries, its methods called on it
+                defs[name] = Object.freeze({ ...d });
             }
-            // the method and the clock as they are now: nothing is looked up again when an act runs
+            // the method and the clock as they are now, each bound to the object it came on: nothing is looked up
+            // again when an act runs, and a port that reads its own members through `this` finds them
             const transport = g.transport, post = g.transport.post, now = g.now;
-            this.#gate = Object.freeze({ defs: Object.freeze(defs), transport: Object.freeze({ post: (url, body, o) => post.call(transport, url, body, o) }), now: () => now() });
+            this.#gate = Object.freeze({ defs: Object.freeze(defs), transport: Object.freeze({ post: (url, body, o) => post.call(transport, url, body, o) }), now: () => now.call(g) });
         }
         this.#store = ports.store;
         this.#ports = ports;
@@ -590,8 +592,9 @@ class HolderEngine {
                     throw new Error(`duplicate command ${name} (module ${m.name})`);
                 if (typeof def?.apply !== 'function' || typeof def.human !== 'boolean')
                     throw new TypeError(`command ${name} (module ${m.name}) needs human and apply`);
-                // the fields of a command and nothing else a def object may carry
-                commands.set(name, Object.freeze({ human: def.human, ...(def.prepare !== undefined ? { prepare: def.prepare } : {}), apply: def.apply }));
+                // a frozen copy with everything the def carries: `prepare` and `apply` are called on it, so a def that
+                // reads its own members through `this` finds them
+                commands.set(name, Object.freeze({ ...def }));
             }
             for (const [uri, h] of Object.entries(m.tasks ?? {})) {
                 if (!TASK_URI.test(uri))
@@ -1676,7 +1679,7 @@ class HolderEngine {
         const internal = {
             human: true,
             fresh: () => { clock = this.#now(); return clock; },
-            ...(def.prepare ? { prepare: (ctx, i) => def.prepare(ctx, i, carry) } : {}),
+            ...(typeof def.prepare === 'function' ? { prepare: (ctx, i) => def.prepare(ctx, i, carry) } : {}),
             apply: (state, prepared, i, at) => {
                 const r = def.apply(state, prepared, i, carry, at);
                 if (isRefusal(r)) {
@@ -1695,7 +1698,8 @@ class HolderEngine {
                     throw new Error(`engine: the gated act ${name} names a post without url, body, maxBytes and holds`);
                 }
                 // the window at the time of the decision: an answer whose request ran out during the preparation commits nothing
-                const window = holds;
+                // called on the post it came on, as the def wrote it
+                const window = (ms) => holds.call(post, ms);
                 // at the holder's time and at the clock as read after the preparation, both
                 if (window(at) !== true || window(clock) !== true)
                     return { ok: false, code: 'outside-window' };

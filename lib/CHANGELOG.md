@@ -23,8 +23,10 @@ it yet (the acts of the login follow).
   with its answer, `not-sent` with the reason, `unknown`), and what it answered. `started` does not
   say that anything left the device: an error value of the transport's own checks means nothing did.
 - A gated act is not a command, and no module reaches the start of a POST: `act` does not know the
-  names, and a command's def or transition is not read for the gate's fields. A command is
-  registered with `human`, `prepare` and `apply` and nothing else its def object carries.
+  names, and a command's def or transition is not read for the gate's fields.
+- The gate's clock, the transport's `post`, a gated def's `prepare` and `apply` and a post's `holds`
+  are each called on the object they came on, so one that reads its own members through `this` finds
+  them.
 - The gate's clock and the `when` of the app's other calls must be one time base: a gated act
   writes `lastWhen`.
 - `ActError` gains `outside-window`.
