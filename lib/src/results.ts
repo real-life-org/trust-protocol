@@ -28,6 +28,8 @@ export type ActError =
   | 'scope-exhausted'
   | 'stale-issuance'
   | 'actid-conflict'
+  /** a gated act (engine.ts): the request it answers was outside its window at the time of the decision */
+  | 'outside-window'
   /** a human act came without the actId the app must mint (note §4.2) */
   | 'actid-missing'
   | 'log-missing'

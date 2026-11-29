@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.30.0
+
+The engine's gated act: a commit, then one POST, started by the engine itself. No holder entry uses
+it yet (the acts of the login follow).
+
+- `Engine.gated(name, input, carry, actId)` with `EngineOptions.gate` (`{ defs, transport, now }`): a
+  human act on the engine's one commit path. The gate's clock is read at the call, after every
+  preparation and right before the POST. `apply` decides at the holder's time, which is never before
+  the clock read after the preparation.
+- The window of the request an act answers has two ends and is the act's own function (`post.holds`).
+  At the decision it must hold at the holder's time and at the clock as read: otherwise the act
+  refuses with `outside-window` and commits nothing. Before the POST it must hold at the clock read
+  then. A clock set back opens nothing.
+- The POST starts in the branch of the successful commit and nowhere else, before any listener, with
+  nothing awaited between the clock, the window, the check that the engine is open (last) and the
+  call of the transport's `post` (the method bound when the engine was built).
+- Nothing is sent after a refusal, a conflict past the retry bound, a commit of unknown outcome, or
+  `close()`. A repeat under the same `actId` answers from the journal, while the journal keeps the
+  act, and sends nothing; whether the first call sent is then `unknown`.
+- The result names apart what was committed, whether the transport's `post` was called (`started`
+  with its answer, `not-sent` with the reason, `unknown`), and what it answered. `started` does not
+  say that anything left the device: an error value of the transport's own checks means nothing did.
+- A gated act is not a command, and no module reaches the start of a POST: `act` does not know the
+  names, and a command's def or transition is not read for the gate's fields. A command is
+  registered with `human`, `prepare` and `apply` and nothing else its def object carries.
+- The gate's clock and the `when` of the app's other calls must be one time base: a gated act
+  writes `lastWhen`.
+- `ActError` gains `outside-window`.
+
 ## 0.29.0
 
 The login profile and the transport in `@real-life/trust-protocol/login` (experimental). Still no
