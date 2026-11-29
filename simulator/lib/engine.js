@@ -317,6 +317,8 @@ function checkLatch(base, latch, when) {
             throw new Error(`engine: an aging latch removed the unaged challenge ${v}`);
     }
 }
+const gatedRefusalHolds = [true, true];
+void gatedRefusalHolds;
 // ── defaults ───────────────────────────────────────────────────────────
 const DAY = 86_400_000;
 /** Defaults of the retry policy and the retention it implies. */
@@ -1679,6 +1681,9 @@ class HolderEngine {
             def = gate.defs[name];
             if (typeof actId !== 'string' || actId === '')
                 return Promise.resolve({ ok: false, code: 'actid-missing' });
+            // a closed engine answers `closed` and asks nothing of its ports: the clock may be shut down with the app
+            if (this.#closed)
+                return Promise.reject(closedError());
             called = this.#now();
             // bound here, synchronously: later changes by the caller reach nothing
             bound = bindInput(input);
@@ -1705,6 +1710,7 @@ class HolderEngine {
                 decided = at;
                 const r = def.apply(state, prepared, i, carry, at);
                 if (isRefusal(r)) {
+                    // the type has no latch; a def written in JavaScript may still hand one over
                     if (r.latch)
                         throw new Error(`engine: the gated act ${name} refused with a latch`);
                     return r;
@@ -1732,7 +1738,10 @@ class HolderEngine {
                 return r;
             },
         };
-        const run = { fresh: () => { clock = this.#now(); return Math.max(clock, decided); }, committed: () => start() };
+        // closed while the act was running: it ends `closed` before its decision and commits nothing (it could not
+        // send any more), and the clock is not asked
+        const run = { fresh: () => { if (this.#closed)
+                throw closedError(); clock = this.#now(); return Math.max(clock, decided); }, committed: () => start() };
         return this.#enqueue(async () => {
             // an object around the result: the answer to the POST is awaited outside the queue
             return { r: await this.#run(internal, { kind: 'act', command: name }, bound, called, actId, await hash, run) };
@@ -1766,7 +1775,8 @@ class HolderEngine {
     /**
      * The start of a gated act's POST. Called by #run in the branch of the
      * successful commit and from nowhere else; synchronous to its end. In
-     * order, with nothing awaited between: the clock, read now; the window at
+     * order, with nothing awaited between: that the engine is open (a closed
+     * one asks nothing of its ports); the clock, read now; the window at
      * that time; then, last, that the engine is open; then the transport's
      * `post`. The window is judged on the clock as read, not raised to the
      * holder's time: the decision already held at the holder's time, which
@@ -1776,6 +1786,9 @@ class HolderEngine {
      * before it.
      */
     #startPost(gate, post) {
+        // closed during the commit: said so, and the clock is not asked
+        if (this.#closed)
+            return { state: 'not-sent', why: 'closed' };
         let now;
         try {
             now = this.#now();

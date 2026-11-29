@@ -568,12 +568,22 @@ export interface GatedApplied extends Applied { post?: GatedPost }
  * human act's; `carry` is handed through untouched and never stored (what
  * the typed entry resolved before the call: a checked request, a handle).
  * `apply` decides at the time the engine read after the preparation; a
- * refusal commits nothing (a latch is not taken here).
+ * refusal commits nothing. A latch is not taken here: the type has none,
+ * and one that arrives all the same (JavaScript) throws.
  */
 export interface GatedDef<I = any, C = any, P = any> {
   prepare?: (ctx: PrepareCtx, input: I, carry: C) => Promise<P>
-  apply: (state: Readonly<HolderState>, prepared: Prepared<P>, input: I, carry: C, when: Millis) => GatedApplied | Refusal
+  apply: (state: Readonly<HolderState>, prepared: Prepared<P>, input: I, carry: C, when: Millis) => GatedApplied | GatedRefusal
 }
+
+/** A gated act's refusal: an act's, without the latch (which commits a state, and a gated refusal commits nothing). */
+export type GatedRefusal = Omit<Refusal, 'latch'> & { latch?: never }
+
+// held at compile time: a refusal with a latch is no result of a gated def, one without is
+type LatchIsRefused = { ok: false, code: 'unknown-contact', latch: HolderState } extends ReturnType<GatedDef['apply']> ? never : true
+type PlainRefusalIsTaken = { ok: false, code: 'unknown-contact', ref: string } extends ReturnType<GatedDef['apply']> ? true : never
+const gatedRefusalHolds: [LatchIsRefused, PlainRefusalIsTaken] = [true, true]
+void gatedRefusalHolds
 
 /** The gate of an engine: its acts, the way to send, and the clock. */
 export interface Gate {
@@ -1965,6 +1975,8 @@ class HolderEngine implements Engine {
       if (typeof name !== 'string' || !Object.hasOwn(gate.defs, name)) throw new Error(`unknown gated act ${String(name)}`)
       def = gate.defs[name]
       if (typeof actId !== 'string' || actId === '') return Promise.resolve({ ok: false, code: 'actid-missing' })
+      // a closed engine answers `closed` and asks nothing of its ports: the clock may be shut down with the app
+      if (this.#closed) return Promise.reject(closedError())
       called = this.#now()
       // bound here, synchronously: later changes by the caller reach nothing
       bound = bindInput(input)
@@ -1988,7 +2000,8 @@ class HolderEngine implements Engine {
         decided = at
         const r = def.apply(state, prepared, i, carry, at)
         if (isRefusal(r)) {
-          if (r.latch) throw new Error(`engine: the gated act ${name} refused with a latch`)
+          // the type has no latch; a def written in JavaScript may still hand one over
+          if ((r as Refusal).latch) throw new Error(`engine: the gated act ${name} refused with a latch`)
           return r
         }
         // the transition goes on to the commit path as the def returned it, not as a copy: a copy would lose what
@@ -2011,7 +2024,9 @@ class HolderEngine implements Engine {
         return r
       },
     }
-    const run: GateRun = { fresh: () => { clock = this.#now(); return Math.max(clock, decided) }, committed: () => start() }
+    // closed while the act was running: it ends `closed` before its decision and commits nothing (it could not
+    // send any more), and the clock is not asked
+    const run: GateRun = { fresh: () => { if (this.#closed) throw closedError(); clock = this.#now(); return Math.max(clock, decided) }, committed: () => start() }
     return this.#enqueue(async () => {
       // an object around the result: the answer to the POST is awaited outside the queue
       return { r: await this.#run(internal, { kind: 'act', command: name }, bound, called, actId, await hash, run) }
@@ -2038,7 +2053,8 @@ class HolderEngine implements Engine {
   /**
    * The start of a gated act's POST. Called by #run in the branch of the
    * successful commit and from nowhere else; synchronous to its end. In
-   * order, with nothing awaited between: the clock, read now; the window at
+   * order, with nothing awaited between: that the engine is open (a closed
+   * one asks nothing of its ports); the clock, read now; the window at
    * that time; then, last, that the engine is open; then the transport's
    * `post`. The window is judged on the clock as read, not raised to the
    * holder's time: the decision already held at the holder's time, which
@@ -2048,6 +2064,8 @@ class HolderEngine implements Engine {
    * before it.
    */
   #startPost (gate: Gate, post: GatedPost): Exclude<GatedSent, { state: 'started' }> | { state: 'begun', reply: Promise<Fetched | { error: string }> } {
+    // closed during the commit: said so, and the clock is not asked
+    if (this.#closed) return { state: 'not-sent', why: 'closed' }
     let now: Millis
     try { now = this.#now() } catch { return { state: 'not-sent', why: 'clock' } }
     let holds = false

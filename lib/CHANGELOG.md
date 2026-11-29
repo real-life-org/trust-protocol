@@ -35,6 +35,11 @@ it yet (the acts of the login follow).
   beside its method all work.
 - The gate's clock and the `when` of the app's other calls must be one time base: a gated act
   writes `lastWhen`.
+- A closed engine answers `gated` with `closed` and asks nothing of the gate's clock: at the call, at
+  the decision of an act that was running when it closed (nothing commits), and before the POST of
+  one whose commit was under way (`not-sent`, `closed`).
+- `GatedDef.apply` returns `GatedApplied | GatedRefusal`: a refusal without the latch, in the type;
+  one that arrives all the same throws.
 - `ActError` gains `outside-window`.
 
 ## 0.29.0
