@@ -241,6 +241,46 @@
 //     Identity §6.1 rather than a delivery address of Delivery §5 (one
 //     derivation per group, reused whenever the holder is invited to it
 //     again), it leaves `addresses` without a tombstone (Delivery 5020)
+//   - the gated act (`gated`, EngineOptions.gate) is a built-in like
+//     receive: a human act on the one commit path whose one POST the engine
+//     starts itself. It is not a command (`act` does not know its names)
+//     and no module's def or transition reaches the start of a POST: the
+//     clock and the start are an argument `gated` alone passes to #run,
+//     not a member of any def or transition. A gated def's `prepare` and
+//     `apply`, the clock and the transport's `post` are each read once
+//     when the engine is built and bound to the object they came on. The
+//     order, for every attempt: read; prepare; read the
+//     clock (the time of the decision is never before the end of the
+//     preparation, nor before lastWhen); apply; where the act names a POST
+//     whose window does not hold at that time, refuse with
+//     `outside-window` (nothing commits); CAS. In the branch of the
+//     successful CAS and nowhere else, before any listener and with
+//     nothing awaited between: the clock read anew, the window, last that
+//     the engine is open, then the transport's `post` (the method bound
+//     when the engine was built). A window has two ends: at the decision
+//     it must hold at the holder's time, which never runs back, and at the
+//     clock as read; before the POST at the clock as read then. A clock
+//     set back opens nothing. The gate's clock and the `when` of the app's
+//     other calls must be one time base: a gated act writes lastWhen. A conflict starts
+//     a new attempt of the same call: the prepared answer is dropped, the
+//     state read and the answer prepared anew, and the attempt decides at
+//     a time that is not before any time an earlier attempt of the call
+//     decided at, whatever the clock does meanwhile (a window that had
+//     run out for the call stays run out). Past the retry bound, and at
+//     a commit of unknown outcome, nothing is sent, and the later settling
+//     releases events only. Once close() was called, no commit of the
+//     store that belongs to a gated call begins any more: not the act's
+//     own, at its first attempt or after a conflict, and not the give-up
+//     a repeat runs first for a document past its lifetime. All of them
+//     go through one place (#write), which asks before it calls the
+//     store. A commit already under way stands, and no POST follows it. A repeat under the same actId answers from the
+//     journal, which does not record a send: `sent` is then `unknown`, and
+//     nothing is sent; that holds while the journal keeps the act (its
+//     retention), after which the same actId is a new act. `started` says
+//     that the transport's `post` was called once, not that anything left
+//     the device: that is the transport's answer. The answer to the POST is awaited outside the
+//     queue. The check is this engine's, as with handOver: one opening per
+//     store at a time is the app's to keep
 import { jcs, b64uOf } from './core.js'
 import { CODEC, decodeState, encodeState } from './codec.js'
 import { emptyState, heldOf, toOpaque, triasOf } from './state.js'
@@ -260,6 +300,7 @@ import { ackOutbound, handlerPrepared, isTaskRefusal, markDelivered, prepareRece
 import { isTaskDiscarded } from './receive.js'
 import type { Arrival, Channel, ReceivePlan, ReceivedDocument, TaskDiscarded, TaskRefusal } from './receive.js'
 import type { CommitOp } from './invariants.js'
+import type { Fetched, Transport } from './login/transport.js'
 export type { Arrival, Channel, ReceivedDocument, TaskDiscarded, TaskFailure, TaskRefusal } from './receive.js'
 
 // ── types ──────────────────────────────────────────────────────────────
@@ -512,6 +553,67 @@ export interface HolderModule {
 }
 
 /** The ports of a holder (note §3); retry fields fall back to ENGINE_DEFAULTS. */
+// ── the gated act: a commit, then one send ─────────────────────────────
+
+/** What a gated act sends once its commit has landed: one POST. `holds`
+ *  says whether it may still go at a time (the window of the request it
+ *  answers); it is pure and reads nothing but its argument. */
+export interface GatedPost {
+  url: string
+  body: string
+  maxBytes: number
+  holds: (nowMs: Millis) => boolean
+}
+
+/** A gated act's transition: an act's, and what to send after its commit. */
+export interface GatedApplied extends Applied { post?: GatedPost }
+
+/**
+ * One gated act. `input` is bound and hashed into the journal like any
+ * human act's; `carry` is handed through untouched and never stored (what
+ * the typed entry resolved before the call: a checked request, a handle).
+ * `apply` decides at the time the engine read after the preparation; a
+ * refusal commits nothing. A latch is not taken here: the type has none,
+ * and one that arrives all the same (JavaScript) throws.
+ */
+export interface GatedDef<I = any, C = any, P = any> {
+  prepare?: (ctx: PrepareCtx, input: I, carry: C) => Promise<P>
+  apply: (state: Readonly<HolderState>, prepared: Prepared<P>, input: I, carry: C, when: Millis) => GatedApplied | GatedRefusal
+}
+
+/** A gated act's refusal: an act's, without the latch (which commits a state, and a gated refusal commits nothing). */
+export type GatedRefusal = Omit<Refusal, 'latch'> & { latch?: never }
+
+// held at compile time: a refusal with a latch is no result of a gated def, one without is
+type LatchIsRefused = { ok: false, code: 'unknown-contact', latch: HolderState } extends ReturnType<GatedDef['apply']> ? never : true
+type PlainRefusalIsTaken = { ok: false, code: 'unknown-contact', ref: string } extends ReturnType<GatedDef['apply']> ? true : never
+const gatedRefusalHolds: [LatchIsRefused, PlainRefusalIsTaken] = [true, true]
+void gatedRefusalHolds
+
+/** The gate of an engine: its acts, the way to send, and the clock. */
+export interface Gate {
+  defs: Readonly<Record<string, GatedDef>>
+  transport: Pick<Transport, 'post'>
+  now: () => Millis
+}
+
+/** Whether a gated act sent, apart from what it committed. */
+export type GatedSent =
+  /** the transport's `post` was called in the branch of the commit, once; `reply` is what it
+   *  answered. Whether anything left the device is the transport's to say: an error value of
+   *  its own checks (a URL it refuses) means nothing did */
+  | { state: 'started', reply: Fetched | { error: string } }
+  /** committed, and nothing went out: the act had nothing to send, the engine was closed
+   *  meanwhile, the window had run out by the commit's end, or the clock gave no time */
+  | { state: 'not-sent', why: 'nothing-to-send' | 'closed' | 'window' | 'clock' }
+  /** it cannot be said: the journal answered for an act committed before (it does not
+   *  record a send), or the transport's `post` threw instead of answering */
+  | { state: 'unknown' }
+
+export type GatedResult =
+  | { ok: true, replayed: boolean, outbound: Outbound[], events: HolderEvent[], nextDueAt?: Millis, sent: GatedSent }
+  | { ok: false, code: ActError, ref?: string }
+
 export interface EnginePorts {
   store: Store
   keys: KeyProvider
@@ -531,6 +633,8 @@ export interface EngineOptions {
   /** where no Access port is given: an Access over each preparation's own
    *  snapshot (createHolder passes the membership module's localAccess) */
   accessFrom?: (state: Readonly<HolderState>) => Access
+  /** the gated acts with their way to send and their clock (`Engine.gated`); none without it */
+  gate?: Gate
 }
 
 /** Announced after every commit of this engine, with its commitSeq. */
@@ -543,6 +647,19 @@ export interface Engine {
   /** the names registered at construction, frozen */
   readonly registry: Readonly<{ commands: readonly string[], tasks: readonly string[], duties: readonly string[], sweeps: readonly string[] }>
   act (command: string, input: unknown, when: Millis, opts?: { actId?: string }): Promise<ActResult>
+  /**
+   * A gated act: a human act whose one POST is started by the engine itself,
+   * in the branch of its successful commit and nowhere else. It takes no
+   * time from the caller: the gate's clock is read when the act is called,
+   * again after every preparation (that time decides in `apply`), and again
+   * right before the POST. Nothing is awaited between that last reading,
+   * the check that the engine is open and the window holds, and the call
+   * of the transport. A refusal, a conflict past the retry bound and a
+   * commit of unknown outcome send nothing; a repeat under the same actId
+   * answers from the journal and sends nothing. Only the answer to the
+   * POST is awaited outside the queue.
+   */
+  gated (name: string, input: unknown, carry: unknown, actId: string): Promise<GatedResult>
   /** expiry and retention: effects, prompts, the act journal, terminal
    *  outbox items, address keys to tombstones; raises lastWhen */
   tick (when: Millis): Promise<ActResult>
@@ -785,6 +902,28 @@ interface InternalApplied extends Applied {
   /** passed through to the caller of #run */
   detail?: unknown
 }
+/**
+ * What `gated`, and nothing else, hands #run beside a def. It is an argument
+ * of the call, not a member of a def or of a transition: what a run may do
+ * is seen where #run is called.
+ *
+ * `open` belongs to the life of the call: once close() was called, no commit
+ * of the store that belongs to this call begins any more, whichever one it
+ * is (the act's own, at the first attempt or after a conflict, or the
+ * give-up a repeat runs first). #run asks it at the one place it calls the
+ * store's commit (#write). A commit that was already under way stands.
+ *
+ * `send` is the permission to send, and only the act's own run has it: the
+ * clock to read after every preparation (the time `apply` decides at is
+ * never earlier), and what to run in the branch of the successful commit,
+ * before anything is awaited or announced (the start of the POST; its
+ * result is the run's `after`). A run that #run starts on the way, the
+ * give-up of a repeat, gets `open` without it.
+ */
+interface GateRun {
+  open: () => void
+  send?: { fresh: () => Millis, committed: () => unknown }
+}
 /** A built-in's end without a commit, lastWhen included, carrying its answer. */
 interface Halt { halt: true, detail: unknown }
 interface InternalDef {
@@ -794,7 +933,7 @@ interface InternalDef {
 }
 
 /** Outbound order of one commit: re-emissions, then released acks, then new documents. */
-type RunResult = { ok: true, outbound: Outbound[], events: HolderEvent[], nextDueAt?: Millis, detail?: unknown } | Refusal | Halt
+type RunResult = { ok: true, outbound: Outbound[], events: HolderEvent[], nextDueAt?: Millis, detail?: unknown, replayed?: true, after?: unknown } | Refusal | Halt
 
 /** A duty's dueAt; absent counts as 0 (due always). */
 const dutyDue = (d: Duty): number => (Number.isSafeInteger(d.dueAt) ? d.dueAt as number : 0)
@@ -812,6 +951,9 @@ const actResult = (r: RunResult): ActResult => {
   if (isHalt(r)) throw new Error('engine: an act does not halt')
   return r.ok ? { ok: true, outbound: r.outbound, events: r.events, ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}) } : r
 }
+
+/** A commit whose outcome is unknown: what #settle needs to tell whether it landed. */
+interface Unsettled { text: string, actId?: string, commitSeq: Dec, events: HolderEvent[] }
 
 interface Policy { backoff: (attempt: number) => number, horizonMs: number, commitAttempts: number, retentionMs: number }
 
@@ -842,10 +984,11 @@ class HolderEngine implements Engine {
   readonly #builtins: Readonly<Record<typeof BUILTIN[number], InternalDef>>
   readonly #check?: EngineOptions['check']
   readonly #accessFrom?: EngineOptions['accessFrom']
+  readonly #gate?: Gate
   readonly #listeners = new Set<CommitListener>()
   #chain: Promise<unknown> = Promise.resolve()
   /** a commit whose outcome is unknown, settled before the next operation */
-  #unsettled: { text: string, actId?: string, commitSeq: Dec, events: HolderEvent[] } | null = null
+  #unsettled: Unsettled | null = null
   /** close() was called: nothing more runs, nothing issued authorizes */
   #closed = false
   /** a resume of this engine completed (and none threw since) */
@@ -858,6 +1001,32 @@ class HolderEngine implements Engine {
     this.#check = opts.check
     if (opts.accessFrom !== undefined && typeof opts.accessFrom !== 'function') throw new TypeError('accessFrom must be a function')
     this.#accessFrom = opts.accessFrom
+    if (opts.gate !== undefined) {
+      // every part is read once, checked, and bound to the object it came on. Nothing is looked up again when an
+      // act runs, and an object literal, a class instance with private members and a port that keeps its state
+      // beside its method all find themselves as `this`
+      const g = opts.gate
+      if (g === null || typeof g !== 'object') throw new TypeError('gate needs defs, a transport with post, and a clock')
+      const gateDefs: unknown = g.defs, transport: unknown = g.transport, now: unknown = g.now
+      const post: unknown = transport !== null && typeof transport === 'object' ? (transport as { post?: unknown }).post : undefined
+      if (gateDefs === null || typeof gateDefs !== 'object' || typeof post !== 'function' || typeof now !== 'function') {
+        throw new TypeError('gate needs defs, a transport with post, and a clock')
+      }
+      const defs: Record<string, GatedDef> = Object.create(null)
+      for (const [name, d] of Object.entries(gateDefs as Record<string, GatedDef>)) {
+        const prepare: unknown = d?.prepare, apply: unknown = d?.apply
+        if (typeof apply !== 'function' || (prepare !== undefined && typeof prepare !== 'function')) throw new TypeError(`gated act ${name} needs an apply function`)
+        defs[name] = Object.freeze({
+          ...(typeof prepare === 'function' ? { prepare: prepare.bind(d) as NonNullable<GatedDef['prepare']> } : {}),
+          apply: apply.bind(d) as GatedDef['apply'],
+        })
+      }
+      this.#gate = Object.freeze({
+        defs: Object.freeze(defs),
+        transport: Object.freeze({ post: post.bind(transport) as Transport['post'] }),
+        now: now.bind(g) as Gate['now'],
+      })
+    }
     this.#store = ports.store
     this.#ports = ports
     this.#crypto = crypto
@@ -917,6 +1086,8 @@ class HolderEngine implements Engine {
       for (const [name, def] of Object.entries(m.commands ?? {})) {
         if (commands.has(name) || (BUILTIN as readonly string[]).includes(name)) throw new Error(`duplicate command ${name} (module ${m.name})`)
         if (typeof def?.apply !== 'function' || typeof def.human !== 'boolean') throw new TypeError(`command ${name} (module ${m.name}) needs human and apply`)
+        // a frozen copy with everything the def carries: `prepare` and `apply` are called on it, so a def that
+        // reads its own members through `this` finds them
         commands.set(name, Object.freeze({ ...def }))
       }
       for (const [uri, h] of Object.entries(m.tasks ?? {})) {
@@ -975,6 +1146,9 @@ class HolderEngine implements Engine {
       }
     }
     this.#commands = commands
+    for (const name of Object.keys(this.#gate?.defs ?? {})) {
+      if (commands.has(name) || (BUILTIN as readonly string[]).includes(name)) throw new Error(`the gated act ${name} is also a command`)
+    }
     this.#tasks = tasks
     this.#duties = duties
     this.#sweeps = sweeps
@@ -1053,10 +1227,28 @@ class HolderEngine implements Engine {
     }
   }
 
+  /**
+   * The one place #run calls the store's commit. For a run that belongs to
+   * a gated call the engine is asked first whether it is open, after
+   * everything that is prepared and checked before the store is called (the
+   * `check` hook included) and with nothing between the answer and the
+   * call: closed, the run ends `closed` and the store is not called. That
+   * question stands outside the catch: a commit that throws has an unknown
+   * outcome, a commit that never began has none.
+   */
+  async #write (version: string | null, next: HolderState, unsettled: Unsettled, gate?: GateRun): Promise<Awaited<ReturnType<Store['commit']>>> {
+    const opaque = toOpaque(next)
+    if (gate) gate.open()
+    try { return await this.#store.commit(version, opaque) } catch (e) {
+      this.#unsettled = unsettled
+      throw new InfraError('unknown-commit-outcome', undefined, { cause: e })
+    }
+  }
+
   // ── the four steps ───────────────────────────────────────────────────
 
   /** `input` is already bound (bindInput); `inputHash` its journal hash for human acts. */
-  async #run (def: InternalDef, op: CommitOp, input: unknown, when: Millis, actId?: string, inputHash?: string): Promise<RunResult> {
+  async #run (def: InternalDef, op: CommitOp, input: unknown, when: Millis, actId?: string, inputHash?: string, gate?: GateRun): Promise<RunResult> {
     /** a replay's give-up work (below): its timer, carried to the replay's answer */
     let replayWake: Millis | undefined
     /** give-ups a replay ran: each moves at least one of its finitely many
@@ -1065,7 +1257,7 @@ class HolderEngine implements Engine {
     for (let attempt = 1; attempt <= this.#policy.commitAttempts; attempt++) {
       // 1 — snapshot, when
       const { state, version } = await this.#read()
-      const at = Math.max(when, state.lastWhen)
+      let at = Math.max(when, state.lastWhen)
       if (def.human && Object.hasOwn(state.acts, actId!)) {
         const rec = state.acts[actId!]
         if (rec.inputHash !== inputHash) return { ok: false, code: 'actid-conflict' }
@@ -1084,7 +1276,9 @@ class HolderEngine implements Engine {
           if (this.#giveUp(it, at)) expired.push(d); else live.push(d)
         }
         if (expired.length) {
-          const g = await this.#run(this.#giveUpDef(), { kind: 'resume' }, expired, at)
+          // a commit of its own, and one of this call: under the same rule for a closed engine, without the
+          // permission to send
+          const g = await this.#run(this.#giveUpDef(), { kind: 'resume' }, expired, at, undefined, undefined, gate ? { open: gate.open } : undefined)
           if (!isHalt(g) && g.ok && g.nextDueAt !== undefined) replayWake = replayWake === undefined ? g.nextDueAt : Math.min(replayWake, g.nextDueAt)
           // re-read: the act's documents as the give-up left them, outside
           // the CAS budget (no conflict happened); bounded by the act's documents
@@ -1095,7 +1289,7 @@ class HolderEngine implements Engine {
         // (and a give-up's own timer), so a repeat answers as the act did
         const soon = (t: Millis | null | undefined): void => { if (t !== undefined && t !== null) replayWake = replayWake === undefined ? t : Math.min(replayWake, t) }
         for (const d of live) { const it = this.#itemOf(state, d); soon(it.nextAttemptAt); soon(notAfterOf(it, this.#policy.horizonMs)) }
-        return { ok: true, outbound: live.map((d) => this.#outboundOf(state, d)), events: freezeDeep(events), ...(replayWake !== undefined ? { nextDueAt: replayWake } : {}) }
+        return { ok: true, replayed: true, outbound: live.map((d) => this.#outboundOf(state, d)), events: freezeDeep(events), ...(replayWake !== undefined ? { nextDueAt: replayWake } : {}) }
       }
       // 2 — prepare, bound to this snapshot
       const ctx: PrepareCtx = Object.freeze({
@@ -1104,6 +1298,8 @@ class HolderEngine implements Engine {
       })
       const value = def.prepare ? await def.prepare(ctx, input) : undefined
       const prepared: Prepared = Object.freeze({ value, version, commitSeq: state.commitSeq })
+      // a gated run decides at the time after its preparation, never at the one before it
+      if (gate?.send) at = Math.max(at, gate.send.fresh())
       // 3 — apply, assemble, CAS
       const r = def.apply(state, prepared, input, at)
       if (isHalt(r)) return r
@@ -1116,11 +1312,7 @@ class HolderEngine implements Engine {
         const next: HolderState = { ...r.latch, commitSeq: seq, lastWhen: at }
         const text = encodeState(next)
         if (this.#check) this.#check(state, next, op.kind === 'act' ? { ...op, events: [] } : op)
-        let res
-        try { res = await this.#store.commit(version, toOpaque(next)) } catch (e) {
-          this.#unsettled = { text, commitSeq: seq, events: [] }
-          throw new InfraError('unknown-commit-outcome', undefined, { cause: e })
-        }
+        const res = await this.#write(version, next, { text, commitSeq: seq, events: [] }, gate)
         if (!res.ok) continue
         this.#announce(seq, [])
         return refusal
@@ -1181,15 +1373,14 @@ class HolderEngine implements Engine {
             : op.kind === 'resume' ? { kind: 'resume', fulfilled: d.fulfilled ?? [] }
               : op.kind === 'act' ? { ...op, events } : op)
       }
-      let res
-      try { res = await this.#store.commit(version, toOpaque(next)) } catch (e) {
-        this.#unsettled = { text, commitSeq: seq, events, ...(def.human ? { actId } : {}) }
-        throw new InfraError('unknown-commit-outcome', undefined, { cause: e })
-      }
+      const res = await this.#write(version, next, { text, commitSeq: seq, events, ...(def.human ? { actId } : {}) }, gate)
       if (!res.ok) continue
+      // the commit landed, in this branch and no other: a gated act starts its POST here, before anything is
+      // awaited and before any listener runs
+      const after = gate?.send ? { after: gate.send.committed() } : {}
       // 4 — release
       this.#announce(seq, events)
-      return { ok: true, outbound: [...emit, ...release, ...outbound], events, ...fullExtra }
+      return { ok: true, outbound: [...emit, ...release, ...outbound], events, ...fullExtra, ...after }
     }
     throw new InfraError('commit-conflict', `no commit after ${this.#policy.commitAttempts} attempts`)
   }
@@ -1801,6 +1992,130 @@ class HolderEngine implements Engine {
     return this.#enqueue(async () => {
       return actResult(await this.#run(d, { kind: 'act', command }, bound, when, actId, hash === undefined ? undefined : await hash))
     })
+  }
+
+  gated (name: string, input: unknown, carry: unknown, actId: string): Promise<GatedResult> {
+    const gate = this.#gate
+    let def: GatedDef
+    let bound: unknown
+    let hash: Promise<string>
+    let called: Millis
+    try {
+      if (!gate) throw new Error('this engine has no gate')
+      if (typeof name !== 'string' || !Object.hasOwn(gate.defs, name)) throw new Error(`unknown gated act ${String(name)}`)
+      def = gate.defs[name]
+      if (typeof actId !== 'string' || actId === '') return Promise.resolve({ ok: false, code: 'actid-missing' })
+      // a closed engine answers `closed` and asks nothing of its ports: the clock may be shut down with the app
+      if (this.#closed) return Promise.reject(closedError())
+      called = this.#now()
+      // bound here, synchronously: later changes by the caller reach nothing
+      bound = bindInput(input)
+      hash = digestOf(this.#crypto.subtle, { command: name, input: bound })
+      hash.catch(() => undefined)   // awaited in the queue; no unhandled rejection meanwhile
+    } catch (e) { return Promise.reject(e) }
+    // the clock as last read, beside the holder's time (which never runs back): a window has two ends, and a
+    // clock set back must not open the lower one
+    let clock = called
+    // the latest time this call has decided at, over all its attempts: a conflict starts a new attempt of the
+    // same call, which reads and prepares anew but never decides at an earlier time than one before it did
+    let decided = called
+    // what the attempt that is running would start once its commit has landed; set anew by every apply
+    const nothing = (): GatedSent => ({ state: 'not-sent', why: 'nothing-to-send' })
+    let start: () => unknown = nothing
+    const internal: InternalDef = {
+      human: true,
+      ...(def.prepare ? { prepare: (ctx: PrepareCtx, i: unknown) => def.prepare!(ctx, i, carry) } : {}),
+      apply: (state, prepared, i, at) => {
+        start = nothing
+        decided = at
+        const r = def.apply(state, prepared, i, carry, at)
+        // `apply` is the def's function: the engine is asked whether it is open before its answer is looked at,
+        // so a closed engine answers `closed` whatever the def returned
+        open()
+        if (isRefusal(r)) {
+          // the type has no latch; a def written in JavaScript may still hand one over
+          if ((r as Refusal).latch) throw new Error(`engine: the gated act ${name} refused with a latch`)
+          return r
+        }
+        // the transition goes on to the commit path as the def returned it, not as a copy: a copy would lose what
+        // it carries on its prototype. Of the gate's own it is read for `post` alone, once
+        const post: unknown = r.post
+        if (post === undefined) return r
+        if (post === null || typeof post !== 'object') throw new Error(`engine: the gated act ${name} names a post that is no object`)
+        // each part is read once, here: what is checked is what is sent
+        const p = post as Record<string, unknown>
+        const url: unknown = p.url, body: unknown = p.body, maxBytes: unknown = p.maxBytes, holds: unknown = p.holds
+        if (typeof url !== 'string' || typeof body !== 'string' || !Number.isSafeInteger(maxBytes) || (maxBytes as number) < 0 || typeof holds !== 'function') {
+          throw new Error(`engine: the gated act ${name} names a post without url, body, maxBytes and holds`)
+        }
+        // bound to the post it came on, as the def wrote it
+        const window = holds.bind(post) as GatedPost['holds']
+        // the window at the time of the decision, at the holder's time and at the clock as read after the
+        // preparation, both: an answer whose request is outside it commits nothing
+        // the window is the post's function: once it has answered, the engine is asked again, before the answer
+        // counts
+        const inside = window(at) === true && window(clock) === true
+        open()
+        if (!inside) return { ok: false, code: 'outside-window' }
+        start = () => this.#startPost(gate, { url, body, maxBytes: maxBytes as number, holds: window })
+        return r
+      },
+    }
+    // closed while the act was running: it ends `closed` before its decision and commits nothing (it could not
+    // send any more). A closed engine does not ask the clock; and the clock is a function of the app, so the
+    // engine is asked again once it has answered: whatever it did, close() included, is done by then
+    const open = (): void => { if (this.#closed) throw closedError() }
+    const run: GateRun = { open, send: { fresh: () => { open(); clock = this.#now(); open(); return Math.max(clock, decided) }, committed: () => start() } }
+    return this.#enqueue(async () => {
+      // an object around the result: the answer to the POST is awaited outside the queue
+      return { r: await this.#run(internal, { kind: 'act', command: name }, bound, called, actId, await hash, run) }
+    }).then(async ({ r }): Promise<GatedResult> => {
+      if (isHalt(r)) throw new Error('engine: a gated act does not halt')
+      if (!r.ok) return r
+      const base = { ok: true as const, replayed: r.replayed === true, outbound: r.outbound, events: r.events, ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}) }
+      if (r.replayed === true) return { ...base, sent: { state: 'unknown' } }
+      const begun = r.after as Exclude<GatedSent, { state: 'started' }> | { state: 'begun', reply: Promise<Fetched | { error: string }> }
+      if (begun.state !== 'begun') return { ...base, sent: begun }
+      let reply: Fetched | { error: string }
+      try { reply = await begun.reply } catch { reply = { error: 'unreachable' } }
+      return { ...base, sent: { state: 'started', reply } }
+    })
+  }
+
+  /** The gate's clock: a time in non-negative integer milliseconds, or a throw (the caller's port). */
+  #now (): Millis {
+    const t = this.#gate!.now()
+    checkWhen(t)
+    return t
+  }
+
+  /**
+   * The start of a gated act's POST. Called by #run in the branch of the
+   * successful commit and from nowhere else; synchronous to its end. In
+   * order, with nothing awaited between: that the engine is open (a closed
+   * one asks nothing of its ports); the clock, read now; the window at
+   * that time; then, last, that the engine is open; then the transport's
+   * `post`. The window is judged on the clock as read, not raised to the
+   * holder's time: the decision already held at the holder's time, which
+   * this commit wrote, so only the clock can have left the window since,
+   * at either end. The open check comes last because the clock and the
+   * window are functions: whatever they do, close() included, is done
+   * before it.
+   */
+  #startPost (gate: Gate, post: GatedPost): Exclude<GatedSent, { state: 'started' }> | { state: 'begun', reply: Promise<Fetched | { error: string }> } {
+    // closed during the commit: said so, and the clock is not asked
+    if (this.#closed) return { state: 'not-sent', why: 'closed' }
+    let now: Millis
+    try { now = this.#now() } catch { return { state: 'not-sent', why: 'clock' } }
+    let holds = false
+    try { holds = post.holds(now) === true } catch { holds = false }
+    if (!holds) return { state: 'not-sent', why: this.#closed ? 'closed' : 'window' }
+    if (this.#closed) return { state: 'not-sent', why: 'closed' }
+    try {
+      return { state: 'begun', reply: Promise.resolve(gate.transport.post(post.url, post.body, { maxBytes: post.maxBytes })) }
+    } catch {
+      return { state: 'unknown' }
+    }
   }
 
   tick (when: Millis): Promise<ActResult> {

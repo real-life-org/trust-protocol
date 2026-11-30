@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.30.0
+
+The engine's gated act: a commit, then one POST, started by the engine itself. No holder entry uses
+it yet (the acts of the login follow).
+
+- `Engine.gated(name, input, carry, actId)` with `EngineOptions.gate` (`{ defs, transport, now }`): a
+  human act on the engine's one commit path. The gate's clock is read at the call, after every
+  preparation and right before the POST. `apply` decides at the holder's time, which is never before
+  the clock read after the preparation.
+- The window of the request an act answers has two ends and is the act's own function (`post.holds`).
+  At the decision it must hold at the holder's time and at the clock as read: otherwise the act
+  refuses with `outside-window` and commits nothing. Before the POST it must hold at the clock read
+  then. A clock set back opens nothing.
+- A conflict starts a new attempt of the same call. It reads and prepares anew and decides at a time
+  that is not before any time an earlier attempt of the call decided at, whatever the clock does.
+- A gated def's transition goes on to the commit path as the def returned it, not as a copy; of the
+  gate's own it is read for `post` alone.
+- The POST starts in the branch of the successful commit and nowhere else, before any listener, with
+  nothing awaited between the clock, the window, the check that the engine is open (last) and the
+  call of the transport's `post` (the method bound when the engine was built).
+- Nothing is sent after a refusal, a conflict past the retry bound, a commit of unknown outcome, or
+  `close()`. A repeat under the same `actId` answers from the journal, while the journal keeps the
+  act, and sends nothing; whether the first call sent is then `unknown`.
+- The result names apart what was committed, whether the transport's `post` was called (`started`
+  with its answer, `not-sent` with the reason, `unknown`), and what it answered. `started` does not
+  say that anything left the device: an error value of the transport's own checks means nothing did.
+- A gated act is not a command, and no module reaches the start of a POST: `act` does not know the
+  names, and the clock and the start are an argument `gated` alone passes to the commit path, not a
+  member of any def or transition.
+- A gated def's `prepare` and `apply`, the gate's clock and the transport's `post` are each read
+  once when the engine is built, checked, and bound to the object they came on; a post's `holds` to
+  the post. An object literal, a class instance with private members and a port that keeps its state
+  beside its method all work.
+- The gate's clock and the `when` of the app's other calls must be one time base: a gated act
+  writes `lastWhen`.
+- A closed engine answers `gated` with `closed` and asks nothing of the gate's clock: at the call, at
+  the decision of an act that was running when it closed (nothing commits), and before the POST of
+  one whose commit was under way (`not-sent`, `closed`).
+- Once `close()` was called, no commit of the store that belongs to a gated call begins any more:
+  not the act's own, at its first attempt or after a conflict, and not the give-up a repeat runs
+  first for a document past its lifetime. All of them go through one place, which asks right before
+  it calls the store, after everything prepared and checked before it (the `check` hook included).
+  A commit already under way when the engine closes stands, and nothing is posted.
+- The clock, a def's `apply` and a post's `holds` are functions of the caller: after each of them the
+  engine is asked again whether it is open, before their answer is looked at. A closed engine
+  answers `closed`, also where the def refused or the window did not hold.
+- `GatedDef.apply` returns `GatedApplied | GatedRefusal`: a refusal without the latch, in the type;
+  one that arrives all the same throws.
+- `ActError` gains `outside-window`.
+
 ## 0.29.0
 
 The login profile and the transport in `@real-life/trust-protocol/login` (experimental). Still no
