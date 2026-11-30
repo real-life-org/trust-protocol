@@ -51,6 +51,10 @@ export const REQUEST_LIFETIME_S = 300
 export const CLOCK_SKEW_S = 60
 /** Profile rule: a service signs its requests with the one `authentication` key of its DID document, `<DID>#key-1`. */
 export const SERVICE_KEY_FRAGMENT = 'key-1'
+/** RFC 6749 A.5: `state` is 1*VSCHAR (visible ASCII). Profile rule: at most this many characters. It names the
+ *  attempt to the service and, in the wallet, the attempt in the act journal. */
+export const STATE_MAX = 512
+const STATE = /^[\x20-\x7e]+$/
 /** Profile rule: the longest `client_metadata.client_name`, in UTF-16 code units. */
 export const CLIENT_NAME_MAX = 200
 
@@ -182,6 +186,7 @@ export async function checkRequestObject (jwt: unknown, o: { clientId: string, s
     if (c.scope !== 'openid') return no('scope is not openid')
     if (typeof c.id_token_type !== 'string' || !c.id_token_type.split(' ').includes(ID_TOKEN_TYPE)) return no(`id_token_type does not ask for ${ID_TOKEN_TYPE}`)
     for (const k of ['redirect_uri', 'nonce', 'state'] as const) if (typeof c[k] !== 'string' || c[k] === '') return no(`${k} is missing`)
+    if (!STATE.test(c.state as string) || (c.state as string).length > STATE_MAX) return no(`state is not 1 to ${STATE_MAX} visible ASCII characters`)
     const md = c.client_metadata
     if (!isObj(md) || !Array.isArray(md.subject_syntax_types_supported) || !md.subject_syntax_types_supported.every((x) => typeof x === 'string')) return no('client_metadata.subject_syntax_types_supported is missing')
     if (Object.hasOwn(md, 'client_name') && typeof md.client_name !== 'string') return no('client_metadata.client_name is not text')

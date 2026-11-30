@@ -99,6 +99,8 @@
 // authorizes anything; the next opening is a new createHolder over the
 // same store, resumed first.
 import { createEngine } from './engine.js'
+import { LOGIN_ACT_PREFIX, loginEntry, loginGateOf, loginsView, readLoginPorts } from './login/holder.js'
+import type { HolderLogin, LoginPorts, LoginView } from './login/holder.js'
 import type { CommitListener, EnginePorts, HolderModule, TransportEntry, TransportRefusal, TransportView } from './engine.js'
 import type { DeliveryReport } from './ports.js'
 import { DECIDE, collectDecisions, promptsModule } from './prompts.js'
@@ -138,6 +140,9 @@ export interface HolderOptions {
    *  before the store's CAS; a violation throws InfraError
    *  'invariant-violated' (cause: the violations) and nothing commits */
   invariants?: boolean
+  /** the login at services (login/holder.ts, experimental): the way to reach a service, the clock (one time
+   *  base with the `when` of the other calls) and the wallet's address. Without it the holder has no `login` */
+  login?: LoginPorts
 }
 
 /** The options of a human act (note §4.2): its time and the actId the app
@@ -334,6 +339,11 @@ export interface Holder {
    *  deposit synchronously and says whether it did) inside the holder's
    *  queue; true when both said yes */
   handOver (entry: TransportEntry, when: Millis, start: () => boolean): Promise<boolean>
+  /** the login at services, where the holder was built with `login` (experimental): `open(link)` reads and
+   *  checks a request a service shows, `cancel(request)` says no to it. An attempt is decided once */
+  readonly login?: HolderLogin
+  /** the services the person logged into */
+  logins (): Promise<LoginView[]>
   /** ends this opening (a lock, the end of a process); resolves once the
    *  operation running at the call has finished: after that the opening
    *  commits nothing more, and the next opening may start */
@@ -353,13 +363,20 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
         if (v.length) throw new InfraError('invariant-violated', `invariants broken by ${op.kind}: ${v.map((x) => `[${x.invariant}] ${x.detail}`).join('; ')}`, { cause: v })
       }
     : undefined
-  const engine = await createEngine(ports, [promptsModule(collectDecisions(modules)), ...modules], { ...(check ? { check } : {}), accessFrom: localAccess })
+  // the login's ports are read once, here, before anything is awaited: the gate of the engine and the login's
+  // entry get the same transport and the same clock
+  const lp = opts.login === undefined ? undefined : readLoginPorts(opts.login)
+  const engine = await createEngine(ports, [promptsModule(collectDecisions(modules)), ...modules], { ...(check ? { check } : {}), accessFrom: localAccess, ...(lp ? { gate: loginGateOf(lp) } : {}) })
+  const login = lp === undefined ? undefined : loginEntry(engine, lp)
   const read = async () => (await engine.snapshot()).state
   /** a human act: `when` and actId from the options, a missing actId refused by the engine */
+  /** an act of the app under an id the library keeps for its own acts is refused before the engine sees it */
+  const reserved = (actId: unknown): boolean => typeof actId === 'string' && actId.startsWith(LOGIN_ACT_PREFIX)
+  const taken = (): Promise<ActResult> => Promise.resolve({ ok: false, code: 'actid-reserved' })
   const human = (command: string, input: unknown, o: HumanActOptions | undefined) =>
-    engine.act(command, input, o?.when as Millis, o?.actId === undefined ? {} : { actId: o.actId })
+    reserved(o?.actId) ? taken() : engine.act(command, input, o?.when as Millis, o?.actId === undefined ? {} : { actId: o.actId })
   return Object.freeze({
-    act: (command: string, input: unknown, when: Millis, o?: { actId?: string }) => engine.act(command, input, when, o),
+    act: (command: string, input: unknown, when: Millis, o?: { actId?: string }) => (reserved(o?.actId) ? taken() : engine.act(command, input, when, o)),
     decide: (promptId: string, choice: PromptChoice, o: HumanActOptions) => human(DECIDE, { promptId, choice }, o),
     trust: (contactId: string, o: HumanActOptions) => human(TRUST_COMMANDS.set, { contactId, on: true }, o),
     untrust: (contactId: string, o: HumanActOptions) => human(TRUST_COMMANDS.set, { contactId, on: false }, o),
@@ -434,6 +451,8 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
     pendingTransport: (when: Millis) => engine.pendingTransport(when),
     mayHandOver: (entry: TransportEntry, when: Millis) => engine.mayHandOver(entry, when),
     handOver: (entry: TransportEntry, when: Millis, start: () => boolean) => engine.handOver(entry, when, start),
+    ...(login ? { login } : {}),
+    logins: async () => loginsView(await read()),
     close: () => engine.close(),
     get closed () { return engine.closed },
   })

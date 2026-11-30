@@ -104,6 +104,7 @@ export async function verifyService(did, logText, now) {
             head: r.head.versionId,
             deactivated: r.head.deactivated,
             // a deactivated DID keeps the document of its last head, but signs nothing any more
+            validFrom: validFromOf(r.head.versionTime),
             authenticationEntries: Array.isArray(r.head.doc.authentication) ? r.head.doc.authentication.length : 0,
             keys: Object.freeze(r.head.deactivated ? [] : loginKeys(r.head.doc).map((k) => Object.freeze({ id: k.id, multikey: multikey(k.raw) }))),
         }));
@@ -112,6 +113,15 @@ export async function verifyService(did, logText, now) {
     catch {
         return no('invalid', 'the log cannot be processed');
     }
+}
+/** The tolerance `verify` gives a `versionTime` ahead of the verifier's clock (its default), in ms. */
+const FUTURE_TOLERANCE_MS = 300_000;
+/** The earliest verifier time at which a head with this `versionTime` is not "in the future": the time, rounded
+ *  up to the millisecond, less the tolerance. */
+function validFromOf(versionTime) {
+    const ms = Date.parse(versionTime);
+    const finer = /\.\d{4,}/.test(versionTime) ? 1 : 0;
+    return ms + finer - FUTURE_TOLERANCE_MS;
 }
 /** What a handle this module instance issued stands for. Throws a TypeError for anything else. */
 export function serviceOf(handle) {

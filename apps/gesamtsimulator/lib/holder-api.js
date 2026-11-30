@@ -101,6 +101,7 @@
 // authorizes anything; the next opening is a new createHolder over the
 // same store, resumed first.
 import { createEngine } from './engine.js';
+import { LOGIN_ACT_PREFIX, loginEntry, loginGateOf, loginsView, readLoginPorts } from './login/holder.js';
 import { DECIDE, collectDecisions, promptsModule } from './prompts.js';
 import { InfraError } from './results.js';
 import { commitViolations } from './invariants.js';
@@ -142,12 +143,19 @@ export async function createHolder(ports, opts = {}) {
                 throw new InfraError('invariant-violated', `invariants broken by ${op.kind}: ${v.map((x) => `[${x.invariant}] ${x.detail}`).join('; ')}`, { cause: v });
         }
         : undefined;
-    const engine = await createEngine(ports, [promptsModule(collectDecisions(modules)), ...modules], { ...(check ? { check } : {}), accessFrom: localAccess });
+    // the login's ports are read once, here, before anything is awaited: the gate of the engine and the login's
+    // entry get the same transport and the same clock
+    const lp = opts.login === undefined ? undefined : readLoginPorts(opts.login);
+    const engine = await createEngine(ports, [promptsModule(collectDecisions(modules)), ...modules], { ...(check ? { check } : {}), accessFrom: localAccess, ...(lp ? { gate: loginGateOf(lp) } : {}) });
+    const login = lp === undefined ? undefined : loginEntry(engine, lp);
     const read = async () => (await engine.snapshot()).state;
     /** a human act: `when` and actId from the options, a missing actId refused by the engine */
-    const human = (command, input, o) => engine.act(command, input, o?.when, o?.actId === undefined ? {} : { actId: o.actId });
+    /** an act of the app under an id the library keeps for its own acts is refused before the engine sees it */
+    const reserved = (actId) => typeof actId === 'string' && actId.startsWith(LOGIN_ACT_PREFIX);
+    const taken = () => Promise.resolve({ ok: false, code: 'actid-reserved' });
+    const human = (command, input, o) => reserved(o?.actId) ? taken() : engine.act(command, input, o?.when, o?.actId === undefined ? {} : { actId: o.actId });
     return Object.freeze({
-        act: (command, input, when, o) => engine.act(command, input, when, o),
+        act: (command, input, when, o) => (reserved(o?.actId) ? taken() : engine.act(command, input, when, o)),
         decide: (promptId, choice, o) => human(DECIDE, { promptId, choice }, o),
         trust: (contactId, o) => human(TRUST_COMMANDS.set, { contactId, on: true }, o),
         untrust: (contactId, o) => human(TRUST_COMMANDS.set, { contactId, on: false }, o),
@@ -217,6 +225,8 @@ export async function createHolder(ports, opts = {}) {
         pendingTransport: (when) => engine.pendingTransport(when),
         mayHandOver: (entry, when) => engine.mayHandOver(entry, when),
         handOver: (entry, when, start) => engine.handOver(entry, when, start),
+        ...(login ? { login } : {}),
+        logins: async () => loginsView(await read()),
         close: () => engine.close(),
         get closed() { return engine.closed; },
     });

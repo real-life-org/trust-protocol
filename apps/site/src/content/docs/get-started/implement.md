@@ -122,7 +122,9 @@ describes it. The entry point `@real-life/trust-protocol/login`
 an EdDSA-only compact JWS, the check of a service's log, the keys of
 the identifier toward one service, the reading of a login link and of a
 service's signed request, and a transport that keeps a size and a time
-limit around the platform's `fetch`; the flow of the login is not in the library yet.
+limit around the platform's `fetch`. A holder built with `login` opens a
+request a service shows (`login.open`) and declines it (`login.cancel`);
+confirming a login is not in the library yet.
 
 The [library README](https://github.com/real-life-org/trust-protocol/blob/main/lib/README.md)
 lists every act, every export and entry point, and for each module the

@@ -1,0 +1,357 @@
+// GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
+// Source of truth: lib/src/*.ts. CI enforces freshness (--check).
+// login/holder — the login on the holder: opening a request a service
+// shows, and deciding it. Experimental.
+//
+// What one call can cause:
+//
+//   open(link)       two GETs (the service's log, then the Request Object),
+//                    outside the engine's queue. For a service the person
+//                    logged into whose log is now deactivated, the gated act
+//                    `login.deactivated`: after a conflict the engine may
+//                    begin more than one commit, at most one lands, and
+//                    with it a journal entry, commitSeq and lastWhen. No
+//                    POST. Nothing else is written and nothing is sent.
+//   cancel(request)  no GET; the gated act `login.cancel`: commits begun as
+//                    above, at most one landing (the journal entry of the
+//                    decision, and for a service the person logged into
+//                    its head), and after it at most one POST,
+//                    `user_cancelled`
+//   logins()         a read. (Any call of the engine first settles a commit
+//                    of unknown outcome that an earlier call left, which may
+//                    announce that commit to listeners.)
+//
+// Every commit and every POST goes through `Engine.gated`; this module has
+// no other way to the store or to the transport's `post`.
+//
+// An attempt is what the service calls one: its `state` under the SCID of
+// its verified log. The decision about an attempt is kept in the act
+// journal, in the commit of the act: the actId of a login act is
+// `login:attempt:<SCID>:<state>`, never the app's (the holder refuses an
+// act of the app under the prefix `login:`). So the engine itself holds
+// that an attempt is decided once per store, for as long as the journal
+// keeps the act: the same decision again is answered from the journal and
+// sends nothing, another decision is refused (`request-decided`), across
+// two handles on one request, a restart and a new scan. `open` does not
+// show an attempt that is decided, where it gets that far: a service that
+// cannot be reached or a request that has run out is refused for that.
+//
+// From `open` to the POST one rule says whether a checked request may be
+// acted on at a time (`actable`): the window of its claims, and the time
+// from which the service's verified log holds. A clock set back behind
+// either opens nothing.
+//
+// A handle is a frozen object with what the app shows; what was checked
+// (the verified service, the claims) is kept in a table of this holder and
+// reached through the handle alone. After a restart the table is empty.
+//
+// A service that takes none of the wallet's DID methods gets no error
+// response: `open` refuses and nothing is sent or written, so that a scan
+// alone never posts and a signed code never fills the journal. (The login
+// profile names `subject_syntax_types_not_supported`; it is not sent.)
+//
+// The person's identifier is did:vh, fixed.
+import { InfraError } from '../results.js';
+import { advance, refusal } from './state.js';
+import { REQUEST_MEDIA_TYPE, checkRequestObject, onOrigin, readLink, subjectSupported, windowHolds } from './profile.js';
+import { locate, serviceOf, verifyService } from './service.js';
+import { LOGIN_LIMITS } from './transport.js';
+/** The method of the person's identifier toward a service. */
+export const SUBJECT_METHOD = 'did:vh';
+// ── the attempt ────────────────────────────────────────────────────────
+/** The prefix of the act ids of this module. The holder refuses an act of the app under it. */
+export const LOGIN_ACT_PREFIX = 'login:';
+/** The key of an attempt: what the service calls one, under the SCID of its verified log. The SCID has no `:`
+ *  and `state` is 1 to 512 visible ASCII characters (`checkRequestObject`), so the key is one attempt's alone. */
+export const attemptKey = (scid, state) => `${scid}:${state}`;
+const decisionId = (attempt) => `${LOGIN_ACT_PREFIX}attempt:${attempt}`;
+const deactivationId = (scid, head) => `${LOGIN_ACT_PREFIX}deactivated:${scid}:${head}`;
+/**
+ * The one rule for "this checked request may be acted on at `ms`": the
+ * window of its claims holds, and the service's verified log holds (a clock
+ * set back behind the time from which it verifies would refuse the log that
+ * was taken). `open` asks it when it hands a request out; the engine asks
+ * it, as the post's `holds`, at the decision and right before the POST.
+ */
+const actable = (facts, claims, ms) => windowHolds(claims, ms) && ms >= facts.validFrom;
+// ── the gated acts ─────────────────────────────────────────────────────
+const refused = (code) => ({ ok: false, code });
+const form = (fields) => new URLSearchParams(fields).toString();
+/** The verified service of a carry, read through `serviceOf` (it throws for anything this library instance did
+ *  not issue), and the attempt it was opened as, held against the bound input. */
+function checkedOf(who, input, carry) {
+    const checked = carry;
+    const facts = serviceOf(checked?.service);
+    const attempt = input?.attempt;
+    if (typeof checked.attempt !== 'string' || attempt !== checked.attempt || checked.attempt !== attemptKey(facts.scid, checked.claims.state)) {
+        throw new Error(`${who}: the input does not name the attempt of the checked request`);
+    }
+    return { facts, checked };
+}
+/**
+ * The gated acts of the login, for `EngineOptions.gate`.
+ *
+ * `login.cancel`: the person said no. Under the one rule for the service's
+ * head (`refusal`); a service the person logged into moves on to the log
+ * that was verified, for one the person never confirmed nothing is kept;
+ * then `user_cancelled` to the checked `redirect_uri`, within the
+ * request's window.
+ *
+ * `login.deactivated`: a verified, deactivated head of a service the person
+ * logged into is kept. Nothing is sent.
+ */
+export function loginGate() {
+    return {
+        'login.cancel': {
+            apply(state, _prepared, input, carry) {
+                const { facts, checked } = checkedOf('login.cancel', input, carry);
+                const why = refusal(state.logins, facts);
+                if (why !== null)
+                    return refused(`service-${why}`);
+                const step = advance(state.logins, facts);
+                const logins = step.ok ? step.logins : state.logins;
+                const claims = checked.claims;
+                return {
+                    state: logins === state.logins ? state : { ...state, logins },
+                    post: {
+                        url: claims.redirect_uri,
+                        body: form({ error: 'user_cancelled', state: claims.state }),
+                        maxBytes: LOGIN_LIMITS.replyBytes,
+                        holds: (ms) => actable(facts, claims, ms),
+                    },
+                };
+            },
+        },
+        'login.deactivated': {
+            apply(state, _prepared, _input, carry) {
+                const facts = serviceOf(carry?.service);
+                if (!facts.deactivated)
+                    throw new Error('login.deactivated: the verified head is not deactivated');
+                const step = advance(state.logins, facts);
+                if (!step.ok)
+                    return refused(step.why === 'unknown' ? 'service-unknown' : `service-${step.why}`);
+                return { state: step.logins === state.logins ? state : { ...state, logins: step.logins } };
+            },
+        },
+    };
+}
+// ── the reply ──────────────────────────────────────────────────────────
+/**
+ * Read what a service answered to a POST. Never throws. The return address
+ * of a 200 is handed on only where it lies on the service's own origin
+ * (`onOrigin`); `did_log_result` and `held_version_id` only where they are
+ * text and the status is 400. Anything else in the body is not handed on.
+ */
+export function readReply(reply, origin) {
+    try {
+        if (reply === null || typeof reply !== 'object')
+            return { error: 'unreachable' };
+        if ('error' in reply)
+            return { error: typeof reply.error === 'string' ? reply.error : 'unreachable' };
+        if (!Number.isInteger(reply.status))
+            return { error: 'unreachable' };
+        let body;
+        try {
+            body = JSON.parse(reply.text);
+        }
+        catch {
+            body = null;
+        }
+        const b = body !== null && typeof body === 'object' && !Array.isArray(body) ? body : {};
+        const own = (k) => (Object.hasOwn(b, k) ? b[k] : undefined);
+        const back = own('redirect_uri'), result = own('did_log_result'), held = own('held_version_id');
+        return {
+            status: reply.status,
+            ...(reply.status === 200 && typeof back === 'string' && onOrigin(origin, back) ? { returnTo: new URL(back).href } : {}),
+            // the service's verdict belongs to its refusal, 400, and to no other status
+            ...(reply.status === 400 && typeof result === 'string' ? { didLogResult: result } : {}),
+            ...(reply.status === 400 && typeof held === 'string' ? { heldVersionId: held } : {}),
+        };
+    }
+    catch {
+        return { error: 'unreachable' };
+    }
+}
+// ── the entry ──────────────────────────────────────────────────────────
+const isClosed = (e) => e instanceof InfraError && e.code === 'closed';
+/** Type and subtype of a Content-Type, without parameters, in lower case. */
+const mediaType = (type) => (typeof type === 'string' ? type.split(';')[0].trim().toLowerCase() : '');
+/**
+ * Read the ports of the login: once, before anything is awaited, so that
+ * the engine's gate (the POST, the clock) and `open` (the GETs, the clock)
+ * use the same transport and the same clock whatever happens to the
+ * caller's object afterwards. What is not a transport with `get` and
+ * `post`, a clock and an address `readLink` takes is the caller's error.
+ */
+export function readLoginPorts(ports) {
+    const bad = () => { throw new TypeError('login needs a transport with get and post, a clock, and the wallet\'s address'); };
+    if (ports === null || typeof ports !== 'object')
+        return bad();
+    const p = ports;
+    const transport = p.transport, now = p.now, appLink = p.appLink;
+    if (transport === null || typeof transport !== 'object' || typeof now !== 'function' || typeof appLink !== 'string')
+        return bad();
+    const get = transport.get, post = transport.post;
+    if (typeof get !== 'function' || typeof post !== 'function')
+        return bad();
+    // an address readLink does not take throws here
+    readLink('', appLink);
+    return Object.freeze({
+        transport: Object.freeze({ get: get.bind(transport), post: post.bind(transport) }),
+        now: now.bind(ports),
+        appLink,
+    });
+}
+/** The gate of the engine for a holder with the login: the login's acts, its transport and its clock. */
+export const loginGateOf = (ports) => ({ defs: loginGate(), transport: ports.transport, now: ports.now });
+/** The login of one holder over its engine: the table of opened requests and the two calls. */
+export function loginEntry(engine, ports) {
+    const get = ports.transport.get, now = ports.now, address = ports.appLink;
+    /** the requests this holder opened */
+    const table = new WeakMap();
+    const no = (reason, detail) => ({ ok: false, reason, ...(detail !== undefined ? { detail } : {}) });
+    const time = () => {
+        const t = now();
+        if (!Number.isSafeInteger(t) || t < 0)
+            throw new TypeError(`the login's clock gave no time: ${String(t)}`);
+        return t;
+    };
+    /** the stored state, or null where the holder is closed */
+    const read = async () => {
+        try {
+            return (await engine.snapshot()).state;
+        }
+        catch (e) {
+            if (isClosed(e))
+                return null;
+            throw e;
+        }
+    };
+    async function open(link) {
+        const read1 = readLink(link, address);
+        if (!read1.ok)
+            return no('link-invalid', read1.reason);
+        const { clientId, did, requestUri, location } = read1;
+        if (engine.closed)
+            return no('closed');
+        const log = await get(location.logUrl, { maxBytes: LOGIN_LIMITS.logBytes });
+        if ('error' in log)
+            return no('log-unavailable', log.error);
+        if (log.status !== 200)
+            return no('log-unavailable', `HTTP ${log.status}`);
+        const verified = await verifyService(did, log.text, new Date(time()));
+        if (!verified.ok)
+            return no(verified.kind === 'unsupported' ? 'service-unsupported' : 'service-invalid', verified.reason);
+        const service = verified.service;
+        const facts = serviceOf(service);
+        // the state held against the verified log, before anything else is fetched
+        const before = await read();
+        if (before === null)
+            return no('closed');
+        const standing = refusal(before.logins, facts);
+        if (standing === 'newer' || standing === 'moved')
+            return no(`service-${standing}`);
+        if (facts.deactivated) {
+            // a service the person logged into is kept as deactivated at once; for any other nothing is kept
+            if (Object.hasOwn(before.logins.services, facts.scid) && before.logins.services[facts.scid].deactivated !== true) {
+                let kept;
+                try {
+                    kept = await engine.gated('login.deactivated', { scid: facts.scid, head: facts.head }, { service }, deactivationId(facts.scid, facts.head));
+                }
+                catch (e) {
+                    if (isClosed(e))
+                        return no('closed');
+                    throw e;
+                }
+                // what the act answered decides what is said: the deactivation is kept only where it says so
+                if (!kept.ok) {
+                    if (kept.code === 'service-newer' || kept.code === 'service-moved')
+                        return no(kept.code);
+                    throw new Error(`login: the act login.deactivated refused with ${kept.code}`);
+                }
+            }
+            return no('service-deactivated');
+        }
+        if (standing !== null)
+            return no(`service-${standing}`);
+        if (engine.closed)
+            return no('closed');
+        const fetched = await get(requestUri, { maxBytes: LOGIN_LIMITS.requestBytes, accept: REQUEST_MEDIA_TYPE });
+        if ('error' in fetched)
+            return no('request-unavailable', fetched.error);
+        if (fetched.status !== 200)
+            return no('request-unavailable', `HTTP ${fetched.status}`);
+        if (mediaType(fetched.type) !== REQUEST_MEDIA_TYPE)
+            return no('request-unavailable', `served as ${mediaType(fetched.type) || 'no type'}, not as ${REQUEST_MEDIA_TYPE}`);
+        // the window is checked at the time after the fetch
+        const request = await checkRequestObject(fetched.text.trim(), { clientId, service, nowS: Math.floor(time() / 1000) });
+        if (!request.ok)
+            return no('request-invalid', request.reason);
+        const claims = request.claims;
+        if (!subjectSupported(claims, SUBJECT_METHOD))
+            return no('method-unsupported');
+        const attempt = attemptKey(facts.scid, claims.state);
+        // the moment the request is handed out: the state as it is now, then the window on the clock read now, with
+        // nothing awaited between the two and the return. What happens from here to the decision the decision checks.
+        const state = await read();
+        if (state === null)
+            return no('closed');
+        if (Object.hasOwn(state.acts, decisionId(attempt)))
+            return no('request-decided');
+        const still = refusal(state.logins, facts);
+        if (still !== null)
+            return no(`service-${still}`);
+        // at the clock and at the holder's time, which the decision will be held against as well
+        const t = time();
+        if (!actable(facts, claims, t) || !actable(facts, claims, Math.max(t, state.lastWhen)))
+            return no('outside-window');
+        // the clock is the app's function: the holder is asked once more after it
+        if (engine.closed)
+            return no('closed');
+        const name = claims.client_metadata.client_name;
+        const handle = Object.freeze({
+            host: new URL(facts.origin).host,
+            ...(typeof name === 'string' && name !== '' ? { name } : {}),
+            expiresAt: claims.exp * 1000,
+        });
+        table.set(handle, Object.freeze({ service, claims, attempt }));
+        return { ok: true, request: handle };
+    }
+    /** One decision through the gate, and its answer read for the app. */
+    async function decide(act, checked, input) {
+        const facts = serviceOf(checked.service);
+        const r = await engine.gated(act, { attempt: checked.attempt, ...input }, checked, decisionId(checked.attempt));
+        if (!r.ok) {
+            // the journal holds another decision about this attempt (or the id is taken by another act)
+            if (r.code === 'actid-conflict')
+                return { ok: false, code: 'request-decided' };
+            if (r.code === 'service-newer' || r.code === 'service-moved' || r.code === 'service-deactivated' || r.code === 'outside-window')
+                return { ok: false, code: r.code };
+            throw new Error(`login: the act ${act} refused with ${r.code}`);
+        }
+        const sent = r.sent.state === 'started' ? { state: 'started', reply: readReply(r.sent.reply, facts.origin) } : r.sent;
+        return { ok: true, decided: r.replayed ? 'before' : 'now', sent };
+    }
+    async function cancel(request) {
+        const checked = request !== null && typeof request === 'object' ? table.get(request) : undefined;
+        if (checked === undefined)
+            return { ok: false, code: 'unknown-request' };
+        return decide('login.cancel', checked, { decision: 'cancel' });
+    }
+    return Object.freeze({ open, cancel });
+}
+/** The services the person logged into, in the order of their hosts. */
+export function loginsView(state) {
+    const out = [];
+    for (const s of Object.values(state.logins.services)) {
+        const where = locate(s.did);
+        const first = s.identity.log[0];
+        out.push({
+            host: 'error' in where ? s.did : new URL(where.origin).host,
+            service: s.did,
+            identifier: typeof first?.state?.id === 'string' ? first.state.id : '',
+            deactivated: s.deactivated === true,
+        });
+    }
+    return out.sort((a, b) => (a.host < b.host ? -1 : a.host > b.host ? 1 : a.service < b.service ? -1 : a.service > b.service ? 1 : 0));
+}

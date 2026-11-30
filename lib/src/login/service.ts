@@ -80,6 +80,10 @@ export interface ServiceFacts {
    *  every entry, also one `keys` leaves out because a login cannot use it (another key type, an
    *  id of another form). 0 where the document has no such list. */
   readonly authenticationEntries: number
+  /** the earliest time (ms) at which this log verifies: `verify` refuses a log whose last entry lies
+   *  further in the future than its tolerance, so a clock set back behind this would refuse the log
+   *  that was taken. Whoever acts on the verified service later holds its clock against it. */
+  readonly validFrom: number
 }
 
 declare const verifiedService: unique symbol
@@ -132,6 +136,7 @@ export async function verifyService (did: unknown, logText: unknown, now: Date):
       head: r.head.versionId,
       deactivated: r.head.deactivated,
       // a deactivated DID keeps the document of its last head, but signs nothing any more
+      validFrom: validFromOf(r.head.versionTime),
       authenticationEntries: Array.isArray(r.head.doc.authentication) ? r.head.doc.authentication.length : 0,
       keys: Object.freeze(r.head.deactivated ? [] : loginKeys(r.head.doc).map((k) => Object.freeze({ id: k.id, multikey: multikey(k.raw) }))),
     }))
@@ -139,6 +144,16 @@ export async function verifyService (did: unknown, logText: unknown, now: Date):
   } catch {
     return no('invalid', 'the log cannot be processed')
   }
+}
+
+/** The tolerance `verify` gives a `versionTime` ahead of the verifier's clock (its default), in ms. */
+const FUTURE_TOLERANCE_MS = 300_000
+/** The earliest verifier time at which a head with this `versionTime` is not "in the future": the time, rounded
+ *  up to the millisecond, less the tolerance. */
+function validFromOf (versionTime: string): number {
+  const ms = Date.parse(versionTime)
+  const finer = /\.\d{4,}/.test(versionTime) ? 1 : 0
+  return ms + finer - FUTURE_TOLERANCE_MS
 }
 
 /** What a handle this module instance issued stands for. Throws a TypeError for anything else. */

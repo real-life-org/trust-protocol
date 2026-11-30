@@ -28,8 +28,18 @@ export type ActError =
   | 'scope-exhausted'
   | 'stale-issuance'
   | 'actid-conflict'
+  /** an act of the app came with an actId under a prefix the library keeps for its own acts (`login:`) */
+  | 'actid-reserved'
   /** a gated act (engine.ts): the request it answers was outside its window at the time of the decision */
   | 'outside-window'
+  /** a login act (login/holder.ts): the service's verified log is not the one held and does not continue it */
+  | 'service-newer'
+  /** a login act: the service is held under another DID */
+  | 'service-moved'
+  /** a login act: the service, as verified or as held, is deactivated */
+  | 'service-deactivated'
+  /** login.deactivated: nothing is held for this service, and nothing is kept for one the person never confirmed */
+  | 'service-unknown'
   /** a human act came without the actId the app must mint (note §4.2) */
   | 'actid-missing'
   | 'log-missing'

@@ -29,7 +29,7 @@ export type { JwsRead, JwsCheck, SignBytes } from './jws.js'
 export { locate, verifyService, serviceOf, isVerifiedService, keyContext } from './login/service.js'
 export type { Location, ServiceFacts, ServiceCheck, VerifiedService, KeyFor } from './login/service.js'
 export {
-  CLIENT_ID_PREFIX, SIOP_AUD, REQUEST_TYP, REQUEST_MEDIA_TYPE, ID_TOKEN_TYPE, DID_LOG_FIELD, REQUEST_LIFETIME_S, CLOCK_SKEW_S, CLIENT_NAME_MAX, SERVICE_KEY_FRAGMENT,
+  CLIENT_ID_PREFIX, SIOP_AUD, REQUEST_TYP, REQUEST_MEDIA_TYPE, ID_TOKEN_TYPE, DID_LOG_FIELD, REQUEST_LIFETIME_S, CLOCK_SKEW_S, CLIENT_NAME_MAX, SERVICE_KEY_FRAGMENT, STATE_MAX,
   readLink, checkRequestObject, checkWindow, windowHolds, subjectSupported, onOrigin,
 } from './login/profile.js'
 export type { RequestClaims, LinkRead, RequestCheck } from './login/profile.js'

@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.31.0
+
+The login on the holder, without the confirmation (experimental): opening a request and declining it.
+
+- `createHolder(ports, { login: { transport, now, appLink } })` gives the holder `login`; `now` must
+  be one time base with the `when` of the other calls.
+- `holder.login.open(link)`: the link, the service's log (fetched, verified, held against the head
+  kept for a service the person logged into), the Request Object (status 200, served as
+  `application/oauth-authz-req+jwt`, type and subtype without parameters). A frozen handle with
+  `host`, `name` and `expiresAt`, or a refusal with its reason; nothing throws for what a link or a
+  service says. It writes nothing but the deactivation of a service the person logged into, and
+  sends nothing: a service that takes none of the wallet's DID methods gets no error response.
+- `holder.login.cancel(request)`: the gated act `login.cancel`, one commit and then `user_cancelled`
+  to the checked `redirect_uri`. A service the person logged into moves on to the log that was
+  verified; for one never confirmed nothing is kept in `logins`.
+- An attempt is the service's `state` under the SCID of its verified log, and its decision is kept
+  in the act journal, in the commit of the act (`login:attempt:<SCID>:<state>`, never an id of the
+  app): decided
+  once per store, over two handles, another signed form of the same attempt, a restart and a new
+  scan. The same decision again answers `decided: 'before'` and sends nothing; `open` refuses a
+  decided attempt with `request-decided`.
+- The answer of a decision names apart: refused, decided (`now` or `before`), sent (`started`,
+  `not-sent`, `unknown`), and the service's reply as `readReply` reads it. A commit of unknown
+  outcome throws.
+- A closed holder: `open` asks before each fetch and answers `closed`; a decision rejects `closed`.
+- `holder.logins()`: the services the person logged into.
+- Act ids under `login:` are the library's: the holder refuses an act of the app under one with
+  `actid-reserved`, so neither the decision about an attempt nor the keeping of a deactivation can be
+  displaced.
+- One rule from `open` to the POST for "this request may be acted on now": the window of its claims
+  and `ServiceFacts.validFrom`, the time from which the service's verified log holds.
+- `checkRequestObject`: `state` is 1 to `STATE_MAX` = 512 visible ASCII characters (RFC 6749 A.5).
+- The login's ports are read once, before anything is awaited, and bound to the objects they came on.
+- `ActError` gains `service-newer`, `service-moved`, `service-deactivated`, `service-unknown`,
+  `actid-reserved`.
+
 ## 0.30.0
 
 The engine's gated act: a commit, then one POST, started by the engine itself. No holder entry uses

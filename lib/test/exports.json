@@ -668,6 +668,7 @@
   "REQUEST_TYP",
   "SERVICE_KEY_FRAGMENT",
   "SIOP_AUD",
+  "STATE_MAX",
   "checkRequestObject",
   "checkWindow",
   "edVerify",
