@@ -2007,7 +2007,9 @@ class HolderEngine implements Engine {
         // the transition goes on to the commit path as the def returned it, not as a copy: a copy would lose what
         // it carries on its prototype. Of the gate's own it is read for `post` alone, once
         const post: unknown = r.post
-        if (post === undefined) return r
+        // the def's `apply` and, below, the post's window are functions too: the engine is asked once more after
+        // each, so that nothing commits for an act that closed the engine on its way
+        if (post === undefined) { open(); return r }
         if (post === null || typeof post !== 'object') throw new Error(`engine: the gated act ${name} names a post that is no object`)
         // each part is read once, here: what is checked is what is sent
         const p = post as Record<string, unknown>
@@ -2020,13 +2022,16 @@ class HolderEngine implements Engine {
         // the window at the time of the decision, at the holder's time and at the clock as read after the
         // preparation, both: an answer whose request is outside it commits nothing
         if (window(at) !== true || window(clock) !== true) return { ok: false, code: 'outside-window' }
+        open()
         start = () => this.#startPost(gate, { url, body, maxBytes: maxBytes as number, holds: window })
         return r
       },
     }
     // closed while the act was running: it ends `closed` before its decision and commits nothing (it could not
-    // send any more), and the clock is not asked
-    const run: GateRun = { fresh: () => { if (this.#closed) throw closedError(); clock = this.#now(); return Math.max(clock, decided) }, committed: () => start() }
+    // send any more). A closed engine does not ask the clock; and the clock is a function of the app, so the
+    // engine is asked again once it has answered: whatever it did, close() included, is done by then
+    const open = (): void => { if (this.#closed) throw closedError() }
+    const run: GateRun = { fresh: () => { open(); clock = this.#now(); open(); return Math.max(clock, decided) }, committed: () => start() }
     return this.#enqueue(async () => {
       // an object around the result: the answer to the POST is awaited outside the queue
       return { r: await this.#run(internal, { kind: 'act', command: name }, bound, called, actId, await hash, run) }

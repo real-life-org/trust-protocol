@@ -38,6 +38,9 @@ it yet (the acts of the login follow).
 - A closed engine answers `gated` with `closed` and asks nothing of the gate's clock: at the call, at
   the decision of an act that was running when it closed (nothing commits), and before the POST of
   one whose commit was under way (`not-sent`, `closed`).
+- The clock, a def's `apply` and a post's `holds` are functions of the caller: after each of them the
+  engine is asked again whether it is open, so an act that closes the engine on its way to the
+  decision ends `closed` and commits nothing.
 - `GatedDef.apply` returns `GatedApplied | GatedRefusal`: a refusal without the latch, in the type;
   one that arrives all the same throws.
 - `ActError` gains `outside-window`.
