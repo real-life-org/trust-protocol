@@ -17,18 +17,24 @@
 //                    decision, and for a service the person logged into
 //                    its head), and after it at most one POST,
 //                    `user_cancelled`
-//   logins()         a read. (Any call of the engine first settles a commit
-//                    of unknown outcome that an earlier call left, which may
-//                    announce that commit to listeners.)
+//   logins()         a read
+//
+// A commit that lands is announced to the holder's listeners, as every
+// commit is (after the POST of the act has started); and any call of the
+// engine first settles a commit of unknown outcome that an earlier call
+// left, which may announce that one.
 //
 // Every commit and every POST goes through `Engine.gated`; this module has
 // no other way to the store or to the transport's `post`.
 //
 // An attempt is what the service calls one: its `state` under the SCID of
 // its verified log. The decision about an attempt is kept in the act
-// journal, in the commit of the act: the actId of a login act is
-// `login:attempt:<SCID>:<state>`, never the app's (the holder refuses an
-// act of the app under the prefix `login:`). So the engine itself holds
+// journal, in the commit of the act, under a key the app does not choose:
+// a hash of the SCID and the `state`, so that the journal does not say in
+// the clear at which service the person decided. The engine keeps the ids
+// of gated acts to itself (`GATED_PREFIX`) and marks their journal entries;
+// an entry an app's act left under such an id in an earlier journal is told
+// apart (`request-blocked`), not taken for a decision. So the engine itself holds
 // that an attempt is decided once per store, for as long as the journal
 // keeps the act: the same decision again is answered from the journal and
 // sends nothing, another decision is refused (`request-decided`), across
@@ -51,7 +57,9 @@
 // profile names `subject_syntax_types_not_supported`; it is not sent.)
 //
 // The person's identifier is did:vh, fixed.
+import { b64uOf, jcs } from '../core.js';
 import { InfraError } from '../results.js';
+import { GATED_PREFIX } from '../engine.js';
 import { advance, refusal } from './state.js';
 import { REQUEST_MEDIA_TYPE, checkRequestObject, onOrigin, readLink, subjectSupported, windowHolds } from './profile.js';
 import { locate, serviceOf, verifyService } from './service.js';
@@ -59,13 +67,15 @@ import { LOGIN_LIMITS } from './transport.js';
 /** The method of the person's identifier toward a service. */
 export const SUBJECT_METHOD = 'did:vh';
 // ── the attempt ────────────────────────────────────────────────────────
-/** The prefix of the act ids of this module. The holder refuses an act of the app under it. */
-export const LOGIN_ACT_PREFIX = 'login:';
-/** The key of an attempt: what the service calls one, under the SCID of its verified log. The SCID has no `:`
- *  and `state` is 1 to 512 visible ASCII characters (`checkRequestObject`), so the key is one attempt's alone. */
-export const attemptKey = (scid, state) => `${scid}:${state}`;
-const decisionId = (attempt) => `${LOGIN_ACT_PREFIX}attempt:${attempt}`;
-const deactivationId = (scid, head) => `${LOGIN_ACT_PREFIX}deactivated:${scid}:${head}`;
+const te = new TextEncoder();
+const hashOf = async (subtle, x) => b64uOf(new Uint8Array(await subtle.digest('SHA-256', te.encode(jcs(x)))));
+/** The key of an attempt: what the service calls one, under the SCID of its verified log, as a hash of both.
+ *  `state` is 1 to 512 visible ASCII characters (`checkRequestObject`), so `jcs` takes it. */
+export const attemptKey = (subtle, scid, state) => hashOf(subtle, { scid, state });
+/** The key of the act that decides an attempt, and of the one that keeps a deactivated head (`n`: an alternative,
+ *  taken only where an act of the app stands under the one before it). */
+const decisionKey = (attempt) => `login:attempt:${attempt}`;
+const deactivationKey = async (subtle, scid, head, n) => `login:deactivated:${await hashOf(subtle, { head, scid })}${n === 0 ? '' : `:${n}`}`;
 /**
  * The one rule for "this checked request may be acted on at `ms`": the
  * window of its claims holds, and the service's verified log holds (a clock
@@ -83,7 +93,7 @@ function checkedOf(who, input, carry) {
     const checked = carry;
     const facts = serviceOf(checked?.service);
     const attempt = input?.attempt;
-    if (typeof checked.attempt !== 'string' || attempt !== checked.attempt || checked.attempt !== attemptKey(facts.scid, checked.claims.state)) {
+    if (typeof checked.attempt !== 'string' || checked.attempt === '' || attempt !== checked.attempt) {
         throw new Error(`${who}: the input does not name the attempt of the checked request`);
     }
     return { facts, checked };
@@ -98,7 +108,7 @@ function checkedOf(who, input, carry) {
  * request's window.
  *
  * `login.deactivated`: a verified, deactivated head of a service the person
- * logged into is kept. Nothing is sent.
+ * logged into is kept, at a time at which its log holds. Nothing is sent.
  */
 export function loginGate() {
     return {
@@ -130,7 +140,8 @@ export function loginGate() {
                 const step = advance(state.logins, facts);
                 if (!step.ok)
                     return refused(step.why === 'unknown' ? 'service-unknown' : `service-${step.why}`);
-                return { state: step.logins === state.logins ? state : { ...state, logins: step.logins } };
+                // nothing is sent, and the act still stands under the time from which the verified log holds
+                return { state: step.logins === state.logins ? state : { ...state, logins: step.logins }, holds: (ms) => ms >= facts.validFrom };
             },
         },
     };
@@ -205,7 +216,7 @@ export function readLoginPorts(ports) {
 /** The gate of the engine for a holder with the login: the login's acts, its transport and its clock. */
 export const loginGateOf = (ports) => ({ defs: loginGate(), transport: ports.transport, now: ports.now });
 /** The login of one holder over its engine: the table of opened requests and the two calls. */
-export function loginEntry(engine, ports) {
+export function loginEntry(engine, ports, subtle) {
     const get = ports.transport.get, now = ports.now, address = ports.appLink;
     /** the requests this holder opened */
     const table = new WeakMap();
@@ -254,18 +265,22 @@ export function loginEntry(engine, ports) {
         if (facts.deactivated) {
             // a service the person logged into is kept as deactivated at once; for any other nothing is kept
             if (Object.hasOwn(before.logins.services, facts.scid) && before.logins.services[facts.scid].deactivated !== true) {
-                let kept;
-                try {
-                    kept = await engine.gated('login.deactivated', { scid: facts.scid, head: facts.head }, { service }, deactivationId(facts.scid, facts.head));
+                // what the act answered decides what is said: the deactivation is kept only where it says so. Where an
+                // act of the app stands under its id (an earlier journal), the next id is taken: the deactivation is
+                // kept in the state, whichever id its act has
+                let kept = { ok: false, code: 'actid-foreign' };
+                for (let n = 0; n < 8 && !kept.ok && kept.code === 'actid-foreign'; n++) {
+                    try {
+                        kept = await engine.gated('login.deactivated', { scid: facts.scid, head: facts.head }, { service }, await deactivationKey(subtle, facts.scid, facts.head, n));
+                    }
+                    catch (e) {
+                        if (isClosed(e))
+                            return no('closed');
+                        throw e;
+                    }
                 }
-                catch (e) {
-                    if (isClosed(e))
-                        return no('closed');
-                    throw e;
-                }
-                // what the act answered decides what is said: the deactivation is kept only where it says so
                 if (!kept.ok) {
-                    if (kept.code === 'service-newer' || kept.code === 'service-moved')
+                    if (kept.code === 'service-newer' || kept.code === 'service-moved' || kept.code === 'outside-window')
                         return no(kept.code);
                     throw new Error(`login: the act login.deactivated refused with ${kept.code}`);
                 }
@@ -290,14 +305,15 @@ export function loginEntry(engine, ports) {
         const claims = request.claims;
         if (!subjectSupported(claims, SUBJECT_METHOD))
             return no('method-unsupported');
-        const attempt = attemptKey(facts.scid, claims.state);
+        const attempt = await attemptKey(subtle, facts.scid, claims.state);
         // the moment the request is handed out: the state as it is now, then the window on the clock read now, with
         // nothing awaited between the two and the return. What happens from here to the decision the decision checks.
         const state = await read();
         if (state === null)
             return no('closed');
-        if (Object.hasOwn(state.acts, decisionId(attempt)))
-            return no('request-decided');
+        const entry = Object.hasOwn(state.acts, GATED_PREFIX + decisionKey(attempt)) ? state.acts[GATED_PREFIX + decisionKey(attempt)] : undefined;
+        if (entry !== undefined)
+            return no(entry.inputHash.startsWith(GATED_PREFIX) ? 'request-decided' : 'request-blocked');
         const still = refusal(state.logins, facts);
         if (still !== null)
             return no(`service-${still}`);
@@ -320,11 +336,14 @@ export function loginEntry(engine, ports) {
     /** One decision through the gate, and its answer read for the app. */
     async function decide(act, checked, input) {
         const facts = serviceOf(checked.service);
-        const r = await engine.gated(act, { attempt: checked.attempt, ...input }, checked, decisionId(checked.attempt));
+        const r = await engine.gated(act, { attempt: checked.attempt, ...input }, checked, decisionKey(checked.attempt));
         if (!r.ok) {
-            // the journal holds another decision about this attempt (or the id is taken by another act)
+            // the journal holds another decision about this attempt
             if (r.code === 'actid-conflict')
                 return { ok: false, code: 'request-decided' };
+            // or an act of the app under its id, from an earlier journal
+            if (r.code === 'actid-foreign')
+                return { ok: false, code: 'request-blocked' };
             if (r.code === 'service-newer' || r.code === 'service-moved' || r.code === 'service-deactivated' || r.code === 'outside-window')
                 return { ok: false, code: r.code };
             throw new Error(`login: the act ${act} refused with ${r.code}`);

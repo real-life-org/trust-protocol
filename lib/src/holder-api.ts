@@ -99,7 +99,7 @@
 // authorizes anything; the next opening is a new createHolder over the
 // same store, resumed first.
 import { createEngine } from './engine.js'
-import { LOGIN_ACT_PREFIX, loginEntry, loginGateOf, loginsView, readLoginPorts } from './login/holder.js'
+import { loginEntry, loginGateOf, loginsView, readLoginPorts } from './login/holder.js'
 import type { HolderLogin, LoginPorts, LoginView } from './login/holder.js'
 import type { CommitListener, EnginePorts, HolderModule, TransportEntry, TransportRefusal, TransportView } from './engine.js'
 import type { DeliveryReport } from './ports.js'
@@ -365,18 +365,20 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
     : undefined
   // the login's ports are read once, here, before anything is awaited: the gate of the engine and the login's
   // entry get the same transport and the same clock
-  const lp = opts.login === undefined ? undefined : readLoginPorts(opts.login)
+  const given: unknown = opts.login
+  const lp = given === undefined ? undefined : readLoginPorts(given)
   const engine = await createEngine(ports, [promptsModule(collectDecisions(modules)), ...modules], { ...(check ? { check } : {}), accessFrom: localAccess, ...(lp ? { gate: loginGateOf(lp) } : {}) })
-  const login = lp === undefined ? undefined : loginEntry(engine, lp)
+  // the engine resolved and probed this crypto handle at creation
+  const login = lp === undefined ? undefined : loginEntry(engine, lp, (ports.crypto ?? globalThis.crypto).subtle as SubtleCrypto)
   const read = async () => (await engine.snapshot()).state
   /** a human act: `when` and actId from the options, a missing actId refused by the engine */
-  /** an act of the app under an id the library keeps for its own acts is refused before the engine sees it */
-  const reserved = (actId: unknown): boolean => typeof actId === 'string' && actId.startsWith(LOGIN_ACT_PREFIX)
-  const taken = (): Promise<ActResult> => Promise.resolve({ ok: false, code: 'actid-reserved' })
-  const human = (command: string, input: unknown, o: HumanActOptions | undefined) =>
-    reserved(o?.actId) ? taken() : engine.act(command, input, o?.when as Millis, o?.actId === undefined ? {} : { actId: o.actId })
+  /** a human act: `when` and actId from the options, each read once; a missing actId is refused by the engine */
+  const human = (command: string, input: unknown, o: HumanActOptions | undefined) => {
+    const when = o?.when as Millis, actId = o?.actId
+    return engine.act(command, input, when, actId === undefined ? {} : { actId })
+  }
   return Object.freeze({
-    act: (command: string, input: unknown, when: Millis, o?: { actId?: string }) => (reserved(o?.actId) ? taken() : engine.act(command, input, when, o)),
+    act: (command: string, input: unknown, when: Millis, o?: { actId?: string }) => engine.act(command, input, when, o),
     decide: (promptId: string, choice: PromptChoice, o: HumanActOptions) => human(DECIDE, { promptId, choice }, o),
     trust: (contactId: string, o: HumanActOptions) => human(TRUST_COMMANDS.set, { contactId, on: true }, o),
     untrust: (contactId: string, o: HumanActOptions) => human(TRUST_COMMANDS.set, { contactId, on: false }, o),

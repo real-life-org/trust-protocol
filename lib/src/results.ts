@@ -28,8 +28,11 @@ export type ActError =
   | 'scope-exhausted'
   | 'stale-issuance'
   | 'actid-conflict'
-  /** an act of the app came with an actId under a prefix the library keeps for its own acts (`login:`) */
+  /** an act came with an actId under the prefix the engine keeps for gated acts (engine.ts `GATED_PREFIX`) */
   | 'actid-reserved'
+  /** a gated act: the journal holds an entry under its id that is not a gated act's (an app's act, written
+   *  before the prefix was kept) */
+  | 'actid-foreign'
   /** a gated act (engine.ts): the request it answers was outside its window at the time of the decision */
   | 'outside-window'
   /** a login act (login/holder.ts): the service's verified log is not the one held and does not continue it */

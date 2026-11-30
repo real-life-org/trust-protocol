@@ -148,12 +148,19 @@ export async function verifyService (did: unknown, logText: unknown, now: Date):
 
 /** The tolerance `verify` gives a `versionTime` ahead of the verifier's clock (its default), in ms. */
 const FUTURE_TOLERANCE_MS = 300_000
-/** The earliest verifier time at which a head with this `versionTime` is not "in the future": the time, rounded
- *  up to the millisecond, less the tolerance. */
+/**
+ * The earliest verifier time at which a head with this `versionTime` is not
+ * "in the future", in the reading `verify` gives a time (did-log/log.ts
+ * `timeOf`, `before`): the whole second, and the fraction as digits with
+ * its trailing zeros dropped. The log holds at a time `now` in whole
+ * milliseconds exactly when `versionTime <= now + tolerance`, so the bound
+ * is the time rounded up to the millisecond, less the tolerance.
+ */
 function validFromOf (versionTime: string): number {
-  const ms = Date.parse(versionTime)
-  const finer = /\.\d{4,}/.test(versionTime) ? 1 : 0
-  return ms + finer - FUTURE_TOLERANCE_MS
+  const whole = Date.parse(`${versionTime.slice(0, 19)}Z`)
+  const frac = (/\.(\d+)(?:Z|\+00:00)$/.exec(versionTime)?.[1] ?? '').replace(/0+$/, '')
+  const ms = Number(frac.slice(0, 3).padEnd(3, '0'))
+  return whole + ms + (frac.length > 3 ? 1 : 0) - FUTURE_TOLERANCE_MS
 }
 
 /** What a handle this module instance issued stands for. Throws a TypeError for anything else. */
