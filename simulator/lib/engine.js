@@ -270,7 +270,12 @@
 //     decided at, whatever the clock does meanwhile (a window that had
 //     run out for the call stays run out). Past the retry bound, and at
 //     a commit of unknown outcome, nothing is sent, and the later settling
-//     releases events only. A repeat under the same actId answers from the
+//     releases events only. Once close() was called, no commit of the
+//     store that belongs to a gated call begins any more: not the act's
+//     own, at its first attempt or after a conflict, and not the give-up
+//     a repeat runs first for a document past its lifetime. All of them
+//     go through one place (#write), which asks before it calls the
+//     store. A commit already under way stands, and no POST follows it. A repeat under the same actId answers from the
 //     journal, which does not record a send: `sent` is then `unknown`, and
 //     nothing is sent; that holds while the journal keeps the act (its
 //     retention), after which the same actId is a new act. `started` says
@@ -789,6 +794,27 @@ class HolderEngine {
             catch { /* dropped */ }
         }
     }
+    /**
+     * The one place #run calls the store's commit. For a run that belongs to
+     * a gated call the engine is asked first whether it is open, after
+     * everything that is prepared and checked before the store is called (the
+     * `check` hook included) and with nothing between the answer and the
+     * call: closed, the run ends `closed` and the store is not called. That
+     * question stands outside the catch: a commit that throws has an unknown
+     * outcome, a commit that never began has none.
+     */
+    async #write(version, next, unsettled, gate) {
+        const opaque = toOpaque(next);
+        if (gate)
+            gate.open();
+        try {
+            return await this.#store.commit(version, opaque);
+        }
+        catch (e) {
+            this.#unsettled = unsettled;
+            throw new InfraError('unknown-commit-outcome', undefined, { cause: e });
+        }
+    }
     // ── the four steps ───────────────────────────────────────────────────
     /** `input` is already bound (bindInput); `inputHash` its journal hash for human acts. */
     async #run(def, op, input, when, actId, inputHash, gate) {
@@ -824,7 +850,9 @@ class HolderEngine {
                         live.push(d);
                 }
                 if (expired.length) {
-                    const g = await this.#run(this.#giveUpDef(), { kind: 'resume' }, expired, at);
+                    // a commit of its own, and one of this call: under the same rule for a closed engine, without the
+                    // permission to send
+                    const g = await this.#run(this.#giveUpDef(), { kind: 'resume' }, expired, at, undefined, undefined, gate ? { open: gate.open } : undefined);
                     if (!isHalt(g) && g.ok && g.nextDueAt !== undefined)
                         replayWake = replayWake === undefined ? g.nextDueAt : Math.min(replayWake, g.nextDueAt);
                     // re-read: the act's documents as the give-up left them, outside
@@ -852,8 +880,8 @@ class HolderEngine {
             const value = def.prepare ? await def.prepare(ctx, input) : undefined;
             const prepared = Object.freeze({ value, version, commitSeq: state.commitSeq });
             // a gated run decides at the time after its preparation, never at the one before it
-            if (gate)
-                at = Math.max(at, gate.fresh());
+            if (gate?.send)
+                at = Math.max(at, gate.send.fresh());
             // 3 — apply, assemble, CAS
             const r = def.apply(state, prepared, input, at);
             if (isHalt(r))
@@ -869,14 +897,7 @@ class HolderEngine {
                 const text = encodeState(next);
                 if (this.#check)
                     this.#check(state, next, op.kind === 'act' ? { ...op, events: [] } : op);
-                let res;
-                try {
-                    res = await this.#store.commit(version, toOpaque(next));
-                }
-                catch (e) {
-                    this.#unsettled = { text, commitSeq: seq, events: [] };
-                    throw new InfraError('unknown-commit-outcome', undefined, { cause: e });
-                }
+                const res = await this.#write(version, next, { text, commitSeq: seq, events: [] }, gate);
                 if (!res.ok)
                     continue;
                 this.#announce(seq, []);
@@ -944,25 +965,12 @@ class HolderEngine {
                     : op.kind === 'resume' ? { kind: 'resume', fulfilled: d.fulfilled ?? [] }
                         : op.kind === 'act' ? { ...op, events } : op);
             }
-            const opaque = toOpaque(next);
-            // a gated run writes nothing once the engine is closed: asked here, after everything that is prepared and
-            // checked before the store is called, and outside the catch for a commit whose outcome is unknown. A
-            // commit that is already under way when the engine closes is another case: it stands
-            if (gate)
-                gate.open();
-            let res;
-            try {
-                res = await this.#store.commit(version, opaque);
-            }
-            catch (e) {
-                this.#unsettled = { text, commitSeq: seq, events, ...(def.human ? { actId } : {}) };
-                throw new InfraError('unknown-commit-outcome', undefined, { cause: e });
-            }
+            const res = await this.#write(version, next, { text, commitSeq: seq, events, ...(def.human ? { actId } : {}) }, gate);
             if (!res.ok)
                 continue;
             // the commit landed, in this branch and no other: a gated act starts its POST here, before anything is
             // awaited and before any listener runs
-            const after = gate ? { after: gate.committed() } : {};
+            const after = gate?.send ? { after: gate.send.committed() } : {};
             // 4 — release
             this.#announce(seq, events);
             return { ok: true, outbound: [...emit, ...release, ...outbound], events, ...fullExtra, ...after };
@@ -1756,7 +1764,7 @@ class HolderEngine {
         // engine is asked again once it has answered: whatever it did, close() included, is done by then
         const open = () => { if (this.#closed)
             throw closedError(); };
-        const run = { fresh: () => { open(); clock = this.#now(); open(); return Math.max(clock, decided); }, open, committed: () => start() };
+        const run = { open, send: { fresh: () => { open(); clock = this.#now(); open(); return Math.max(clock, decided); }, committed: () => start() } };
         return this.#enqueue(async () => {
             // an object around the result: the answer to the POST is awaited outside the queue
             return { r: await this.#run(internal, { kind: 'act', command: name }, bound, called, actId, await hash, run) };
