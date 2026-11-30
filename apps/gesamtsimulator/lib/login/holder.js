@@ -109,6 +109,9 @@ function checkedOf(who, input, carry) {
  *
  * `login.deactivated`: a verified, deactivated head of a service the person
  * logged into is kept, at a time at which its log holds. Nothing is sent.
+ * The act decides on the state its commit follows: a head on another
+ * branch than the one held is refused as that, and a service held as
+ * deactivated already is not written a second time.
  */
 export function loginGate() {
     return {
@@ -137,11 +140,21 @@ export function loginGate() {
                 const facts = serviceOf(carry?.service);
                 if (!facts.deactivated)
                     throw new Error('login.deactivated: the verified head is not deactivated');
+                // decided here, on the state this commit would follow, whatever was read before the act began
+                if (!Object.hasOwn(state.logins.services, facts.scid))
+                    return refused('service-unknown');
+                // the head shown against the head held: another branch, or under another DID, is said as that
+                const why = refusal(state.logins, facts);
+                if (why === 'newer' || why === 'moved')
+                    return refused(`service-${why}`);
+                // held as deactivated already, under a head the shown log carries: nothing to write, and nothing is written
+                if (state.logins.services[facts.scid].deactivated === true)
+                    return refused('service-deactivated');
                 const step = advance(state.logins, facts);
                 if (!step.ok)
                     return refused(step.why === 'unknown' ? 'service-unknown' : `service-${step.why}`);
                 // nothing is sent, and the act still stands under the time from which the verified log holds
-                return { state: step.logins === state.logins ? state : { ...state, logins: step.logins }, holds: (ms) => ms >= facts.validFrom };
+                return { state: { ...state, logins: step.logins }, holds: (ms) => ms >= facts.validFrom };
             },
         },
     };
@@ -239,11 +252,12 @@ export function loginEntry(engine, ports, subtle) {
         }
     };
     /**
-     * Keep a verified, deactivated head of a service the person logged into: null once the state holds it, or
-     * why it is not kept. The deactivation is a fact of the state, not of the journal, so it does not depend on
-     * which ids the journal holds: the act runs under an id that is free in the journal as it is read, and where
-     * that id is taken by the time the act runs (an entry that is not this act's), the journal is read again and
-     * another is chosen. The journal is finite, so a free id is found.
+     * Keep a verified, deactivated head of a service the person logged into: null where the state holds it as
+     * deactivated when this returns (by this act or already), or why not. What is kept and what is refused the
+     * act decides, on the state its commit follows; here only an id for it is found. The deactivation is a fact
+     * of the state, not of the journal: the act runs under an id that is free in the journal as it is read, and
+     * where that id is taken by the time the act runs, the journal is read again and another is chosen. The
+     * journal is finite, so a free id is found.
      */
     async function keepDeactivated(service, facts) {
         const base = await deactivationKey(subtle, facts.scid, facts.head);
@@ -251,9 +265,6 @@ export function loginEntry(engine, ports, subtle) {
             const state = await read();
             if (state === null)
                 return 'closed';
-            const held = Object.hasOwn(state.logins.services, facts.scid) ? state.logins.services[facts.scid] : undefined;
-            if (held === undefined || held.deactivated === true)
-                return null;
             let n = 0;
             while (Object.hasOwn(state.acts, GATED_PREFIX + (n === 0 ? base : `${base}:${n}`)))
                 n++;
@@ -266,16 +277,14 @@ export function loginEntry(engine, ports, subtle) {
                     return 'closed';
                 throw e;
             }
-            if (r.ok)
+            // kept by this act; or held as deactivated already; or nothing is held for the service any more
+            if (r.ok || r.code === 'service-deactivated' || r.code === 'service-unknown')
                 return null;
             // the id was taken between the reading and the act: read again
             if (r.code === 'actid-foreign' || r.code === 'actid-conflict')
                 continue;
             if (r.code === 'service-newer' || r.code === 'service-moved' || r.code === 'outside-window')
                 return r.code;
-            // nothing is held for it any more: nothing to keep
-            if (r.code === 'service-unknown')
-                return null;
             throw new Error(`login: the act login.deactivated refused with ${r.code}`);
         }
         throw new Error('login: no free id for the act login.deactivated: the journal keeps changing');
