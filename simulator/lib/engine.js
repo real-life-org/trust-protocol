@@ -2067,6 +2067,7 @@ class HolderEngine {
         return this.#chain.then(() => undefined, () => undefined);
     }
     get closed() { return this.#closed; }
+    get crypto() { return this.#crypto; }
 }
 /** When the journal entry of an act may leave (tick): the retention after
  *  its commit and after the last step of each of its documents that is

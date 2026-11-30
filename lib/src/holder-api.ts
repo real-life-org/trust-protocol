@@ -368,8 +368,8 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
   const given: unknown = opts.login
   const lp = given === undefined ? undefined : readLoginPorts(given)
   const engine = await createEngine(ports, [promptsModule(collectDecisions(modules)), ...modules], { ...(check ? { check } : {}), accessFrom: localAccess, ...(lp ? { gate: loginGateOf(lp) } : {}) })
-  // the engine resolved and probed this crypto handle at creation
-  const login = lp === undefined ? undefined : loginEntry(engine, lp, (ports.crypto ?? globalThis.crypto).subtle as SubtleCrypto)
+  // the crypto handle is the one the engine resolved and probed, not a second reading of the ports
+  const login = lp === undefined ? undefined : loginEntry(engine, lp, engine.crypto.subtle)
   const read = async () => (await engine.snapshot()).state
   /** a human act: `when` and actId from the options, a missing actId refused by the engine */
   /** a human act: `when` and actId from the options, each read once; a missing actId is refused by the engine */
@@ -443,7 +443,7 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
       const s = await read()
       const g = typeof groupId === 'string' && Object.hasOwn(s.groups, groupId) ? s.groups[groupId] : undefined
       // the engine resolved and probed this handle at creation
-      return g ? (await provenanceOf(g, (ports.crypto ?? globalThis.crypto).subtle as SubtleCrypto)) ?? undefined : undefined
+      return g ? (await provenanceOf(g, engine.crypto.subtle)) ?? undefined : undefined
     },
     profile: async () => profileView(await read()),
     prompts: async () => promptsView(await read()),

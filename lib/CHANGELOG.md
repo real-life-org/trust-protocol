@@ -30,7 +30,11 @@ The login on the holder, without the confirmation (experimental): opening a requ
   under `GATED_PREFIX` (`gated:`), `act` refuses an id under it with `actid-reserved` (the id read
   once), and the journal entry of a gated act is marked. An entry an app's act left under such an id
   in a journal written earlier is told apart (`actid-foreign`): an attempt under it is
-  `request-blocked`, not decided, and a deactivation is kept under the next id.
+  `request-blocked`, not decided. The keeping of a deactivation does not depend on the ids the journal
+  holds: its act runs under one that is free in the journal as read, and reads again where that id is
+  taken meanwhile. (`gated` of 0.30 wrote under the bare key; no entry of the holder used it.)
+- `Engine.crypto`: the handle the engine resolved and probed; the login and the group provenance use
+  it instead of a second reading of the ports.
 - A gated act that sends nothing can name a condition of time (`GatedApplied.holds`), asked at the
   decision at the holder's time and at the clock; `login.deactivated` keeps a deactivated head only
   at a time at which its log verifies.

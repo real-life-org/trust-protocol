@@ -702,6 +702,9 @@ export interface Engine {
    *  which this engine commits nothing more */
   close (): Promise<void>
   readonly closed: boolean
+  /** the crypto handle this engine resolved and probed when it was built: whoever hashes or verifies beside
+   *  it uses this one, not a second reading of the ports */
+  readonly crypto: CryptoHandle
 }
 
 // ── defaults ───────────────────────────────────────────────────────────
@@ -2299,6 +2302,8 @@ class HolderEngine implements Engine {
   }
 
   get closed (): boolean { return this.#closed }
+
+  get crypto (): CryptoHandle { return this.#crypto }
 }
 
 /** When the journal entry of an act may leave (tick): the retention after

@@ -72,10 +72,10 @@ const hashOf = async (subtle, x) => b64uOf(new Uint8Array(await subtle.digest('S
 /** The key of an attempt: what the service calls one, under the SCID of its verified log, as a hash of both.
  *  `state` is 1 to 512 visible ASCII characters (`checkRequestObject`), so `jcs` takes it. */
 export const attemptKey = (subtle, scid, state) => hashOf(subtle, { scid, state });
-/** The key of the act that decides an attempt, and of the one that keeps a deactivated head (`n`: an alternative,
- *  taken only where an act of the app stands under the one before it). */
+/** The key of the act that decides an attempt, and the base of the key of the one that keeps a deactivated head
+ *  (`keepDeactivated` takes the first one free in the journal). */
 const decisionKey = (attempt) => `login:attempt:${attempt}`;
-const deactivationKey = async (subtle, scid, head, n) => `login:deactivated:${await hashOf(subtle, { head, scid })}${n === 0 ? '' : `:${n}`}`;
+const deactivationKey = async (subtle, scid, head) => `login:deactivated:${await hashOf(subtle, { head, scid })}`;
 /**
  * The one rule for "this checked request may be acted on at `ms`": the
  * window of its claims holds, and the service's verified log holds (a clock
@@ -238,6 +238,48 @@ export function loginEntry(engine, ports, subtle) {
             throw e;
         }
     };
+    /**
+     * Keep a verified, deactivated head of a service the person logged into: null once the state holds it, or
+     * why it is not kept. The deactivation is a fact of the state, not of the journal, so it does not depend on
+     * which ids the journal holds: the act runs under an id that is free in the journal as it is read, and where
+     * that id is taken by the time the act runs (an entry that is not this act's), the journal is read again and
+     * another is chosen. The journal is finite, so a free id is found.
+     */
+    async function keepDeactivated(service, facts) {
+        const base = await deactivationKey(subtle, facts.scid, facts.head);
+        for (let round = 0; round < 64; round++) {
+            const state = await read();
+            if (state === null)
+                return 'closed';
+            const held = Object.hasOwn(state.logins.services, facts.scid) ? state.logins.services[facts.scid] : undefined;
+            if (held === undefined || held.deactivated === true)
+                return null;
+            let n = 0;
+            while (Object.hasOwn(state.acts, GATED_PREFIX + (n === 0 ? base : `${base}:${n}`)))
+                n++;
+            let r;
+            try {
+                r = await engine.gated('login.deactivated', { scid: facts.scid, head: facts.head }, { service }, n === 0 ? base : `${base}:${n}`);
+            }
+            catch (e) {
+                if (isClosed(e))
+                    return 'closed';
+                throw e;
+            }
+            if (r.ok)
+                return null;
+            // the id was taken between the reading and the act: read again
+            if (r.code === 'actid-foreign' || r.code === 'actid-conflict')
+                continue;
+            if (r.code === 'service-newer' || r.code === 'service-moved' || r.code === 'outside-window')
+                return r.code;
+            // nothing is held for it any more: nothing to keep
+            if (r.code === 'service-unknown')
+                return null;
+            throw new Error(`login: the act login.deactivated refused with ${r.code}`);
+        }
+        throw new Error('login: no free id for the act login.deactivated: the journal keeps changing');
+    }
     async function open(link) {
         const read1 = readLink(link, address);
         if (!read1.ok)
@@ -265,25 +307,9 @@ export function loginEntry(engine, ports, subtle) {
         if (facts.deactivated) {
             // a service the person logged into is kept as deactivated at once; for any other nothing is kept
             if (Object.hasOwn(before.logins.services, facts.scid) && before.logins.services[facts.scid].deactivated !== true) {
-                // what the act answered decides what is said: the deactivation is kept only where it says so. Where an
-                // act of the app stands under its id (an earlier journal), the next id is taken: the deactivation is
-                // kept in the state, whichever id its act has
-                let kept = { ok: false, code: 'actid-foreign' };
-                for (let n = 0; n < 8 && !kept.ok && kept.code === 'actid-foreign'; n++) {
-                    try {
-                        kept = await engine.gated('login.deactivated', { scid: facts.scid, head: facts.head }, { service }, await deactivationKey(subtle, facts.scid, facts.head, n));
-                    }
-                    catch (e) {
-                        if (isClosed(e))
-                            return no('closed');
-                        throw e;
-                    }
-                }
-                if (!kept.ok) {
-                    if (kept.code === 'service-newer' || kept.code === 'service-moved' || kept.code === 'outside-window')
-                        return no(kept.code);
-                    throw new Error(`login: the act login.deactivated refused with ${kept.code}`);
-                }
+                const kept = await keepDeactivated(service, facts);
+                if (kept !== null)
+                    return no(kept);
             }
             return no('service-deactivated');
         }
