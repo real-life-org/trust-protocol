@@ -907,6 +907,10 @@ interface InternalApplied extends Applied {
  */
 interface GateRun {
   fresh: () => Millis
+  /** called right before the store's commit, with nothing between it and
+   *  the call: throws `closed` where the engine was closed on the way
+   *  there, by whatever ran since the act began */
+  open: () => void
   committed: () => unknown
 }
 /** A built-in's end without a commit, lastWhen included, carrying its answer. */
@@ -1339,8 +1343,13 @@ class HolderEngine implements Engine {
             : op.kind === 'resume' ? { kind: 'resume', fulfilled: d.fulfilled ?? [] }
               : op.kind === 'act' ? { ...op, events } : op)
       }
+      const opaque = toOpaque(next)
+      // a gated run writes nothing once the engine is closed: asked here, after everything that is prepared and
+      // checked before the store is called, and outside the catch for a commit whose outcome is unknown. A
+      // commit that is already under way when the engine closes is another case: it stands
+      if (gate) gate.open()
       let res
-      try { res = await this.#store.commit(version, toOpaque(next)) } catch (e) {
+      try { res = await this.#store.commit(version, opaque) } catch (e) {
         this.#unsettled = { text, commitSeq: seq, events, ...(def.human ? { actId } : {}) }
         throw new InfraError('unknown-commit-outcome', undefined, { cause: e })
       }
@@ -1999,6 +2008,9 @@ class HolderEngine implements Engine {
         start = nothing
         decided = at
         const r = def.apply(state, prepared, i, carry, at)
+        // `apply` is the def's function: the engine is asked whether it is open before its answer is looked at,
+        // so a closed engine answers `closed` whatever the def returned
+        open()
         if (isRefusal(r)) {
           // the type has no latch; a def written in JavaScript may still hand one over
           if ((r as Refusal).latch) throw new Error(`engine: the gated act ${name} refused with a latch`)
@@ -2007,9 +2019,7 @@ class HolderEngine implements Engine {
         // the transition goes on to the commit path as the def returned it, not as a copy: a copy would lose what
         // it carries on its prototype. Of the gate's own it is read for `post` alone, once
         const post: unknown = r.post
-        // the def's `apply` and, below, the post's window are functions too: the engine is asked once more after
-        // each, so that nothing commits for an act that closed the engine on its way
-        if (post === undefined) { open(); return r }
+        if (post === undefined) return r
         if (post === null || typeof post !== 'object') throw new Error(`engine: the gated act ${name} names a post that is no object`)
         // each part is read once, here: what is checked is what is sent
         const p = post as Record<string, unknown>
@@ -2021,8 +2031,11 @@ class HolderEngine implements Engine {
         const window = holds.bind(post) as GatedPost['holds']
         // the window at the time of the decision, at the holder's time and at the clock as read after the
         // preparation, both: an answer whose request is outside it commits nothing
-        if (window(at) !== true || window(clock) !== true) return { ok: false, code: 'outside-window' }
+        // the window is the post's function: once it has answered, the engine is asked again, before the answer
+        // counts
+        const inside = window(at) === true && window(clock) === true
         open()
+        if (!inside) return { ok: false, code: 'outside-window' }
         start = () => this.#startPost(gate, { url, body, maxBytes: maxBytes as number, holds: window })
         return r
       },
@@ -2031,7 +2044,7 @@ class HolderEngine implements Engine {
     // send any more). A closed engine does not ask the clock; and the clock is a function of the app, so the
     // engine is asked again once it has answered: whatever it did, close() included, is done by then
     const open = (): void => { if (this.#closed) throw closedError() }
-    const run: GateRun = { fresh: () => { open(); clock = this.#now(); open(); return Math.max(clock, decided) }, committed: () => start() }
+    const run: GateRun = { fresh: () => { open(); clock = this.#now(); open(); return Math.max(clock, decided) }, open, committed: () => start() }
     return this.#enqueue(async () => {
       // an object around the result: the answer to the POST is awaited outside the queue
       return { r: await this.#run(internal, { kind: 'act', command: name }, bound, called, actId, await hash, run) }
