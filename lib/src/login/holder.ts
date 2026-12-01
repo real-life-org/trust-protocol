@@ -101,14 +101,14 @@ import { isBytes } from '../caller-input.js'
 import { create, loginKeys, multikey, toJsonl } from '../did-log/log.js'
 import { vh } from '../did-log/profiles.js'
 import { jwsSignWith, jwsVerify } from '../jws.js'
-import { PROFILE_LIMITS } from '../profile.js'
+import { PICTURE_MAX, givenOf, type LoginProfile } from './given.js'
 import { InfraError } from '../results.js'
 import type { ActError } from '../results.js'
 import { GATED_PREFIX } from '../engine.js'
 import type { Engine, Gate, GatedApplied, GatedDef, GatedRefusal, GatedResult, PrepareCtx, Prepared } from '../engine.js'
 import type { HolderState, LoginIdentity, Millis } from '../state.js'
 import { admit, advance, refusal } from './state.js'
-import { DID_LOG_FIELD, REQUEST_MEDIA_TYPE, SERVICE_KEY_FRAGMENT, checkRequestObject, onOrigin, readLink, subjectSupported, windowHolds, type RequestClaims } from './profile.js'
+import { DID_LOG_FIELD, ID_TOKEN_TYP, REQUEST_MEDIA_TYPE, SERVICE_KEY_FRAGMENT, TOKEN_LIFETIME_S, checkRequestObject, onOrigin, readLink, subjectSupported, windowHolds, type RequestClaims } from './profile.js'
 import type { LoginLogKey } from './keys.js'
 import { locate, serviceOf, verifyService, type ServiceFacts, type VerifiedService } from './service.js'
 import { LOGIN_LIMITS, type Fetched, type Transport } from './transport.js'
@@ -124,8 +124,8 @@ export interface LoginPorts {
   appLink: string
 }
 
-/** What of the own profile a login gives a service: the name, and the picture as an embedded image. Frozen. */
-export interface LoginProfile { readonly name?: string, readonly picture?: string }
+export { PICTURE_MAX }
+export type { LoginProfile }
 
 /** A request a service showed, as the app may show it: the service's host, the name the service gives itself
  *  (its own statement, where it gives one), the end of the attempt, and what of the own profile a confirmation
@@ -239,42 +239,21 @@ interface Checked {
 
 // ── name and picture ───────────────────────────────────────────────────
 
-/** Login profile, section 7: the longest picture, in characters of its data URI. */
-export const PICTURE_MAX = 100_000
 /**
- * The data URI of a picture: one of the three kinds, and base64 in its one
- * spelling (RFC 4648, section 4), so that it decodes to at least one byte
- * and to nothing else: whole groups of four characters, the last one padded
- * where the bytes do not fill it, and no bits left over in a padded group.
- * Whether the bytes are a picture of the kind named is the service's to
- * check (login profile, section 7).
- */
-const PICTURE = /^data:image\/(?:webp|png|jpeg);base64,(?:(?:[A-Za-z0-9+/]{4})+(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?|[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)$/
-
-/**
- * The one rule for what of an own profile a login can give a service: the
- * name, where it is text within the profile's bound, counted as the
- * profile counts it (code points); the picture, only as
- * `data:image/(webp|png|jpeg);base64,...` whose base64 decodes, of at most
- * `PICTURE_MAX`
- * characters, never a remote address. What does not fit is left out. The
+ * What of an own profile a login gives a service: its name and its picture,
+ * each only where the one rule of login/given.ts takes it (`givenOf`), the
+ * rule a service reads a token by. What does not fit is left out. The
  * handle of an opened request shows this, and the token is written from
  * it. Never throws; the result is frozen.
  */
 export function profileGiven (body: unknown): LoginProfile {
   const b = body !== null && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {}
-  const name = Object.hasOwn(b, 'name') ? b.name : undefined
-  const image = Object.hasOwn(b, 'image') ? b.image : undefined
-  return Object.freeze({
-    ...(typeof name === 'string' && name !== '' && [...name].length <= PROFILE_LIMITS.name ? { name } : {}),
-    ...(typeof image === 'string' && image.length <= PICTURE_MAX && PICTURE.test(image) ? { picture: image } : {}),
-  })
+  return givenOf(Object.hasOwn(b, 'name') ? b.name : undefined, Object.hasOwn(b, 'image') ? b.image : undefined)
 }
 
 // ── the answer ─────────────────────────────────────────────────────────
 
-/** Login profile, section 4: an ID token holds for this long after its `iat`, in seconds. */
-export const TOKEN_LIFETIME_S = 300
+export { TOKEN_LIFETIME_S }
 
 /** The last millisecond a did:vh log can write as a `versionTime`: its year has four digits (did-log `timeOf`). */
 const LAST_LOG_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999)
@@ -379,7 +358,7 @@ async function prepareAnswer (ctx: PrepareCtx, input: unknown, carry: unknown): 
   const iat = Math.floor(ctx.when / 1000), exp = iat + TOKEN_LIFETIME_S
   const own = profileGiven(state.profile.body), give = gives(input)
   const token = await jwsSignWith(
-    { typ: 'JWT', kid: `${did}?versionId=${versionId}#${SERVICE_KEY_FRAGMENT}` },
+    { typ: ID_TOKEN_TYP, kid: `${did}?versionId=${versionId}#${SERVICE_KEY_FRAGMENT}` },
     {
       iss: did, sub: did, aud: checked.claims.client_id, nonce: checked.claims.nonce, iat, exp,
       ...(give.name && own.name !== undefined ? { name: own.name } : {}),

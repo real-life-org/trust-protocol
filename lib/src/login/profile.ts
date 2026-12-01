@@ -46,6 +46,10 @@ export const REQUEST_MEDIA_TYPE = 'application/oauth-authz-req+jwt'
 export const ID_TOKEN_TYPE = 'subject_signed_id_token'
 /** Profile rule: the form field of the answer that carries the person's DID log, as JSON Lines (did.jsonl). */
 export const DID_LOG_FIELD = 'did_log'
+/** Login profile, section 4: the `typ` of an ID token. */
+export const ID_TOKEN_TYP = 'JWT'
+/** Login profile, section 4: an ID token holds for exactly this long after its `iat`, in seconds. */
+export const TOKEN_LIFETIME_S = 300
 /** Profile rules for the Request Object's time window, in seconds. */
 export const REQUEST_LIFETIME_S = 300
 export const CLOCK_SKEW_S = 60

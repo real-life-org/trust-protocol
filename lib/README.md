@@ -360,6 +360,7 @@ Other entry points:
 | `./internal` | The structural `HolderState`, `encodeState` and the codec chain, the engine's module types, the pure view functions, the modules' factories and pure reads. For the library's own modules and tests; not an app contract. |
 | `./did-log` | Experimental. A did:webvh-format log of a login identifier: `create`, `rotate`, `deactivate` (signing through a `Signer`, never a private key; what they return verifies under the same profile), `verify`, `toJsonl`, `fromJsonl`, `loginKeys`, `didOf`, `didDocument`, `multikey`, `rawOfMultikey`, `keyHash`, and the profiles `vh`, `scidVh`, `webvh(host)`, `webvhSyntax`. See [A did:webvh-format log](#a-didwebvh-format-log-experimental). |
 | `./login` | Experimental. The building blocks of the wallet side of a login, without the flow: the compact JWS (`jwsSignWith`, `jwsRead`, `jwsVerify`, `edVerify`; EdDSA only), the verified service (`locate`, `verifyService`, `serviceOf`, `isVerifiedService`) and `keyContext`, the profile (`readLink`, `checkRequestObject`, `checkWindow`, `windowHolds`, `subjectSupported`, `onOrigin` and its constants) and the transport (`limitedTransport`, `fetchSend`, `LOGIN_LIMITS`). See [The login's building blocks](#the-logins-building-blocks-experimental). |
+| `./login-service` | Experimental. Building blocks of the service's side of a login, without a flow: the window of an attempt, the signed Request Object and the outer link, each checked with the wallet side's reader (`windowFrom`, `signRequestObject`, `loginLink`); the check of an ID token against the verified head of the log it came with (`checkIdToken`, `tokenWindowHolds`); the one rule for a name and a picture on both sides (`nameTaken`, `pictureTaken`, `givenOf`, `readProfileClaims`); who may read which answer across origins (`loginResponseHeaders`, `LOGIN_SERVICE_LIMITS`). See [The service's side of a login](#the-services-side-of-a-login-experimental). |
 | `./adapters/vti-mediator/software-keys` | `connectionSeed(connection)`: the 32-byte seed of a carrier context's connection DID, for a wire over OpenVTC's packages, which take raw key bytes. Released only for a context of `seedKeys(seed, { exportConnectionSeed: true })`; any other connection throws. Goes away once OpenVTC takes signing and agreement callbacks. |
 | `./adapters/vti-mediator` | The VTI mediator as a transport adapter (profile 0.30): every sealed envelope carried as a `sealed-envelope/0.1` document in the Trust Tasks TSP binding (`wrapSealed`, `readBindingEnvelope`), a counterpart's `trust-task-error` and `trust-task-next-step` bound by the carried document's `id` and applied (`readTrustTaskNextStep`; `accepted` with `held`); its submission states as `DeliveryReport`, collection and ack handling, the selective conclusion of a collection (`conclude(c, now, {keep})`, `concludable(result)`: a `failed(rate-limited)` item stays with the carrier), the sending form of §3a: every deposit names its `SendMode` (`routed`, or `direct` after the one-way switch of RLTP-VTI-3130), the send state (mode, open routed deposits) travels in `AckState.send` (a `submit()` without a digest opens nothing), a `WireError('routed-refused')` switches at once, a refusal of direct delivery in `direct` (`wire.directRefused?()`, or `WireError('direct-refused')`) is recorded as `AckState.send.directRefusedAt` and stops every hand-over across openings, a wire without `queueEmpty()` never completes a collection and so never switches, `answered(digest, now)` carries the holder's answers to a later instance, `depositAddressing(mode, self, peerConnection, carrier)` gives both layers' addressing, `MediatorCarrierAdapter.open(context, wire)` opens from a carrier context and refuses a wire whose `connectionDid` is not the context's, and `deliveryHintOf(connection)`, `readDeliveryHint(hint, C)`, `readDeliveryHints(hints, C, self)` build and read the delivery hint of §1b (total readers), and `readTrustTaskError(doc)` reads a counterpart's `trust-task-error` of a version in `TRUST_TASK_ERROR_TYPES` (0.2 to 0.6; RLTP-VTI-5015) into a verdict (§5, total), whose retry `receiverRetry(id, retryAfter)` takes. |
 
@@ -576,6 +577,52 @@ calls, `appLink` the wallet's address a login link starts with.
 
 One opening per store at a time is the app's to keep, as for the hand-over.
 
+## The service's side of a login (experimental)
+
+`@real-life/trust-protocol/login-service` holds building blocks for the
+side that asks a person to log in and checks the answer. There is no flow
+yet: nothing here keeps state between calls, issues a nonce or decides
+whether a login is admitted. The entry point is experimental and may change
+in any release.
+
+- **What a service writes.** `windowFrom(nowMs)` makes the window of an
+  attempt (300 s from the second of the moment). `signRequestObject({
+  service, redirectUri, nonce, state, window, subjectSyntaxTypes,
+  clientName?, sign })` writes the Request Object and signs it through a
+  capability; `service` is the `VerifiedService` of the service's own DID
+  log, from which the `client_id` and the `kid` (`<DID>#key-1`) come.
+  `loginLink(appLink, clientId, requestUri)` writes the outer link. Each
+  checks its result with the function the wallet side reads it by
+  (`checkRequestObject`, `readLink`) and throws instead of handing out
+  what that refuses.
+- **What a service reads.** A person's log is verified with `verify` of
+  `./did-log` under the profile `vh`. `checkIdToken(token, { did, head,
+  audience, nonce })` then checks the token against the head of that log:
+  `typ` `JWT`, `kid` `<DID>?versionId=<head>#key-1`, exactly one key for the
+  login at the head, the signature, `iss` and `sub` the DID, `aud` the
+  service's whole `client_id`, the nonce, `exp` exactly 300 s after `iat`.
+  It answers the token's window and its claims, or a reason, and never
+  throws for what a token says. It reads no clock: `tokenWindowHolds(t,
+  nowMs)` is the rule for the time, to be asked in the one step that
+  admits a login.
+- **Name and picture.** `readProfileClaims(claims)` takes them out of a
+  checked token by the rule the wallet gives them by (`givenOf`): the name
+  as text of at most 64 code points; the picture as
+  `data:image/(webp|png|jpeg);base64,...` of at most 100 000 characters,
+  base64 that decodes, whose bytes are a single still picture of the kind
+  named, with every dimension its header declares within 1024 x 1024.
+  What does not fit is left out and the login stands. A service puts the
+  name out as text only and the picture as a picture only, and finds an
+  account by the verified `sub`, never by either.
+- **Who may read which answer.** `loginResponseHeaders(kind, origin,
+  walletOrigins)` gives the headers for the three answers a wallet reads
+  across origins: the DID log and the Request Object for every origin, the
+  answer to the POST only for the origin of a wallet the service supports,
+  varying by `Origin`; the Request Object and that answer are not stored.
+  `LOGIN_SERVICE_LIMITS` names the longest body a service takes and how
+  long it reads one. The library runs no server: the service's HTTP part
+  sets these, and a test there holds them.
+
 ## The modules and the rules they implement
 
 Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
@@ -586,6 +633,7 @@ Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
 | `jws`, `login/service`, `login/keys` | none (experimental; the login profile `x-anmeldung-log/1` is not a specification text yet) | the compact JWS with EdDSA only (RFC 7515, RFC 8037): one header rule for reading and writing, base64url in its one spelling, no member named twice, at most 256 KiB; the service of a login: `locate` (did:webvh 1.0, The DID to HTTPS Transformation) and `verifyService`, the one issuer of a `VerifiedService`; the keys of the person's login identifier toward a verified service (`KeyProvider.loginLogKey`, DEVIATIONS D8) |
 | `login/profile`, `login/transport` | none (experimental, as above) | the outer link (`readLink`: exactly `client_id` and `request_uri`, RFC 9101 5.2; OpenID4VP 1.0 Client Identifier Prefixes), the Request Object against a `VerifiedService` (`checkRequestObject`: `typ` and `kid` after OpenID4VP 1.0, `aud` and the claims after SIOPv2, no `request` or `request_uri` inside, RFC 9101 4), the one window rule (`checkWindow`, RFC 7519 4.1.4), `subjectSupported` (SIOPv2 `subject_syntax_types_supported`), the one origin rule (`onOrigin`); the limits of every exchange (`limitedTransport`) and the platform's `fetch` as its way to send (`fetchSend`) |
 | `login/holder` | none (experimental, as above) | the login on the holder: `open` (two fetches, the checks of `login/profile` and `login/state`, the handle), the attempt and its decision in the act journal, the gated acts `login.confirm` (the person's identifier, the ID token, name and picture by `profileGiven`), `login.cancel` and `login.deactivated`, `readReply`, the view `logins()` |
+| `login/issue`, `login/token`, `login/given`, `login/http` | none (experimental, as above) | the service's side: `windowFrom`, `signRequestObject` and `loginLink`, each with the wallet side's reader as its postcondition; `checkIdToken` (the token against a verified head, without the time) and `tokenWindowHolds`; the one rule for a name and a picture that go with a login (`givenOf`: the form of a picture, its content as a single still picture of the kind named, read from the header of a JPEG, a WebP or a PNG, and its size), which `profileGiven` of the holder and `readProfileClaims` both decide by; `loginResponseHeaders` (CORS and caching of the three answers a wallet reads) |
 | `login/state` | none (experimental, as above) | the rules of `HolderState.logins` (codec 7): `relate` and `refusal` (a verified service log against the head held), `goesOn` (a new state of the slice after an old one), `violations` (one state), and the only two changes, `admit` (the person confirms the first login at a service) and `advance` (a verified log moves the head held, or marks it deactivated); `login/holder` calls all three from its gated acts; no entry point exports them |
 | `crypto` | primitives | HKDF, key pairs, did:key and multikey, X25519, the `eddsa-jcs-2022` Data Integrity proof: `diSign` signs for `assertionMethod`, `diVerify` reads `assertionMethod` and `authentication` (`PROOF_PURPOSES_READ`; Delivery DO-10) |
 | `identity` | Identity 0.55 §6.1, §6.2, §5.4, §5.5 | context derivation under the closed label registry: `group/<digest>` and its generations, `pair/…`, `persona/…`, `device/<n>/<c>`; the name pipeline pinned to Unicode 15.0 |

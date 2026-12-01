@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.34.0
+
+A new entry point, `./login-service` (experimental): building blocks of the service's side of a
+login, without a flow.
+
+- `windowFrom(nowMs)`, `signRequestObject(options)` and `loginLink(appLink, clientId, requestUri)`
+  write the window of an attempt, the signed Request Object (through a signing capability; `kid` and
+  `client_id` from the verified log of the service's own DID) and the outer link. Each checks its
+  result with the function the wallet side reads it by (`checkRequestObject`, `readLink`) and throws
+  instead of handing out what that refuses.
+- `checkIdToken(token, { did, head, audience, nonce })` checks an ID token against the verified head
+  of the log it came with: `typ` `JWT`, `kid` `<DID>?versionId=<head>#key-1`, exactly one key for the
+  login at the head, the signature, `iss` and `sub`, the audience, the nonce, `exp` exactly 300 s
+  after `iat`. It reads no clock; `tokenWindowHolds` is the rule for the time, asked in the step that
+  admits a login.
+- One rule for a name and a picture that go with a login, on both sides (`login/given.ts`:
+  `nameTaken`, `pictureTaken`, `givenOf`): the wallet gives only what it takes (`profileGiven`), a
+  service reads only what it takes (`readProfileClaims`). A picture is now also checked at its
+  content and its size, read from its header: a single still picture of the kind its data URI names
+  (JPEG, WebP, and PNG, which is read here), every declared dimension within 1024 x 1024. Before,
+  the wallet side looked at the form alone.
+- `loginResponseHeaders(kind, origin, walletOrigins)` and `LOGIN_SERVICE_LIMITS`: who may read which
+  answer of a service across origins, and the limits of its side of an exchange, for the service's
+  HTTP part to set.
+- `ID_TOKEN_TYP` and `TOKEN_LIFETIME_S` live in `login/profile.ts`.
+
 ## 0.33.0
 
 Breaking: the experimental login identity per origin is removed.

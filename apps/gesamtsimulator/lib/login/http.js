@@ -1,0 +1,65 @@
+// GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
+// Source of truth: lib/src/*.ts. CI enforces freshness (--check).
+// login/http — what the login profile asks of a service's HTTP answers, as
+// data and one pure function. Experimental. The library runs no server; the
+// service's HTTP part sets these headers and keeps these limits, and a test
+// there holds them.
+//
+// A wallet in a browser or a WebView reads three answers of a service
+// across origins (login profile, section 9):
+//   the DID log         public: readable from every origin
+//   the Request Object  whoever can read it knows its random address and
+//                       so the link: readable from every origin, not stored
+//   the answer to the   carries the one-time code of the way back: readable
+//   POST                only from the origins of the wallets the service
+//                       supports, never from every origin, and not stored
+// All three requests are simple requests (a GET with an Accept header; a
+// POST of a form without credentials): there is no preflight to answer.
+/** Limits of the service's side of one exchange (login profile, section 7 and 12). */
+export const LOGIN_SERVICE_LIMITS = Object.freeze({
+    /** the longest body of a POST the service takes, in bytes of the form as sent; a longer one is refused before it is read to its end */
+    answerBytes: 256 * 1024,
+    /** how long the service reads the body of a POST */
+    readTimeoutMs: 5000,
+});
+/**
+ * The headers of one answer that concern who may read it and whether it is
+ * kept: `Access-Control-Allow-Origin`, `Vary` and `Cache-Control`.
+ * `requestOrigin` is the `Origin` header of the request (absent for a
+ * request that is not cross-origin); `walletOrigins` are the origins of
+ * the wallets the service supports, each as `scheme://host[:port]`. For the
+ * answer to the POST the origin is allowed only where it is exactly one of
+ * them, and the answer always varies by `Origin`, so that a shared cache
+ * never serves one wallet's allowance to another origin. Never throws: an
+ * origin or a list that is not what it should be allows nothing.
+ */
+export function loginResponseHeaders(kind, requestOrigin, walletOrigins) {
+    if (kind === 'log')
+        return { 'Access-Control-Allow-Origin': '*' };
+    if (kind === 'request')
+        return { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
+    if (kind !== 'answer')
+        throw new TypeError('loginResponseHeaders: the kind is log, request or answer');
+    const out = { 'Cache-Control': 'no-store', Vary: 'Origin' };
+    let allowed = false;
+    try {
+        const list = Array.isArray(walletOrigins) ? [...walletOrigins] : [];
+        allowed = typeof requestOrigin === 'string' && list.some((o) => typeof o === 'string' && o === requestOrigin && isOrigin(o));
+    }
+    catch {
+        allowed = false;
+    }
+    if (allowed)
+        out['Access-Control-Allow-Origin'] = requestOrigin;
+    return out;
+}
+/** `scheme://host[:port]` as the URL parser writes an origin, https or http. */
+function isOrigin(o) {
+    try {
+        const u = new URL(o);
+        return (u.protocol === 'https:' || u.protocol === 'http:') && u.origin === o;
+    }
+    catch {
+        return false;
+    }
+}

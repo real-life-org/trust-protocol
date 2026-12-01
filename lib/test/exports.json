@@ -685,6 +685,25 @@
   "verifyService",
   "windowHolds"
  ],
+ "./login-service": [
+  "ID_TOKEN_TYP",
+  "LOGIN_SERVICE_LIMITS",
+  "PICTURE_MAX",
+  "TOKEN_LIFETIME_S",
+  "checkIdToken",
+  "givenOf",
+  "loginLink",
+  "loginResponseHeaders",
+  "nameTaken",
+  "pictureDimensions",
+  "pictureKind",
+  "pictureTaken",
+  "pngDimensions",
+  "readProfileClaims",
+  "signRequestObject",
+  "tokenWindowHolds",
+  "windowFrom"
+ ],
  "./testing": [
   "InMemoryStore",
   "NEW_TUPLE",
