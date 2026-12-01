@@ -117,7 +117,7 @@ The texts under [`spec/`](spec/) are frozen at the version named below and are n
 | [Identity Layer](spec/identity-layer.md) | 0.55.0-draft | Partly built; direction changed ([direction](spec/direction/identity.md)) | not reconciled |
 | [Encounter Layer](spec/encounter-layer.md) | 0.32.0-draft | Built; its ceremony is superseded in the app | not reconciled |
 | [Trust Layer](spec/trust-layer.md) | 0.31.0-draft | Built, with the gaps listed | not reconciled |
-| [Access Layer](spec/access-layer.md) | 0.58.0-draft | Mostly not built; the stage-1 group log is built | not reconciled |
+| [Access Layer](spec/access-layer.md) | 0.58.0-draft | Mostly not built; the stage-1 group log is built ([direction](spec/direction/groups.md)) | not reconciled |
 | [Membership Tasks](spec/membership-tasks.md) | 0.21.1-draft | Mostly built; one part built differently, two in part | not reconciled |
 | [Message Tasks](spec/message-tasks.md) | 0.2.0-draft | Partly built | not reconciled |
 | [Delivery Contract](spec/delivery-contract.md) | 0.85.2-draft | Built, with the gaps listed | not reconciled |
@@ -134,6 +134,10 @@ The texts under [`spec/`](spec/) are frozen at the version named below and are n
 The identity model is
 planned to change; the [direction note](spec/direction/identity.md) says
 how. <!-- now:direction-identity:long -->The library's holder has neither identifiers with a log nor linked devices, generated personal keys or guardians; its experimental entry points `./did-log` and `./login` write and verify the log of a login identifier, verify a service's DID log and derive the keys of such an identifier ([D8](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md)); no holder act uses them.<!-- /now:direction-identity -->
+
+The group model is under review; the [direction note](spec/direction/groups.md)
+says where it is heading, what has been tried and what is open, and how to
+take part.
 
 What the Access Layer text sets out, in its own words: **there are no
 admins** (privileged operations are gated by group-defined policy);

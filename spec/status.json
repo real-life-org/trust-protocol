@@ -187,6 +187,7 @@
       "state": "Mostly not built; the stage-1 group log is built",
       "lastReconciled": "not reconciled",
       "textDigest": "sha256:3c89665a4b0b286d372dc465a3915913f456756982f6baea5866c9afcc952115",
+      "direction": "direction/groups.md",
       "parts": [
         { "sections": ["3.3", "3.4", "3.5"], "title": "Stage-1 authority log: envelope, genesis, `member.add`, `member.leave`, materialization", "status": "built-differently", "differences": ["D1", "D2", "D4", "lib/src/access/log.ts"], "evidence": ["lib/src/access/log.ts", "lib/test/access-log.test.mjs", "lib/src/access/exchange.ts", "lib/README.md"] },
         { "sections": ["3.4.1", "5.2"], "title": "The founder's service identity in the genesis (rule 3265)", "status": "built-differently", "differences": ["D3"], "evidence": ["lib/src/access/genesis.ts", "lib/src/keys-seed.ts"] },
