@@ -80,6 +80,10 @@ export interface ServiceFacts {
    *  every entry, also one `keys` leaves out because a login cannot use it (another key type, an
    *  id of another form). 0 where the document has no such list. */
   readonly authenticationEntries: number
+  /** the earliest time (ms) at which this log verifies: `verify` refuses a log whose last entry lies
+   *  further in the future than its tolerance, so a clock set back behind this would refuse the log
+   *  that was taken. Whoever acts on the verified service later holds its clock against it. */
+  readonly validFrom: number
 }
 
 declare const verifiedService: unique symbol
@@ -101,9 +105,11 @@ export type ServiceCheck =
  * TypeError, before anything waits. A deactivated head is `ok` too, with
  * `deactivated: true` (whether anything derives for it is the deriving
  * side's rule). Only this function issues a `VerifiedService`, and only
- * for a log `verify` takes.
+ * for a log `verify` takes. `subtle` is the WebCrypto handle every hash and
+ * signature check runs on (a holder passes the one it resolved); without
+ * one the platform's is used.
  */
-export async function verifyService (did: unknown, logText: unknown, now: Date): Promise<ServiceCheck> {
+export async function verifyService (did: unknown, logText: unknown, now: Date, subtle?: SubtleCrypto): Promise<ServiceCheck> {
   const nowMs = now instanceof Date ? Date.prototype.getTime.call(now) : NaN
   if (!Number.isFinite(nowMs)) throw new TypeError('verifyService: now is not a Date with a finite time')
   const no = (kind: 'invalid' | 'unsupported', reason: string): ServiceCheck => ({ ok: false, kind, reason })
@@ -117,7 +123,7 @@ export async function verifyService (did: unknown, logText: unknown, now: Date):
     if (entries === null) return no('invalid', 'the log is not JSON Lines, or a line names a member twice')
     // a DID this code does not resolve (IDNA) is unsupported only once the log holds otherwise: verify decides that order
     const rest = 'error' in where ? did.slice(did.indexOf(':', 'did:webvh:'.length) + 1) : where.rest
-    const r = await verify(entries, { profile: webvh(rest), now: new Date(nowMs), did })
+    const r = await verify(entries, { profile: webvh(rest), now: new Date(nowMs), did, ...(subtle !== undefined ? { subtle } : {}) })
     if (!r.ok) return no(r.kind, `entry ${r.at + 1}: ${r.reason}`)
     if ('error' in where) return no('unsupported', where.error)
     const service = Object.freeze(Object.create(null)) as VerifiedService
@@ -132,6 +138,7 @@ export async function verifyService (did: unknown, logText: unknown, now: Date):
       head: r.head.versionId,
       deactivated: r.head.deactivated,
       // a deactivated DID keeps the document of its last head, but signs nothing any more
+      validFrom: validFromOf(r.head.versionTime),
       authenticationEntries: Array.isArray(r.head.doc.authentication) ? r.head.doc.authentication.length : 0,
       keys: Object.freeze(r.head.deactivated ? [] : loginKeys(r.head.doc).map((k) => Object.freeze({ id: k.id, multikey: multikey(k.raw) }))),
     }))
@@ -139,6 +146,23 @@ export async function verifyService (did: unknown, logText: unknown, now: Date):
   } catch {
     return no('invalid', 'the log cannot be processed')
   }
+}
+
+/** The tolerance `verify` gives a `versionTime` ahead of the verifier's clock (its default), in ms. */
+const FUTURE_TOLERANCE_MS = 300_000
+/**
+ * The earliest verifier time at which a head with this `versionTime` is not
+ * "in the future", in the reading `verify` gives a time (did-log/log.ts
+ * `timeOf`, `before`): the whole second, and the fraction as digits with
+ * its trailing zeros dropped. The log holds at a time `now` in whole
+ * milliseconds exactly when `versionTime <= now + tolerance`, so the bound
+ * is the time rounded up to the millisecond, less the tolerance.
+ */
+function validFromOf (versionTime: string): number {
+  const whole = Date.parse(`${versionTime.slice(0, 19)}Z`)
+  const frac = (/\.(\d+)(?:Z|\+00:00)$/.exec(versionTime)?.[1] ?? '').replace(/0+$/, '')
+  const ms = Number(frac.slice(0, 3).padEnd(3, '0'))
+  return whole + ms + (frac.length > 3 ? 1 : 0) - FUTURE_TOLERANCE_MS
 }
 
 /** What a handle this module instance issued stands for. Throws a TypeError for anything else. */

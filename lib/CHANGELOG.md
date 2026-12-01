@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.31.0
+
+The login on the holder, without the confirmation (experimental): opening a request and declining it.
+
+- `createHolder(ports, { login: { transport, now, appLink } })` gives the holder `login`; `now` must
+  be one time base with the `when` of the other calls.
+- `holder.login.open(link)`: the link, the service's log (fetched, verified, held against the head
+  kept for a service the person logged into), the Request Object (status 200, served as
+  `application/oauth-authz-req+jwt`, type and subtype without parameters). A frozen handle with
+  `host`, `name` and `expiresAt`, or a refusal with its reason; nothing throws for what a link or a
+  service says. It writes nothing but the deactivation of a service the person logged into, and
+  sends nothing: a service that takes none of the wallet's DID methods gets no error response.
+- `holder.login.cancel(request)`: the gated act `login.cancel`, one commit and then `user_cancelled`
+  to the checked `redirect_uri`. A service the person logged into moves on to the log that was
+  verified; for one never confirmed nothing is kept in `logins`.
+- An attempt is the service's `state` under the SCID of its verified log, and its decision is kept
+  in the act journal, in the commit of the act, under a key the app does not choose (a hash of the
+  SCID and the `state`, so the journal does not name the service in the clear): decided
+  once per store, over two handles, another signed form of the same attempt, a restart and a new
+  scan. The same decision again answers `decided: 'before'` and sends nothing; `open` refuses a
+  decided attempt with `request-decided`.
+- The answer of a decision names apart: refused, decided (`now` or `before`), sent (`started`,
+  `not-sent`, `unknown`), and the service's reply as `readReply` reads it. A commit of unknown
+  outcome throws.
+- A closed holder: `open` begins no fetch, reads no clock and hands out nothing, and answers
+  `closed`, also where the holder was closed while `open` waited (for a fetch, a check, the state)
+  and where what it waited for failed with the holder; a decision rejects `closed`.
+- The login runs on the WebCrypto handle the holder resolved (`ports.crypto`), never on the
+  platform's beside it. For that `verify`, `create`, `rotate`, `deactivate` (did-log), `keyHash`,
+  `verifyService`, `checkRequestObject`, `jwsVerify` and `edVerify` take a `subtle`; without one they
+  use the platform's, as before.
+- `holder.logins()`: the services the person logged into.
+- The ids of gated acts are the engine's: `Engine.gated(name, input, carry, key)` forms the actId
+  under `GATED_PREFIX` (`gated:`), `act` refuses an id under it with `actid-reserved` (the id read
+  once), and the journal entry of a gated act is marked. An entry an app's act left under such an id
+  in a journal written earlier is told apart (`actid-foreign`): an attempt under it is
+  `request-blocked`, not decided. The keeping of a deactivation does not depend on the ids the journal
+  holds: its act runs under one that is free in the journal as read, and reads again where that id is
+  taken meanwhile. (`gated` of 0.30 wrote under the bare key; no entry of the holder used it.)
+- `Engine.crypto`: the handle the engine resolved and probed; the login and the group provenance use
+  it instead of a second reading of the ports.
+- A gated act that sends nothing can name a condition of time (`GatedApplied.holds`), asked at the
+  decision at the holder's time and at the clock; `login.deactivated` keeps a deactivated head only
+  at a time at which its log verifies.
+- One rule from `open` to the POST for "this request may be acted on now": the window of its claims
+  and `ServiceFacts.validFrom`, the time from which the service's verified log holds.
+- `checkRequestObject`: `state` is 1 to `STATE_MAX` = 512 visible ASCII characters (RFC 6749 A.5).
+- The login's ports are read once, before anything is awaited, and bound to the objects they came on.
+- `ActError` gains `service-newer`, `service-moved`, `service-deactivated`, `service-unknown`,
+  `actid-reserved`, `actid-foreign`.
+
 ## 0.30.0
 
 The engine's gated act: a commit, then one POST, started by the engine itself. No holder entry uses

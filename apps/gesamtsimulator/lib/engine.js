@@ -339,6 +339,9 @@ export const ENGINE_DEFAULTS = Object.freeze({
 /** Delivery's give-up range for horizonMs: [P1D, P90D]. */
 const HORIZON_MIN = DAY;
 const HORIZON_MAX = 90 * DAY;
+/** The prefix of the actIds of gated acts, and of the input hash in their journal entries. `act` takes no id
+ *  under it, so an id of a gated act is the engine's. */
+export const GATED_PREFIX = 'gated:';
 const BUILTIN = ['tick', 'resume', 'report', 'receive'];
 const TASK_URI = /^[a-z][a-z0-9+.-]*:\S+\/[0-9]+\.[0-9]+$/;
 // ── helpers ────────────────────────────────────────────────────────────
@@ -829,6 +832,10 @@ class HolderEngine {
             let at = Math.max(when, state.lastWhen);
             if (def.human && Object.hasOwn(state.acts, actId)) {
                 const rec = state.acts[actId];
+                // for a gated run: an entry that is not a gated act's stands under the id (an app's act, from a journal
+                // written before the prefix was kept). It is not this act's, and not another decision either
+                if (gate && !rec.inputHash.startsWith(GATED_PREFIX))
+                    return { ok: false, code: 'actid-foreign' };
                 if (rec.inputHash !== inputHash)
                     return { ok: false, code: 'actid-conflict' };
                 const events = structuredClone(rec.events);
@@ -1663,7 +1670,11 @@ class HolderEngine {
             if (!def)
                 throw new Error(BUILTIN.includes(command) ? `${command} is built in: call engine.${command}()` : `unknown command ${command}`);
             checkWhen(when);
-            actId = def.human ? opts.actId : undefined;
+            // read once: what is checked here is what the journal is asked for
+            const given = opts.actId;
+            if (typeof given === 'string' && given.startsWith(GATED_PREFIX))
+                return Promise.resolve({ ok: false, code: 'actid-reserved' });
+            actId = def.human ? given : undefined;
             if (def.human && (typeof actId !== 'string' || actId === ''))
                 return Promise.resolve({ ok: false, code: 'actid-missing' });
             // bound here, synchronously: later changes by the caller reach nothing
@@ -1681,7 +1692,7 @@ class HolderEngine {
             return actResult(await this.#run(d, { kind: 'act', command }, bound, when, actId, hash === undefined ? undefined : await hash));
         });
     }
-    gated(name, input, carry, actId) {
+    gated(name, input, carry, key) {
         const gate = this.#gate;
         let def;
         let bound;
@@ -1693,7 +1704,7 @@ class HolderEngine {
             if (typeof name !== 'string' || !Object.hasOwn(gate.defs, name))
                 throw new Error(`unknown gated act ${String(name)}`);
             def = gate.defs[name];
-            if (typeof actId !== 'string' || actId === '')
+            if (typeof key !== 'string' || key === '')
                 return Promise.resolve({ ok: false, code: 'actid-missing' });
             // a closed engine answers `closed` and asks nothing of its ports: the clock may be shut down with the app
             if (this.#closed)
@@ -1701,12 +1712,14 @@ class HolderEngine {
             called = this.#now();
             // bound here, synchronously: later changes by the caller reach nothing
             bound = bindInput(input);
-            hash = digestOf(this.#crypto.subtle, { command: name, input: bound });
+            // marked as a gated act's, so that the journal tells it from an act of the app
+            hash = digestOf(this.#crypto.subtle, { command: name, input: bound }).then((h) => GATED_PREFIX + h);
             hash.catch(() => undefined); // awaited in the queue; no unhandled rejection meanwhile
         }
         catch (e) {
             return Promise.reject(e);
         }
+        const actId = GATED_PREFIX + key;
         // the clock as last read, beside the holder's time (which never runs back): a window has two ends, and a
         // clock set back must not open the lower one
         let clock = called;
@@ -1735,6 +1748,18 @@ class HolderEngine {
                 // the transition goes on to the commit path as the def returned it, not as a copy: a copy would lose what
                 // it carries on its prototype. Of the gate's own it is read for `post` alone, once
                 const post = r.post;
+                // a condition of time of the act itself, read once and bound to the transition it came on: asked like a
+                // post's, at the holder's time and at the clock as read after the preparation
+                const own = r.holds;
+                if (own !== undefined) {
+                    if (typeof own !== 'function')
+                        throw new Error(`engine: the gated act ${name} names a holds that is no function`);
+                    const mine = own.bind(r);
+                    const inside = mine(at) === true && mine(clock) === true;
+                    open();
+                    if (!inside)
+                        return { ok: false, code: 'outside-window' };
+                }
                 if (post === undefined)
                     return r;
                 if (post === null || typeof post !== 'object')
@@ -2042,6 +2067,7 @@ class HolderEngine {
         return this.#chain.then(() => undefined, () => undefined);
     }
     get closed() { return this.#closed; }
+    get crypto() { return this.#crypto; }
 }
 /** When the journal entry of an act may leave (tick): the retention after
  *  its commit and after the last step of each of its documents that is

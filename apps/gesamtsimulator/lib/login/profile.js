@@ -51,6 +51,10 @@ export const REQUEST_LIFETIME_S = 300;
 export const CLOCK_SKEW_S = 60;
 /** Profile rule: a service signs its requests with the one `authentication` key of its DID document, `<DID>#key-1`. */
 export const SERVICE_KEY_FRAGMENT = 'key-1';
+/** RFC 6749 A.5: `state` is 1*VSCHAR (visible ASCII). Profile rule: at most this many characters. It names the
+ *  attempt to the service and, in the wallet, the attempt in the act journal. */
+export const STATE_MAX = 512;
+const STATE = /^[\x20-\x7e]+$/;
 /** Profile rule: the longest `client_metadata.client_name`, in UTF-16 code units. */
 export const CLIENT_NAME_MAX = 200;
 /**
@@ -136,11 +140,13 @@ const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
  * issue (`serviceOf`), both a TypeError. Nothing in `jwt` or `clientId`
  * makes this throw. "Not supported" is not decided here
  * (`subjectSupported`). The claims are this call's own, deeply frozen.
+ * `subtle` is the WebCrypto handle the signature is checked on (a holder
+ * passes the one it resolved); without one the platform's is used.
  */
 export async function checkRequestObject(jwt, o) {
     if (!isObj(o))
         throw new TypeError('checkRequestObject: the options are not an object');
-    const nowS = o.nowS, handle = o.service, clientId = o.clientId;
+    const nowS = o.nowS, handle = o.service, clientId = o.clientId, subtle = o.subtle;
     if (!Number.isSafeInteger(nowS))
         throw new TypeError('checkRequestObject: nowS is not a safe integer');
     const facts = serviceOf(handle);
@@ -159,7 +165,7 @@ export async function checkRequestObject(jwt, o) {
             return no(`the service DID does not name exactly one authentication key, #${SERVICE_KEY_FRAGMENT}, at its current head`);
         if (read.header.kid !== key.id)
             return no('kid is not the key of the service DID at its current head');
-        const checked = await jwsVerify(jwt, rawOfMultikey(key.multikey));
+        const checked = await jwsVerify(jwt, rawOfMultikey(key.multikey), subtle);
         if (!checked.ok)
             return no(checked.reason);
         const c = checked.payload;
@@ -188,6 +194,8 @@ export async function checkRequestObject(jwt, o) {
         for (const k of ['redirect_uri', 'nonce', 'state'])
             if (typeof c[k] !== 'string' || c[k] === '')
                 return no(`${k} is missing`);
+        if (!STATE.test(c.state) || c.state.length > STATE_MAX)
+            return no(`state is not 1 to ${STATE_MAX} visible ASCII characters`);
         const md = c.client_metadata;
         if (!isObj(md) || !Array.isArray(md.subject_syntax_types_supported) || !md.subject_syntax_types_supported.every((x) => typeof x === 'string'))
             return no('client_metadata.subject_syntax_types_supported is missing');

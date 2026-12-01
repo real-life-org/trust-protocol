@@ -439,9 +439,10 @@ if (checked.ok) {
 
 `@real-life/trust-protocol/login` holds the building blocks of the wallet
 side of a login in which the person answers a service with a DID log of
-their own per service (`did:vh` as a trial), shaped after SIOPv2. The flow
-of the login (the holder act, the answer and its sending) is not in the
-library yet: each function takes what it needs as arguments, the time
+their own per service (`did:vh` as a trial), shaped after SIOPv2. On the
+holder, opening and declining a request are built (below, "The login on
+the holder"); the confirmation with the person's identifier is not in the
+library yet. Each function here takes what it needs as arguments, the time
 included, and keeps nothing between calls. The entry point is experimental
 and may change in any release.
 
@@ -451,11 +452,11 @@ and may change in any release.
   given. `jwsRead(compact)` checks the form without the signature: three
   parts of canonical base64url without padding, header and payload JSON
   objects with no member named twice, `alg` exactly `EdDSA`, no `crit`, a
-  64-byte signature, at most 256 KiB. `jwsVerify(compact, publicKey)` adds
+  64-byte signature, at most 256 KiB. `jwsVerify(compact, publicKey, subtle?)` adds
   the signature against a 32-byte Ed25519 key, `edVerify` is the raw check.
   None of the three readers throws.
 - **The verified service.** `locate(did)` turns a did:webvh into the HTTPS
-  location of its log. `verifyService(did, logText, now)` verifies that log
+  location of its log. `verifyService(did, logText, now, subtle?)` verifies that log
   (`verify` of `./did-log`) as the log of exactly that DID and, only for a
   log it takes, issues a `VerifiedService`: an empty frozen object.
   `serviceOf(handle)` reads what it stands for (DID, SCID, origin, log URL,
@@ -468,7 +469,7 @@ and may change in any release.
   (`decentralized_identifier:` and a did:webvh) and `request_uri` (https,
   no credentials, on the DID's origin), each once and not empty; any other
   parameter, a request by value among them, is refused, and nothing is
-  fetched. `checkRequestObject(jwt, { clientId, service, nowS })` checks a
+  fetched. `checkRequestObject(jwt, { clientId, service, nowS, subtle? })` checks a
   Request Object against a `VerifiedService`: the form of `jwsRead`, `typ`
   `oauth-authz-req+jwt`, `kid` the id of the one `authentication` key the
   service's head names, `<DID>#key-1` (a head with another key, or with a second
@@ -514,6 +515,53 @@ if (checked.ok && !checked.deactivated && keys.loginLogKey) {
 }
 ```
 
+## The login on the holder (experimental)
+
+A holder built with `login: { transport, now, appLink }` has `holder.login`:
+`transport` is a `Transport` (in an app `limitedTransport(fetchSend())`),
+`now` the clock, which must be one time base with the `when` of the other
+calls, `appLink` the wallet's address a login link starts with.
+
+- `login.open(link)` reads the link, fetches the service's log and verifies
+  it, holds it against the head kept for a service the person logged into,
+  fetches the Request Object (status 200, served as
+  `application/oauth-authz-req+jwt`) and checks it. It answers a frozen
+  handle to show (`host`, the `name` the service gives itself, `expiresAt`)
+  or a refusal with its reason; nothing in it throws for what a service or
+  a link says. It writes nothing, with one exception: a service the person
+  logged into whose log is now deactivated is kept as deactivated. It
+  sends nothing. A service that takes none of the wallet's DID methods is
+  refused locally; no error response goes out without the person.
+- `login.cancel(request)` decides the attempt: one commit, then
+  `user_cancelled` to the checked `redirect_uri`, started by the engine in
+  the branch of that commit and only within the request's window.
+- An attempt is what the service calls one (its `state` under the SCID of
+  its verified log), and it is decided once per store: the decision is
+  kept in the act journal, in the commit of the act. The same decision
+  again answers `decided: 'before'` and sends nothing; `open` does not show
+  a decided attempt again (`request-decided`), also after a restart and a
+  new scan, where `open` gets that far (a service that cannot be reached
+  or a request that has run out is refused for that). The key in the
+  journal is a hash of the SCID and the `state`. Act ids that begin with
+  `gated:` are the engine's: an act of the app under one is refused with
+  `actid-reserved`.
+- From `open` to the POST one rule says whether a checked request may be
+  acted on at a time: the window of its claims, and the time from which the
+  service's verified log holds (`ServiceFacts.validFrom`). A clock set back
+  behind either opens nothing.
+- The answer keeps four things apart: refused (nothing written, nothing
+  sent); decided, by this call or before; whether the transport's `post`
+  was called; and the service's reply, of which only the status, a return
+  address on the service's own origin and its verdict on the person's log
+  are handed on. A transport error after `started` means the service's
+  confirmation is missing, not that the decision failed. A commit of
+  unknown outcome throws: that call sent nothing, and the next `open` of
+  the same code says whether the attempt is decided, where the service can
+  be reached and the request has not run out.
+- `holder.logins()` lists the services the person logged into.
+
+One opening per store at a time is the app's to keep, as for the hand-over.
+
 ## The modules and the rules they implement
 
 Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
@@ -523,7 +571,8 @@ Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
 | `core` | all layers | the canonical form: JCS (RFC 8785), multibase, digest equality over decoded bytes, whole-second timestamps, calendar validity, the JSON-Schema subset validator |
 | `jws`, `login/service`, `login/keys` | none (experimental; the login profile `x-anmeldung-log/1` is not a specification text yet) | the compact JWS with EdDSA only (RFC 7515, RFC 8037): one header rule for reading and writing, base64url in its one spelling, no member named twice, at most 256 KiB; the service of a login: `locate` (did:webvh 1.0, The DID to HTTPS Transformation) and `verifyService`, the one issuer of a `VerifiedService`; the keys of the person's login identifier toward a verified service (`KeyProvider.loginLogKey`, DEVIATIONS D8) |
 | `login/profile`, `login/transport` | none (experimental, as above) | the outer link (`readLink`: exactly `client_id` and `request_uri`, RFC 9101 5.2; OpenID4VP 1.0 Client Identifier Prefixes), the Request Object against a `VerifiedService` (`checkRequestObject`: `typ` and `kid` after OpenID4VP 1.0, `aud` and the claims after SIOPv2, no `request` or `request_uri` inside, RFC 9101 4), the one window rule (`checkWindow`, RFC 7519 4.1.4), `subjectSupported` (SIOPv2 `subject_syntax_types_supported`), the one origin rule (`onOrigin`); the limits of every exchange (`limitedTransport`) and the platform's `fetch` as its way to send (`fetchSend`) |
-| `login/state` | none (experimental, as above) | the rules of `HolderState.logins` (codec 7): `relate` and `refusal` (a verified service log against the head held), `goesOn` (a new state of the slice after an old one), `violations` (one state), and the only two changes, `admit` (the person confirms the first login at a service) and `advance` (a verified log moves the head held, or marks it deactivated); no holder act calls them yet, and no entry point exports them |
+| `login/holder` | none (experimental, as above) | the login on the holder: `open` (two fetches, the checks of `login/profile` and `login/state`, the handle), the attempt and its decision in the act journal, the gated acts `login.cancel` and `login.deactivated`, `readReply`, the view `logins()` |
+| `login/state` | none (experimental, as above) | the rules of `HolderState.logins` (codec 7): `relate` and `refusal` (a verified service log against the head held), `goesOn` (a new state of the slice after an old one), `violations` (one state), and the only two changes, `admit` (the person confirms the first login at a service) and `advance` (a verified log moves the head held, or marks it deactivated); `login/holder` calls `refusal` and `advance` from its gated acts (`admit` belongs to the confirmation, which is not built); no entry point exports them |
 | `crypto` | primitives | HKDF, key pairs, did:key and multikey, X25519, the `eddsa-jcs-2022` Data Integrity proof: `diSign` signs for `assertionMethod`, `diVerify` reads `assertionMethod` and `authentication` (`PROOF_PURPOSES_READ`; Delivery DO-10) |
 | `identity` | Identity 0.55 §6.1, §6.2, §5.4, §5.5 | context derivation under the closed label registry: `group/<digest>` and its generations, `pair/…`, `persona/…`, `device/<n>/<c>`; the name pipeline pinned to Unicode 15.0 |
 | `identity-state` | Identity §2, §5.4, §5.5 | the label register with monotone sets, device names and revocation marks, the community anchor's rotation as a procedure over the Log port (register before log before duties) |

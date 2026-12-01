@@ -101,6 +101,7 @@
 // authorizes anything; the next opening is a new createHolder over the
 // same store, resumed first.
 import { createEngine } from './engine.js';
+import { loginEntry, loginGateOf, loginsView, readLoginPorts } from './login/holder.js';
 import { DECIDE, collectDecisions, promptsModule } from './prompts.js';
 import { InfraError } from './results.js';
 import { commitViolations } from './invariants.js';
@@ -142,10 +143,20 @@ export async function createHolder(ports, opts = {}) {
                 throw new InfraError('invariant-violated', `invariants broken by ${op.kind}: ${v.map((x) => `[${x.invariant}] ${x.detail}`).join('; ')}`, { cause: v });
         }
         : undefined;
-    const engine = await createEngine(ports, [promptsModule(collectDecisions(modules)), ...modules], { ...(check ? { check } : {}), accessFrom: localAccess });
+    // the login's ports are read once, here, before anything is awaited: the gate of the engine and the login's
+    // entry get the same transport and the same clock
+    const given = opts.login;
+    const lp = given === undefined ? undefined : readLoginPorts(given);
+    const engine = await createEngine(ports, [promptsModule(collectDecisions(modules)), ...modules], { ...(check ? { check } : {}), accessFrom: localAccess, ...(lp ? { gate: loginGateOf(lp) } : {}) });
+    // the crypto handle is the one the engine resolved and probed, not a second reading of the ports
+    const login = lp === undefined ? undefined : loginEntry(engine, lp, engine.crypto.subtle);
     const read = async () => (await engine.snapshot()).state;
     /** a human act: `when` and actId from the options, a missing actId refused by the engine */
-    const human = (command, input, o) => engine.act(command, input, o?.when, o?.actId === undefined ? {} : { actId: o.actId });
+    /** a human act: `when` and actId from the options, each read once; a missing actId is refused by the engine */
+    const human = (command, input, o) => {
+        const when = o?.when, actId = o?.actId;
+        return engine.act(command, input, when, actId === undefined ? {} : { actId });
+    };
     return Object.freeze({
         act: (command, input, when, o) => engine.act(command, input, when, o),
         decide: (promptId, choice, o) => human(DECIDE, { promptId, choice }, o),
@@ -207,7 +218,7 @@ export async function createHolder(ports, opts = {}) {
             const s = await read();
             const g = typeof groupId === 'string' && Object.hasOwn(s.groups, groupId) ? s.groups[groupId] : undefined;
             // the engine resolved and probed this handle at creation
-            return g ? (await provenanceOf(g, (ports.crypto ?? globalThis.crypto).subtle)) ?? undefined : undefined;
+            return g ? (await provenanceOf(g, engine.crypto.subtle)) ?? undefined : undefined;
         },
         profile: async () => profileView(await read()),
         prompts: async () => promptsView(await read()),
@@ -217,6 +228,8 @@ export async function createHolder(ports, opts = {}) {
         pendingTransport: (when) => engine.pendingTransport(when),
         mayHandOver: (entry, when) => engine.mayHandOver(entry, when),
         handOver: (entry, when, start) => engine.handOver(entry, when, start),
+        ...(login ? { login } : {}),
+        logins: async () => loginsView(await read()),
         close: () => engine.close(),
         get closed() { return engine.closed; },
     });

@@ -127,12 +127,13 @@ export function jwsRead(compact) {
     }
 }
 /**
- * Raw Ed25519 verification (RFC 8032) on the platform's WebCrypto. Never
- * throws: a key that is not 32 bytes, a signature that is not 64, anything
- * that is not a Uint8Array, or a key WebCrypto refuses is `false`. The
- * three inputs are copied before anything waits.
+ * Raw Ed25519 verification (RFC 8032) on `subtle`, the WebCrypto handle a
+ * holder resolved, or without one on the platform's. Never throws: a key
+ * that is not 32 bytes, a signature that is not 64, anything that is not a
+ * Uint8Array, a key WebCrypto refuses, or no WebCrypto at all is `false`.
+ * The three inputs are copied before anything waits.
  */
-export async function edVerify(publicKey, bytes, signature) {
+export async function edVerify(publicKey, bytes, signature, subtle) {
     try {
         if (!isBytes(publicKey) || publicKey.length !== 32)
             return false;
@@ -141,7 +142,7 @@ export async function edVerify(publicKey, bytes, signature) {
         if (!isBytes(bytes))
             return false;
         const k = new Uint8Array(publicKey), m = new Uint8Array(bytes), sig = new Uint8Array(signature);
-        const S = platformSubtle();
+        const S = subtle ?? platformSubtle();
         const pub = await S.importKey('raw', k, { name: 'Ed25519' }, false, ['verify']);
         return await S.verify({ name: 'Ed25519' }, pub, sig, m) === true;
     }
@@ -149,15 +150,15 @@ export async function edVerify(publicKey, bytes, signature) {
         return false;
     }
 }
-/** `jwsRead`, then the signature against a 32-byte Ed25519 public key. Never throws. */
-export async function jwsVerify(compact, publicKey) {
+/** `jwsRead`, then the signature against a 32-byte Ed25519 public key, on `subtle` (see `edVerify`). Never throws. */
+export async function jwsVerify(compact, publicKey, subtle) {
     try {
         const r = jwsRead(compact);
         if (!r.ok)
             return r;
         if (!isBytes(publicKey) || publicKey.length !== 32)
             return { ok: false, reason: 'the public key is not 32 bytes' };
-        if (!await edVerify(publicKey, r.signingInput, r.signature))
+        if (!await edVerify(publicKey, r.signingInput, r.signature, subtle))
             return { ok: false, reason: 'the signature does not verify' };
         return { ok: true, header: r.header, payload: r.payload };
     }
