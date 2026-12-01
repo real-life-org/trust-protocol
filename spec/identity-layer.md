@@ -9,7 +9,7 @@
 > | §5.3 Recovery context | not built |  |
 > | §5.4 The community anchor's generations and rotation | built |  |
 > | §5.5 Device keys | partly built | Built: the derivation of device keys and the registration and revocation of device names (tests `addDevice`, `revokeDevice`). Not built: several devices of one person; one writer per holder stands in for them. |
-> | §6 Context labels | built differently | Differences: [D3](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md), [D5](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md), [D6](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md), [D8](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md). |
+> | §6 Context labels | built differently | Differences: [D3](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md), [D5](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md), [D8](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md). |
 > | §7 Derived service identities | not built | The founder's service identity in a genesis is provisional (D3). |
 > | §7a.1, §7a.2, §7a.4 The carrier-relationship identity: its derivation | built |  |
 > | §7a.5 Prohibitions | partly built | Checked: another nonce or another carrier gives another principal (test `carrierContext`). Not verified: that no social artifact names the principal. |

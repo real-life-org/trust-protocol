@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.33.0
+
+Breaking: the experimental login identity per origin is removed.
+
+- `KeyProvider.loginIdentity(origin)` (deviation D6), `loginOrigin` and `LOGIN_EXPERIMENTAL_PREFIX`
+  are gone, with the row D6 of `DEVIATIONS.md`. The login at a service is the one on the holder
+  (`holder.login`, 0.31.0 and 0.32.0): a signed request of a service that shows a DID, answered
+  under an identifier of the person's own for that service (`KeyProvider.loginLogKey`, D8). No
+  account made with the removed identity is carried over.
+
 ## 0.32.0
 
 The confirmation of a login on the holder (experimental).

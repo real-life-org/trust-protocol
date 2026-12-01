@@ -3,7 +3,7 @@
 **Not built, not normative, may change.** Dated 2026-11-28.
 
 This note says where the identity model of RLTP is heading. It is not a
-specification. <!-- now:direction-identity:long -->The library's holder has neither identifiers with a log nor linked devices, generated personal keys or guardians; its experimental entry points `./did-log` and `./login` write and verify the log of a login identifier, verify a service's DID log and derive the keys of such an identifier ([D8](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md)); no holder act uses them.<!-- /now:direction-identity --> What holds today is the library and
+specification. <!-- now:direction-identity:long -->The library's holder has neither linked devices, generated personal keys nor guardians, and the person's own identity has no identifier with a log. Experimental: a holder built with `login` keeps one identifier with a log for each service the person logs into, under keys derived from the root ([D8](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md)), and no act changes the key of such an identifier.<!-- /now:direction-identity --> What holds today is the library and
 [`spec/status.json`](../status.json).
 
 ## What runs today
@@ -70,10 +70,6 @@ The planned order, without dates:
 4. Identifiers with a log and key change, coordinated with other
    implementations.
 5. Guardians holding shares.
-
-<!-- now:login-identity -->
-The library's experimental login identity ([D6](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md)) is replaced at stage 3.
-<!-- /now:login-identity -->
 
 Each stage appears in [`spec/status.json`](../status.json) when
 it is built.
