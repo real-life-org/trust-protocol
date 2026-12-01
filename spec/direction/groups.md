@@ -150,14 +150,20 @@ each with notes on what it shows and what it leaves out:
 - **Removal with a key change**, as one step.
 - **Encoding and sealing**: JSON with JCS or CBOR; whether an entry is
   readable to anyone who is not a member.
-- **The form of content entries.** In the bench an entry is about 1.2 KB
-  whatever it carries (proof 360 bytes, identifiers 450, the context
-  repeated in every entry 207); signing and checking take about a
-  millisecond each. For membership that does not matter. For content, one
-  entry per saved item or message adds up, and a binary form of the same
-  entry would be about a fifth. Open: whether content takes the same JSON
-  form as membership, a compact form with the same meaning, or both side
-  by side.
+- **The form of content entries.** One sample from the bench: 1,000
+  changes of one field, 13 characters of content each, one predecessor
+  each. There an entry is about 1.2 KB, of which the content is 13 bytes:
+  the proof takes about 360 bytes, the identifiers 450 (about 115 more
+  for each further predecessor), the context repeated in every entry 207.
+  That is what an entry costs beside its content; a longer content adds
+  its own length. Signing and checking took about a millisecond each in
+  that run, on one laptop. For membership none of this matters. For
+  content, one entry per saved item or message adds up. An estimate, not
+  built: the same fields as raw bytes (a 32-byte key, 32-byte hashes for
+  the group and the predecessor, a 64-byte signature, a type) come to
+  about 200 bytes beside the content, about a fifth of the sample's
+  entry. Open: whether content takes the same JSON form as membership, a
+  compact form with the same meaning, or both side by side.
 - **The size of the log over time.** Three different means, none worked
   out: a snapshot of the state with the entries after it, for a new
   member; dropping the content of old entries while keeping the entries;
