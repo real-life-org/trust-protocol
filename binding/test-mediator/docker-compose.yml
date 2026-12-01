@@ -6,7 +6,7 @@ name: mediator-test
 
 services:
   redis:
-    image: redis:7.4.11-alpine@sha256:d9436322172a5b482c187bf1f363d3c4fea086fcca6b9c8a94de8f0f39ed3193
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: mediator-test-redis
     command: ["redis-server", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
     networks: [internal]
@@ -18,7 +18,7 @@ services:
       retries: 5
 
   mediator:
-    image: ghcr.io/affinidi/messaging-mediator:v0.45.0@sha256:3e53ea634d9a3a26352480ff0b5266b8486489e0e672faa6bd6705549005f538
+    image: ghcr.io/affinidi/messaging-mediator:v0.59.0@sha256:a63869e39709e3263a53a29a7606093224c08441098434c1794dfcdcbdfbc449
     container_name: mediator-test
     user: "${MEDIATOR_UID}:${MEDIATOR_GID}"
     depends_on:
