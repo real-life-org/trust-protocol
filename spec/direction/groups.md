@@ -70,9 +70,10 @@ New work should not treat these as lasting.
   merges their changes is part of the log: for short fields the last
   change in the order of the log holds.
 - **Entries are Activity Streams 2.0 activities.** Each entry is an
-  activity with one added member, the entries it builds on, and one
-  integrity proof ([FEP-8b32], `eddsa-jcs-2022`) by its author. Its
-  identifier does not name a server ([FEP-ef61]).
+  activity for one operation, signed once by its author ([FEP-8b32],
+  `eddsa-jcs-2022`), with one property Activity Streams does not have:
+  the entries it builds on. Its identifier starts with the author's DID
+  and names no server ([FEP-ef61]).
 
   | Operation | Activity |
   |---|---|
@@ -149,6 +150,23 @@ each with notes on what it shows and what it leaves out:
 - **Removal with a key change**, as one step.
 - **Encoding and sealing**: JSON with JCS or CBOR; whether an entry is
   readable to anyone who is not a member.
+- **The form of content entries.** In the bench an entry is about 1.2 KB
+  whatever it carries (proof 360 bytes, identifiers 450, the context
+  repeated in every entry 207); signing and checking take about a
+  millisecond each. For membership that does not matter. For content, one
+  entry per saved item or message adds up, and a binary form of the same
+  entry would be about a fifth. Open: whether content takes the same JSON
+  form as membership, a compact form with the same meaning, or both side
+  by side.
+- **The size of the log over time.** Three different means, none worked
+  out: a snapshot of the state with the entries after it, for a new
+  member; dropping the content of old entries while keeping the entries;
+  bundling many small changes into one entry. A snapshot raises two
+  questions: whom a new member believes it from (the same question as for
+  the group to the outside), and from when an entry that builds on old
+  entries no longer counts. The published Replication Contract allows a
+  snapshot only through a registered, verifiable profile and registers
+  none.
 - **When the form of the entries changes** in the library: once there is a
   shared understanding with others who build on the same shape.
 
