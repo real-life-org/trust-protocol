@@ -34,7 +34,9 @@
 //                 step did not name, and a `decide` that throws, write
 //                 nothing.
 //   three ends    the step resolves with the result of the decision that
-//                 was written; or it rejects with `LoginStoreError('failed')`:
+//                 was written (read before the write; a result with a
+//                 member `then` is refused, see `stepResult`); or it
+//                 rejects with `LoginStoreError('failed')`:
 //                 nothing was written; or with
 //                 `LoginStoreError('unknown')`: it may have been written
 //                 (the answer of the database was lost). After `unknown` a
@@ -100,6 +102,19 @@ export function stepWrites(keys, outcome) {
     }
     return out;
 }
+/**
+ * The result of an outcome, read once, before anything is written. A
+ * result with a member `then` is refused (a TypeError, and so the step
+ * writes nothing): handed back through a promise it would be taken for
+ * another promise, and whatever its `then` does would happen after the
+ * write.
+ */
+export function stepResult(outcome) {
+    const result = outcome.result;
+    if (result !== null && (typeof result === 'object' || typeof result === 'function') && 'then' in result)
+        throw new TypeError('login store: the result of a step has a member then');
+    return result;
+}
 export function memoryLoginStock() {
     const rows = new Map();
     const stock = {
@@ -125,7 +140,7 @@ export function memoryLoginStock() {
                     const outcome = decide(seen, now);
                     // everything of the outcome is taken before the first row changes: what fails here wrote nothing
                     const writes = stepWrites(named, outcome);
-                    const result = outcome.result;
+                    const result = stepResult(outcome);
                     for (const [k, v] of writes) {
                         if (v === null)
                             rows.delete(k);

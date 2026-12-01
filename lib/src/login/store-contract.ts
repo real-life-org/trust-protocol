@@ -45,6 +45,20 @@ export function loginStoreContract (open: () => Promise<LoginStoreStock> | Login
     const stock = await open()
     return { stock, a: await stock.connect(), b: await stock.connect() }
   }
+  /**
+   * A step with a clock of its own that counts, and a check inside the decision: every run of `decide` is handed
+   * the clock's last answer, and a run after another (a store that decides again) a later time than the run
+   * before. A store that reads its clock too early, or decides again at the time of the run before, throws here.
+   */
+  const timed = <T>(s: LoginStore, keys: readonly string[], decide: (rows: ReadonlyMap<string, Json>) => { write?: Record<string, Json | null>, result: T }): Promise<T> => {
+    let ticks = 0, last = 0
+    return s.step(keys, () => ++ticks, (rows, now) => {
+      if (now !== ticks) throw new Error(`login store contract: a decision was handed the time ${now}, the clock's last answer was ${ticks}`)
+      if (now <= last) throw new Error(`login store contract: a decision was run again at the time ${now} of the run before`)
+      last = now
+      return decide(rows)
+    })
+  }
   const rejects = async (p: Promise<unknown>, what: (e: unknown) => boolean, message: string): Promise<void> => {
     let thrown: unknown, threw = false
     try { await p } catch (e) { threw = true; thrown = e }
@@ -54,6 +68,7 @@ export function loginStoreContract (open: () => Promise<LoginStoreStock> | Login
   test('login store contract: a fresh stock holds no row; a step sees none and writes what it decides; the other connection reads it', async () => {
     const { a, b } = await two()
     assert.equal(await a.read('x'), undefined)
+    assert.equal(await timed(a, ['x'], (rows) => ({ result: rows.size })), 0)
     const r = await a.step(['x', 'y'], () => 5, (rows, now) => ({ write: { x: { n: 1, at: now } }, result: [rows.size, now] }))
     assert.equal(j(r), j([0, 5]))
     assert.equal(j(await b.read('x')), j({ at: 5, n: 1 }))
@@ -82,7 +97,10 @@ export function loginStoreContract (open: () => Promise<LoginStoreStock> | Login
     await rejects(a.step(['x', 'y'], () => 2, () => ({ write: { x: 10, y: (() => 1) as unknown as Json }, result: null })), () => true, 'a value that is no JSON')
     // an outcome that cannot be read to its end: the rows are good, the result throws
     await rejects(a.step(['x'], () => 2, () => ({ write: { x: 10 }, get result (): null { throw new Error('no result') } })), (e) => e instanceof Error && e.message === 'no result', 'a result that cannot be read')
-    assert.equal(j([await a.read('x'), await a.read('y')]), j([1, 2]), 'nothing of the four steps was written')
+    // a result a promise would take for another promise: refused before anything is written, whatever its `then` is
+    const thenables: unknown[] = [{ then: (taken: (v: unknown) => void): void => { taken('taken for a promise') } }, { get then (): never { throw new Error('no then') } }, Object.assign((): void => {}, { then: 1 })]
+    for (const result of thenables) await rejects(a.step(['x'], () => 2, () => ({ write: { x: 10 }, result })), () => true, 'a result with a member then')
+    assert.equal(j([await a.read('x'), await a.read('y')]), j([1, 2]), 'nothing of these steps was written')
     assert.equal(await a.read('z'), undefined)
     await a.step(['x', 'y'], () => 3, () => ({ write: { x: null, y: 3 }, result: null }))
     assert.equal(await a.read('x'), undefined)
@@ -104,7 +122,7 @@ export function loginStoreContract (open: () => Promise<LoginStoreStock> | Login
   test('login store contract: one after the other on one row, over two connections: every step that counted saw the write of the one before it', async () => {
     const { a, b } = await two()
     const N = 24
-    const add = (s: LoginStore): Promise<number> => s.step(['counter'], () => 1, (rows) => {
+    const add = (s: LoginStore): Promise<number> => timed(s, ['counter'], (rows) => {
       const n = (rows.get('counter') as number | undefined) ?? 0
       return { write: { counter: n + 1 }, result: n }
     })
@@ -116,7 +134,7 @@ export function loginStoreContract (open: () => Promise<LoginStoreStock> | Login
   test('login store contract: a row that does not exist yet: of two steps that would both create it, one does, and the other decides on what it wrote', async () => {
     for (let round = 0; round < 8; round++) {
       const { a, b } = await two()
-      const create = (s: LoginStore, who: string): Promise<string> => s.step(['first'], () => 1, (rows) => {
+      const create = (s: LoginStore, who: string): Promise<string> => timed(s, ['first'], (rows) => {
         const there = rows.get('first') as string | undefined
         return there === undefined ? { write: { first: who }, result: `created by ${who}` } : { result: `found ${there}` }
       })
@@ -130,7 +148,7 @@ export function loginStoreContract (open: () => Promise<LoginStoreStock> | Login
     for (let round = 0; round < 8; round++) {
       const { a, b } = await two()
       await a.step(['nonce:n'], () => 1, () => ({ write: { 'nonce:n': { spent: false } }, result: null }))
-      const spend = (s: LoginStore, id: string): Promise<boolean> => s.step([`id:${id}`, 'nonce:n'], () => 2, (rows) => {
+      const spend = (s: LoginStore, id: string): Promise<boolean> => timed(s, [`id:${id}`, 'nonce:n'], (rows) => {
         const open = (rows.get('nonce:n') as { spent: boolean }).spent === false
         const write: Record<string, Json> = { [`id:${id}`]: { held: true }, 'nonce:n': { spent: true, by: id } }
         return open ? { write, result: true } : { result: false }
@@ -140,7 +158,7 @@ export function loginStoreContract (open: () => Promise<LoginStoreStock> | Login
       const by = (await a.read('nonce:n') as { by: string }).by
       assert.equal(j([await a.read('id:one') !== undefined, await a.read('id:two') !== undefined]), j([by === 'one', by === 'two']), 'only the identifier of the step that spent it is held')
 
-      const hold = (s: LoginStore, nonce: string, branch: string): Promise<string> => s.step(['id:same', `nonce:${nonce}`], () => 3, (rows) => {
+      const hold = (s: LoginStore, nonce: string, branch: string): Promise<string> => timed(s, ['id:same', `nonce:${nonce}`], (rows) => {
         const held = rows.get('id:same') as { branch: string } | undefined
         return held === undefined ? { write: { 'id:same': { branch } }, result: 'first' } : { result: `second after ${held.branch}` }
       })

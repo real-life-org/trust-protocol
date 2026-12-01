@@ -634,7 +634,7 @@ experimental and may change in any release.
   `loginStoreContract` of `./testing`, which runs steps on two connections.
 - **The verifier.** `createVerifier({ profile, audience, now, store,
   random })` gives `issueNonce()`, `login({ log, token, nonce })` and
-  `holding(did)`, `sweep()`. A login is checked without state first (the log with
+  `holding(did)`, `sweep()`. A login is checked without state (the log with
   `verify`, the token with `checkIdToken`), then decided in one step over
   the row of the DID and the row of the nonce, at the time of that step.
   The answer is `ok` (first contact, same head, or continued; with the

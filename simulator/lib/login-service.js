@@ -37,5 +37,5 @@ export { checkIdToken, tokenWindowHolds, readProfileClaims } from './login/token
 export { PICTURE_MAX, nameTaken, pictureTaken, pictureKind, pictureDimensions, pngDimensions, givenOf } from './login/given.js';
 export { loginResponseHeaders, LOGIN_SERVICE_LIMITS } from './login/http.js';
 export { ID_TOKEN_TYP, TOKEN_LIFETIME_S } from './login/profile.js';
-export { LoginStoreError, memoryLoginStock, stepKeys, stepWrites, rowCopy, rowExpired, STEP_KEYS_MAX } from './login/store.js';
+export { LoginStoreError, memoryLoginStock, stepKeys, stepWrites, stepResult, rowCopy, rowExpired, STEP_KEYS_MAX } from './login/store.js';
 export { createVerifier, EVIDENCE_MAX, IDENTIFIER_LOG_MAX, NONCE_MAX } from './login/verifier.js';

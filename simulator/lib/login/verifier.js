@@ -6,8 +6,10 @@
 // log that comes with a login, and admits the login where the token holds
 // against the head it then holds. Experimental.
 //
-// A login runs in two parts.
+// A login runs in three parts.
 //
+//   a look          one step that reads the row the answer's DID names and
+//                   the row of its nonce, and writes nothing (see below)
 //   without state   on a private copy of the input: the log is verified
 //                   under the identifier's profile, and the token is
 //                   checked against the head of that log (`checkIdToken`:
@@ -36,17 +38,21 @@
 // At a first contact a log is kept only with a login that is admitted. For
 // an identifier the service never admitted nothing is kept, a deactivation
 // neither (the test bench keeps that one; here what a stranger sends fills
-// nothing). And for an identifier the service does not keep, under a nonce
-// that is not open, nothing is even verified: such an answer costs two
-// readings.
+// nothing). And for an answer that names an identifier the service does
+// not keep, under a nonce that is not open, nothing is even verified: it
+// costs one step that reads two rows and writes none. (An answer that
+// names an identifier the service keeps is verified, whoever sent it; it
+// cannot be admitted without an open nonce, and it is kept only where its
+// log continues the one kept.)
 //
 // What one identifier can make a service keep: its log and up to
 // `EVIDENCE_MAX` further branches, each of at most `IDENTIFIER_LOG_MAX`
 // characters of JSON (UTF-16 code units, not bytes). Nonces are removed by
 // `sweep`, which the service calls.
 //
-// One call of `login` can cause: one step, which writes at most the row of
-// the DID and the row of the nonce. `issueNonce`: steps that each write one
+// One call of `login` can cause: the look (a step that writes nothing),
+// and one step, which writes at most the row of the DID and the row of the
+// nonce. `issueNonce`: steps that each write one
 // row, until one finds its nonce free. `holding`: a read. Nothing is sent.
 // A step whose end is not known rejects (`LoginStoreError('unknown')`):
 // the login may have been admitted, and `holding` and a new login say what
@@ -62,6 +68,8 @@ import { REQUEST_LIFETIME_S } from './profile.js';
 import { validFromOf } from './service.js';
 /** The longest nonce a login is looked up under, in characters. */
 export const NONCE_MAX = 128;
+/** The longest DID an answer's text is looked up under before its log is verified, in characters. */
+const DID_HINT_MAX = 512;
 /** How many branches of a fork are kept as evidence for one identifier. */
 export const EVIDENCE_MAX = 4;
 /** The longest log of an identifier a verifier takes, in characters of its JSON. */
@@ -180,17 +188,18 @@ export function verifierCore(options) {
         const nonce = typeof given === 'string' && given !== '' && given.length <= NONCE_MAX ? given : null;
         const NONCE = nonce === null ? null : nonceKey(nonce);
         // Before any hash or signature: for an identifier the service does not keep, under a nonce that is not open,
-        // nothing would be kept and nothing admitted, so nothing is verified. The DID here is text of the answer and
-        // only finds a row; the step below decides, on the verified one.
+        // the step below would keep nothing and admit nothing, so nothing is verified. Both rows are looked at in one
+        // step, at one moment: the refusal is what the whole login would have come to had it run at that moment. (Two
+        // readings one after the other could see an identifier not yet kept and then a nonce already spent by the
+        // answer that brought it, a pair that never held, and lose a continuation.) The DID here is text of the answer
+        // and only finds a row; an answer that names an identifier the service keeps is verified, whoever sent it.
         const named = input.log?.[0]?.state?.id;
-        const known = typeof named === 'string' && named !== '' ? await read(idKey(named)) : undefined;
-        if (known === undefined) {
-            if (NONCE === null)
-                return invalid(typeof given === 'string' && given !== '' ? 'nonce: not issued here' : 'no nonce');
-            const state = nonceStateOf(await read(NONCE), owner, now());
-            if (state !== 'open')
-                return invalid(`nonce: ${nonceWhy(state)}`);
-        }
+        const hint = typeof named === 'string' && named !== '' && named.length <= DID_HINT_MAX ? idKey(named) : null;
+        const early = hint === null && NONCE === null
+            ? 'unknown'
+            : await step([...(hint === null ? [] : [hint]), ...(NONCE === null || NONCE === hint ? [] : [NONCE])], now, (rows, at) => ({ result: hint !== null && rows.has(hint) ? 'kept' : NONCE === null ? 'unknown' : nonceStateOf(rows.get(NONCE), owner, at) }));
+        if (early !== 'kept' && early !== 'open')
+            return invalid(nonce === null && !(typeof given === 'string' && given !== '') ? 'no nonce' : `nonce: ${nonceWhy(early)}`);
         const check = await verify(input.log, { profile, now: new Date(now()), ...(subtle !== undefined ? { subtle } : {}) });
         if (!check.ok)
             return { kind: check.kind, reason: `log: ${check.reason} (entry ${check.at + 1})` };

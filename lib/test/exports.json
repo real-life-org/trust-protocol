@@ -712,6 +712,7 @@
   "rowExpired",
   "signRequestObject",
   "stepKeys",
+  "stepResult",
   "stepWrites",
   "tokenWindowHolds",
   "windowFrom"
