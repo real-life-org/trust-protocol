@@ -179,7 +179,7 @@ function profileOf (who: string, p: unknown): HeldProfile {
     parameters: Object.freeze(names as string[]),
     family: family as 'vh' | 'webvh',
     // called with the caller's profile as `this`, like a signer's `sign`
-    syntax: syntax === undefined ? undefined : (id: string) => (syntax as (id: string) => SyntaxProblem).call(p, id),
+    syntax: syntax === undefined ? undefined : (id: string) => Reflect.apply(syntax as (id: string) => SyntaxProblem, p, [id]),
     prefix: m![1] as string,
     version: Object.freeze([Number(m![2]), Number(m![3])]) as readonly [number, number],
   })
@@ -202,13 +202,13 @@ function signerOf (who: string, s: unknown): Signer {
   const sign = (s as Signer).sign
   if (typeof sign !== 'function') bad(who, 'the signer has no sign function')
   const publicKey = key32(who, 'the signer\'s publicKey', (s as Signer).publicKey)
-  return Object.freeze({ publicKey, sign: (bytes: Uint8Array) => sign.call(s, bytes) })
+  return Object.freeze({ publicKey, sign: (bytes: Uint8Array) => Reflect.apply(sign, s, [bytes]) })
 }
 /** The signer of the unchecked writers: the same reading, without the length check. */
 function heldSigner (s: Signer): Signer {
   const sign = s.sign
   const publicKey = new Uint8Array(s.publicKey)
-  return Object.freeze({ publicKey, sign: (bytes: Uint8Array) => sign.call(s, bytes) })
+  return Object.freeze({ publicKey, sign: (bytes: Uint8Array) => Reflect.apply(sign, s, [bytes]) })
 }
 /** The time of an entry the caller writes: a string Date can read. */
 function timeOf_ (who: string, t: unknown): string {

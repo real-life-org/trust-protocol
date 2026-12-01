@@ -27,6 +27,12 @@ The confirmation of a login on the holder (experimental).
   the person's log, the ID token, the body of the POST. A later login sends the same entries in the
   store's canonical form (the order of the members is the store's).
 - `open` throws the engine's error where the store fails the commit that keeps a deactivated head.
+- What the key provider answers is read once (the public key copied, `sign` applied to the object it
+  came on), and the token is verified under the key the head of the identifier's log names before
+  anything is written. did-log applies a signer's `sign` and a profile's `syntax` with
+  `Reflect.apply`.
+- A confirmation prepared at or past the request's end, or at a time a did:vh log cannot write (a
+  year past 9999), is refused `outside-window`.
 
 ## 0.31.0
 

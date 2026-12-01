@@ -267,14 +267,14 @@ export function profileGiven (body: unknown): LoginProfile {
 /** Login profile, section 4: an ID token holds for this long after its `iat`, in seconds. */
 export const TOKEN_LIFETIME_S = 300
 
-/** The last time a JavaScript date can carry, in milliseconds (ECMA-262, time values). */
-const LAST_DATE_MS = 8.64e15
+/** The last millisecond a did:vh log can write as a `versionTime`: its year has four digits (did-log `timeOf`). */
+const LAST_LOG_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999)
 /**
  * A time of a preparation at which no answer is prepared: at or past the
  * request's end (the decision is never earlier than its preparation, so it
  * lies outside the window too), or one no log entry can carry.
  */
-const tooLate = (claims: Pick<RequestClaims, 'exp'>, ms: Millis): boolean => Math.floor(ms / 1000) >= claims.exp || ms > LAST_DATE_MS
+const tooLate = (claims: Pick<RequestClaims, 'exp'>, ms: Millis): boolean => Math.floor(ms / 1000) >= claims.exp || ms > LAST_LOG_MS
 
 /** A time in whole seconds, as a did:vh log writes it. */
 const isoSeconds = (ms: Millis): string => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(/\.000Z$/, 'Z')
@@ -312,14 +312,14 @@ function confirmRefusal (state: Readonly<HolderState>, facts: ServiceFacts, chec
 
 /**
  * A key as a preparation holds it, from what the provider answered: the
- * public key copied, the signing function read once and called on the
- * object it came on. What is no key (32 bytes and a function) throws.
+ * public key copied, the signing function read once and applied to the
+ * object it came on (`Reflect.apply`: nothing is read from the function). What is no key (32 bytes and a function) throws.
  */
 function heldKey (who: string, k: unknown): LoginLogKey {
   const o = k as { publicKey?: unknown, sign?: unknown } | null
   const publicKey = o?.publicKey, sign = o?.sign
   if (!isBytes(publicKey) || publicKey.length !== 32 || typeof sign !== 'function') throw new Error(`${who}: the key provider answered no key`)
-  return Object.freeze({ publicKey: new Uint8Array(publicKey), sign: (bytes: Uint8Array) => (sign as LoginLogKey['sign']).call(o, bytes) })
+  return Object.freeze({ publicKey: new Uint8Array(publicKey), sign: (bytes: Uint8Array) => Reflect.apply(sign, o, [bytes]) as Promise<Uint8Array> })
 }
 
 /**
