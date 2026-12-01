@@ -580,10 +580,10 @@ One opening per store at a time is the app's to keep, as for the hand-over.
 ## The service's side of a login (experimental)
 
 `@real-life/trust-protocol/login-service` holds building blocks for the
-side that asks a person to log in and checks the answer. There is no flow
-yet: nothing here keeps state between calls, issues a nonce or decides
-whether a login is admitted. The entry point is experimental and may change
-in any release.
+side that asks a person to log in and checks the answer, and the verifier
+that decides whether a login is admitted. The attempts of a service (from a
+browser's start to its pickup) are not here yet. The entry point is
+experimental and may change in any release.
 
 - **What a service writes.** `windowFrom(nowMs)` makes the window of an
   attempt (300 s from the second of the moment). `signRequestObject({
@@ -622,6 +622,32 @@ in any release.
   `LOGIN_SERVICE_LIMITS` names the longest body a service takes and how
   long it reads one. The library runs no server: the service's HTTP part
   sets these, and a test there holds them.
+- **The store.** What a service keeps for logins (the state of each
+  person's identifier, each nonce) are rows of JSON under text keys in a
+  `LoginStore`, changed only by `step(keys, clock, decide)`: the step names
+  its rows, two steps that share a row decide one after the other (also
+  for a row that does not exist yet, and across connections), the time is
+  read inside the step, the writes land together or not at all, and a step
+  ends written, `failed` or `unknown` (`LoginStoreError`).
+  `memoryLoginStock()` is a stock in memory. A service on a database
+  writes its own adapter and holds it to the contract with
+  `loginStoreContract` of `./testing`, which runs steps on two connections.
+- **The verifier.** `createVerifier({ profile, audience, now, store,
+  random })` gives `issueNonce()`, `login({ log, token, nonce })` and
+  `holding(did)`. A login is checked without state first (the log with
+  `verify`, the token with `checkIdToken`), then decided in one step over
+  the row of the DID and the row of the nonce, at the time of that step.
+  The answer is `ok` (first contact, same head, or continued; with the
+  token's claims), `stale` (a log shorter than the one kept; the answer
+  names the head kept), `contested`, `invalid` or `unsupported`. Keeping
+  and admitting are apart: a verified continuation, a fork and a
+  deactivation are kept whatever the token says, and the nonce is spent
+  only with an admitted login, so a refused answer uses up nothing. At a
+  first contact a log is kept only with an admitted login, or where it is
+  deactivated. An identifier with two valid continuations is contested for
+  good: no login for it is admitted, its owner's neither, and its row must
+  not be deleted (one of the branches would come back as a first contact);
+  the account moves to a new identifier.
 
 ## The modules and the rules they implement
 
@@ -634,6 +660,7 @@ Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
 | `login/profile`, `login/transport` | none (experimental, as above) | the outer link (`readLink`: exactly `client_id` and `request_uri`, RFC 9101 5.2; OpenID4VP 1.0 Client Identifier Prefixes), the Request Object against a `VerifiedService` (`checkRequestObject`: `typ` and `kid` after OpenID4VP 1.0, `aud` and the claims after SIOPv2, no `request` or `request_uri` inside, RFC 9101 4), the one window rule (`checkWindow`, RFC 7519 4.1.4), `subjectSupported` (SIOPv2 `subject_syntax_types_supported`), the one origin rule (`onOrigin`); the limits of every exchange (`limitedTransport`) and the platform's `fetch` as its way to send (`fetchSend`) |
 | `login/holder` | none (experimental, as above) | the login on the holder: `open` (two fetches, the checks of `login/profile` and `login/state`, the handle), the attempt and its decision in the act journal, the gated acts `login.confirm` (the person's identifier, the ID token, name and picture by `profileGiven`), `login.cancel` and `login.deactivated`, `readReply`, the view `logins()` |
 | `login/issue`, `login/token`, `login/given`, `login/http` | none (experimental, as above) | the service's side: `windowFrom`, `signRequestObject` and `loginLink`, each with the wallet side's reader as its postcondition; `checkIdToken` (the token against a verified head, without the time) and `tokenWindowHolds`; the one rule for a name and a picture that go with a login (`givenOf`: the form of a picture, its content as a single still picture of the kind named, read from the header of a JPEG, a WebP or a PNG, and its size), which `profileGiven` of the holder and `readProfileClaims` both decide by; `loginResponseHeaders` (CORS and caching of the three answers a wallet reads) |
+| `login/store`, `login/store-contract`, `login/verifier` | none (experimental, as above) | `LoginStore` (a step over named rows: ordered per row, the time read inside, all or nothing, three ends) with `memoryLoginStock` and the suite `loginStoreContract`; the verifier of a service: one copy of each identifier's log (did:vh, Applying Peer-to-Peer Updates: same, continued, stale, a fork kept as evidence and contested for good), a login admitted in one step that spends its nonce |
 | `login/state` | none (experimental, as above) | the rules of `HolderState.logins` (codec 7): `relate` and `refusal` (a verified service log against the head held), `goesOn` (a new state of the slice after an old one), `violations` (one state), and the only two changes, `admit` (the person confirms the first login at a service) and `advance` (a verified log moves the head held, or marks it deactivated); `login/holder` calls all three from its gated acts; no entry point exports them |
 | `crypto` | primitives | HKDF, key pairs, did:key and multikey, X25519, the `eddsa-jcs-2022` Data Integrity proof: `diSign` signs for `assertionMethod`, `diVerify` reads `assertionMethod` and `authentication` (`PROOF_PURPOSES_READ`; Delivery DO-10) |
 | `identity` | Identity 0.55 §6.1, §6.2, §5.4, §5.5 | context derivation under the closed label registry: `group/<digest>` and its generations, `pair/…`, `persona/…`, `device/<n>/<c>`; the name pipeline pinned to Unicode 15.0 |

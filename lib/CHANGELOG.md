@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.35.0
+
+The verifier of the service's side of a login, and the contract of its store (`./login-service`,
+experimental).
+
+- `LoginStore`: what a service keeps for logins as rows of JSON under text keys, changed only in
+  steps over named rows (`step(keys, clock, decide)`): the rows named are the step's, two steps that
+  share a row decide one after the other (also for a row that does not exist yet, and across
+  connections), the time is read in the step, the writes land together or not at all, and a step
+  ends written, `failed` (nothing written) or `unknown` (`LoginStoreError`). `sweep(now)` removes rows
+  that have run out. `memoryLoginStock()` is the stock in memory.
+- `loginStoreContract(open, { test, assert })` in `./testing`: the contract as a suite for a
+  service's own adapter, run with two connections on one stock.
+- `createVerifier({ profile, audience, now, store, random? })`: `issueNonce()`, `login({ log, token,
+  nonce })`, `holding(did)`. A login is checked without state (the log with `verify`, the token with
+  `checkIdToken`) and then decided in one step over the row of the DID and the row of the nonce, at
+  the time of that step: `ok` (first contact, same head, continued), `stale` (with the head kept),
+  `contested`, `invalid`, `unsupported`. A verified continuation, a fork and a deactivation are kept
+  whatever the token says; the nonce is spent only with an admitted login; a first contact keeps a
+  log only with an admitted login or where it is deactivated. A contested identifier stays
+  contested: nothing clears it, and the first two branches are kept as evidence (further ones up to
+  four).
+
 ## 0.34.0
 
 A new entry point, `./login-service` (experimental): building blocks of the service's side of a
