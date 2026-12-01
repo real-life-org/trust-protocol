@@ -69,7 +69,9 @@ const typeAt = (b: Uint8Array, o: number): string => String.fromCharCode(b[o]!, 
 export function pngDimensions (bytes: Uint8Array): Dimensions | null {
   // its own copy, of the length the copy has: nothing the caller's array says or does later counts
   if (!isBytes(bytes)) return null
-  const b = new Uint8Array(bytes)
+  let b: Uint8Array
+  // an array whose buffer was handed away cannot be copied
+  try { b = new Uint8Array(bytes) } catch { return null }
   if (b.length < 8 + 25 + 12 + 12 || PNG_SIGNATURE.some((x, i) => b[i] !== x)) return null
   let size: Dimensions | null = null
   let data = false

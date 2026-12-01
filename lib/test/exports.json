@@ -678,6 +678,7 @@
   "keyContext",
   "limitedTransport",
   "locate",
+  "namesMethod",
   "onOrigin",
   "readLink",
   "serviceOf",

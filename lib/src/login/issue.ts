@@ -16,7 +16,7 @@
 import { jwsSignWith, type SignBytes } from '../jws.js'
 import {
   CLIENT_ID_PREFIX, ID_TOKEN_TYPE, REQUEST_LIFETIME_S, REQUEST_TYP, SERVICE_KEY_FRAGMENT, SIOP_AUD,
-  checkRequestObject, readLink, type RequestClaims,
+  checkRequestObject, namesMethod, readLink, type RequestClaims,
 } from './profile.js'
 import { serviceOf, type VerifiedService } from './service.js'
 import { LOGIN_LIMITS } from './transport.js'
@@ -46,7 +46,7 @@ export interface RequestOptions {
   /** names the attempt: 1 to 512 visible ASCII characters */
   state: string
   window: AttemptWindow
-  /** the DID methods the service takes for a person's identifier, e.g. `['did:vh']` */
+  /** the DID methods the service takes for a person's identifier, e.g. `['did:vh']`: at least one, each `did` or `did:<name>` */
   subjectSyntaxTypes: readonly string[]
   /** the name the service gives itself, at most 200 characters */
   clientName?: string
@@ -67,8 +67,10 @@ export interface RequestOptions {
  * another form, a signature by another key than the head's, a service
  * whose head names no such key) ends in an Error with its reason, and
  * nothing is returned. So does a request longer than a wallet fetches
- * (`LOGIN_LIMITS.requestBytes`), one that names no method for a person's
- * identifier, and a window that is not the one `windowFrom` makes. The options are read once, before anything waits.
+ * (`LOGIN_LIMITS.requestBytes`). Refused before the signer is asked: a
+ * window that is not exactly one `windowFrom` makes (from a time it takes,
+ * with its `nbf` and its `exp`), and a list of methods that is empty or
+ * holds an entry that names none (`namesMethod`). The options are read once, before anything waits.
  */
 export async function signRequestObject (options: RequestOptions): Promise<{ jwt: string, claims: Readonly<RequestClaims> }> {
   const who = 'signRequestObject'
@@ -98,16 +100,19 @@ export async function signRequestObject (options: RequestOptions): Promise<{ jwt
     nbf,
     exp,
   }
-  // before the signer is asked: without a whole second to check the result at, nothing is signed
-  if (!Number.isSafeInteger(iat)) throw new TypeError(`${who}: the window's iat is not a whole number of seconds`)
+  // What can be known before the signer is asked is refused before it is asked.
+  // One window for an attempt, the one `windowFrom` makes: from a time it takes, with its `nbf` and its `exp`
+  let made: AttemptWindow | null
+  try { made = typeof iat === 'number' ? windowFrom(iat * 1000) : null } catch { made = null }
+  if (made === null || made.iat !== iat || made.nbf !== nbf || made.exp !== exp) throw new Error(`${who}: not a request of this service: its window is not one windowFrom makes`)
+  // a request a wallet can open names at least one method, and nothing that is none
+  if (supported.length === 0) throw new Error(`${who}: not a request a wallet takes: it names no method for a person's identifier`)
+  for (const entry of supported) if (!namesMethod(entry)) throw new Error(`${who}: not a request a wallet takes: ${JSON.stringify(entry)} is not the name of a DID method (did, or did:<name>)`)
   const jwt = await jwsSignWith({ typ: REQUEST_TYP, kid: `${facts.did}#${SERVICE_KEY_FRAGMENT}` }, claims, sign)
-  const read = await checkRequestObject(jwt, { clientId, service, nowS: iat, ...(subtle !== undefined ? { subtle } : {}) })
+  const read = await checkRequestObject(jwt, { clientId, service, nowS: made.iat, ...(subtle !== undefined ? { subtle } : {}) })
   if (!read.ok) throw new Error(`${who}: the result is not a request the wallet takes: ${read.reason}`)
-  // the form of a request is not all a wallet asks: it fetches no more than this, and a request with no method is opened by none
+  // the form of a request is not all a wallet asks: it fetches no more than this
   if (jwt.length > LOGIN_LIMITS.requestBytes) throw new Error(`${who}: the result is not a request the wallet takes: longer than the ${LOGIN_LIMITS.requestBytes} bytes a wallet fetches`)
-  if (supported.length === 0) throw new Error(`${who}: the result is not a request the wallet takes: it names no method for a person's identifier`)
-  // one window for an attempt, the one `windowFrom` makes
-  if (read.claims.nbf !== iat || read.claims.exp !== (iat as number) + REQUEST_LIFETIME_S) throw new Error(`${who}: the result is not a request of this service: its window is not one windowFrom makes`)
   return { jwt, claims: read.claims }
 }
 

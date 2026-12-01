@@ -56,9 +56,10 @@ export function loginResponseHeaders(kind, requestOrigin, walletOrigins) {
 }
 /**
  * An origin as a browser or a WebView writes it into the `Origin` header:
- * a scheme, `://`, a host in lower case, and a port where it is not the
- * scheme's own; nothing after it. The scheme is not limited to https: the
+ * a scheme, `://`, a host in lower case (with the dot at its end where the
+ * wallet's address has one: that is another origin than without), and a
+ * port where it is not the scheme's own; nothing after it. The scheme is not limited to https: the
  * WebView of a native wallet has an origin of its own (`capacitor://localhost`
  * on iOS). `*` and `null` are none.
  */
-const ORIGIN = /^[a-z][a-z0-9+.-]*:\/\/(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?$/;
+const ORIGIN = /^[a-z][a-z0-9+.-]*:\/\/(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*\.?|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?$/;

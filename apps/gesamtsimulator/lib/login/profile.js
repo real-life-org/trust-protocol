@@ -262,6 +262,13 @@ export function checkWindow(c, nowS) {
 /** Does the window hold at `nowMs` (milliseconds): `checkWindow` at the whole second. Never throws. */
 export const windowHolds = (w, nowMs) => typeof nowMs === 'number' && checkWindow(w, Math.floor(nowMs / 1000)) === null;
 /**
+ * SIOPv2, subject_syntax_types_supported: is `entry` a value that names
+ * what a service takes for a person's identifier: `did` (any method), or
+ * `did:` with a method's name in lower case and nothing after it. The
+ * values `subjectSupported` can match, and no other.
+ */
+export const namesMethod = (entry) => typeof entry === 'string' && (entry === 'did' || /^did:[a-z0-9]+$/.test(entry));
+/**
  * SIOPv2, subject_syntax_types_supported: does the service take the
  * wallet's DID method? Yes when the list holds `did`, or `did:` with the
  * method's name, without a further `:` part (`did:vh` for `did:vh`,

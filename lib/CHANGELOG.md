@@ -9,7 +9,9 @@ login, without a flow.
   write the window of an attempt, the signed Request Object (through a signing capability; `kid` and
   `client_id` from the verified log of the service's own DID) and the outer link. Each checks its
   result with the function the wallet side reads it by (`checkRequestObject`, `readLink`) and throws
-  instead of handing out what that refuses.
+  instead of handing out what that refuses. Refused before the signer is asked: a window that is not
+  exactly one `windowFrom` makes, and a list of methods that is empty or holds an entry that names
+  none (`namesMethod`, new in `./login`: `did`, or `did:<name>`).
 - `checkIdToken(token, { did, head, audience, nonce })` checks an ID token against the verified head
   of the log it came with: `typ` `JWT`, `kid` `<DID>?versionId=<head>#key-1`, exactly one key for the
   login at the head, the signature, `iss` and `sub`, the audience, the nonce, `exp` exactly 300 s
