@@ -87,8 +87,8 @@ New work should not treat these as lasting.
   creator alone.
 - **The log is a piece to share.** No existing standard has a signed log
   with several predecessors and rules for collisions; other projects have
-  built or are building the same shape. The aim is a common form, not a
-  format of our own.
+  built or are building the same shape, [NAOMS] among them. The aim is a
+  common form, not a format of our own.
 - **What a group shows to the outside is its own choice**, from nothing at
   all to a published member list. Whatever it shows is derived from the
   log: the log decides, the outside sees a result.
@@ -152,7 +152,7 @@ each with notes on what it shows and what it leaves out:
 [Groups in the ActivityPub ecosystem][swicg-groups] (a group as an actor on
 a server, membership as a record with a state, rules as data on the group)
 and [MLS over ActivityPub][swicg-mls]; [Recognized Entities]; [MLS];
-[Keyhive].
+[Keyhive]; [NAOMS], whose groups are a log of the same shape.
 
 ## Taking part
 
@@ -173,3 +173,4 @@ should be checked against. The benches are open for pull requests.
 [Recognized Entities]: https://www.w3.org/TR/vc-recognized-entities-1.0/
 [MLS]: https://www.rfc-editor.org/rfc/rfc9420
 [Keyhive]: https://github.com/inkandswitch/keyhive
+[NAOMS]: https://www.naoms.dev/
