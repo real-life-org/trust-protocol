@@ -26,13 +26,22 @@
 // continues it; an identifier with two valid continuations is contested,
 // for good (no login for it is admitted, its owner's neither; nothing here
 // clears it, and a service must not delete the row: deleted, one of the
-// branches would come back as a first contact). The first two branches are
-// always kept as evidence, further ones up to `EVIDENCE_MAX`; a branch
-// beyond that is contested all the same.
+// branches would come back as a first contact). Beside the log kept, the
+// first branch that contradicted it is always kept as evidence, further
+// ones up to `EVIDENCE_MAX`; a branch beyond that is contested all the
+// same.
 //
-// At a first contact a log is kept only with a login that is admitted, or
-// where it is deactivated (that is signed by the update keys and needs no
-// login). So what a stranger sends fills nothing.
+// At a first contact a log is kept only with a login that is admitted. For
+// an identifier the service never admitted nothing is kept, a deactivation
+// neither (the test bench keeps that one; here what a stranger sends fills
+// nothing). And for an identifier the service does not keep, under a nonce
+// that is not open, nothing is even verified: such an answer costs two
+// readings.
+//
+// What one identifier can make a service keep: its log and up to
+// `EVIDENCE_MAX` further branches, each of at most `IDENTIFIER_LOG_MAX`
+// characters of JSON (UTF-16 code units, not bytes). Nonces are removed by
+// `sweep`, which the service calls.
 //
 // One call of `login` can cause: one step, which writes at most the row of
 // the DID and the row of the nonce. `issueNonce`: steps that each write one
@@ -40,6 +49,10 @@
 // A step whose end is not known rejects (`LoginStoreError('unknown')`):
 // the login may have been admitted, and `holding` and a new login say what
 // holds; the verifier never repeats a step on its own.
+//
+// The profile handed in is the caller's object and is read at every login
+// (did-log copies what it reads): it must not change while the verifier is
+// in use.
 
 import { b64uOf } from '../core.js'
 import type { Json } from '../core.js'
@@ -47,6 +60,7 @@ import { verify, type Entry, type Profile } from '../did-log/log.js'
 import { checkIdToken, tokenWindowHolds, type TokenCheck } from './token.js'
 import { REQUEST_LIFETIME_S } from './profile.js'
 import type { Decide, LoginStore, StepOutcome } from './store.js'
+import { validFromOf } from './service.js'
 
 /** The longest nonce a login is looked up under, in characters. */
 export const NONCE_MAX = 128
@@ -63,7 +77,7 @@ export interface Held {
   head: string
   /** the head is deactivated */
   deactivated: boolean
-  /** the branches of a fork, in the order they arrived; empty while there is none */
+  /** the other branches of a fork (beside `log`), in the order they arrived; empty while there is none */
   evidence: Entry[][]
   /** two valid continuations were seen; never cleared */
   contested: boolean
@@ -89,6 +103,7 @@ interface NonceRow { expires: number, spent: boolean, owner: string }
 /**
  * What takes part in the step of one login beside the verifier: further
  * rows of the same step, and two decisions inside it, both synchronous.
+ * Both are handed the rows `keys` names and never a row of the verifier.
  * - `before`: why this answer is not considered at all (nothing kept, the
  *   nonce untouched), or null;
  * - `admit`: for a login the verifier would admit, why the caller refuses
@@ -127,6 +142,9 @@ export interface Verifier {
   login (input: { log: unknown, token: unknown, nonce: unknown }): Promise<LoginResult>
   /** What the service holds of an identifier (a copy), or undefined. */
   holding (did: string): Promise<Held | undefined>
+  /** Remove the nonces that have run out (`LoginStore.sweep` at the verifier's clock); answers how many rows went.
+   *  Nothing here calls it: a service does, from time to time. */
+  sweep (): Promise<number>
 }
 
 export const idKey = (did: string): string => `login/id/${did}`
@@ -151,6 +169,7 @@ function heldOf (row: Json | undefined): Held | undefined {
   }
   return row as unknown as Held
 }
+const nonceWhy = (state: NonceState): string => (state === 'spent' ? 'already used' : state === 'expired' ? 'expired' : 'not issued here')
 function nonceStateOf (row: Json | undefined, owner: string, now: number): NonceState {
   if (!isObj(row) || typeof row.expires !== 'number' || typeof row.spent !== 'boolean' || row.owner !== owner) return 'unknown'
   return row.spent ? 'spent' : now >= row.expires ? 'expired' : 'open'
@@ -170,19 +189,20 @@ const OWN = 'verifier'
  * caller's error and throw.
  */
 export function createVerifier (options: VerifierOptions): Verifier {
-  const { issueNonce, login, holding } = verifierCore(options)
-  return Object.freeze({ issueNonce, login, holding })
+  const { issueNonce, login, holding, sweep } = verifierCore(options)
+  return Object.freeze({ issueNonce, login, holding, sweep })
 }
 
 export function verifierCore (options: VerifierOptions): VerifierCore {
   const who = 'createVerifier'
   if (!isObj(options)) throw new TypeError(`${who}: the options are not an object`)
   const profile = options.profile, audience = options.audience, nowOf = options.now, store = options.store, randomOf = options.random, subtle = options.subtle
+  if (!isObj(profile) || typeof profile.did !== 'string' || typeof profile.method !== 'string') throw new TypeError(`${who}: profile is not a profile of did-log`)
   if (typeof audience !== 'string' || audience === '') throw new TypeError(`${who}: audience is not text`)
   if (typeof nowOf !== 'function') throw new TypeError(`${who}: now is not a function`)
   if (!isObj(store)) throw new TypeError(`${who}: store is not a LoginStore`)
-  const stepOf: unknown = store.step, readOf: unknown = store.read
-  if (typeof stepOf !== 'function' || typeof readOf !== 'function') throw new TypeError(`${who}: store is not a LoginStore`)
+  const stepOf: unknown = store.step, readOf: unknown = store.read, sweepOf: unknown = store.sweep
+  if (typeof stepOf !== 'function' || typeof readOf !== 'function' || typeof sweepOf !== 'function') throw new TypeError(`${who}: store is not a LoginStore`)
   if (randomOf !== undefined && typeof randomOf !== 'function') throw new TypeError(`${who}: random is not a function`)
   // each method is called on the object it came on
   const step = <T>(keys: readonly string[], clock: () => number, decide: Decide<T>): Promise<T> => Reflect.apply(stepOf, store, [keys, clock, decide]) as Promise<T>
@@ -211,6 +231,9 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
 
   async function loginAs (owner: string, raw: { log: unknown, token: unknown, nonce: unknown }, hooks: LoginHooks = {}): Promise<LoginResult> {
     const invalid = (reason: string): LoginResult => ({ kind: 'invalid', reason })
+    // the hooks' parts, read once
+    const keysOf: unknown = hooks.keys, before = hooks.before, admitBy = hooks.admit
+    const extra = keysOf === undefined ? [] : [...keysOf as readonly string[]]
     // a private copy before anything else: nothing the caller changes later reaches what is checked or kept
     let input: { log?: unknown, token?: unknown, nonce?: unknown }
     try {
@@ -218,39 +241,61 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
       if (text.length > IDENTIFIER_LOG_MAX * 2) return invalid('the answer is too long')
       input = JSON.parse(text) as typeof input
     } catch { return invalid('the answer is not JSON data') }
-    const nonce = input.nonce
-    if (typeof nonce !== 'string' || nonce === '') return invalid('no nonce')
-    // a nonce names a row: none this verifier issued is longer
-    if (nonce.length > NONCE_MAX) return invalid('nonce: not issued here')
     let logText: string
     try { logText = JSON.stringify(input.log) } catch { return invalid('the log is not JSON data') }
     if (typeof logText !== 'string' || logText.length > IDENTIFIER_LOG_MAX) return invalid(`log: longer than ${IDENTIFIER_LOG_MAX} characters`)
-    // the hooks' parts, read once
-    const extra = hooks.keys === undefined ? [] : [...hooks.keys], before = hooks.before, admitBy = hooks.admit
+    // A nonce names a row: one that is no text, empty, or longer than any this verifier issued names none. The
+    // answer is still read: a log that continues one the service keeps is kept whatever the nonce.
+    const given = input.nonce
+    const nonce = typeof given === 'string' && given !== '' && given.length <= NONCE_MAX ? given : null
+    const NONCE = nonce === null ? null : nonceKey(nonce)
+
+    // Before any hash or signature: for an identifier the service does not keep, under a nonce that is not open,
+    // nothing would be kept and nothing admitted, so nothing is verified. The DID here is text of the answer and
+    // only finds a row; the step below decides, on the verified one.
+    const named = (input.log as Array<{ state?: { id?: unknown } }> | null)?.[0]?.state?.id
+    const known = typeof named === 'string' && named !== '' ? await read(idKey(named)) : undefined
+    if (known === undefined) {
+      if (NONCE === null) return invalid(typeof given === 'string' && given !== '' ? 'nonce: not issued here' : 'no nonce')
+      const state = nonceStateOf(await read(NONCE), owner, now())
+      if (state !== 'open') return invalid(`nonce: ${nonceWhy(state)}`)
+    }
 
     const check = await verify(input.log, { profile, now: new Date(now()), ...(subtle !== undefined ? { subtle } : {}) })
     if (!check.ok) return { kind: check.kind, reason: `log: ${check.reason} (entry ${check.at + 1})` }
     const { did, log, head } = check
+    // the earliest time at which this log verifies (its head is the latest entry): asked again in the step
+    const from = validFromOf(head.versionTime)
     // The token against the head of the log that came with it; it is admitted only where that head is the one
     // kept after the step (same or continued).
-    const token: TokenCheck = await checkIdToken(input.token, { did, head, audience, nonce, ...(subtle !== undefined ? { subtle } : {}) })
+    const token: TokenCheck = nonce === null
+      ? { ok: false, reason: 'no nonce' }
+      : await checkIdToken(input.token, { did, head, audience, nonce, ...(subtle !== undefined ? { subtle } : {}) })
 
-    const ID = idKey(did), NONCE = nonceKey(nonce)
-    return step([ID, NONCE, ...extra], now, (rows, at): StepOutcome<LoginResult> => {
-      const skip = before === undefined ? null : before(rows, at)
+    const ID = idKey(did)
+    if (extra.includes(ID) || (NONCE !== null && extra.includes(NONCE))) throw new TypeError('login verifier: the hooks name a row of the verifier')
+    return step([ID, ...(NONCE === null ? [] : [NONCE]), ...extra], now, (rows, at): StepOutcome<LoginResult> => {
+      // the hooks are handed their own rows (the step's own copies, as the store gives them): the rows of the
+      // verifier are not theirs to see or to change
+      const theirRows = new Map<string, Json>()
+      for (const k of extra) { const row = rows.get(k); if (row !== undefined) theirRows.set(k, row) }
+      const skip = before === undefined ? null : before(theirRows, at)
       if (skip !== null) return { result: invalid(skip) }
+      // a clock set back since the log was checked: at the time of the decision the log must verify as well
+      if (at < from) return { result: invalid('log: the head lies in the future at the time of the step') }
       const held = heldOf(rows.get(ID))
-      const nonceState = nonceStateOf(rows.get(NONCE), owner, at)
+      const nonceState: NonceState = NONCE === null ? 'unknown' : nonceStateOf(rows.get(NONCE), owner, at)
       // the nonce is spent only here, with a login that is admitted
       const admit = (next: Held, how: Admitted['step'], keep: boolean): StepOutcome<LoginResult> => {
         const kept: Record<string, Json | null> = keep ? { [ID]: next as unknown as Json } : {}
         const no = (reason: string): StepOutcome<LoginResult> => ({ write: kept, result: invalid(reason) })
         if (next.deactivated) return no('the DID is deactivated')
-        if (!token.ok) return no(`token: ${token.reason}`)
+        if (!token.ok) return no(token.reason === 'no nonce' ? 'no nonce' : `token: ${token.reason}`)
         if (!tokenWindowHolds(token, at)) return no('token: outside its time')
-        if (nonceState !== 'open') return no(`nonce: ${nonceState === 'spent' ? 'already used' : nonceState === 'expired' ? 'expired' : 'not issued here'}`)
+        if (nonceState !== 'open' || NONCE === null) return no(`nonce: ${nonceWhy(nonceState)}`)
         const ok: Admitted = { kind: 'ok', did, versionId: next.head, step: how, claims: token.claims }
-        const taken = admitBy === undefined ? {} : admitBy(ok, rows, at)
+        // the caller decides on a view of the login; the result is the verifier's own
+        const taken = admitBy === undefined ? {} : admitBy(Object.freeze({ ...ok }), theirRows, at)
         if ('refuse' in taken) return no(taken.refuse)
         // the rows of the identifier and of the nonce are the verifier's: a caller that writes them is a defect, and the step writes nothing
         const theirs = taken.write ?? {}
@@ -260,15 +305,17 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
       }
 
       if (held === undefined) {
-        // First contact: the log is kept only with a login that holds, or when it is deactivated.
+        // First contact: the log is kept only with a login that is admitted. A deactivated one admits nothing and
+        // so keeps nothing: for an identifier the service never admitted there is nothing to protect.
         const next: Held = { log, head: head.versionId, deactivated: head.deactivated, evidence: [], contested: false }
         const r = admit(next, 'first contact', true)
-        return r.result.kind === 'ok' || head.deactivated ? r : { result: r.result }
+        return r.result.kind === 'ok' ? r : { result: r.result }
       }
       const rel = relate(held.log, log)
       if (rel === 'diverges') {
-        // A second valid continuation: the branches are kept as evidence; from now on no login for this DID is admitted.
-        const evidence = held.evidence.length > 0 ? [...held.evidence] : [held.log]
+        // A second valid continuation: kept as evidence beside the log kept; from now on no login for this DID is
+        // admitted. The first branch that contradicted is always kept, further ones up to the bound.
+        const evidence = [...held.evidence]
         if (evidence.length < EVIDENCE_MAX && !evidence.some((e) => headOf(e) === headOf(log))) evidence.push(log)
         return { write: { [ID]: { ...held, evidence, contested: true } as unknown as Json }, result: { kind: 'contested', did, held: held.head } }
       }
@@ -280,10 +327,14 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
     })
   }
 
+  async function sweep (): Promise<number> {
+    return Reflect.apply(sweepOf as LoginStore['sweep'], store, [now()]) as Promise<number>
+  }
+
   async function holding (did: string): Promise<Held | undefined> {
     if (typeof did !== 'string' || did === '') throw new TypeError('login verifier: the DID is not text')
     return heldOf(await read(idKey(did)))
   }
 
-  return { issueNonce, login: (input) => loginAs(OWN, input), loginAs, holding }
+  return { issueNonce, login: (input) => loginAs(OWN, input), loginAs, holding, sweep }
 }

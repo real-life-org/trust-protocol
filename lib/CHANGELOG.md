@@ -10,7 +10,7 @@ experimental).
   share a row decide one after the other (also for a row that does not exist yet, and across
   connections), the time is read in the step, the writes land together or not at all, and a step
   ends written, `failed` (nothing written) or `unknown` (`LoginStoreError`). `sweep(now)` removes rows
-  that have run out. `memoryLoginStock()` is the stock in memory.
+  that have run out, in the order of the steps. `memoryLoginStock()` is the stock in memory.
 - `loginStoreContract(open, { test, assert })` in `./testing`: the contract as a suite for a
   service's own adapter, run with two connections on one stock.
 - `createVerifier({ profile, audience, now, store, random? })`: `issueNonce()`, `login({ log, token,
@@ -19,9 +19,10 @@ experimental).
   the time of that step: `ok` (first contact, same head, continued), `stale` (with the head kept),
   `contested`, `invalid`, `unsupported`. A verified continuation, a fork and a deactivation are kept
   whatever the token says; the nonce is spent only with an admitted login; a first contact keeps a
-  log only with an admitted login or where it is deactivated. A contested identifier stays
-  contested: nothing clears it, and the first two branches are kept as evidence (further ones up to
-  four).
+  log only with an admitted login, and for an identifier the service does not keep, under a nonce
+  that is not open, nothing is verified. A contested identifier stays contested: nothing clears it,
+  and beside the log kept the first branch that contradicted it is kept as evidence (further ones up
+  to four). `sweep()` removes the nonces that have run out.
 
 ## 0.34.0
 

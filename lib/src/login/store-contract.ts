@@ -17,6 +17,7 @@
 // conflict in the database gets the rows and the time of then) it asks for
 // through what every correct adapter shows: among the decisions that
 // counted, each saw the write of the one before it, and no time went back.
+import { jcs } from '../core.js'
 import type { Json } from '../core.js'
 import { LoginStoreError, type LoginStore } from './store.js'
 
@@ -36,7 +37,8 @@ export interface LoginStoreHarness {
   }
 }
 
-const j = (x: unknown): string => JSON.stringify(x)
+/** canonical text: a comparison that does not hang on the order in which an adapter gives an object's members back */
+const j = (x: unknown): string => (x === undefined ? 'undefined' : jcs(x as Json))
 
 export function loginStoreContract (open: () => Promise<LoginStoreStock> | LoginStoreStock, { test, assert }: LoginStoreHarness): void {
   const two = async (): Promise<{ stock: LoginStoreStock, a: LoginStore, b: LoginStore }> => {
@@ -78,7 +80,9 @@ export function loginStoreContract (open: () => Promise<LoginStoreStock> | Login
     await rejects(a.step(['x', 'y'], () => 2, () => { throw new Error('decided against') }), (e) => e instanceof Error && e.message === 'decided against', 'a decision that throws rejects with what it threw')
     await rejects(a.step(['x'], () => 2, () => ({ write: { x: 10, z: 1 }, result: null })), (e) => e instanceof TypeError, 'a write to a row not named')
     await rejects(a.step(['x', 'y'], () => 2, () => ({ write: { x: 10, y: (() => 1) as unknown as Json }, result: null })), () => true, 'a value that is no JSON')
-    assert.equal(j([await a.read('x'), await a.read('y'), await a.read('z')]), j([1, 2, null]).replace('null', 'null'), 'nothing of the three steps was written')
+    // an outcome that cannot be read to its end: the rows are good, the result throws
+    await rejects(a.step(['x'], () => 2, () => ({ write: { x: 10 }, get result (): null { throw new Error('no result') } })), (e) => e instanceof Error && e.message === 'no result', 'a result that cannot be read')
+    assert.equal(j([await a.read('x'), await a.read('y')]), j([1, 2]), 'nothing of the four steps was written')
     assert.equal(await a.read('z'), undefined)
     await a.step(['x', 'y'], () => 3, () => ({ write: { x: null, y: 3 }, result: null }))
     assert.equal(await a.read('x'), undefined)
@@ -146,18 +150,22 @@ export function loginStoreContract (open: () => Promise<LoginStoreStock> | Login
     }
   })
 
-  test('login store contract: the time is read in the step: the decision that counts gets the clock\'s last answer, and of two steps on one row the later never an earlier time', async () => {
-    const { a, b } = await two()
-    let ticks = 0
-    const clock = (): number => ++ticks
-    const stamp = (s: LoginStore): Promise<{ now: number, before: number }> => s.step(['row'], clock, (rows, now) => {
-      const before = (rows.get('row') as number | undefined) ?? 0
-      return { write: { row: now }, result: { now, before } }
-    })
-    const all = await Promise.all(Array.from({ length: 12 }, (_, i) => stamp(i % 2 === 0 ? a : b)))
-    for (const r of all) assert.ok(r.now > r.before, `a step decided at ${r.now} on a row written at ${r.before}`)
-    assert.equal(await a.read('row'), Math.max(...all.map((r) => r.now)), 'the last write is the latest time')
-    assert.ok(all.every((r) => r.now <= ticks))
+  test('login store contract: the time is read in the step, after the wait for its rows: of two steps on one row, the one that decides second decides at a time not before the first one\'s end', async () => {
+    for (let round = 0; round < 8; round++) {
+      const { a, b } = await two()
+      // the time moves on by a hundred with every decision: a step that read its clock when it was called, and
+      // then waited for the row, would decide at a time before the end of the step it waited for
+      let time = 0
+      const stamp = (s: LoginStore, who: string): Promise<{ who: string, now: number, after: string | null, endOfFirst: number | null }> => s.step(['row'], () => time, (rows, now) => {
+        const before = rows.get('row') as { by: string, end: number } | undefined
+        time += 100
+        return { write: { row: { by: who, end: time } }, result: { who, now, after: before?.by ?? null, endOfFirst: before?.end ?? null } }
+      })
+      const [x, y] = await Promise.all([stamp(a, 'a'), stamp(b, 'b')])
+      const second = x.after !== null ? x : y, first = x.after !== null ? y : x
+      assert.equal(j([first.after, second.after]), j([null, first.who]), `round ${round}: one decided first, the other on its write`)
+      assert.ok(second.now >= (second.endOfFirst as number), `round ${round}: the second step decided at ${second.now}, the first ended at ${String(second.endOfFirst)}`)
+    }
   })
 
   test('login store contract: sweep removes the rows that have run out, and no other', async () => {
@@ -166,11 +174,25 @@ export function loginStoreContract (open: () => Promise<LoginStoreStock> | Login
       write: { old: { expires: 10 }, edge: { expires: 20 }, young: { expires: 21 }, plain: { v: 1 }, text: 'expires', list: [{ expires: 1 }] }, result: null,
     }))
     assert.equal(await b.sweep(20), 2)
-    assert.equal(j([await a.read('old'), await a.read('edge')]), j([null, null]).replace(/null/g, 'null'))
     assert.equal(await a.read('old'), undefined)
     assert.equal(await a.read('edge'), undefined)
     assert.ok(await a.read('young') !== undefined && await a.read('plain') !== undefined && await a.read('text') !== undefined && await a.read('list') !== undefined)
     assert.equal(await b.sweep(20), 0)
+  })
+
+  test('login store contract: sweep stands in the order of the steps: a row renewed before the sweep stays, and a step after the sweep finds it gone', async () => {
+    for (let round = 0; round < 12; round++) {
+      const { a, b } = await two()
+      await a.step(['row'], () => 1, () => ({ write: { row: { expires: 10 } }, result: null }))
+      const renew = (): Promise<boolean> => a.step(['row'], () => 2, (rows) => (rows.has('row') ? { write: { row: { expires: 1000 } }, result: true } : { result: false }))
+      // begun in either order, and the renewal a few turns into the sweep as well
+      let renewing: Promise<boolean>, sweeping: Promise<number>
+      if (round % 3 === 0) { renewing = renew(); sweeping = b.sweep(50) } else if (round % 3 === 1) { sweeping = b.sweep(50); renewing = renew() } else { sweeping = b.sweep(50); renewing = Promise.resolve().then(renew) }
+      const [renewed, swept] = await Promise.all([renewing, sweeping])
+      const row = await a.read('row')
+      assert.equal(j(row), j(renewed ? { expires: 1000 } : undefined), `round ${round}: renewed ${String(renewed)}, swept ${String(swept)}`)
+      assert.equal(swept, renewed ? 0 : 1, `round ${round}`)
+    }
   })
 
   test('login store contract: the three ends of a step (where the adapter can make them): failed wrote nothing; unknown may have, and a reading says which', async () => {

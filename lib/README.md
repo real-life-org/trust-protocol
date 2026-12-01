@@ -634,7 +634,7 @@ experimental and may change in any release.
   `loginStoreContract` of `./testing`, which runs steps on two connections.
 - **The verifier.** `createVerifier({ profile, audience, now, store,
   random })` gives `issueNonce()`, `login({ log, token, nonce })` and
-  `holding(did)`. A login is checked without state first (the log with
+  `holding(did)`, `sweep()`. A login is checked without state first (the log with
   `verify`, the token with `checkIdToken`), then decided in one step over
   the row of the DID and the row of the nonce, at the time of that step.
   The answer is `ok` (first contact, same head, or continued; with the
@@ -643,8 +643,11 @@ experimental and may change in any release.
   and admitting are apart: a verified continuation, a fork and a
   deactivation are kept whatever the token says, and the nonce is spent
   only with an admitted login, so a refused answer uses up nothing. At a
-  first contact a log is kept only with an admitted login, or where it is
-  deactivated. An identifier with two valid continuations is contested for
+  first contact a log is kept only with an admitted login; for an
+  identifier the service never admitted nothing is kept, a deactivation
+  neither, and under a nonce that is not open nothing is even verified.
+  `sweep()` removes the nonces that have run out; the service calls it.
+  An identifier with two valid continuations is contested for
   good: no login for it is admitted, its owner's neither, and its row must
   not be deleted (one of the branches would come back as a first contact);
   the account moves to a new identifier.

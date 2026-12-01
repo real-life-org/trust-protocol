@@ -24,8 +24,9 @@
 //                 step's, and its answer is handed to `decide`. A store
 //                 that runs `decide` again (after a conflict) calls the
 //                 clock again; only the last decision counts, for the
-//                 rows, for the result and for whatever `decide` did
-//                 beside them.
+//                 rows and for the result. So a step that waited for its
+//                 rows decides at the time after the wait, never at the
+//                 time it was called.
 //   all or        what `decide` returns under `write` is written together
 //   nothing       or not at all; `null` removes a row. A write to a row the
 //                 step did not name, and a `decide` that throws, write
@@ -36,8 +37,14 @@
 //                 `LoginStoreError('unknown')`: it may have been written
 //                 (the answer of the database was lost). After `unknown` a
 //                 caller reads what holds; it never assumes either.
-//   `decide`      is synchronous and does no I/O. It must not keep what it
+//   `decide`      is synchronous, does no I/O and changes nothing outside
+//                 what it returns: a store may run it more than once, and
+//                 no store can take back what a run did beside its rows.
+//                 That is the caller's to keep. It must not keep what it
 //                 is given, and it returns its own values.
+//   `sweep`       stands in the same order as the steps: a row a step has
+//                 renewed before the sweep reaches it stays, and a step
+//                 after the sweep finds the row gone.
 //
 // A row whose value is an object with a number under `expires` is removed
 // by `sweep(now)` once `expires <= now`. Nothing else removes a row.
@@ -149,10 +156,12 @@ export function memoryLoginStock (): MemoryLoginStock {
           const seen = new Map<string, Json>()
           for (const k of named) { const text = rows.get(k); if (text !== undefined) seen.set(k, JSON.parse(text) as Json) }
           const outcome = decide(seen, now)
+          // everything of the outcome is taken before the first row changes: what fails here wrote nothing
           const writes = stepWrites(named, outcome)
+          const result = outcome.result
           for (const [k, v] of writes) { if (v === null) rows.delete(k); else rows.set(k, jcs(v)) }
           if (how === 'unknown-written') throw new LoginStoreError('unknown')
-          return outcome.result
+          return result
         },
         async read (key: string): Promise<Json | undefined> {
           const text = rows.get(key)
