@@ -47,6 +47,10 @@
 // from which the service's verified log holds. A clock set back behind
 // either opens nothing.
 //
+// What a transport answers (to a GET, to the POST) is taken once (`taken`):
+// each part read a single time into a value of this module, and that value
+// is what is checked and what is used.
+//
 // A handle is a frozen object with what the app shows; what was checked
 // (the verified service, the claims) is kept in a table of this holder and
 // reached through the handle alone. After a restart the table is empty.
@@ -268,27 +272,53 @@ export function loginGate (): Record<string, GatedDef> {
 // ── the reply ──────────────────────────────────────────────────────────
 
 /**
- * Read what a service answered to a POST. Never throws. The return address
- * of a 200 is handed on only where it lies on the service's own origin
- * (`onOrigin`); `did_log_result` and `held_version_id` only where they are
- * text and the status is 400. Anything else in the body is not handed on.
+ * What a transport answered, as this module's own value: each part read
+ * once, so that what is checked is what is used. An error is handed on as
+ * its text; a status that is no integer, or anything that is no answer, is
+ * the transport's failure (`unreachable`); a type or a text that is no
+ * string, or cannot be read, is empty. Never throws; the result is frozen.
  */
-export function readReply (reply: Fetched | { error: string }, origin: string): LoginReply {
+export function taken (answer: unknown): Fetched | { error: string } {
+  const failed = Object.freeze({ error: 'unreachable' })
   try {
-    if (reply === null || typeof reply !== 'object') return { error: 'unreachable' }
-    if ('error' in reply) return { error: typeof reply.error === 'string' ? reply.error : 'unreachable' }
-    if (!Number.isInteger(reply.status)) return { error: 'unreachable' }
+    if (answer === null || typeof answer !== 'object') return failed
+    if ('error' in answer) {
+      const error: unknown = (answer as { error: unknown }).error
+      return typeof error === 'string' ? Object.freeze({ error }) : failed
+    }
+    const status: unknown = (answer as { status?: unknown }).status
+    if (!Number.isInteger(status)) return failed
+    const part = (name: 'type' | 'text'): string => {
+      try { const v: unknown = (answer as Record<string, unknown>)[name]; return typeof v === 'string' ? v : '' } catch { return '' }
+    }
+    return Object.freeze({ status: status as number, type: part('type'), text: part('text') })
+  } catch {
+    return failed
+  }
+}
+
+/**
+ * Read what a service answered to a POST. Never throws. The answer is
+ * taken once (`taken`). The return address of a 200 is handed on only
+ * where it lies on the service's own origin (`onOrigin`); `did_log_result`
+ * and `held_version_id` only where they are text and the status is 400.
+ * Anything else in the body is not handed on.
+ */
+export function readReply (reply: unknown, origin: string): LoginReply {
+  try {
+    const r = taken(reply)
+    if ('error' in r) return { error: r.error }
     let body: unknown
-    try { body = JSON.parse(reply.text) } catch { body = null }
+    try { body = JSON.parse(r.text) } catch { body = null }
     const b = body !== null && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {}
     const own = (k: string): unknown => (Object.hasOwn(b, k) ? b[k] : undefined)
     const back = own('redirect_uri'), result = own('did_log_result'), held = own('held_version_id')
     return {
-      status: reply.status,
-      ...(reply.status === 200 && typeof back === 'string' && onOrigin(origin, back) ? { returnTo: new URL(back).href } : {}),
+      status: r.status,
+      ...(r.status === 200 && typeof back === 'string' && onOrigin(origin, back) ? { returnTo: new URL(back).href } : {}),
       // the service's verdict belongs to its refusal, 400, and to no other status
-      ...(reply.status === 400 && typeof result === 'string' ? { didLogResult: result } : {}),
-      ...(reply.status === 400 && typeof held === 'string' ? { heldVersionId: held } : {}),
+      ...(r.status === 400 && typeof result === 'string' ? { didLogResult: result } : {}),
+      ...(r.status === 400 && typeof held === 'string' ? { heldVersionId: held } : {}),
     }
   } catch {
     return { error: 'unreachable' }
@@ -418,7 +448,7 @@ export function loginEntry (engine: Engine, ports: BoundLoginPorts, subtle: Subt
     if (!read1.ok) return no('link-invalid', read1.reason)
     const { clientId, did, requestUri, location } = read1
 
-    const log = await step(() => get(location.logUrl, { maxBytes: LOGIN_LIMITS.logBytes }))
+    const log = await step(async () => taken(await get(location.logUrl, { maxBytes: LOGIN_LIMITS.logBytes })))
     if (log === CLOSED) return no('closed')
     if ('error' in log) return no('log-unavailable', log.error)
     if (log.status !== 200) return no('log-unavailable', `HTTP ${log.status}`)
@@ -444,7 +474,7 @@ export function loginEntry (engine: Engine, ports: BoundLoginPorts, subtle: Subt
     }
     if (standing !== null) return no(`service-${standing}`)
 
-    const fetched = await step(() => get(requestUri, { maxBytes: LOGIN_LIMITS.requestBytes, accept: REQUEST_MEDIA_TYPE }))
+    const fetched = await step(async () => taken(await get(requestUri, { maxBytes: LOGIN_LIMITS.requestBytes, accept: REQUEST_MEDIA_TYPE })))
     if (fetched === CLOSED) return no('closed')
     if ('error' in fetched) return no('request-unavailable', fetched.error)
     if (fetched.status !== 200) return no('request-unavailable', `HTTP ${fetched.status}`)
