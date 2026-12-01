@@ -105,13 +105,20 @@ each with notes on what it shows and what it leaves out:
 
 - **Entries as activities**
   ([`src/lab/gruppenlog-as2`](https://github.com/real-life-org/port-experimente/tree/main/src/lab/gruppenlog-as2)).
-  Founding, admission, leaving, creating and changing an item, read with
-  the rules the library uses today. Every order of arrival of a set of
-  entries gives the same state. A Fediverse library (Fedify) verifies the
-  entries without a network. Two limits follow from that form: an entry
-  carries exactly one proof, and an entry does not survive being parsed
-  and written back by a server, so it travels as the bytes it was signed
-  as.
+  Founding, admission and leaving are read with the membership rules of
+  today's library. Creating and changing an item, and the merge per
+  field, are additions of the bench. For one set of eight entries, all
+  40,320 orders of arrival give the same state. A Fediverse library
+  (Fedify) verifies the entries without a network. What the bench shows
+  about that form:
+  - A proof by anyone but the author is refused: every proof has to be by
+    the DID in the entry's identifier. Fedify accepts two proofs by that
+    same DID; taking exactly one is the bench's rule.
+  - When Fedify reads an entry and writes it back, it writes identifiers
+    under another scheme (`ap+ef61://` for `ap://`), and the proof no
+    longer verifies. The values of an entry have to stay as signed; the
+    JSON formatting may change, since the proof is over the canonical
+    form (JCS).
 - **A group's view chain as a `did:vh`** (same directory). A numbered
   chain of statements "these are the group's current keys", each signed by
   a quorum of the one before, written as a [VH log] with the members as
