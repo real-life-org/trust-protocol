@@ -18,9 +18,10 @@
 //                    the store then holds.
 //   confirm(request, give)
 //                    no GET; the gated act `login.confirm`: per attempt of
-//                    the engine up to four calls of the key provider (three
-//                    keys and a signature for a first login, one key for a
-//                    later one, and the signature of the token); commits
+//                    the engine, of the key provider: for a first login
+//                    four keys and two signatures (the first entry of the
+//                    identifier's log, the token), for a later one one key
+//                    and one signature; commits
 //                    begun as above, at most one landing (the journal entry
 //                    of the decision; for a first login the service and the
 //                    person's identifier toward it, for a later one the
@@ -96,6 +97,7 @@
 // The person's identifier is did:vh, fixed.
 
 import { b64uOf, jcs } from '../core.js'
+import { isBytes } from '../caller-input.js'
 import { create, loginKeys, multikey, toJsonl } from '../did-log/log.js'
 import { vh } from '../did-log/profiles.js'
 import { jwsSignWith, jwsVerify } from '../jws.js'
@@ -107,6 +109,7 @@ import type { Engine, Gate, GatedApplied, GatedDef, GatedRefusal, GatedResult, P
 import type { HolderState, LoginIdentity, Millis } from '../state.js'
 import { admit, advance, refusal } from './state.js'
 import { DID_LOG_FIELD, REQUEST_MEDIA_TYPE, SERVICE_KEY_FRAGMENT, checkRequestObject, onOrigin, readLink, subjectSupported, windowHolds, type RequestClaims } from './profile.js'
+import type { LoginLogKey } from './keys.js'
 import { locate, serviceOf, verifyService, type ServiceFacts, type VerifiedService } from './service.js'
 import { LOGIN_LIMITS, type Fetched, type Transport } from './transport.js'
 
@@ -242,7 +245,8 @@ const PICTURE = /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/
 
 /**
  * The one rule for what of an own profile a login can give a service: the
- * name, where it is text within the profile's bound; the picture, only as
+ * name, where it is text within the profile's bound, counted as the
+ * profile counts it (code points); the picture, only as
  * `data:image/(webp|png|jpeg);base64,...` of at most `PICTURE_MAX`
  * characters, never a remote address. What does not fit is left out. The
  * handle of an opened request shows this, and the token is written from
@@ -253,7 +257,7 @@ export function profileGiven (body: unknown): LoginProfile {
   const name = Object.hasOwn(b, 'name') ? b.name : undefined
   const image = Object.hasOwn(b, 'image') ? b.image : undefined
   return Object.freeze({
-    ...(typeof name === 'string' && name !== '' && name.length <= PROFILE_LIMITS.name ? { name } : {}),
+    ...(typeof name === 'string' && name !== '' && [...name].length <= PROFILE_LIMITS.name ? { name } : {}),
     ...(typeof image === 'string' && image.length <= PICTURE_MAX && PICTURE.test(image) ? { picture: image } : {}),
   })
 }
@@ -263,6 +267,15 @@ export function profileGiven (body: unknown): LoginProfile {
 /** Login profile, section 4: an ID token holds for this long after its `iat`, in seconds. */
 export const TOKEN_LIFETIME_S = 300
 
+/** The last time a JavaScript date can carry, in milliseconds (ECMA-262, time values). */
+const LAST_DATE_MS = 8.64e15
+/**
+ * A time of a preparation at which no answer is prepared: at or past the
+ * request's end (the decision is never earlier than its preparation, so it
+ * lies outside the window too), or one no log entry can carry.
+ */
+const tooLate = (claims: Pick<RequestClaims, 'exp'>, ms: Millis): boolean => Math.floor(ms / 1000) >= claims.exp || ms > LAST_DATE_MS
+
 /** A time in whole seconds, as a did:vh log writes it. */
 const isoSeconds = (ms: Millis): string => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(/\.000Z$/, 'Z')
 
@@ -271,6 +284,8 @@ type Answer =
   /** the state refuses the confirmation; `apply` says why, by the same rule */
   | { readonly kind: 'none' }
   | { readonly kind: 'keys-missing' }
+  /** the time of the preparation is one at which none is prepared (`tooLate`) */
+  | { readonly kind: 'late' }
   /** the identifier the token is signed under (the one held, or the one written for a first login), the token,
    *  and its window in whole seconds */
   | { readonly kind: 'answer', readonly identity: LoginIdentity, readonly token: string, readonly iat: number, readonly exp: number }
@@ -296,15 +311,32 @@ function confirmRefusal (state: Readonly<HolderState>, facts: ServiceFacts, chec
 }
 
 /**
+ * A key as a preparation holds it, from what the provider answered: the
+ * public key copied, the signing function read once and called on the
+ * object it came on. What is no key (32 bytes and a function) throws.
+ */
+function heldKey (who: string, k: unknown): LoginLogKey {
+  const o = k as { publicKey?: unknown, sign?: unknown } | null
+  const publicKey = o?.publicKey, sign = o?.sign
+  if (!isBytes(publicKey) || publicKey.length !== 32 || typeof sign !== 'function') throw new Error(`${who}: the key provider answered no key`)
+  return Object.freeze({ publicKey: new Uint8Array(publicKey), sign: (bytes: Uint8Array) => (sign as LoginLogKey['sign']).call(o, bytes) })
+}
+
+/**
  * The preparation of `login.confirm`, against one state: the person's
  * identifier toward the service (the one held; for a first login its first
  * log entry, written at `ctx.when` under the keys `update 0`, `update 1`
  * and `auth 0`), and the ID token under the head of that identifier's log,
  * signed by its authentication key. `iat` is the second of `ctx.when`.
+ *
+ * What the provider answers is read once (`heldKey`): the public key is
+ * copied, the signing function bound to the object it came on.
+ *
  * What it returns the login can use, else it throws: the head of the
- * identifier names exactly the key the provider answered with (`loginKeys`,
- * the rule a service's verifier reads the key by), and the token verifies
- * under it.
+ * identifier's log names exactly one key for the login (`loginKeys`, the
+ * rule a service's verifier reads the key by), it is the one the provider
+ * answered with, and the token verifies under that key as the log names
+ * it, not under anything the provider says after it signed.
  */
 async function prepareAnswer (ctx: PrepareCtx, input: unknown, carry: unknown): Promise<Answer> {
   const who = 'login.confirm'
@@ -313,8 +345,9 @@ async function prepareAnswer (ctx: PrepareCtx, input: unknown, carry: unknown): 
   if (confirmRefusal(state, facts, checked, input) !== null) return { kind: 'none' }
   const provider = ctx.keys
   if (typeof provider.loginLogKey !== 'function') return { kind: 'keys-missing' }
+  if (tooLate(checked.claims, ctx.when)) return { kind: 'late' }
   // the provider is handed the verified service of the checked request, and nothing else names the service
-  const key = (role: 'update' | 'auth', index: number) => provider.loginLogKey!(checked.service, SUBJECT_METHOD, role, index)
+  const key = async (role: 'update' | 'auth', index: number): Promise<LoginLogKey> => heldKey(who, await provider.loginLogKey!(checked.service, SUBJECT_METHOD, role, index))
   const subtle = ctx.crypto.subtle
   const held = Object.hasOwn(state.logins.services, facts.scid) ? state.logins.services[facts.scid]!.identity : undefined
   let identity: LoginIdentity
@@ -345,7 +378,7 @@ async function prepareAnswer (ctx: PrepareCtx, input: unknown, carry: unknown): 
     },
     auth.sign,
   )
-  const signed = await jwsVerify(token, auth.publicKey, subtle)
+  const signed = await jwsVerify(token, usable[0]!.raw, subtle)
   if (!signed.ok) throw new Error(`${who}: the token does not verify under the key of the identifier: ${signed.reason}`)
   return Object.freeze({ kind: 'answer' as const, identity, token, iat, exp })
 }
@@ -411,6 +444,7 @@ export function loginGate (): Record<string, GatedDef> {
         if (no !== null) return refused(no)
         const answer = prepared.value
         if (answer.kind === 'keys-missing') return refused('keys-missing')
+        if (answer.kind === 'late') return refused('outside-window')
         // a preparation is bound to the state it ran against, and this is that state: it takes the confirmation
         if (answer.kind !== 'answer') throw new Error(`${who}: no answer was prepared for a state that takes one`)
         const held = Object.hasOwn(state.logins.services, facts.scid) ? state.logins.services[facts.scid]! : undefined
