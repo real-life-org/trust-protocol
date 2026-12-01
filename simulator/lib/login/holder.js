@@ -298,7 +298,8 @@ export function loginEntry(engine, ports, subtle) {
     /** what `step` answers where the holder is closed */
     const CLOSED = Symbol('closed');
     /**
-     * The one place at which `open` waits. A closed holder begins nothing
+     * The one place at which `open` waits, and at which a waiting reads the
+     * clock (as it begins). A closed holder begins nothing
      * (no GET, no reading of the clock, no reading of the state), and where
      * the holder was closed while `open` waited, what came back is dropped:
      * `open` goes on with nothing and answers `closed`, also where the thing
@@ -318,6 +319,28 @@ export function loginEntry(engine, ports, subtle) {
             throw e;
         }
         return engine.closed ? CLOSED : value;
+    }
+    /**
+     * The clock, where `open` reads it in a step of its own (not at the
+     * beginning of a waiting, where `step` asks): the same rule without a
+     * waiting. Between the end of a waiting and the step of `open` that
+     * follows it the holder can be closed, so the holder is asked before the
+     * clock is; and the clock is the app's function, so the holder is asked
+     * again once it has answered or failed.
+     */
+    function clock() {
+        if (engine.closed)
+            return CLOSED;
+        let t;
+        try {
+            t = time();
+        }
+        catch (e) {
+            if (engine.closed)
+                return CLOSED;
+            throw e;
+        }
+        return engine.closed ? CLOSED : t;
     }
     async function open(link) {
         const read1 = readLink(link, address);
@@ -391,9 +414,8 @@ export function loginEntry(engine, ports, subtle) {
         if (still !== null)
             return no(`service-${still}`);
         // at the clock and at the holder's time, which the decision will be held against as well
-        const t = time();
-        // the clock is the app's function: the holder is asked once more after it, before its answer counts
-        if (engine.closed)
+        const t = clock();
+        if (t === CLOSED)
             return no('closed');
         if (!actable(facts, claims, t) || !actable(facts, claims, Math.max(t, state.lastWhen)))
             return no('outside-window');
