@@ -330,12 +330,6 @@ journal, and acting anew is the human's decision. Custody:
   (`holderContextOf(context, rkid, generation)`) from it and never holds the root. The root-based
   `MediatorCarrierAdapter.create`, `deliveryHint`, `holderContext`, `carrierPrincipal` and
   `carrierScopedIdentity` are deprecated (the last two stay in `./internal`).
-- Experimental: `KeyProvider.loginIdentity(origin)` (D6, issue #211), the
-  person's identity toward one web app they log into (a SIOPv2-shaped
-  login): a `did:key` per origin (shared by web apps on paths of one
-  origin) and a signing callback, the key stays inside; `loginOrigin` checks an origin, `LOGIN_EXPERIMENTAL_PREFIX` names
-  the derivation. Replaced at identity stage 3; accounts made with it are
-  not migrated.
 - Experimental: `KeyProvider.loginLogKey(service, subjectMethod, role, index)` (D8), one key of
   the person's login identifier toward one service (an update key of its DID log, or the key the
   login signs with): the public key and a signing callback, the key stays inside. `service` is a
