@@ -104,16 +104,12 @@
     },
     "direction-identity": {
       "short": "An identifier that survives a key change, linked devices and guardians are planned; the library's holder has none of them.",
-      "long": "The library's holder has neither identifiers with a log nor linked devices, generated personal keys or guardians; its experimental entry points `./did-log` and `./login` write and verify the log of a login identifier, verify a service's DID log and derive the keys of such an identifier ([D8](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md)); no holder act uses them.",
-      "evidence": ["lib/src/keys-seed.ts", "lib/src/holder-api.ts", "lib/src/did-log.ts", "lib/src/login.ts", "lib/test/multi-device-baseline.test.mjs"]
+      "long": "The library's holder has neither linked devices, generated personal keys nor guardians, and the person's own identity has no identifier with a log. Experimental: a holder built with `login` keeps one identifier with a log for each service the person logs into, under keys derived from the root ([D8](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md)), and no act changes the key of such an identifier.",
+      "evidence": ["lib/src/keys-seed.ts", "lib/src/holder-api.ts", "lib/src/did-log.ts", "lib/src/login.ts", "lib/src/login/holder.ts", "lib/test/login-confirm.test.mjs", "lib/test/multi-device-baseline.test.mjs"]
     },
     "vti-adapter": {
       "short": "The library implements this adapter; the wire binding under `binding/` has live probes against a public development instance of the mediator.",
       "evidence": ["lib/src/adapters/vti-mediator.ts", "lib/test/adapter-vti-mediator.test.mjs", "binding/live-probe.mjs"]
-    },
-    "login-identity": {
-      "short": "The library's experimental login identity ([D6](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md)) is replaced at stage 3.",
-      "evidence": ["lib/src/keys-seed.ts"]
     }
   },
   "documents": [
@@ -132,7 +128,7 @@
         { "sections": ["5.3"], "title": "Recovery context", "status": "not-built", "evidence": ["lib/README.md"] },
         { "sections": ["5.4"], "title": "The community anchor's generations and rotation", "status": "built", "evidence": ["lib/src/identity-state.ts", "lib/test/anchor.test.mjs", "lib/README.md"] },
         { "sections": ["5.5"], "title": "Device keys", "status": "partly-built", "note": "Built: the derivation of device keys and the registration and revocation of device names (tests `addDevice`, `revokeDevice`). Not built: several devices of one person; one writer per holder stands in for them.", "evidence": ["lib/src/identity.ts", "lib/test/identity.test.mjs", "lib/README.md"] },
-        { "sections": ["6"], "title": "Context labels", "status": "built-differently", "differences": ["D3", "D5", "D6", "D8"], "evidence": ["lib/src/keys-seed.ts"] },
+        { "sections": ["6"], "title": "Context labels", "status": "built-differently", "differences": ["D3", "D5", "D8"], "evidence": ["lib/src/keys-seed.ts"] },
         { "sections": ["7"], "title": "Derived service identities", "status": "not-built", "note": "The founder's service identity in a genesis is provisional (D3).", "evidence": ["lib/README.md"] },
         { "sections": ["7a.1", "7a.2", "7a.4"], "title": "The carrier-relationship identity: its derivation", "status": "built", "evidence": ["lib/src/carrier-identity.ts", "lib/test/carrier.test.mjs"] },
         { "sections": ["7a.5"], "title": "Prohibitions", "status": "partly-built", "note": "Checked: another nonce or another carrier gives another principal (test `carrierContext`). Not verified: that no social artifact names the principal.", "evidence": ["lib/test/carrier-context.test.mjs", "lib/src/carrier-identity.ts"] },
