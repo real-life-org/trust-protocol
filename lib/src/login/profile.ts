@@ -46,6 +46,10 @@ export const REQUEST_MEDIA_TYPE = 'application/oauth-authz-req+jwt'
 export const ID_TOKEN_TYPE = 'subject_signed_id_token'
 /** Profile rule: the form field of the answer that carries the person's DID log, as JSON Lines (did.jsonl). */
 export const DID_LOG_FIELD = 'did_log'
+/** Login profile, section 4: the `typ` of an ID token. */
+export const ID_TOKEN_TYP = 'JWT'
+/** Login profile, section 4: an ID token holds for exactly this long after its `iat`, in seconds. */
+export const TOKEN_LIFETIME_S = 300
 /** Profile rules for the Request Object's time window, in seconds. */
 export const REQUEST_LIFETIME_S = 300
 export const CLOCK_SKEW_S = 60
@@ -237,6 +241,14 @@ export function checkWindow (c: Pick<RequestClaims, 'iat' | 'exp' | 'nbf'>, nowS
 /** Does the window hold at `nowMs` (milliseconds): `checkWindow` at the whole second. Never throws. */
 export const windowHolds = (w: Pick<RequestClaims, 'iat' | 'exp' | 'nbf'>, nowMs: number): boolean =>
   typeof nowMs === 'number' && checkWindow(w, Math.floor(nowMs / 1000)) === null
+
+/**
+ * SIOPv2, subject_syntax_types_supported: is `entry` a value that names
+ * what a service takes for a person's identifier: `did` (any method), or
+ * `did:` with a method's name in lower case and nothing after it. The
+ * values `subjectSupported` can match, and no other.
+ */
+export const namesMethod = (entry: unknown): entry is string => typeof entry === 'string' && (entry === 'did' || /^did:[a-z0-9]+$/.test(entry))
 
 /**
  * SIOPv2, subject_syntax_types_supported: does the service take the

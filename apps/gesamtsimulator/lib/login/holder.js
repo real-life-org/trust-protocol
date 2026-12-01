@@ -102,15 +102,16 @@ import { isBytes } from '../caller-input.js';
 import { create, loginKeys, multikey, toJsonl } from '../did-log/log.js';
 import { vh } from '../did-log/profiles.js';
 import { jwsSignWith, jwsVerify } from '../jws.js';
-import { PROFILE_LIMITS } from '../profile.js';
+import { PICTURE_MAX, givenOf, own } from './given.js';
 import { InfraError } from '../results.js';
 import { GATED_PREFIX } from '../engine.js';
 import { admit, advance, refusal } from './state.js';
-import { DID_LOG_FIELD, REQUEST_MEDIA_TYPE, SERVICE_KEY_FRAGMENT, checkRequestObject, onOrigin, readLink, subjectSupported, windowHolds } from './profile.js';
+import { DID_LOG_FIELD, ID_TOKEN_TYP, REQUEST_MEDIA_TYPE, SERVICE_KEY_FRAGMENT, TOKEN_LIFETIME_S, checkRequestObject, onOrigin, readLink, subjectSupported, windowHolds } from './profile.js';
 import { locate, serviceOf, verifyService } from './service.js';
 import { LOGIN_LIMITS } from './transport.js';
 /** The method of the person's identifier toward a service. */
 export const SUBJECT_METHOD = 'did:vh';
+export { PICTURE_MAX };
 // ── the attempt ────────────────────────────────────────────────────────
 const te = new TextEncoder();
 const hashOf = async (subtle, x) => b64uOf(new Uint8Array(await subtle.digest('SHA-256', te.encode(jcs(x)))));
@@ -122,39 +123,18 @@ export const attemptKey = (subtle, scid, state) => hashOf(subtle, { scid, state 
 const decisionKey = (attempt) => `login:attempt:${attempt}`;
 const deactivationKey = async (subtle, scid, head) => `login:deactivated:${await hashOf(subtle, { head, scid })}`;
 // ── name and picture ───────────────────────────────────────────────────
-/** Login profile, section 7: the longest picture, in characters of its data URI. */
-export const PICTURE_MAX = 100_000;
 /**
- * The data URI of a picture: one of the three kinds, and base64 in its one
- * spelling (RFC 4648, section 4), so that it decodes to at least one byte
- * and to nothing else: whole groups of four characters, the last one padded
- * where the bytes do not fill it, and no bits left over in a padded group.
- * Whether the bytes are a picture of the kind named is the service's to
- * check (login profile, section 7).
- */
-const PICTURE = /^data:image\/(?:webp|png|jpeg);base64,(?:(?:[A-Za-z0-9+/]{4})+(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?|[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)$/;
-/**
- * The one rule for what of an own profile a login can give a service: the
- * name, where it is text within the profile's bound, counted as the
- * profile counts it (code points); the picture, only as
- * `data:image/(webp|png|jpeg);base64,...` whose base64 decodes, of at most
- * `PICTURE_MAX`
- * characters, never a remote address. What does not fit is left out. The
+ * What of an own profile a login gives a service: its name and its picture,
+ * each only where the one rule of login/given.ts takes it (`givenOf`), the
+ * rule a service reads a token by. What does not fit is left out. The
  * handle of an opened request shows this, and the token is written from
  * it. Never throws; the result is frozen.
  */
 export function profileGiven(body) {
-    const b = body !== null && typeof body === 'object' && !Array.isArray(body) ? body : {};
-    const name = Object.hasOwn(b, 'name') ? b.name : undefined;
-    const image = Object.hasOwn(b, 'image') ? b.image : undefined;
-    return Object.freeze({
-        ...(typeof name === 'string' && name !== '' && [...name].length <= PROFILE_LIMITS.name ? { name } : {}),
-        ...(typeof image === 'string' && image.length <= PICTURE_MAX && PICTURE.test(image) ? { picture: image } : {}),
-    });
+    return givenOf(own(body, 'name'), own(body, 'image'));
 }
 // ── the answer ─────────────────────────────────────────────────────────
-/** Login profile, section 4: an ID token holds for this long after its `iat`, in seconds. */
-export const TOKEN_LIFETIME_S = 300;
+export { TOKEN_LIFETIME_S };
 /** The last millisecond a did:vh log can write as a `versionTime`: its year has four digits (did-log `timeOf`). */
 const LAST_LOG_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 /**
@@ -249,7 +229,7 @@ async function prepareAnswer(ctx, input, carry) {
     }
     const iat = Math.floor(ctx.when / 1000), exp = iat + TOKEN_LIFETIME_S;
     const own = profileGiven(state.profile.body), give = gives(input);
-    const token = await jwsSignWith({ typ: 'JWT', kid: `${did}?versionId=${versionId}#${SERVICE_KEY_FRAGMENT}` }, {
+    const token = await jwsSignWith({ typ: ID_TOKEN_TYP, kid: `${did}?versionId=${versionId}#${SERVICE_KEY_FRAGMENT}` }, {
         iss: did, sub: did, aud: checked.claims.client_id, nonce: checked.claims.nonce, iat, exp,
         ...(give.name && own.name !== undefined ? { name: own.name } : {}),
         ...(give.picture && own.picture !== undefined ? { picture: own.picture } : {}),
