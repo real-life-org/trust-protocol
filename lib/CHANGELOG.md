@@ -15,8 +15,8 @@ The confirmation of a login on the holder (experimental).
   (`TOKEN_LIFETIME_S`). The answer stands under the window of the request and of the token: outside
   either at the decision nothing is written, outside either at the POST nothing is sent.
 - Name and picture come from the own profile of the state the commit follows, never from the caller
-  (`profileGiven`: the name; the picture only as `data:image/(webp|png|jpeg);base64,...` of at most
-  100 000 characters). The handle of an opened request shows them (`request.profile`), `give` turns
+  (`profileGiven`: the name; the picture only as `data:image/(webp|png|jpeg);base64,...` whose base64
+  decodes, of at most 100 000 characters). The handle of an opened request shows them (`request.profile`), `give` turns
   each off (`{ name: false, picture: false }`), and a confirmation whose name or picture is no
   longer the one shown is refused with `profile-changed`: nothing is written or sent.
 - `confirm` and `cancel` share the key of the attempt: another decision about a decided attempt,

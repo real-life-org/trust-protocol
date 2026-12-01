@@ -544,7 +544,8 @@ calls, `appLink` the wallet's address a login link starts with.
   (`did_log`). Name and picture are taken from the own profile, never from
   the caller, and given unless `give` turns one off
   (`{ name: false, picture: false }`); the picture only as an embedded
-  image (`data:image/(webp|png|jpeg);base64,...`). A confirmation holds for
+  image (`data:image/(webp|png|jpeg);base64,...`, base64 that decodes;
+  anything else is left out). A confirmation holds for
   the name and the picture the handle showed: where one that would be
   given has changed since, it is refused with `profile-changed`, nothing
   is written or sent, and the app opens the request again. Without

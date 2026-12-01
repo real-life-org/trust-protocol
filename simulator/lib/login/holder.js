@@ -124,12 +124,21 @@ const deactivationKey = async (subtle, scid, head) => `login:deactivated:${await
 // ── name and picture ───────────────────────────────────────────────────
 /** Login profile, section 7: the longest picture, in characters of its data URI. */
 export const PICTURE_MAX = 100_000;
-const PICTURE = /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
+/**
+ * The data URI of a picture: one of the three kinds, and base64 in its one
+ * spelling (RFC 4648, section 4), so that it decodes to at least one byte
+ * and to nothing else: whole groups of four characters, the last one padded
+ * where the bytes do not fill it, and no bits left over in a padded group.
+ * Whether the bytes are a picture of the kind named is the service's to
+ * check (login profile, section 7).
+ */
+const PICTURE = /^data:image\/(?:webp|png|jpeg);base64,(?:(?:[A-Za-z0-9+/]{4})+(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?|[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)$/;
 /**
  * The one rule for what of an own profile a login can give a service: the
  * name, where it is text within the profile's bound, counted as the
  * profile counts it (code points); the picture, only as
- * `data:image/(webp|png|jpeg);base64,...` of at most `PICTURE_MAX`
+ * `data:image/(webp|png|jpeg);base64,...` whose base64 decodes, of at most
+ * `PICTURE_MAX`
  * characters, never a remote address. What does not fit is left out. The
  * handle of an opened request shows this, and the token is written from
  * it. Never throws; the result is frozen.
