@@ -53,11 +53,16 @@ export function loginResponseHeaders (kind: LoginResponseKind, requestOrigin?: u
 }
 
 /**
- * An origin as a browser or a WebView writes it into the `Origin` header:
- * a scheme, `://`, a host in lower case (with the dot at its end where the
- * wallet's address has one: that is another origin than without), and a
- * port where it is not the scheme's own; nothing after it. The scheme is not limited to https: the
- * WebView of a native wallet has an origin of its own (`capacitor://localhost`
- * on iOS). `*` and `null` are none.
+ * What can stand in a list of wallet origins: a scheme, `://`, and a host
+ * with or without a port, and nothing else: no path, no query, no
+ * fragment, no credentials, no blank. `*` and `null` are none.
+ *
+ * The host's own spelling is not judged here. Which origin is a wallet's
+ * the service decides by listing it, and a request is allowed only where
+ * its `Origin` is exactly a listed entry; this rule only keeps out what is
+ * no origin at all. A grammar of host names would shut out origins that
+ * browsers and WebViews do send (`capacitor://localhost` on iOS, a host
+ * with an underscore on a development machine, a host with the dot at its
+ * end), and would add nothing to an exact match.
  */
-const ORIGIN = /^[a-z][a-z0-9+.-]*:\/\/(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*\.?|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?$/
+const ORIGIN = /^[a-z][a-z0-9+.-]*:\/\/[^\s/?#@\\]+$/
