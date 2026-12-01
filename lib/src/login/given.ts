@@ -19,6 +19,8 @@
 //   its size      every dimension the header declares within 1024 x 1024
 //                 (for an extended WebP the canvas and the frame)
 // A picture that fails one of them is left out; nothing else depends on it.
+// (An own profile takes base64 in any spelling that decodes; a picture
+// stored in another spelling than the one of RFC 4648 is left out here.)
 //
 // What a service does with them is its own to hold: the name is put out as
 // text only, the picture as a picture only, and an account is found by the
@@ -26,6 +28,7 @@
 //
 // Pure; nothing here throws.
 
+import { isBytes } from '../caller-input.js'
 import { PROFILE_LIMITS, imageDimensions, imageWithinBounds, type Dimensions, type ImageDimensions } from '../profile.js'
 
 /** Login profile, section 7: the longest picture, in characters of its data URI. */
@@ -58,11 +61,15 @@ const typeAt = (b: Uint8Array, o: number): string => String.fromCharCode(b[o]!, 
  * each within the data (length, type, data, CRC), up to the end. The first
  * is IHDR with 13 bytes and no other is; the last is IEND, empty, and
  * nothing follows it; at least one IDAT lies between. An animation (acTL,
- * fcTL, fdAT) is no single still picture. The dimensions are those of IHDR.
+ * fcTL, fdAT) is no single still picture. The dimensions are those of IHDR:
+ * the raster as stored, before any orientation a viewer applies (eXIf).
  * The CRCs are not computed and nothing is inflated: this reads what the
  * file declares, as the readers of profile.ts do.
  */
-export function pngDimensions (b: Uint8Array): Dimensions | null {
+export function pngDimensions (bytes: Uint8Array): Dimensions | null {
+  // its own copy, of the length the copy has: nothing the caller's array says or does later counts
+  if (!isBytes(bytes)) return null
+  const b = new Uint8Array(bytes)
   if (b.length < 8 + 25 + 12 + 12 || PNG_SIGNATURE.some((x, i) => b[i] !== x)) return null
   let size: Dimensions | null = null
   let data = false
@@ -113,6 +120,14 @@ export function pictureTaken (uri: unknown): uri is string {
 /** The one rule for "this name goes with a login": text, not empty, at most 64 code points. */
 export function nameTaken (name: unknown): name is string {
   return typeof name === 'string' && name !== '' && [...name].length <= PROFILE_LIMITS.name
+}
+
+/** An own member of an object, read once; undefined where there is none, where it cannot be read, or where
+ *  `o` is no plain object. */
+export function own (o: unknown, name: string): unknown {
+  try {
+    return o !== null && typeof o === 'object' && !Array.isArray(o) && Object.hasOwn(o, name) ? (o as Record<string, unknown>)[name] : undefined
+  } catch { return undefined }
 }
 
 /** What a login carries of a profile. Frozen. */

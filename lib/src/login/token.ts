@@ -21,7 +21,7 @@
 import { loginKeys, type Version } from '../did-log/log.js'
 import { jwsRead, jwsVerify } from '../jws.js'
 import { freezeDeep } from '../util-freeze.js'
-import { givenOf, type LoginProfile } from './given.js'
+import { givenOf, own, type LoginProfile } from './given.js'
 import { CLOCK_SKEW_S, ID_TOKEN_TYP, SERVICE_KEY_FRAGMENT, TOKEN_LIFETIME_S } from './profile.js'
 
 export type TokenCheck =
@@ -47,17 +47,22 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 
 /**
  * Check an ID token against the verified head of the log it came with.
- * Caller's errors (a TypeError, before anything waits): a `did`, an
- * `audience` or a `nonce` that is not text or is empty, a `head` that is no
- * verified version. Nothing in `token` makes this throw.
+ * That `did` and `head` are what `verify` of did-log returned for that log
+ * is the caller's to hold: a version cannot be told from an object built to
+ * look like one, and this function does not try. Caller's errors (a
+ * TypeError, before anything waits): a `did`, an `audience` or a `nonce`
+ * that is not text or is empty, a `head` without a `versionId`, a document
+ * and `deactivated`. Nothing in `token` makes this throw.
  */
 export async function checkIdToken (token: unknown, expected: TokenExpectation): Promise<TokenCheck> {
   const who = 'checkIdToken'
   if (!isObj(expected)) throw new TypeError(`${who}: the expectation is not an object`)
   const did: unknown = expected.did, head: unknown = expected.head, audience: unknown = expected.audience, nonce: unknown = expected.nonce, subtle = expected.subtle
   for (const [name, v] of [['did', did], ['audience', audience], ['nonce', nonce]] as const) if (typeof v !== 'string' || v === '') throw new TypeError(`${who}: ${name} is not text`)
-  if (!isObj(head) || typeof head.versionId !== 'string' || !isObj(head.doc) || typeof head.deactivated !== 'boolean') throw new TypeError(`${who}: head is not a version of a verified log`)
-  const versionId = head.versionId, doc = head.doc, deactivated = head.deactivated
+  if (!isObj(head)) throw new TypeError(`${who}: head is not a version of a log`)
+  // each part read once: what is checked is what decides
+  const versionId: unknown = head.versionId, doc: unknown = head.doc, deactivated: unknown = head.deactivated
+  if (typeof versionId !== 'string' || !isObj(doc) || typeof deactivated !== 'boolean') throw new TypeError(`${who}: head is not a version of a log`)
   const no = (reason: string): TokenCheck => ({ ok: false, reason })
   try {
     const read = jwsRead(token)
@@ -91,9 +96,15 @@ export async function checkIdToken (token: unknown, expected: TokenExpectation):
  * the time of that step. Never throws.
  */
 export function tokenWindowHolds (t: { iat: number, exp: number }, nowMs: number): boolean {
-  if (t === null || typeof t !== 'object' || !Number.isSafeInteger(t.iat) || !Number.isSafeInteger(t.exp) || !Number.isSafeInteger(nowMs)) return false
-  const s = Math.floor(nowMs / 1000)
-  return t.iat <= s + CLOCK_SKEW_S && s < t.exp
+  try {
+    if (t === null || typeof t !== 'object') return false
+    const iat: unknown = t.iat, exp: unknown = t.exp
+    if (!Number.isSafeInteger(iat) || !Number.isSafeInteger(exp) || !Number.isSafeInteger(nowMs)) return false
+    const s = Math.floor(nowMs / 1000)
+    return (iat as number) <= s + CLOCK_SKEW_S && s < (exp as number)
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -102,6 +113,5 @@ export function tokenWindowHolds (t: { iat: number, exp: number }, nowMs: number
  * and the login stands. Never throws; the result is frozen.
  */
 export function readProfileClaims (claims: unknown): LoginProfile {
-  const c = isObj(claims) ? claims : {}
-  return givenOf(Object.hasOwn(c, 'name') ? c.name : undefined, Object.hasOwn(c, 'picture') ? c.picture : undefined)
+  return givenOf(own(claims, 'name'), own(claims, 'picture'))
 }

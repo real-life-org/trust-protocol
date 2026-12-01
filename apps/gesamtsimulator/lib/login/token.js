@@ -22,14 +22,17 @@
 import { loginKeys } from '../did-log/log.js';
 import { jwsRead, jwsVerify } from '../jws.js';
 import { freezeDeep } from '../util-freeze.js';
-import { givenOf } from './given.js';
+import { givenOf, own } from './given.js';
 import { CLOCK_SKEW_S, ID_TOKEN_TYP, SERVICE_KEY_FRAGMENT, TOKEN_LIFETIME_S } from './profile.js';
 const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 /**
  * Check an ID token against the verified head of the log it came with.
- * Caller's errors (a TypeError, before anything waits): a `did`, an
- * `audience` or a `nonce` that is not text or is empty, a `head` that is no
- * verified version. Nothing in `token` makes this throw.
+ * That `did` and `head` are what `verify` of did-log returned for that log
+ * is the caller's to hold: a version cannot be told from an object built to
+ * look like one, and this function does not try. Caller's errors (a
+ * TypeError, before anything waits): a `did`, an `audience` or a `nonce`
+ * that is not text or is empty, a `head` without a `versionId`, a document
+ * and `deactivated`. Nothing in `token` makes this throw.
  */
 export async function checkIdToken(token, expected) {
     const who = 'checkIdToken';
@@ -39,9 +42,12 @@ export async function checkIdToken(token, expected) {
     for (const [name, v] of [['did', did], ['audience', audience], ['nonce', nonce]])
         if (typeof v !== 'string' || v === '')
             throw new TypeError(`${who}: ${name} is not text`);
-    if (!isObj(head) || typeof head.versionId !== 'string' || !isObj(head.doc) || typeof head.deactivated !== 'boolean')
-        throw new TypeError(`${who}: head is not a version of a verified log`);
+    if (!isObj(head))
+        throw new TypeError(`${who}: head is not a version of a log`);
+    // each part read once: what is checked is what decides
     const versionId = head.versionId, doc = head.doc, deactivated = head.deactivated;
+    if (typeof versionId !== 'string' || !isObj(doc) || typeof deactivated !== 'boolean')
+        throw new TypeError(`${who}: head is not a version of a log`);
     const no = (reason) => ({ ok: false, reason });
     try {
         const read = jwsRead(token);
@@ -86,10 +92,18 @@ export async function checkIdToken(token, expected) {
  * the time of that step. Never throws.
  */
 export function tokenWindowHolds(t, nowMs) {
-    if (t === null || typeof t !== 'object' || !Number.isSafeInteger(t.iat) || !Number.isSafeInteger(t.exp) || !Number.isSafeInteger(nowMs))
+    try {
+        if (t === null || typeof t !== 'object')
+            return false;
+        const iat = t.iat, exp = t.exp;
+        if (!Number.isSafeInteger(iat) || !Number.isSafeInteger(exp) || !Number.isSafeInteger(nowMs))
+            return false;
+        const s = Math.floor(nowMs / 1000);
+        return iat <= s + CLOCK_SKEW_S && s < exp;
+    }
+    catch {
         return false;
-    const s = Math.floor(nowMs / 1000);
-    return t.iat <= s + CLOCK_SKEW_S && s < t.exp;
+    }
 }
 /**
  * The name and the picture of a checked token's claims, each only where
@@ -97,6 +111,5 @@ export function tokenWindowHolds(t, nowMs) {
  * and the login stands. Never throws; the result is frozen.
  */
 export function readProfileClaims(claims) {
-    const c = isObj(claims) ? claims : {};
-    return givenOf(Object.hasOwn(c, 'name') ? c.name : undefined, Object.hasOwn(c, 'picture') ? c.picture : undefined);
+    return givenOf(own(claims, 'name'), own(claims, 'picture'));
 }

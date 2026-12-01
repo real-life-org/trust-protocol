@@ -101,7 +101,7 @@ import { isBytes } from '../caller-input.js'
 import { create, loginKeys, multikey, toJsonl } from '../did-log/log.js'
 import { vh } from '../did-log/profiles.js'
 import { jwsSignWith, jwsVerify } from '../jws.js'
-import { PICTURE_MAX, givenOf, type LoginProfile } from './given.js'
+import { PICTURE_MAX, givenOf, own, type LoginProfile } from './given.js'
 import { InfraError } from '../results.js'
 import type { ActError } from '../results.js'
 import { GATED_PREFIX } from '../engine.js'
@@ -247,8 +247,7 @@ interface Checked {
  * it. Never throws; the result is frozen.
  */
 export function profileGiven (body: unknown): LoginProfile {
-  const b = body !== null && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {}
-  return givenOf(Object.hasOwn(b, 'name') ? b.name : undefined, Object.hasOwn(b, 'image') ? b.image : undefined)
+  return givenOf(own(body, 'name'), own(body, 'image'))
 }
 
 // ── the answer ─────────────────────────────────────────────────────────

@@ -27,7 +27,8 @@ export const LOGIN_SERVICE_LIMITS = Object.freeze({
  * kept: `Access-Control-Allow-Origin`, `Vary` and `Cache-Control`.
  * `requestOrigin` is the `Origin` header of the request (absent for a
  * request that is not cross-origin); `walletOrigins` are the origins of
- * the wallets the service supports, each as `scheme://host[:port]`. For the
+ * the wallets the service supports, each exactly as that wallet sends it
+ * (`https://wallet.example`, `capacitor://localhost`). For the
  * answer to the POST the origin is allowed only where it is exactly one of
  * them, and the answer always varies by `Origin`, so that a shared cache
  * never serves one wallet's allowance to another origin. Never throws: an
@@ -44,7 +45,7 @@ export function loginResponseHeaders(kind, requestOrigin, walletOrigins) {
     let allowed = false;
     try {
         const list = Array.isArray(walletOrigins) ? [...walletOrigins] : [];
-        allowed = typeof requestOrigin === 'string' && list.some((o) => typeof o === 'string' && o === requestOrigin && isOrigin(o));
+        allowed = typeof requestOrigin === 'string' && list.some((o) => typeof o === 'string' && o === requestOrigin && ORIGIN.test(o));
     }
     catch {
         allowed = false;
@@ -53,13 +54,11 @@ export function loginResponseHeaders(kind, requestOrigin, walletOrigins) {
         out['Access-Control-Allow-Origin'] = requestOrigin;
     return out;
 }
-/** `scheme://host[:port]` as the URL parser writes an origin, https or http. */
-function isOrigin(o) {
-    try {
-        const u = new URL(o);
-        return (u.protocol === 'https:' || u.protocol === 'http:') && u.origin === o;
-    }
-    catch {
-        return false;
-    }
-}
+/**
+ * An origin as a browser or a WebView writes it into the `Origin` header:
+ * a scheme, `://`, a host in lower case, and a port where it is not the
+ * scheme's own; nothing after it. The scheme is not limited to https: the
+ * WebView of a native wallet has an origin of its own (`capacitor://localhost`
+ * on iOS). `*` and `null` are none.
+ */
+const ORIGIN = /^[a-z][a-z0-9+.-]*:\/\/(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?$/;
