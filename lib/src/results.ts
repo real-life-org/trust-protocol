@@ -35,6 +35,9 @@ export type ActError =
   | 'actid-foreign'
   /** a gated act (engine.ts): the request it answers was outside its window at the time of the decision */
   | 'outside-window'
+  /** login.confirm (login/holder.ts): the name or the picture the person was shown is no longer the one of the
+   *  own profile */
+  | 'profile-changed'
   /** a login act (login/holder.ts): the service's verified log is not the one held and does not continue it */
   | 'service-newer'
   /** a login act: the service is held under another DID */

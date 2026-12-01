@@ -586,10 +586,16 @@ class HolderEngine {
         const sharedConnectMessaging = typeof ports.keys.sharedConnectMessaging === 'function'
             ? guard(ports.keys, ['sharedConnectMessaging'], 'key-provider').sharedConnectMessaging
             : undefined;
+        // loginLogKey (the login at services) is needed by `login.confirm` alone; a provider without it starts, and
+        // the confirmation refuses `keys-missing`
+        const loginLogKey = typeof ports.keys.loginLogKey === 'function'
+            ? guard(ports.keys, ['loginLogKey'], 'key-provider').loginLogKey
+            : undefined;
         this.#keys = Object.freeze({
             anchorOf: base.anchorOf, sign: base.sign, agree: base.agree, serviceIdentity, contentKey,
             carrierPrincipal: guard(ports.keys, ['carrierPrincipal'], 'key-provider', carrierKey).carrierPrincipal,
             ...(sharedConnectMessaging ? { sharedConnectMessaging } : {}),
+            ...(loginLogKey ? { loginLogKey } : {}),
         });
         if (ports.log)
             this.#log = guard(ports.log, ['head', 'at', 'append'], 'log');

@@ -1075,10 +1075,16 @@ class HolderEngine implements Engine {
     const sharedConnectMessaging: KeyProvider['sharedConnectMessaging'] = typeof (ports.keys as Partial<KeyProvider>).sharedConnectMessaging === 'function'
       ? guard(ports.keys, ['sharedConnectMessaging'], 'key-provider').sharedConnectMessaging
       : undefined
+    // loginLogKey (the login at services) is needed by `login.confirm` alone; a provider without it starts, and
+    // the confirmation refuses `keys-missing`
+    const loginLogKey: KeyProvider['loginLogKey'] = typeof (ports.keys as Partial<KeyProvider>).loginLogKey === 'function'
+      ? guard(ports.keys, ['loginLogKey'], 'key-provider').loginLogKey
+      : undefined
     this.#keys = Object.freeze({
       anchorOf: base.anchorOf, sign: base.sign, agree: base.agree, serviceIdentity, contentKey,
       carrierPrincipal: guard(ports.keys, ['carrierPrincipal'], 'key-provider', carrierKey).carrierPrincipal,
       ...(sharedConnectMessaging ? { sharedConnectMessaging } : {}),
+      ...(loginLogKey ? { loginLogKey } : {}),
     })
     if (ports.log) this.#log = guard(ports.log, ['head', 'at', 'append'], 'log')
     if (ports.access) this.#access = guard(ports.access, ['memberships', 'membership'], 'access')
