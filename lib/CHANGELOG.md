@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.32.0
+
+The confirmation of a login on the holder (experimental).
+
+- `holder.login.confirm(request, give?)`: the gated act `login.confirm`. At the first confirmation
+  at a service the person's identifier toward it is written (a did:vh log; the keys `update 0`,
+  `update 1` and `auth 0` of `KeyProvider.loginLogKey`) and kept with the service, in the commit of
+  the act; every later login signs under the identifier kept, and a service that changed its key
+  moves on to the log that was verified. Then one POST to the checked `redirect_uri`: `id_token`,
+  `state`, `did_log`.
+- The ID token: `kid` `<DID>?versionId=<head>#key-1`, `iss` and `sub` the person's DID, `aud` the
+  `client_id`, the request's `nonce`, `iat` the second of the act's time, `exp` 300 s later
+  (`TOKEN_LIFETIME_S`). The answer stands under the window of the request and of the token: outside
+  either at the decision nothing is written, outside either at the POST nothing is sent.
+- Name and picture come from the own profile of the state the commit follows, never from the caller
+  (`profileGiven`: the name; the picture only as `data:image/(webp|png|jpeg);base64,...` of at most
+  100 000 characters). The handle of an opened request shows them (`request.profile`), `give` turns
+  each off (`{ name: false, picture: false }`), and a confirmation whose name or picture is no
+  longer the one shown is refused with `profile-changed`: nothing is written or sent.
+- `confirm` and `cancel` share the key of the attempt: another decision about a decided attempt,
+  other switches for name and picture included, is `request-decided`.
+- A key provider without `loginLogKey`: `keys-missing`. The engine hands `loginLogKey` to a
+  preparation where the provider has it.
+- The vector of the test bench (`test/login-log-vector.json`) comes out of the holder byte for byte:
+  the person's log, the ID token, the body of the POST. A later login sends the same entries in the
+  store's canonical form (the order of the members is the store's).
+- `open` throws the engine's error where the store fails the commit that keeps a deactivated head.
+
 ## 0.31.0
 
 The login on the holder, without the confirmation (experimental): opening a request and declining it.

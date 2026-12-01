@@ -14,6 +14,23 @@
 //                    begin more than one commit, at most one lands, and
 //                    with it a journal entry, commitSeq and lastWhen. No
 //                    POST. Nothing else is written and nothing is sent.
+//                    Where the store fails that commit (an unknown outcome,
+//                    conflicts past the bound), `open` throws the engine's
+//                    error, as a decision does; the next `open` reads what
+//                    the store then holds.
+//   confirm(request, give)
+//                    no GET; the gated act `login.confirm`: per attempt of
+//                    the engine up to four calls of the key provider (three
+//                    keys and a signature for a first login, one key for a
+//                    later one, and the signature of the token); commits
+//                    begun as above, at most one landing (the journal entry
+//                    of the decision; for a first login the service and the
+//                    person's identifier toward it, for a later one the
+//                    service's head), and after it at most one POST: the
+//                    ID token, the `state` and the identifier's log
+//                    A key provider that fails, or that does not hold
+//                    the key of the identifier kept, is not an answer but
+//                    a throw; nothing is written or sent
 //   cancel(request)  no GET; the gated act `login.cancel`: commits begun as
 //                    above, at most one landing (the journal entry of the
 //                    decision, and for a service the person logged into
@@ -47,7 +64,19 @@
 // From `open` to the POST one rule says whether a checked request may be
 // acted on at a time (`actable`): the window of its claims, and the time
 // from which the service's verified log holds. A clock set back behind
-// either opens nothing.
+// either opens nothing. The answer of a confirmation stands under the
+// window of its token as well (`iat` up to but excluding `exp`).
+//
+// The person's identifier toward a service is written at the first
+// confirmation and kept in the commit of that act, with the service; every
+// later login signs under the identifier kept. Its keys come from the key
+// provider (`loginLogKey`), which is handed the verified service of the
+// checked request and nothing a caller names.
+//
+// Name and picture go into the token from the own profile of the state the
+// commit follows, never from the caller, each only where the person left
+// it on, and only as they were shown when the request was opened
+// (`profileGiven`, `profile-changed`).
 //
 // What a transport answers (to a GET, to the POST) is taken once (`taken`):
 // each part read a single time into a value of this module, and that value
@@ -68,10 +97,14 @@
 //
 // The person's identifier is did:vh, fixed.
 import { b64uOf, jcs } from '../core.js';
+import { create, loginKeys, multikey, toJsonl } from '../did-log/log.js';
+import { vh } from '../did-log/profiles.js';
+import { jwsSignWith, jwsVerify } from '../jws.js';
+import { PROFILE_LIMITS } from '../profile.js';
 import { InfraError } from '../results.js';
 import { GATED_PREFIX } from '../engine.js';
-import { advance, refusal } from './state.js';
-import { REQUEST_MEDIA_TYPE, checkRequestObject, onOrigin, readLink, subjectSupported, windowHolds } from './profile.js';
+import { admit, advance, refusal } from './state.js';
+import { DID_LOG_FIELD, REQUEST_MEDIA_TYPE, SERVICE_KEY_FRAGMENT, checkRequestObject, onOrigin, readLink, subjectSupported, windowHolds } from './profile.js';
 import { locate, serviceOf, verifyService } from './service.js';
 import { LOGIN_LIMITS } from './transport.js';
 /** The method of the person's identifier toward a service. */
@@ -86,6 +119,107 @@ export const attemptKey = (subtle, scid, state) => hashOf(subtle, { scid, state 
  *  (`keepDeactivated` takes the first one free in the journal). */
 const decisionKey = (attempt) => `login:attempt:${attempt}`;
 const deactivationKey = async (subtle, scid, head) => `login:deactivated:${await hashOf(subtle, { head, scid })}`;
+// ── name and picture ───────────────────────────────────────────────────
+/** Login profile, section 7: the longest picture, in characters of its data URI. */
+export const PICTURE_MAX = 100_000;
+const PICTURE = /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
+/**
+ * The one rule for what of an own profile a login can give a service: the
+ * name, where it is text within the profile's bound; the picture, only as
+ * `data:image/(webp|png|jpeg);base64,...` of at most `PICTURE_MAX`
+ * characters, never a remote address. What does not fit is left out. The
+ * handle of an opened request shows this, and the token is written from
+ * it. Never throws; the result is frozen.
+ */
+export function profileGiven(body) {
+    const b = body !== null && typeof body === 'object' && !Array.isArray(body) ? body : {};
+    const name = Object.hasOwn(b, 'name') ? b.name : undefined;
+    const image = Object.hasOwn(b, 'image') ? b.image : undefined;
+    return Object.freeze({
+        ...(typeof name === 'string' && name !== '' && name.length <= PROFILE_LIMITS.name ? { name } : {}),
+        ...(typeof image === 'string' && image.length <= PICTURE_MAX && PICTURE.test(image) ? { picture: image } : {}),
+    });
+}
+// ── the answer ─────────────────────────────────────────────────────────
+/** Login profile, section 4: an ID token holds for this long after its `iat`, in seconds. */
+export const TOKEN_LIFETIME_S = 300;
+/** A time in whole seconds, as a did:vh log writes it. */
+const isoSeconds = (ms) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(/\.000Z$/, 'Z');
+/** The switches of a confirmation, from its bound input. */
+const gives = (input) => {
+    const i = input;
+    return { name: i?.name === true, picture: i?.picture === true };
+};
+/**
+ * The one rule for "this state takes the confirmation of this checked
+ * request": the rule for the service's head (`refusal`), and for what is
+ * given of the own profile that it is what the request showed. The
+ * preparation asks it before it derives a key, and `apply` decides with it.
+ */
+function confirmRefusal(state, facts, checked, input) {
+    const why = refusal(state.logins, facts);
+    if (why !== null)
+        return `service-${why}`;
+    const now = profileGiven(state.profile.body), give = gives(input);
+    if ((give.name && now.name !== checked.profile.name) || (give.picture && now.picture !== checked.profile.picture))
+        return 'profile-changed';
+    return null;
+}
+/**
+ * The preparation of `login.confirm`, against one state: the person's
+ * identifier toward the service (the one held; for a first login its first
+ * log entry, written at `ctx.when` under the keys `update 0`, `update 1`
+ * and `auth 0`), and the ID token under the head of that identifier's log,
+ * signed by its authentication key. `iat` is the second of `ctx.when`.
+ * What it returns the login can use, else it throws: the head of the
+ * identifier names exactly the key the provider answered with (`loginKeys`,
+ * the rule a service's verifier reads the key by), and the token verifies
+ * under it.
+ */
+async function prepareAnswer(ctx, input, carry) {
+    const who = 'login.confirm';
+    const { facts, checked } = checkedOf(who, input, carry);
+    const state = ctx.snapshot;
+    if (confirmRefusal(state, facts, checked, input) !== null)
+        return { kind: 'none' };
+    const provider = ctx.keys;
+    if (typeof provider.loginLogKey !== 'function')
+        return { kind: 'keys-missing' };
+    // the provider is handed the verified service of the checked request, and nothing else names the service
+    const key = (role, index) => provider.loginLogKey(checked.service, SUBJECT_METHOD, role, index);
+    const subtle = ctx.crypto.subtle;
+    const held = Object.hasOwn(state.logins.services, facts.scid) ? state.logins.services[facts.scid].identity : undefined;
+    let identity;
+    if (held !== undefined)
+        identity = held;
+    else {
+        const [u0, u1, a0] = await Promise.all([key('update', 0), key('update', 1), key('auth', 0)]);
+        const log = await create({ profile: vh, updateKey: u0, next: [u1.publicKey], authKey: a0.publicKey, time: isoSeconds(ctx.when), subtle });
+        identity = { log: log, index: 0 };
+    }
+    const auth = await key('auth', identity.index);
+    const first = identity.log[0];
+    const head = identity.log[identity.log.length - 1];
+    const did = first?.state?.id, versionId = head?.versionId;
+    if (typeof did !== 'string' || typeof versionId !== 'string' || head?.state === undefined)
+        throw new Error(`${who}: the identifier kept for this service has no log to sign under`);
+    // what a service's verifier will read: exactly one key for the login at the head, `<DID>#key-1`, and it is the provider's
+    const usable = loginKeys(head.state);
+    if (usable.length !== 1 || usable[0].id !== `${did}#${SERVICE_KEY_FRAGMENT}` || multikey(usable[0].raw) !== multikey(auth.publicKey)) {
+        throw new Error(`${who}: the key provider does not hold the key of the identifier kept for this service`);
+    }
+    const iat = Math.floor(ctx.when / 1000), exp = iat + TOKEN_LIFETIME_S;
+    const own = profileGiven(state.profile.body), give = gives(input);
+    const token = await jwsSignWith({ typ: 'JWT', kid: `${did}?versionId=${versionId}#${SERVICE_KEY_FRAGMENT}` }, {
+        iss: did, sub: did, aud: checked.claims.client_id, nonce: checked.claims.nonce, iat, exp,
+        ...(give.name && own.name !== undefined ? { name: own.name } : {}),
+        ...(give.picture && own.picture !== undefined ? { picture: own.picture } : {}),
+    }, auth.sign);
+    const signed = await jwsVerify(token, auth.publicKey, subtle);
+    if (!signed.ok)
+        throw new Error(`${who}: the token does not verify under the key of the identifier: ${signed.reason}`);
+    return Object.freeze({ kind: 'answer', identity, token, iat, exp });
+}
 /**
  * The one rule for "this checked request may be acted on at `ms`": the
  * window of its claims holds, and the service's verified log holds (a clock
@@ -111,6 +245,14 @@ function checkedOf(who, input, carry) {
 /**
  * The gated acts of the login, for `EngineOptions.gate`.
  *
+ * `login.confirm`: the person said yes. Under the one rule for the state
+ * (`confirmRefusal`); a first login keeps the service with the head it was
+ * verified under and the identifier written for it (`admit`), a later one
+ * moves the service on to the log that was verified (`advance`) and signs
+ * under the identifier kept; then the ID token, the `state` and the
+ * identifier's log to the checked `redirect_uri`, within the request's
+ * window and the token's.
+ *
  * `login.cancel`: the person said no. Under the one rule for the service's
  * head (`refusal`); a service the person logged into moves on to the log
  * that was verified, for one the person never confirmed nothing is kept;
@@ -125,6 +267,40 @@ function checkedOf(who, input, carry) {
  */
 export function loginGate() {
     return {
+        'login.confirm': {
+            prepare: prepareAnswer,
+            apply(state, prepared, input, carry) {
+                const who = 'login.confirm';
+                const { facts, checked } = checkedOf(who, input, carry);
+                const no = confirmRefusal(state, facts, checked, input);
+                if (no !== null)
+                    return refused(no);
+                const answer = prepared.value;
+                if (answer.kind === 'keys-missing')
+                    return refused('keys-missing');
+                // a preparation is bound to the state it ran against, and this is that state: it takes the confirmation
+                if (answer.kind !== 'answer')
+                    throw new Error(`${who}: no answer was prepared for a state that takes one`);
+                const held = Object.hasOwn(state.logins.services, facts.scid) ? state.logins.services[facts.scid] : undefined;
+                // signed under the identifier this commit keeps: the one held, or for a first login the one just written
+                if (held !== undefined && answer.identity !== held.identity)
+                    throw new Error(`${who}: the answer was not prepared under the identifier held`);
+                const step = held === undefined ? admit(state.logins, facts, answer.identity) : advance(state.logins, facts);
+                if (!step.ok)
+                    throw new Error(`${who}: the state took the confirmation and does not take its change: ${step.why}`);
+                const claims = checked.claims;
+                const inToken = (ms) => { const s = Math.floor(ms / 1000); return s >= answer.iat && s < answer.exp; };
+                return {
+                    state: step.logins === state.logins ? state : { ...state, logins: step.logins },
+                    post: {
+                        url: claims.redirect_uri,
+                        body: form({ id_token: answer.token, state: claims.state, [DID_LOG_FIELD]: toJsonl(answer.identity.log) }),
+                        maxBytes: LOGIN_LIMITS.replyBytes,
+                        holds: (ms) => actable(facts, claims, ms) && inToken(ms),
+                    },
+                };
+            },
+        },
         'login.cancel': {
             apply(state, _prepared, input, carry) {
                 const { facts, checked } = checkedOf('login.cancel', input, carry);
@@ -456,12 +632,15 @@ export function loginEntry(engine, ports, subtle) {
         if (!actable(facts, claims, t) || !actable(facts, claims, Math.max(t, state.lastWhen)))
             return no('outside-window');
         const name = claims.client_metadata.client_name;
+        // what a confirmation would give of the own profile, as this state holds it
+        const profile = profileGiven(state.profile.body);
         const handle = Object.freeze({
             host: new URL(facts.origin).host,
             ...(typeof name === 'string' && name !== '' ? { name } : {}),
             expiresAt: claims.exp * 1000,
+            profile,
         });
-        table.set(handle, Object.freeze({ service, claims, attempt }));
+        table.set(handle, Object.freeze({ service, claims, attempt, profile }));
         return { ok: true, request: handle };
     }
     /** One decision through the gate, and its answer read for the app. */
@@ -475,7 +654,7 @@ export function loginEntry(engine, ports, subtle) {
             // or an act of the app under its id, from an earlier journal
             if (r.code === 'actid-foreign')
                 return { ok: false, code: 'request-blocked' };
-            if (r.code === 'service-newer' || r.code === 'service-moved' || r.code === 'service-deactivated' || r.code === 'outside-window')
+            if (r.code === 'service-newer' || r.code === 'service-moved' || r.code === 'service-deactivated' || r.code === 'outside-window' || r.code === 'profile-changed' || r.code === 'keys-missing')
                 return { ok: false, code: r.code };
             throw new Error(`login: the act ${act} refused with ${r.code}`);
         }
@@ -488,7 +667,19 @@ export function loginEntry(engine, ports, subtle) {
             return { ok: false, code: 'unknown-request' };
         return decide('login.cancel', checked, { decision: 'cancel' });
     }
-    return Object.freeze({ open, cancel });
+    async function confirm(request, give) {
+        // the switches are read once, before anything waits; each is on unless it is `false`
+        if (give !== undefined && (give === null || typeof give !== 'object'))
+            throw new TypeError('login.confirm: give is not an object');
+        const name = give?.name, picture = give?.picture;
+        if ((name !== undefined && typeof name !== 'boolean') || (picture !== undefined && typeof picture !== 'boolean'))
+            throw new TypeError('login.confirm: give.name and give.picture are booleans');
+        const checked = request !== null && typeof request === 'object' ? table.get(request) : undefined;
+        if (checked === undefined)
+            return { ok: false, code: 'unknown-request' };
+        return decide('login.confirm', checked, { decision: 'confirm', name: name !== false, picture: picture !== false });
+    }
+    return Object.freeze({ open, confirm, cancel });
 }
 /** The services the person logged into, in the order of their hosts. */
 export function loginsView(state) {
