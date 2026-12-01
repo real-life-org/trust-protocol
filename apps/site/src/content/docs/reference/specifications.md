@@ -8,7 +8,9 @@ The normative documents live in
 [`spec/`](https://github.com/real-life-org/trust-protocol/tree/main/spec) and
 render on GitHub with headings and anchors. Schemas, contexts and vectors sit
 beside them. The texts are frozen at the version named here and are brought
-up to date one flow at a time.
+up to date one flow at a time. Where the model behind a document is planned to
+change, the table links a direction note: it says where the model is heading
+and what is open, and it is not normative.
 
 <!-- spec-status -->
 What holds, part by part, is in [`spec/status.json`](https://github.com/real-life-org/trust-protocol/blob/main/spec/status.json) and at the top of each document. Where a specification text and the library disagree, the library with its vectors and flows holds until the text is brought up to date.
