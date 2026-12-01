@@ -24,7 +24,13 @@ The login on the holder, without the confirmation (experimental): opening a requ
 - The answer of a decision names apart: refused, decided (`now` or `before`), sent (`started`,
   `not-sent`, `unknown`), and the service's reply as `readReply` reads it. A commit of unknown
   outcome throws.
-- A closed holder: `open` asks before each fetch and answers `closed`; a decision rejects `closed`.
+- A closed holder: `open` begins no fetch, reads no clock and hands out nothing, and answers
+  `closed`, also where the holder was closed while `open` waited (for a fetch, a check, the state)
+  and where what it waited for failed with the holder; a decision rejects `closed`.
+- The login runs on the WebCrypto handle the holder resolved (`ports.crypto`), never on the
+  platform's beside it. For that `verify`, `create`, `rotate`, `deactivate` (did-log), `keyHash`,
+  `verifyService`, `checkRequestObject`, `jwsVerify` and `edVerify` take a `subtle`; without one they
+  use the platform's, as before.
 - `holder.logins()`: the services the person logged into.
 - The ids of gated acts are the engine's: `Engine.gated(name, input, carry, key)` forms the actId
   under `GATED_PREFIX` (`gated:`), `act` refuses an id under it with `actid-reserved` (the id read

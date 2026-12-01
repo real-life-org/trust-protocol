@@ -6,7 +6,9 @@
 // What one call can cause:
 //
 //   open(link)       two GETs (the service's log, then the Request Object),
-//                    outside the engine's queue. For a service the person
+//                    outside the engine's queue; once the holder is closed
+//                    `open` begins neither, reads no clock and hands out
+//                    nothing (`step`). For a service the person
 //                    logged into whose log is now deactivated, the gated act
 //                    `login.deactivated`: after a conflict the engine may
 //                    begin more than one commit, at most one lands, and
@@ -55,6 +57,10 @@
 // response: `open` refuses and nothing is sent or written, so that a scan
 // alone never posts and a signed code never fills the journal. (The login
 // profile names `subject_syntax_types_not_supported`; it is not sent.)
+//
+// Every hash and every signature check of the login runs on the WebCrypto
+// handle the holder resolved (`ports.crypto`), never on the platform's
+// beside it.
 //
 // The person's identifier is did:vh, fixed.
 import { b64uOf, jcs } from '../core.js';
@@ -289,26 +295,52 @@ export function loginEntry(engine, ports, subtle) {
         }
         throw new Error('login: no free id for the act login.deactivated: the journal keeps changing');
     }
+    /** what `step` answers where the holder is closed */
+    const CLOSED = Symbol('closed');
+    /**
+     * The one place at which `open` waits. A closed holder begins nothing
+     * (no GET, no reading of the clock, no reading of the state), and where
+     * the holder was closed while `open` waited, what came back is dropped:
+     * `open` goes on with nothing and answers `closed`, also where the thing
+     * it waited for failed because the app took it down with the holder (a
+     * transport that rejects, a clock that throws).
+     */
+    async function step(begin) {
+        if (engine.closed)
+            return CLOSED;
+        let value;
+        try {
+            value = await begin();
+        }
+        catch (e) {
+            if (engine.closed)
+                return CLOSED;
+            throw e;
+        }
+        return engine.closed ? CLOSED : value;
+    }
     async function open(link) {
         const read1 = readLink(link, address);
         if (!read1.ok)
             return no('link-invalid', read1.reason);
         const { clientId, did, requestUri, location } = read1;
-        if (engine.closed)
+        const log = await step(() => get(location.logUrl, { maxBytes: LOGIN_LIMITS.logBytes }));
+        if (log === CLOSED)
             return no('closed');
-        const log = await get(location.logUrl, { maxBytes: LOGIN_LIMITS.logBytes });
         if ('error' in log)
             return no('log-unavailable', log.error);
         if (log.status !== 200)
             return no('log-unavailable', `HTTP ${log.status}`);
-        const verified = await verifyService(did, log.text, new Date(time()));
+        const verified = await step(() => verifyService(did, log.text, new Date(time()), subtle));
+        if (verified === CLOSED)
+            return no('closed');
         if (!verified.ok)
             return no(verified.kind === 'unsupported' ? 'service-unsupported' : 'service-invalid', verified.reason);
         const service = verified.service;
         const facts = serviceOf(service);
         // the state held against the verified log, before anything else is fetched
-        const before = await read();
-        if (before === null)
+        const before = await step(read);
+        if (before === CLOSED || before === null)
             return no('closed');
         const standing = refusal(before.logins, facts);
         if (standing === 'newer' || standing === 'moved')
@@ -316,7 +348,9 @@ export function loginEntry(engine, ports, subtle) {
         if (facts.deactivated) {
             // a service the person logged into is kept as deactivated at once; for any other nothing is kept
             if (Object.hasOwn(before.logins.services, facts.scid) && before.logins.services[facts.scid].deactivated !== true) {
-                const kept = await keepDeactivated(service, facts);
+                const kept = await step(() => keepDeactivated(service, facts));
+                if (kept === CLOSED)
+                    return no('closed');
                 if (kept !== null)
                     return no(kept);
             }
@@ -324,9 +358,9 @@ export function loginEntry(engine, ports, subtle) {
         }
         if (standing !== null)
             return no(`service-${standing}`);
-        if (engine.closed)
+        const fetched = await step(() => get(requestUri, { maxBytes: LOGIN_LIMITS.requestBytes, accept: REQUEST_MEDIA_TYPE }));
+        if (fetched === CLOSED)
             return no('closed');
-        const fetched = await get(requestUri, { maxBytes: LOGIN_LIMITS.requestBytes, accept: REQUEST_MEDIA_TYPE });
         if ('error' in fetched)
             return no('request-unavailable', fetched.error);
         if (fetched.status !== 200)
@@ -334,17 +368,21 @@ export function loginEntry(engine, ports, subtle) {
         if (mediaType(fetched.type) !== REQUEST_MEDIA_TYPE)
             return no('request-unavailable', `served as ${mediaType(fetched.type) || 'no type'}, not as ${REQUEST_MEDIA_TYPE}`);
         // the window is checked at the time after the fetch
-        const request = await checkRequestObject(fetched.text.trim(), { clientId, service, nowS: Math.floor(time() / 1000) });
+        const request = await step(() => checkRequestObject(fetched.text.trim(), { clientId, service, nowS: Math.floor(time() / 1000), subtle }));
+        if (request === CLOSED)
+            return no('closed');
         if (!request.ok)
             return no('request-invalid', request.reason);
         const claims = request.claims;
         if (!subjectSupported(claims, SUBJECT_METHOD))
             return no('method-unsupported');
-        const attempt = await attemptKey(subtle, facts.scid, claims.state);
+        const attempt = await step(() => attemptKey(subtle, facts.scid, claims.state));
+        if (attempt === CLOSED)
+            return no('closed');
         // the moment the request is handed out: the state as it is now, then the window on the clock read now, with
         // nothing awaited between the two and the return. What happens from here to the decision the decision checks.
-        const state = await read();
-        if (state === null)
+        const state = await step(read);
+        if (state === CLOSED || state === null)
             return no('closed');
         const entry = Object.hasOwn(state.acts, GATED_PREFIX + decisionKey(attempt)) ? state.acts[GATED_PREFIX + decisionKey(attempt)] : undefined;
         if (entry !== undefined)
@@ -354,11 +392,11 @@ export function loginEntry(engine, ports, subtle) {
             return no(`service-${still}`);
         // at the clock and at the holder's time, which the decision will be held against as well
         const t = time();
-        if (!actable(facts, claims, t) || !actable(facts, claims, Math.max(t, state.lastWhen)))
-            return no('outside-window');
-        // the clock is the app's function: the holder is asked once more after it
+        // the clock is the app's function: the holder is asked once more after it, before its answer counts
         if (engine.closed)
             return no('closed');
+        if (!actable(facts, claims, t) || !actable(facts, claims, Math.max(t, state.lastWhen)))
+            return no('outside-window');
         const name = claims.client_metadata.client_name;
         const handle = Object.freeze({
             host: new URL(facts.origin).host,

@@ -140,11 +140,13 @@ const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
  * issue (`serviceOf`), both a TypeError. Nothing in `jwt` or `clientId`
  * makes this throw. "Not supported" is not decided here
  * (`subjectSupported`). The claims are this call's own, deeply frozen.
+ * `subtle` is the WebCrypto handle the signature is checked on (a holder
+ * passes the one it resolved); without one the platform's is used.
  */
 export async function checkRequestObject(jwt, o) {
     if (!isObj(o))
         throw new TypeError('checkRequestObject: the options are not an object');
-    const nowS = o.nowS, handle = o.service, clientId = o.clientId;
+    const nowS = o.nowS, handle = o.service, clientId = o.clientId, subtle = o.subtle;
     if (!Number.isSafeInteger(nowS))
         throw new TypeError('checkRequestObject: nowS is not a safe integer');
     const facts = serviceOf(handle);
@@ -163,7 +165,7 @@ export async function checkRequestObject(jwt, o) {
             return no(`the service DID does not name exactly one authentication key, #${SERVICE_KEY_FRAGMENT}, at its current head`);
         if (read.header.kid !== key.id)
             return no('kid is not the key of the service DID at its current head');
-        const checked = await jwsVerify(jwt, rawOfMultikey(key.multikey));
+        const checked = await jwsVerify(jwt, rawOfMultikey(key.multikey), subtle);
         if (!checked.ok)
             return no(checked.reason);
         const c = checked.payload;

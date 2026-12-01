@@ -39,8 +39,8 @@ const PLACEHOLDER = '{SCID}';
 const te = new TextEncoder();
 const SHA256 = [0x12, 0x20];
 /** base58btc(multihash(bytes, SHA-256)), without a multibase prefix. */
-async function mh(bytes) {
-    return base58(Uint8Array.from([...SHA256, ...await sha(bytes)]));
+async function mh(bytes, subtle) {
+    return base58(Uint8Array.from([...SHA256, ...await sha(bytes, subtle)]));
 }
 const isSha256Mh = (s) => {
     if (typeof s !== 'string')
@@ -48,13 +48,13 @@ const isSha256Mh = (s) => {
     const b = fromBase58(s);
     return b !== null && b.length === 34 && b[0] === 0x12 && b[1] === 0x20 && base58(b) === s;
 };
-const hashOf = async (o) => mh(te.encode(jcs(o)));
+const hashOf = async (o, subtle) => mh(te.encode(jcs(o)), subtle);
 /** The multikey of an Ed25519 public key: `z` + base58btc(0xed01 || key). */
 export const multikey = (pubRaw) => anchorOfEd(pubRaw).slice('did:key:'.length);
 /** The raw key of an Ed25519 multikey, or null. */
 export const rawOfMultikey = (mk) => typeof mk === 'string' ? edRawOfAnchor('did:key:' + mk) : null;
-/** The pre-rotation hash of a multikey: base58btc(multihash(multikey)). */
-export const keyHash = (mk) => mh(te.encode(mk));
+/** The pre-rotation hash of a multikey: base58btc(multihash(multikey)). `subtle`: see `subtleOf`. */
+export const keyHash = (mk, subtle) => mh(te.encode(mk), subtle);
 /** The DID of a log under a profile: the template with the SCID filled in. */
 export const didOf = (profile, scid) => profile.did.replaceAll(PLACEHOLDER, scid);
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -63,6 +63,19 @@ const METHOD = /^(.+:)(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 // `read`, `bad` and `elements` (caller-input.ts): a call's input read once, refusals as plain Errors
 const { read, bad } = callerInput();
 const optionsOf = (who, o) => typeof o === 'object' && o !== null ? o : bad(who, 'the options are not an object');
+/**
+ * The WebCrypto handle of a call, from the caller's options: every hash and
+ * every signature check of the call runs on it. A holder passes the handle
+ * it resolved; without one the platform's is used, at call time. Kept as
+ * the caller's object (its methods are called on it), never copied.
+ */
+function subtleOf(who, s) {
+    if (s === undefined)
+        return undefined;
+    if (typeof s !== 'object' || s === null || typeof s.digest !== 'function' || typeof s.importKey !== 'function' || typeof s.verify !== 'function')
+        bad(who, 'subtle is not a WebCrypto SubtleCrypto');
+    return s;
+}
 /** The caller's profile, every field read once, checked and frozen. */
 function profileOf(who, p) {
     if (typeof p !== 'object' || p === null)
@@ -168,10 +181,10 @@ export function assertLoginKeys(who, doc, expect) {
 }
 /** Sign an entry (without proof) with eddsa-jcs-2022, proofPurpose assertionMethod.
  *  A signer that fails, however, ends in an Error with the failure as its cause. */
-async function signEntry(who, body, signer, created = body.versionTime) {
+async function signEntry(who, body, signer, created = body.versionTime, subtle) {
     let signed;
     try {
-        signed = await diSignWith(anchorOfEd(signer.publicKey), signer.sign, body, created);
+        signed = await diSignWith(anchorOfEd(signer.publicKey), signer.sign, body, created, subtle);
     }
     catch (e) {
         throw new Error(`${who}: the signer failed`, { cause: e });
@@ -188,12 +201,12 @@ async function signEntry(who, body, signer, created = body.versionTime) {
  * check; every other rule is checked here. Exported from this file for its
  * direct test, not from the entry point.
  */
-export async function assertVerifies(who, log, profile, did, memo = new Map()) {
+export async function assertVerifies(who, log, profile, did, memo = new Map(), subtle) {
     const held = profileOf(who, profile);
     const nowMs = Date.parse(log[log.length - 1].versionTime);
     if (!Number.isFinite(nowMs))
         bad(who, 'the written log does not verify: the last versionTime is not a time');
-    const r = await check(log, { profile: held, nowMs, toleranceSec: 300, did }, memo);
+    const r = await check(log, { profile: held, nowMs, toleranceSec: 300, did, subtle }, memo);
     if (!r.ok)
         throw new Error(`${who}: the written log does not verify: ${r.kind} at entry ${r.at + 1}: ${r.reason}`);
 }
@@ -202,8 +215,8 @@ export async function assertVerifies(who, log, profile, did, memo = new Map()) {
  * entries is not compared with a clock here (the verifier's clock is the
  * consumer's); every other rule holds, else this throws.
  */
-async function continued(who, log, profile, memo) {
-    const r = await check(log, { profile, nowMs: 8.64e15, toleranceSec: 0 }, memo);
+async function continued(who, log, profile, memo, subtle) {
+    const r = await check(log, { profile, nowMs: 8.64e15, toleranceSec: 0, subtle }, memo);
     if (!r.ok)
         throw new Error(`${who}: the log to continue does not verify: ${r.kind} at entry ${r.at + 1}: ${r.reason}`);
     return r;
@@ -212,7 +225,7 @@ async function continued(who, log, profile, memo) {
  *  postcondition. Not in the entry point `did-log`: with `extraParameters`
  *  or a profile `verify` refuses it writes logs that break the rules. */
 export async function createUnchecked(o) {
-    const profileDid = o.profile.did, method = o.profile.method, time = o.time;
+    const profileDid = o.profile.did, method = o.profile.method, time = o.time, subtle = o.subtle;
     const signer = heldSigner(o.updateKey);
     const next = o.next.map((k) => new Uint8Array(k));
     const more = (o.moreUpdateKeys ?? []).map((k) => new Uint8Array(k));
@@ -225,16 +238,16 @@ export async function createUnchecked(o) {
             method,
             scid: PLACEHOLDER,
             updateKeys: [signer.publicKey, ...more].map(multikey),
-            nextKeyHashes: await Promise.all(next.map((k) => keyHash(multikey(k)))),
+            nextKeyHashes: await Promise.all(next.map((k) => keyHash(multikey(k), subtle))),
             ...extra,
         },
         state: didDocument(profileDid, authKey),
     };
     assertLoginKeys('create', prelim.state, authKey);
-    const scid = await hashOf(prelim);
+    const scid = await hashOf(prelim, subtle);
     const entry = replaceAll(prelim, PLACEHOLDER, scid);
-    entry.versionId = `1-${await hashOf(entry)}`; // versionId here is the SCID: the predecessor of the first entry
-    return [await signEntry('create', entry, signer)];
+    entry.versionId = `1-${await hashOf(entry, subtle)}`; // versionId here is the SCID: the predecessor of the first entry
+    return [await signEntry('create', entry, signer, undefined, subtle)];
 }
 /** Write the first entry (Create, steps 1 to 6). Every public key must be 32
  *  bytes; the result verifies under `profile`, else this throws. */
@@ -251,21 +264,22 @@ export async function create(options) {
             moreUpdateKeys: moreUpdateKeys === undefined ? undefined : keys32('create', 'moreUpdateKeys', moreUpdateKeys),
             authKey: key32('create', 'authKey', q.authKey),
             time: timeOf_('create', q.time),
+            subtle: subtleOf('create', q.subtle),
         });
     });
     const log = await createUnchecked(o);
-    await assertVerifies('create', log, o.profile, didOf(o.profile, log[0].parameters.scid));
+    await assertVerifies('create', log, o.profile, didOf(o.profile, log[0].parameters.scid), new Map(), o.subtle);
     return log;
 }
 /** One entry after `log`, signed by `signer`, whatever it says. */
-async function appendEntry(who, log, parameters, state, signer, time, created) {
+async function appendEntry(who, log, parameters, state, signer, time, created, subtle) {
     const prev = log[log.length - 1];
     if (!prev)
         throw new Error(`${who}: empty log`);
     const n = Number(prev.versionId.split('-')[0]) + 1;
     const body = { versionId: prev.versionId, versionTime: time, parameters: clone(parameters), state: clone(state) };
-    body.versionId = `${n}-${await hashOf(body)}`;
-    return [...log, await signEntry(who, body, signer, created)];
+    body.versionId = `${n}-${await hashOf(body, subtle)}`;
+    return [...log, await signEntry(who, body, signer, created, subtle)];
 }
 /** Append one entry, whatever it says. Nothing is checked here; `verify` does.
  *  Not in the entry point `did-log`: it writes entries that break the rules. */
@@ -310,17 +324,18 @@ export async function rotate(log, options) {
             next: keys32('rotate', 'next', q.next),
             authKey: authKey === undefined ? undefined : key32('rotate', 'authKey', authKey),
             time: timeOf_('rotate', q.time),
+            subtle: subtleOf('rotate', q.subtle),
         });
     });
     const memo = new Map();
-    const before = await continued('rotate', log, o.profile, memo);
+    const before = await continued('rotate', log, o.profile, memo, o.subtle);
     const head = before.head.doc;
     const state = o.authKey ? withAuthKey(head, o.authKey) : head;
     // no entry whose result the login cannot use, whatever the reason
     assertLoginKeys('rotate', state, o.authKey ?? loginKeys(head));
-    const parameters = { updateKeys: [multikey(o.signer.publicKey)], nextKeyHashes: await Promise.all(o.next.map((k) => keyHash(multikey(k)))) };
-    const out = await appendEntry('rotate', before.log, parameters, state, o.signer, o.time);
-    await assertVerifies('rotate', out, o.profile, before.did, memo);
+    const parameters = { updateKeys: [multikey(o.signer.publicKey)], nextKeyHashes: await Promise.all(o.next.map((k) => keyHash(multikey(k), o.subtle))) };
+    const out = await appendEntry('rotate', before.log, parameters, state, o.signer, o.time, undefined, o.subtle);
+    await assertVerifies('rotate', out, o.profile, before.did, memo, o.subtle);
     return out;
 }
 /** One second after `t`, as written: the fraction kept, `.000` dropped. */
@@ -347,19 +362,20 @@ export async function deactivate(log, options) {
             profile: profileOf('deactivate', q.profile),
             signer: signerOf('deactivate', q.signer),
             time: timeOf_('deactivate', q.time),
+            subtle: subtleOf('deactivate', q.subtle),
         });
     });
     const memo = new Map();
-    const before = await continued('deactivate', log, o.profile, memo);
+    const before = await continued('deactivate', log, o.profile, memo, o.subtle);
     const head = before.head.doc;
     let out = before.log;
     let t = o.time;
     if (before.head.nextKeyHashes.length > 0) {
-        out = await appendEntry('deactivate', out, { updateKeys: [multikey(o.signer.publicKey)], nextKeyHashes: [] }, head, o.signer, t);
+        out = await appendEntry('deactivate', out, { updateKeys: [multikey(o.signer.publicKey)], nextKeyHashes: [] }, head, o.signer, t, undefined, o.subtle);
         t = secondAfter('deactivate', t);
     }
-    out = await appendEntry('deactivate', out, { deactivated: true, updateKeys: [] }, head, o.signer, t);
-    await assertVerifies('deactivate', out, o.profile, before.did, memo);
+    out = await appendEntry('deactivate', out, { deactivated: true, updateKeys: [] }, head, o.signer, t, undefined, o.subtle);
+    await assertVerifies('deactivate', out, o.profile, before.did, memo, o.subtle);
     return out;
 }
 /** The JSON Lines form (one entry per line, `\n` after each). */
@@ -488,7 +504,7 @@ function syntaxOf(profile, id, memo) {
 export async function verify(raw, options) {
     const o = read('verify', () => {
         const q = optionsOf('verify', options);
-        const now = q.now, toleranceSec = q.toleranceSec, did = q.did;
+        const now = q.now, toleranceSec = q.toleranceSec, did = q.did, subtle = subtleOf('verify', q.subtle);
         const nowMs = now instanceof Date ? Date.prototype.getTime.call(now) : NaN;
         if (!Number.isFinite(nowMs))
             bad('verify', 'now is not a Date with a finite time');
@@ -496,7 +512,7 @@ export async function verify(raw, options) {
             bad('verify', 'toleranceSec is not a finite number from 0');
         if (did !== undefined && typeof did !== 'string')
             bad('verify', 'did is not a string');
-        return Object.freeze({ profile: profileOf('verify', q.profile), nowMs, toleranceSec: toleranceSec ?? 300, did: did });
+        return Object.freeze({ profile: profileOf('verify', q.profile), nowMs, toleranceSec: toleranceSec ?? 300, did: did, subtle });
     });
     return check(raw, o, new Map());
 }
@@ -536,7 +552,7 @@ async function check(raw, o, memo) {
     for (let i = 0; i < log.length; i++)
         if (deeperThan(log[i], MAX_DEPTH))
             return fail(i, `entry is nested deeper than ${MAX_DEPTH} levels`);
-    const profile = o.profile;
+    const profile = o.profile, subtle = o.subtle;
     const vhRules = profile.family === 'vh';
     // whole milliseconds: the comparison below reads the remainder as digits
     const limitMs = Math.floor(o.nowMs + o.toleranceSec * 1000);
@@ -637,7 +653,7 @@ async function check(raw, o, memo) {
                 if (!('updateKeys' in p) || !('nextKeyHashes' in p))
                     return fail(i, 'pre-rotation is active and updateKeys or nextKeyHashes is missing');
                 for (const k of p.updateKeys)
-                    if (!nextKeyHashes.includes(await keyHash(k)))
+                    if (!nextKeyHashes.includes(await keyHash(k, subtle)))
                         return fail(i, 'an update key was not committed to by the previous entry');
                 active = p.updateKeys;
             }
@@ -660,7 +676,7 @@ async function check(raw, o, memo) {
             if (vm !== `did:key:${mk}#${mk}` || !active.includes(mk))
                 return fail(i, 'proof is not by an authorized key');
             const { proof: _p, ...body } = e;
-            if (!await diVerify({ ...body, proof: pr }))
+            if (!await diVerify({ ...body, proof: pr }, undefined, subtle))
                 return fail(i, 'signature does not verify');
             // 3. versionId
             const m = typeof versionId === 'string' ? VERSION_ID.exec(versionId) : null;
@@ -677,13 +693,13 @@ async function check(raw, o, memo) {
                 if (!/^[1-9A-HJ-NP-Za-km-z]{46}$/.test(scid) || !isSha256Mh(scid))
                     return fail(i, 'scid is not a SHA-256 multihash of 46 characters');
                 const prelim = replaceAll({ ...body, versionId: PLACEHOLDER }, scid, PLACEHOLDER);
-                if (await hashOf(prelim) !== scid)
+                if (await hashOf(prelim, subtle) !== scid)
                     return fail(i, 'scid does not match the first entry');
                 did = didOf(profile, scid);
                 if (o.did !== undefined && o.did !== did)
                     return fail(i, 'the log is not the log of this DID');
             }
-            if (await hashOf({ ...body, versionId: i === 0 ? scid : prevId }) !== entryHash)
+            if (await hashOf({ ...body, versionId: i === 0 ? scid : prevId }, subtle) !== entryHash)
                 return fail(i, 'entryHash does not match');
             // 4. versionTime
             const t = timeOf(versionTime, !vhRules);

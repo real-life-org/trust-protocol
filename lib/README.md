@@ -452,11 +452,11 @@ and may change in any release.
   given. `jwsRead(compact)` checks the form without the signature: three
   parts of canonical base64url without padding, header and payload JSON
   objects with no member named twice, `alg` exactly `EdDSA`, no `crit`, a
-  64-byte signature, at most 256 KiB. `jwsVerify(compact, publicKey)` adds
+  64-byte signature, at most 256 KiB. `jwsVerify(compact, publicKey, subtle?)` adds
   the signature against a 32-byte Ed25519 key, `edVerify` is the raw check.
   None of the three readers throws.
 - **The verified service.** `locate(did)` turns a did:webvh into the HTTPS
-  location of its log. `verifyService(did, logText, now)` verifies that log
+  location of its log. `verifyService(did, logText, now, subtle?)` verifies that log
   (`verify` of `./did-log`) as the log of exactly that DID and, only for a
   log it takes, issues a `VerifiedService`: an empty frozen object.
   `serviceOf(handle)` reads what it stands for (DID, SCID, origin, log URL,
@@ -469,7 +469,7 @@ and may change in any release.
   (`decentralized_identifier:` and a did:webvh) and `request_uri` (https,
   no credentials, on the DID's origin), each once and not empty; any other
   parameter, a request by value among them, is refused, and nothing is
-  fetched. `checkRequestObject(jwt, { clientId, service, nowS })` checks a
+  fetched. `checkRequestObject(jwt, { clientId, service, nowS, subtle? })` checks a
   Request Object against a `VerifiedService`: the form of `jwsRead`, `typ`
   `oauth-authz-req+jwt`, `kid` the id of the one `authentication` key the
   service's head names, `<DID>#key-1` (a head with another key, or with a second
