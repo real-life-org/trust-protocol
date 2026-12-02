@@ -22,8 +22,9 @@ The start of an attempt (`./login-service`, experimental).
 - The starts are bounded (`limit`, 10 000 unless said otherwise) by a reservation in one row before
   anything is signed: for a clock that does not go back, at most `limit` reservations in any 300 s.
   A start beyond it answers `full`.
-- `requestObject(requestId)` answers the signed request while its attempt is open, by the clock of
-  the question, else null; whatever is asked for, nothing is written. `sweep()` removes the
+- `requestObject(requestId)` answers the signed request while its attempt is open, else null: the
+  rows and the clock are asked together, in one step that writes nothing; whatever is asked for,
+  nothing is written. `sweep()` removes the
   service's rows that have run out.
 - A service whose addresses a wallet could not use, or whose request would be longer than a wallet
   fetches, is refused when it is made. `signRequestObject` refuses a request longer than

@@ -759,7 +759,8 @@ experimental and may change in any release.
   service is made. A step whose
   end is not known rejects, and `start` does not repeat it: a new start
   is a new attempt. `requestObject(requestId)` answers the signed request
-  while its attempt is open, by the clock of the question, else null
+  while its attempt is open, else null: the rows and the clock are asked
+  together, in one step that writes nothing
   (the HTTP part serves it at `requestUri` with
   `loginResponseHeaders('request', …)`); whatever is asked for, nothing
   is written. `sweep()` removes the service's rows that have run out.

@@ -94,7 +94,8 @@
 //                  signature by `auth(n)`; a step that writes the four rows
 //                  or nothing; and where the attempt was created too late,
 //                  a step that closes it. At most three rounds.
-//   requestObject  two reads. Nothing is written, whatever is asked for.
+//   requestObject  a read, and a step that writes nothing. Nothing is written,
+//                  whatever is asked for.
 //   sweep          one sweep under the service's rows, alone in the order of
 //                  the instance.
 //
@@ -115,7 +116,7 @@ import { multikey, type Profile } from '../did-log/log.js'
 import { loginLink, requestLength, signRequestObject, windowFrom, type AttemptWindow } from './issue.js'
 import { CLIENT_NAME_MAX, REQUEST_LIFETIME_S, namesMethod, requestKeyOf, windowHolds } from './profile.js'
 import { selfCore, type SelfOptions, type ServiceSelf } from './self.js'
-import { step as stepOn } from './store.js'
+import { rowCopy, step as stepOn } from './store.js'
 import type { StepOutcome } from './store.js'
 import { LOGIN_LIMITS } from './transport.js'
 import { nonceOwnedBy, nonceRowOf, nonceSpent } from './verifier.js'
@@ -208,6 +209,9 @@ interface AttemptRow {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isMode = (v: unknown): v is LoginMode => v === 'cross-device' || v === 'same-device'
+/** Whether a text is one a row and a request can carry, by the rule the store copies rows with (no lone surrogate):
+ *  what a caller hands in is held to it before anything is reserved or signed. */
+const isRowText = (text: string): boolean => { try { rowCopy(text); return true } catch { return false } }
 
 /** The row of an attempt as this module wrote it, or undefined; a row of another form is a defect of the store. */
 function attemptOf (row: Json | undefined): AttemptRow | undefined {
@@ -250,7 +254,7 @@ export function createLoginService (options: LoginServiceOptions): LoginService 
   if (!namesMethod(method) || method === 'did') throw new TypeError(`${who}: profile is not a profile of did-log that names a DID method`)
   const methods: readonly string[] = Object.freeze([method])
   if (typeof randomOf !== 'function') throw new TypeError(`${who}: random is not a function`)
-  if (name !== undefined && (typeof name !== 'string' || name.length > CLIENT_NAME_MAX)) throw new TypeError(`${who}: name is not text of at most ${CLIENT_NAME_MAX} characters`)
+  if (name !== undefined && (typeof name !== 'string' || name.length > CLIENT_NAME_MAX || !isRowText(name))) throw new TypeError(`${who}: name is not well-formed text of at most ${CLIENT_NAME_MAX} characters`)
   if (pathsGiven !== undefined && !isObj(pathsGiven)) throw new TypeError(`${who}: paths is not { response, request }`)
   const response: unknown = pathsGiven === undefined ? LOGIN_PATHS.response : pathsGiven.response
   const request: unknown = pathsGiven === undefined ? LOGIN_PATHS.request : pathsGiven.request
@@ -380,18 +384,26 @@ export function createLoginService (options: LoginServiceOptions): LoginService 
     if (!isMode(mode)) return invalid('mode is not cross-device or same-device')
     let binding: unknown
     try { binding = o === undefined || o === null ? undefined : (o as { binding?: unknown }).binding } catch { return invalid('binding cannot be read') }
-    if (binding !== undefined && (typeof binding !== 'string' || binding === '' || binding.length > BINDING_MAX)) return invalid(`binding is not text of 1 to ${BINDING_MAX} characters`)
+    if (binding !== undefined && (typeof binding !== 'string' || binding === '' || binding.length > BINDING_MAX || !isRowText(binding))) return invalid(`binding is not well-formed text of 1 to ${BINDING_MAX} characters`)
     return self.shared(() => startNow(mode, binding as string | undefined))
   }
 
   async function requestObject (requestId: unknown): Promise<string | null> {
     if (typeof requestId !== 'string' || !ID.test(requestId)) return null
-    const named = await store.read(requestKey(requestId))
+    // which attempt the id names is read first: a step names its rows before it runs
+    const R = requestKey(requestId)
+    const named = await store.read(R)
     if (!isObj(named) || typeof named.state !== 'string') return null
-    // the row named is asked whether it is this request's: an id points at a state, and a state may be another attempt's by now
-    const attempt = attemptOf(await store.read(attemptKey(named.state)))
-    if (attempt === undefined || attempt.requestId !== requestId || attempt.closed === true) return null
-    return windowHolds(attempt.window, now()) ? attempt.jwt : null
+    const state = named.state, A = attemptKey(state)
+    // Then one step, which writes nothing: the id still names that attempt, the attempt is this request's and
+    // open, and its window holds, all of it asked of the rows and the clock of one moment. (An id points at a
+    // state, and a state may be another attempt's by now; an attempt read a while ago may be closed or gone.)
+    return stepOn(store, [R, A], now, (rows, at): StepOutcome<string | null> => {
+      const still = rows.get(R)
+      const attempt = attemptOf(rows.get(A))
+      if (!isObj(still) || still.state !== state || attempt === undefined || attempt.requestId !== requestId || attempt.closed === true) return { result: null }
+      return { result: windowHolds(attempt.window, at) ? attempt.jwt : null }
+    })
   }
 
   // alone in the order of the instance: no start of this instance is between its creating step and its answer then
