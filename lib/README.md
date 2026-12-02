@@ -682,6 +682,10 @@ experimental and may change in any release.
   `update(n)` as its update key, and commits to `update(n + 1)`. `open`
   holds the keys against the head and throws where they differ, and signs
   nothing. The first entry has index 0 and every key change adds one. A
+  log opened on an empty store (an export, a restore) is continued with
+  the same keys as in the store it came from: `open` finds the index from
+  the keys, and where the head fits more than one number (a provider
+  whose keys repeat) it installs nothing and throws. A
   head that is not deactivated is taken only where the service can use
   it: its one login key is `<DID>#key-1`, the key a wallet reads a request
   by, and its document has one verification method, the only entry of

@@ -21,7 +21,10 @@
 //              and `update(n)` as its one update key, and commits to
 //              `update(n + 1)`. The first entry has index 0 and every key
 //              change adds one; a log whose keys were numbered otherwise
-//              is not one this module opens. `open` holds the keys against
+//              is not one this module opens, and neither is one whose
+//              head fits more than one number (keys that repeat): a log
+//              opened on an empty store is continued with the same keys
+//              as in the store it came from, or it is not installed. `open` holds the keys against
 //              the head and throws where they differ; a change checks,
 //              before anything signs, that the key it signs with is the one
 //              the head committed to. So nothing here signs with a key the
@@ -75,9 +78,10 @@
 //
 //   open       a read. Where a log is kept: `auth(n)`, `update(n)`,
 //              `update(n + 1)` against its head (none for a deactivated
-//              one). At a first opening before that: for n from 0, `auth(n)`
-//              and, where it is the head's, `update(n)`, `update(n + 1)`,
-//              until all three fit; one step that installs the log (or
+//              one). At a first opening before that: for every n below
+//              the number of entries, `auth(n)` and, where it is the
+//              head's, `update(n)`, `update(n + 1)`; one step that
+//              installs the log (or
 //              finds one installed meanwhile); a second read. No signature.
 //   didLog     a read, without a verification.
 //   rotateKey  a read; `update(n + 1)`, `update(n + 2)`, `auth(n + 1)`; one
@@ -219,15 +223,28 @@ export function selfCore(options) {
         if (why !== null)
             throw new Error(`login service: ${why}`);
     }
-    /** Which of the service's keys a head names: the first n whose three keys are the head's. Throws where there is none. */
+    /**
+     * Which of the service's keys a head names: the one number below the
+     * number of entries whose three keys are the head's. Throws where there
+     * is none, and where there is more than one (keys that repeat): the
+     * next key change would then depend on the number guessed, and two
+     * stores opened on one log would continue it with different keys.
+     */
     async function indexOf(r) {
         const why = unusable(r);
         if (why !== null)
             throw new Error(`login service: ${why}`);
-        for (let n = 0; n < r.facts.versions; n++)
-            if (await misfit(r, n) === null)
-                return n;
-        throw new Error('login service: the head names none of the service keys: for no n below the number of entries are keys.auth(n), keys.update(n) and keys.update(n + 1) its login key, its update key and its commitment');
+        let found;
+        for (let n = 0; n < r.facts.versions; n++) {
+            if (await misfit(r, n) !== null)
+                continue;
+            if (found !== undefined)
+                throw new Error(`login service: the head fits more than one number of the service keys (${found} and ${n}); which keys continue the log cannot be told from it`);
+            found = n;
+        }
+        if (found === undefined)
+            throw new Error('login service: the head names none of the service keys: for no n below the number of entries are keys.auth(n), keys.update(n) and keys.update(n + 1) its login key, its update key and its commitment');
+        return found;
     }
     /** Whether `shorter` is `longer` or a beginning of it (each entry hash covers the entry before it). */
     const beginsWith = (longer, shorter) => shorter.versions <= longer.versions && longer.versionIds[shorter.versions - 1] === shorter.head;
@@ -304,12 +321,21 @@ export function selfCore(options) {
             throw new Error(`login service: the service's clock gives a time a log cannot carry: ${end}`);
         const early = validFromOf(end);
         // the one way to the key's signature: asked at the call itself, for every signature of the change
-        const refused = { is: false };
+        // (did-log reports whatever a signer throws as the signer's failure: what the clock said is kept here)
+        let refused;
         const asked = Object.freeze({
             publicKey: signer.publicKey,
             sign: async (bytes) => {
-                if (now() < early) {
-                    refused.is = true;
+                let at;
+                try {
+                    at = now();
+                }
+                catch (clock) {
+                    refused = { clock };
+                    throw clock;
+                }
+                if (at < early) {
+                    refused = 'early';
                     throw new Error('login service: the entry lies ahead of the service\'s clock');
                 }
                 return signer.sign(bytes);
@@ -321,8 +347,12 @@ export function selfCore(options) {
             out = await write(entries, asked, n, time);
         }
         catch (e) {
-            if (refused.is)
+            const why = refused;
+            if (why === 'early')
                 return Object.freeze({ kind: 'early', from: early });
+            // a clock that gave no time is the clock's error (a TypeError), as everywhere else
+            if (why !== undefined)
+                throw why.clock;
             throw e;
         }
         // what is published is the text kept and, after it, the new entries: what was served stays as it was served

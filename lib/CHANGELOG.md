@@ -12,7 +12,9 @@ The service's own identifier (`./login-service`, experimental).
   (`keys.auth(n)` the one login key, `keys.update(n)` the update key, `keys.update(n + 1)` the
   commitment) and throws where they differ. A head that is not deactivated is taken only where the
   service can use it: its one login key is `<DID>#key-1` (the key a wallet reads a request by) and
-  its document is one a key change can continue. `didLog()` answers the log as it is served (JSON
+  its document is one a key change can continue. A log whose head fits more than one number of the
+  keys (a provider whose keys repeat) is not installed: opened on an empty store, a log is continued
+  with the same keys as in the store it came from. `didLog()` answers the log as it is served (JSON
   Lines).
 - `rotateKey()` and `deactivate()` continue the log through signing capabilities (`ServiceKeys`:
   `update(n)`, `auth(n)`). Each is built on a reading of the row and published in a step that holds
