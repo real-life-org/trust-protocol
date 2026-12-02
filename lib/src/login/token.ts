@@ -13,15 +13,16 @@
 // `<DID>?versionId=<head>#key-1`; the head's document names exactly one key
 // a login can use, `<DID>#key-1` (`loginKeys`); `iss` and `sub` the DID;
 // `aud` the service's whole `client_id`; the nonce of the attempt; `exp`
-// exactly `TOKEN_LIFETIME_S` after `iat`; and every claim canonical JSON
-// (JCS), so that what is handed on can be kept and copied.
+// exactly `TOKEN_LIFETIME_S` after `iat`; and the claims canonical JSON
+// (JCS) of at most 32 levels, so that what is handed on can be kept and
+// copied.
 //
 // `readProfileClaims` takes the name and the picture out of a checked
 // token, each only where the one rule of login/given.ts takes it.
 
 import { jcs } from '../core.js'
 import type { Json } from '../core.js'
-import { loginKeys, type Version } from '../did-log/log.js'
+import { MAX_DEPTH, deeperThan, loginKeys, type Version } from '../did-log/log.js'
 import { jwsRead, jwsVerify } from '../jws.js'
 import { freezeDeep } from '../util-freeze.js'
 import { givenOf, own, type LoginProfile } from './given.js'
@@ -86,8 +87,10 @@ export async function checkIdToken (token: unknown, expected: TokenExpectation):
     const iat: unknown = c.iat, exp: unknown = c.exp
     if (!Number.isSafeInteger(iat) || !Number.isSafeInteger(exp)) return no('iat or exp is not a whole number of seconds')
     if ((exp as number) !== (iat as number) + TOKEN_LIFETIME_S) return no(`exp is not ${TOKEN_LIFETIME_S} s after iat`)
-    // the claims are handed on, kept in rows and copied: only as canonical JSON (a lone surrogate, for one, is
-    // JSON text and has no canonical form)
+    // The claims are handed on, kept in rows and copied, inside other values and by code that walks them: so they
+    // are taken only within the depth an entry of a log may have (asked without recursion), and only as canonical
+    // JSON (a lone surrogate, for one, is JSON text and has no canonical form).
+    if (deeperThan(c, MAX_DEPTH)) return no(`a claim is nested deeper than ${MAX_DEPTH} levels`)
     try { jcs(c as Json) } catch { return no('a claim is not canonical JSON') }
     return { ok: true, iat: iat as number, exp: exp as number, claims: freezeDeep(c) as Readonly<Record<string, unknown>> }
   } catch {

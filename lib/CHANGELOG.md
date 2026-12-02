@@ -14,8 +14,8 @@ experimental).
   in the order of the transactions. The adapter is handed no clock and no result: the library reads
   the clock and decides inside the transaction, in every run. `memoryLoginStock()` is the stock in
   memory.
-- `checkIdToken` refuses a token with a claim that is no canonical JSON (a lone surrogate, for one):
-  what it hands on is kept in rows and copied.
+- `checkIdToken` refuses a token with a claim that is no canonical JSON (a lone surrogate, for one)
+  or that is nested deeper than 32 levels: what it hands on is kept in rows and copied.
 - `loginStoreContract(open, { test, assert })` in `./testing`: the contract as a suite for a
   service's own adapter, run with two connections on one stock.
 - `createVerifier({ profile, audience, now, store, random? })`: `issueNonce()`, `login({ log, token,
