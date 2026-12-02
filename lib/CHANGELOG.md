@@ -10,8 +10,8 @@ experimental).
   what it returns. Transactions that share a row run one after the other (also for a row that does
   not exist yet, and across connections); a store that runs `change` again writes what the run it
   commits returned; the rows land together or not at all; a transaction ends written, `failed`
-  (nothing written) or `unknown` (`LoginStoreError`). `sweep(now)` removes rows that have run out,
-  in the order of the transactions. The adapter is handed no clock and no result: the library reads
+  (nothing written) or `unknown` (`LoginStoreError`). `sweep(prefix, now)` removes the rows under a
+  prefix that have run out, in the order of the transactions, and no row outside it. The adapter is handed no clock and no result: the library reads
   the clock and decides inside the transaction, in every run. `memoryLoginStock()` is the stock in
   memory.
 - `checkIdToken` refuses a token with a claim that is no canonical JSON (a lone surrogate, for one)
@@ -30,7 +30,7 @@ experimental).
   to four, one place per branch); what continues the log kept is still kept. A token or a nonce that
   is no text never keeps the log from being read. `sweep()` removes the nonces that have run out.
   The rows of a verifier stand under its audience: services that share a stock of rows share no
-  nonce and no identifier.
+  nonce and no identifier, and each sweeps its own rows by its own clock.
 
 ## 0.34.0
 

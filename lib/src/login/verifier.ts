@@ -62,8 +62,8 @@
 //
 // The rows of a verifier stand under its audience (`idKey`, `nonceKey`):
 // several services may share one stock of rows, and none sees a nonce or an
-// identifier of another. (`sweep` of the store removes whatever has run
-// out, of every audience; a row that has run out is of no use to any.)
+// identifier of another, and `sweep` removes only this verifier's own rows,
+// by its own clock (two services on one stock need no common time).
 //
 // The profile handed in is the caller's object and is read at every login
 // (did-log copies what it reads): it must not change while the verifier is
@@ -160,7 +160,8 @@ export interface Verifier {
   login (input: { log: unknown, token: unknown, nonce: unknown }): Promise<LoginResult>
   /** What the service holds of an identifier (a copy), or undefined. */
   holding (did: string): Promise<Held | undefined>
-  /** Remove the nonces that have run out (`LoginStore.sweep` at the verifier's clock); answers how many rows went.
+  /** Remove this verifier's own rows that have run out, its nonces (`LoginStore.sweep` under the verifier's
+   *  audience, at the verifier's clock: no row of another service on the same stock); answers how many rows went.
    *  Nothing here calls it: a service does, from time to time. */
   sweep (): Promise<number>
 }
@@ -235,7 +236,7 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
   const mine: LoginStore = {
     transact: (keys, change) => Reflect.apply(transactOf, store, [keys, change]) as Promise<void>,
     read: (key) => Reflect.apply(readOf, store, [key]) as Promise<Json | undefined>,
-    sweep: (at) => Reflect.apply(sweepOf, store, [at]) as Promise<number>,
+    sweep: (prefix, at) => Reflect.apply(sweepOf, store, [prefix, at]) as Promise<number>,
   }
   const step = <T>(keys: readonly string[], clock: () => number, decide: Decide<T>): Promise<T> => stepOn(mine, keys, clock, decide)
   const read = mine.read
@@ -359,7 +360,7 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
   }
 
   async function sweep (): Promise<number> {
-    return mine.sweep(now())
+    return mine.sweep(scopeOf(audience), now())
   }
 
   async function holding (did: string): Promise<Held | undefined> {

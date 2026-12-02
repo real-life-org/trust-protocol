@@ -38,10 +38,13 @@
 //                 with `LoginStoreError('failed')`: nothing was written; or
 //                 with `LoginStoreError('unknown')`: it may have been
 //                 written (the answer of the database was lost).
-//   `sweep`       removes rows that have run out, in the same order as the
-//                 transactions: a row a transaction has renewed before the
-//                 sweep reaches it stays, and a transaction after the sweep
-//                 finds the row gone.
+//   `sweep`       removes the rows under a prefix of their keys that have
+//                 run out at a time, and no row outside that prefix: who
+//                 sweeps judges by its own clock, and only its own rows.
+//                 It stands in the same order as the transactions: a row
+//                 a transaction has renewed before the sweep reaches it
+//                 stays, and a transaction after the sweep finds the row
+//                 gone.
 //
 // The suite `loginStoreContract` (login/store-contract.ts) holds an adapter
 // to this with two connections on one stock of data. What it cannot force
@@ -61,7 +64,8 @@
 // contract (the stock in memory refuses it).
 //
 // A row whose value is an object with a number under `expires` is removed
-// by `sweep(now)` once `expires <= now`. Nothing else removes a row.
+// by `sweep(prefix, now)` once `expires <= now`, where its key begins with
+// `prefix`. Nothing else removes a row.
 
 import { jcs } from '../core.js'
 import type { Json } from '../core.js'
@@ -96,8 +100,9 @@ export interface LoginStore {
   transact (keys: readonly string[], change: Change): Promise<void>
   /** One row as it is committed (a copy), outside any transaction; undefined where there is none. */
   read (key: string): Promise<Json | undefined>
-  /** Remove every row whose value is an object with a number `expires <= now`; answers how many. */
-  sweep (now: number): Promise<number>
+  /** Remove every row whose key begins with `prefix` (text, not empty) and whose value is an object with a
+   *  number `expires <= now`; answers how many. */
+  sweep (prefix: string, now: number): Promise<number>
 }
 
 /** The keys of a transaction, read once and checked: the caller's error throws a TypeError. */
@@ -224,10 +229,11 @@ export function memoryLoginStock (): MemoryLoginStock {
           const text = rows.get(key)
           return text === undefined ? undefined : JSON.parse(text) as Json
         },
-        async sweep (now: number): Promise<number> {
+        async sweep (prefix: string, now: number): Promise<number> {
+          if (typeof prefix !== 'string' || prefix === '') throw new TypeError('login store: the prefix of a sweep is text and not empty')
           if (running) throw new Error('login store: a sweep was begun inside a transaction')
           let n = 0
-          for (const [k, text] of rows) if (rowExpired(JSON.parse(text) as Json, now)) { rows.delete(k); n++ }
+          for (const [k, text] of rows) if (k.startsWith(prefix) && rowExpired(JSON.parse(text) as Json, now)) { rows.delete(k); n++ }
           return n
         },
       }

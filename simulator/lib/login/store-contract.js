@@ -163,14 +163,19 @@ export function loginStoreContract(open, { test, assert }) {
             assert.equal(j([p, q].sort()), j(['first', `second after ${kept}`].sort()), `round ${round}: one first contact, the other saw it`);
         }
     });
-    test('login store contract: sweep removes the rows that have run out, and no other', async () => {
+    test('login store contract: sweep removes the rows under its prefix that have run out, and no other', async () => {
         const { a, b } = await two();
-        await a.transact(['old', 'edge', 'young', 'plain', 'text', 'list'], () => ({ old: { expires: 10 }, edge: { expires: 20 }, young: { expires: 21 }, plain: { v: 1 }, text: 'expires', list: [{ expires: 1 }] }));
-        assert.equal(await b.sweep(20), 2);
-        assert.equal(await a.read('old'), undefined);
-        assert.equal(await a.read('edge'), undefined);
-        assert.ok(await a.read('young') !== undefined && await a.read('plain') !== undefined && await a.read('text') !== undefined && await a.read('list') !== undefined);
-        assert.equal(await b.sweep(20), 0);
+        await a.transact(['s/old', 's/edge', 's/young', 's/plain', 's/text', 's/list'], () => ({ 's/old': { expires: 10 }, 's/edge': { expires: 20 }, 's/young': { expires: 21 }, 's/plain': { v: 1 }, 's/text': 'expires', 's/list': [{ expires: 1 }] }));
+        // rows of another prefix that have run out by the same time, one of them a prefix's namesake
+        await a.transact(['t/old', 's', 'S/old', 'x/s/old'], () => ({ 't/old': { expires: 1 }, s: { expires: 1 }, 'S/old': { expires: 1 }, 'x/s/old': { expires: 1 } }));
+        assert.equal(await b.sweep('s/', 20), 2);
+        assert.equal(await a.read('s/old'), undefined);
+        assert.equal(await a.read('s/edge'), undefined);
+        assert.ok(await a.read('s/young') !== undefined && await a.read('s/plain') !== undefined && await a.read('s/text') !== undefined && await a.read('s/list') !== undefined);
+        assert.equal(j([await a.read('t/old'), await a.read('s'), await a.read('S/old'), await a.read('x/s/old')]), j([{ expires: 1 }, { expires: 1 }, { expires: 1 }, { expires: 1 }]), 'no row outside the prefix, whatever its time');
+        assert.equal(await b.sweep('s/', 20), 0);
+        assert.equal(await b.sweep('t/', 20), 1);
+        await rejects(b.sweep('', 20), (e) => e instanceof TypeError, 'a sweep without a prefix');
     });
     test('login store contract: sweep stands in the order of the transactions: a row renewed before the sweep stays, and a transaction after the sweep finds it gone', async () => {
         for (let round = 0; round < 12; round++) {
@@ -181,14 +186,14 @@ export function loginStoreContract(open, { test, assert }) {
             let renewing, sweeping;
             if (round % 3 === 0) {
                 renewing = renew();
-                sweeping = b.sweep(50);
+                sweeping = b.sweep('row', 50);
             }
             else if (round % 3 === 1) {
-                sweeping = b.sweep(50);
+                sweeping = b.sweep('row', 50);
                 renewing = renew();
             }
             else {
-                sweeping = b.sweep(50);
+                sweeping = b.sweep('row', 50);
                 renewing = Promise.resolve().then(renew);
             }
             const [renewed, swept] = await Promise.all([renewing, sweeping]);

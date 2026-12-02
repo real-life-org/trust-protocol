@@ -657,7 +657,8 @@ experimental and may change in any release.
   verified before the step:
   how many answers a sender may make a service verify is the service's to
   bound, in front of the verifier.
-  `sweep()` removes the nonces that have run out; the service calls it.
+  `sweep()` removes this verifier's own nonces that have run out, by its
+  own clock; the service calls it.
   An identifier with two valid continuations is contested for
   good: no login for it is admitted, its owner's neither, and its row must
   not be deleted (one of the branches would come back as a first contact);

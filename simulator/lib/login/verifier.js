@@ -64,8 +64,8 @@
 //
 // The rows of a verifier stand under its audience (`idKey`, `nonceKey`):
 // several services may share one stock of rows, and none sees a nonce or an
-// identifier of another. (`sweep` of the store removes whatever has run
-// out, of every audience; a row that has run out is of no use to any.)
+// identifier of another, and `sweep` removes only this verifier's own rows,
+// by its own clock (two services on one stock need no common time).
 //
 // The profile handed in is the caller's object and is read at every login
 // (did-log copies what it reads): it must not change while the verifier is
@@ -151,7 +151,7 @@ export function verifierCore(options) {
     const mine = {
         transact: (keys, change) => Reflect.apply(transactOf, store, [keys, change]),
         read: (key) => Reflect.apply(readOf, store, [key]),
-        sweep: (at) => Reflect.apply(sweepOf, store, [at]),
+        sweep: (prefix, at) => Reflect.apply(sweepOf, store, [prefix, at]),
     };
     const step = (keys, clock, decide) => stepOn(mine, keys, clock, decide);
     const read = mine.read;
@@ -304,7 +304,7 @@ export function verifierCore(options) {
         });
     }
     async function sweep() {
-        return mine.sweep(now());
+        return mine.sweep(scopeOf(audience), now());
     }
     async function holding(did) {
         if (typeof did !== 'string' || did === '')

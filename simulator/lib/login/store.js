@@ -40,10 +40,13 @@
 //                 with `LoginStoreError('failed')`: nothing was written; or
 //                 with `LoginStoreError('unknown')`: it may have been
 //                 written (the answer of the database was lost).
-//   `sweep`       removes rows that have run out, in the same order as the
-//                 transactions: a row a transaction has renewed before the
-//                 sweep reaches it stays, and a transaction after the sweep
-//                 finds the row gone.
+//   `sweep`       removes the rows under a prefix of their keys that have
+//                 run out at a time, and no row outside that prefix: who
+//                 sweeps judges by its own clock, and only its own rows.
+//                 It stands in the same order as the transactions: a row
+//                 a transaction has renewed before the sweep reaches it
+//                 stays, and a transaction after the sweep finds the row
+//                 gone.
 //
 // The suite `loginStoreContract` (login/store-contract.ts) holds an adapter
 // to this with two connections on one stock of data. What it cannot force
@@ -63,7 +66,8 @@
 // contract (the stock in memory refuses it).
 //
 // A row whose value is an object with a number under `expires` is removed
-// by `sweep(now)` once `expires <= now`. Nothing else removes a row.
+// by `sweep(prefix, now)` once `expires <= now`, where its key begins with
+// `prefix`. Nothing else removes a row.
 import { jcs } from '../core.js';
 export class LoginStoreError extends Error {
     code;
@@ -191,12 +195,14 @@ export function memoryLoginStock() {
                     const text = rows.get(key);
                     return text === undefined ? undefined : JSON.parse(text);
                 },
-                async sweep(now) {
+                async sweep(prefix, now) {
+                    if (typeof prefix !== 'string' || prefix === '')
+                        throw new TypeError('login store: the prefix of a sweep is text and not empty');
                     if (running)
                         throw new Error('login store: a sweep was begun inside a transaction');
                     let n = 0;
                     for (const [k, text] of rows)
-                        if (rowExpired(JSON.parse(text), now)) {
+                        if (k.startsWith(prefix) && rowExpired(JSON.parse(text), now)) {
                             rows.delete(k);
                             n++;
                         }
