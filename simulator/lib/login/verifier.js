@@ -30,8 +30,10 @@
 // clears it, and a service must not delete the row: deleted, one of the
 // branches would come back as a first contact). Beside the log kept, the
 // first branch that contradicted it is always kept as evidence, further
-// ones up to `EVIDENCE_MAX`; a branch beyond that is contested all the
-// same.
+// ones up to `EVIDENCE_MAX`, one place per branch (its longest log); a
+// branch beyond that is contested all the same. A contested identifier
+// still keeps what continues the log kept, a deactivation of that branch
+// for one.
 //
 // At a first contact a log is kept only with a login that is admitted. For
 // an identifier the service never admitted nothing is kept, a deactivation
@@ -76,8 +78,10 @@ export const NONCE_MAX = 128;
 export const EVIDENCE_MAX = 4;
 /** The longest log of an identifier a verifier takes, in characters of its JSON. */
 export const IDENTIFIER_LOG_MAX = 256 * 1024;
-export const idKey = (did) => `login/id/${did}`;
-export const nonceKey = (nonce) => `login/nonce/${nonce}`;
+/** The prefixes of the verifier's rows: every row under them is the verifier's own. */
+const ID_PREFIX = 'login/id/', NONCE_PREFIX = 'login/nonce/';
+export const idKey = (did) => `${ID_PREFIX}${did}`;
+export const nonceKey = (nonce) => `${NONCE_PREFIX}${nonce}`;
 /** How a verified copy stands to the log kept ("Comparing Copies of a DID Log"): one `versionId` decides, because each
  *  entry hash covers the entry before it. */
 function relate(held, copy) {
@@ -169,29 +173,28 @@ export function verifierCore(options) {
         // the hooks' parts, read once
         const keysOf = hooks.keys, before = hooks.before, admitBy = hooks.admit;
         const extra = keysOf === undefined ? [] : [...keysOf];
-        // a private copy before anything else: nothing the caller changes later reaches what is checked or kept
-        let input;
-        try {
-            const text = JSON.stringify({ log: raw?.log, token: raw?.token, nonce: raw?.nonce });
-            if (text.length > IDENTIFIER_LOG_MAX * 2)
-                return invalid('the answer is too long');
-            input = JSON.parse(text);
-        }
-        catch {
-            return invalid('the answer is not JSON data');
-        }
+        // The verifier's rows are its own, all of them: a hook names none under either of its prefixes, of this login
+        // or of another (the caller's error, before anything is read)
+        if (extra.some((k) => typeof k !== 'string' || k.startsWith(ID_PREFIX) || k.startsWith(NONCE_PREFIX)))
+            throw new TypeError('login verifier: the hooks name a row of the verifier');
+        // Each part of the answer is taken on its own, before anything waits, so that nothing the caller changes later
+        // reaches what is checked or kept, and so that one part cannot stand in the way of another: a token or a nonce
+        // that is no text is no token and no nonce, and the log is still read.
+        const given = raw?.nonce, tokenGiven = raw?.token;
         let logText;
         try {
-            logText = JSON.stringify(input.log);
+            logText = JSON.stringify(raw?.log);
         }
         catch {
             return invalid('the log is not JSON data');
         }
-        if (typeof logText !== 'string' || logText.length > IDENTIFIER_LOG_MAX)
+        if (typeof logText !== 'string')
+            return invalid('the log is not JSON data');
+        if (logText.length > IDENTIFIER_LOG_MAX)
             return invalid(`log: longer than ${IDENTIFIER_LOG_MAX} characters`);
+        const input = { log: JSON.parse(logText), token: typeof tokenGiven === 'string' ? tokenGiven : undefined };
         // A nonce names a row: one that is no text, empty, or longer than any this verifier issued names none. The
         // answer is still read: a log that continues one the service keeps is kept whatever the nonce.
-        const given = input.nonce;
         const nonce = typeof given === 'string' && given !== '' && given.length <= NONCE_MAX ? given : null;
         const NONCE = nonce === null ? null : nonceKey(nonce);
         const check = await verify(input.log, { profile, now: new Date(now()), ...(subtle !== undefined ? { subtle } : {}) });
@@ -207,8 +210,6 @@ export function verifierCore(options) {
             ? { ok: false, reason: noNonce }
             : await checkIdToken(input.token, { did, head, audience, nonce, ...(subtle !== undefined ? { subtle } : {}) });
         const ID = idKey(did);
-        if (extra.includes(ID) || (NONCE !== null && extra.includes(NONCE)))
-            throw new TypeError('login verifier: the hooks name a row of the verifier');
         return step([ID, ...(NONCE === null ? [] : [NONCE]), ...extra], now, (rows, at) => {
             // the hooks are handed their own rows (the step's own copies, as the store gives them): the rows of the
             // verifier are not theirs to see or to change
@@ -262,14 +263,26 @@ export function verifierCore(options) {
             const rel = relate(held.log, log);
             if (rel === 'diverges') {
                 // A second valid continuation: kept as evidence beside the log kept; from now on no login for this DID is
-                // admitted. The first branch that contradicted is always kept, further ones up to the bound.
+                // admitted. One place per branch: a log that is a branch already kept, or a shorter copy of it, takes none,
+                // and a longer one takes its place. The first branch that contradicted always has a place; further
+                // branches up to the bound.
                 const evidence = [...held.evidence];
-                if (evidence.length < EVIDENCE_MAX && !evidence.some((e) => headOf(e) === headOf(log)))
-                    evidence.push(log);
+                const at = evidence.findIndex((e) => relate(e, log) !== 'diverges');
+                if (at === -1) {
+                    if (evidence.length < EVIDENCE_MAX)
+                        evidence.push(log);
+                }
+                else if (relate(evidence[at], log) === 'extends')
+                    evidence[at] = log;
                 return { write: { [ID]: { ...held, evidence, contested: true } }, result: { kind: 'contested', did, held: held.head } };
             }
-            if (held.contested)
-                return { result: { kind: 'contested', did, held: held.head } };
+            if (held.contested) {
+                // contested stays, and so does the rule that what continues the log kept is kept (a deactivation of that
+                // branch, for one); nothing is admitted
+                if (rel !== 'extends')
+                    return { result: { kind: 'contested', did, held: held.head } };
+                return { write: { [ID]: { ...held, log, head: head.versionId, deactivated: head.deactivated } }, result: { kind: 'contested', did, held: head.versionId } };
+            }
             if (rel === 'behind')
                 return { result: { kind: 'stale', did, held: held.head } };
             if (rel === 'same')

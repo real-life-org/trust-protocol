@@ -27,7 +27,8 @@ experimental).
   log only with an admitted login, and for an identifier the service never admitted nothing is kept,
   a deactivation neither. A contested identifier stays contested: nothing clears it,
   and beside the log kept the first branch that contradicted it is kept as evidence (further ones up
-  to four). `sweep()` removes the nonces that have run out.
+  to four, one place per branch); what continues the log kept is still kept. A token or a nonce that
+  is no text never keeps the log from being read. `sweep()` removes the nonces that have run out.
 
 ## 0.34.0
 

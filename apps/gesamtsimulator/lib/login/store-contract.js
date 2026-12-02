@@ -93,7 +93,9 @@ export function loginStoreContract(open, { test, assert }) {
     test('login store contract: all or nothing: a change that throws, a write to a row not named and a value that is no JSON write nothing; null removes a row', async () => {
         const { a, b } = await two();
         await a.transact(['x', 'y'], () => ({ x: 1, y: 2 }));
-        await rejects(a.transact(['x', 'y'], () => { throw new Error('decided against'); }), (e) => e instanceof Error && e.message === 'decided against', 'a change that throws rejects with what it threw');
+        const thrown = new RangeError('decided against');
+        await rejects(a.transact(['x', 'y'], () => { throw thrown; }), (e) => e === thrown, 'a change that throws rejects with the very error it threw');
+        await rejects(a.transact(['x'], (async () => ({ x: 10 }))), (e) => e instanceof TypeError, 'a change that returns a Promise');
         await rejects(a.transact(['x'], () => ({ x: 10, z: 1 })), (e) => e instanceof TypeError, 'a write to a row not named');
         await rejects(a.transact(['x', 'y'], () => ({ x: 10, y: (() => 1) })), () => true, 'a value that is no JSON');
         await rejects(a.transact(['x', 'y'], () => 5), () => true, 'a change that returns no rows');
@@ -148,8 +150,10 @@ export function loginStoreContract(open, { test, assert }) {
             });
             const [x, y] = await Promise.all([spend(a, 'one'), spend(b, 'two')]);
             assert.equal([x, y].filter(Boolean).length, 1, `round ${round}: the nonce was spent once`);
-            const by = (await a.read('nonce:n')).by;
-            assert.equal(j([await a.read('id:one') !== undefined, await a.read('id:two') !== undefined]), j([by === 'one', by === 'two']), 'only the identifier of the transaction that spent it is held');
+            // the transaction that said it spent the nonce is the one whose rows are there
+            const winner = x ? 'one' : 'two';
+            assert.equal(j(await a.read('nonce:n')), j({ spent: true, by: winner }), `round ${round}: the nonce is the winner's`);
+            assert.equal(j([await a.read('id:one') !== undefined, await a.read('id:two') !== undefined]), j([winner === 'one', winner === 'two']), 'only the identifier of the transaction that spent it is held');
             const hold = (s, nonce, branch) => counted(s, ['id:same', `nonce:${nonce}`], (rows) => {
                 const held = rows.get('id:same');
                 return held === undefined ? { write: { 'id:same': { branch } }, result: 'first' } : { result: `second after ${held.branch}` };

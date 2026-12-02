@@ -1,7 +1,10 @@
 // login/store — what a service keeps for logins, and the one way it
 // changes: a step over named rows. Experimental.
 //
-// A row is a JSON value under a text key. The service's side of the login
+// A row is a JSON value under a text key, in the canonical form's domain
+// (JCS, RFC 8785: no lone surrogate in a text or a name, no number that is
+// none); rows and the result of a step are copied through that form, and a
+// value outside it is refused. The service's side of the login
 // keeps the state of a person's identifier, a nonce, an attempt and what an
 // admitted login hands out as rows, and changes them only in steps, so that
 // what belongs together (admit a login, spend its nonce, end its attempt,
@@ -121,6 +124,10 @@ export const rowExpired = (row: Json, now: number): boolean =>
  */
 export function rowWrites (keys: readonly string[], writes: unknown): Array<[string, Json | null]> {
   if (writes === null || typeof writes !== 'object' || Array.isArray(writes)) throw new TypeError('login store: a change returns an object of rows')
+  // a plain object of rows and nothing else: a Promise (a change written as an async function) has no rows to
+  // read, and would be taken for "nothing to write"
+  const proto: unknown = Object.getPrototypeOf(writes)
+  if (proto !== Object.prototype && proto !== null) throw new TypeError('login store: a change returns a plain object of rows (it is synchronous: not a Promise)')
   const out: Array<[string, Json | null]> = []
   for (const key of Object.keys(writes)) {
     if (!keys.includes(key)) throw new TypeError(`login store: the change writes the row ${JSON.stringify(key)}, which was not named`)
@@ -200,10 +207,10 @@ export function memoryLoginStock (): MemoryLoginStock {
         async transact (keys: readonly string[], change: Change): Promise<void> {
           const named = stepKeys(keys)
           // no await from here to the end: one transaction
+          if (running) throw new Error('login store: a transaction was begun inside another one')
           const how = stock.plan.shift()
           if (how === 'failed') throw new LoginStoreError('failed')
           if (how === 'unknown-lost') throw new LoginStoreError('unknown')
-          if (running) throw new Error('login store: a transaction was begun inside another one')
           const seen = new Map<string, Json>()
           for (const k of named) { const text = rows.get(k); if (text !== undefined) seen.set(k, JSON.parse(text) as Json) }
           // everything is taken before the first row changes

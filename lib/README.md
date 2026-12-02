@@ -661,7 +661,9 @@ experimental and may change in any release.
   An identifier with two valid continuations is contested for
   good: no login for it is admitted, its owner's neither, and its row must
   not be deleted (one of the branches would come back as a first contact);
-  the account moves to a new identifier.
+  the account moves to a new identifier. It still keeps what continues the
+  log kept (a deactivation of that branch, for one), and of the other
+  branches up to four as evidence, one place per branch.
 
 ## The modules and the rules they implement
 
