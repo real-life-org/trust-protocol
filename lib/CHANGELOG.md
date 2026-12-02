@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.36.0
+
+The service's own identifier (`./login-service`, experimental).
+
+- `createLoginService({ did, keys, now, store })`: the did:webvh log a service logs people in under,
+  kept in one row of the service's `LoginStore` (`login/<client_id>/self`, never swept). The DID is
+  given: the operator writes the first entry with `create` of `./did-log` and hands it to
+  `open({ log })`, which installs it where no log is kept; later the log kept holds, and a log
+  handed in must be that log or a beginning of it. `open` holds the service's keys against the head
+  (`keys.auth(n)` the one login key, `keys.update(n)` the update key, `keys.update(n + 1)` the
+  commitment) and throws where they differ. A head that is not deactivated is taken only where the
+  service can use it: its one login key is `<DID>#key-1` (the key a wallet reads a request by) and
+  its document is one a key change can continue. A log whose head fits more than one number of the
+  keys (a provider whose keys repeat) is not installed: opened on an empty store, a log is continued
+  with the same keys as in the store it came from. `didLog()` answers the log as it is served (JSON
+  Lines).
+- `rotateKey()` and `deactivate()` continue the log through signing capabilities (`ServiceKeys`:
+  `update(n)`, `auth(n)`). Each is built on a reading of the row and published in a step that holds
+  the row against that reading: of two changes built on one head, by two instances on one store,
+  one is kept and the other answers `moved`; the log never goes back and never forks. A new head
+  is published only where it verifies at the time of the step, and a signature is refused where the
+  clock, asked as the key is about to sign, is behind the entries of the change (both `early`). What
+  was served stays as it was served: new entries are appended to the text kept.
+- What is kept is what a wallet fetches: a log is installed or published only within
+  `LOGIN_LIMITS.logBytes`, and one that is not deactivated only with room left for its deactivation.
+  A key change that would leave no such room answers `full`; `deactivate` still works.
+- Within one instance `open`, `rotateKey` and `deactivate` run one after the other; once an
+  instance has published the deactivation it calls nothing of the keys any more. Across instances
+  this does not hold: an instance that read the head before another one deactivated may still sign,
+  and what it signed is not published. A deactivated service is an end state: `open` and `didLog`
+  work, `rotateKey` and `deactivate` answer `deactivated`.
+- A clock handed to `createVerifier` or `createLoginService` answers a time a Date can hold (at most
+  8.64e15 ms); another answer is a TypeError, and a step that reads it writes nothing.
+
 ## 0.35.0
 
 The verifier of the service's side of a login, and the contract of its store (`./login-service`,

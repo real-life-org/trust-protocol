@@ -75,7 +75,7 @@ import { verify } from '../did-log/log.js';
 import { freezeDeep } from '../util-freeze.js';
 import { checkIdToken, tokenWindowHolds } from './token.js';
 import { REQUEST_LIFETIME_S } from './profile.js';
-import { step as stepOn } from './store.js';
+import { clockOf, step as stepOn, storeOf } from './store.js';
 import { validFromOf } from './service.js';
 /** The longest nonce a login is looked up under, in characters. */
 export const NONCE_MAX = 128;
@@ -89,7 +89,7 @@ export const IDENTIFIER_LOG_MAX = 256 * 1024;
  * services on one stock of rows so have their own nonces and their own copies of the identifiers, whatever the
  * adapter does; nothing a service's adapter must separate.
  */
-const scopeOf = (audience) => `login/${encodeURIComponent(audience)}/`;
+export const scopeOf = (audience) => `login/${encodeURIComponent(audience)}/`;
 export const idKey = (audience, did) => `${scopeOf(audience)}id/${did}`;
 export const nonceKey = (audience, nonce) => `${scopeOf(audience)}nonce/${nonce}`;
 /** Every row of a verifier, of whatever audience: no hook names one. */
@@ -148,29 +148,13 @@ export function verifierCore(options) {
         throw new TypeError(`${who}: audience is not well-formed text`);
     }
     const idOf = (did) => `${scope}id/${did}`, nonceOf = (nonce) => `${scope}nonce/${nonce}`;
-    if (typeof nowOf !== 'function')
-        throw new TypeError(`${who}: now is not a function`);
-    if (!isObj(store))
-        throw new TypeError(`${who}: store is not a LoginStore`);
-    const transactOf = store.transact, readOf = store.read, sweepOf = store.sweep;
-    if (typeof transactOf !== 'function' || typeof readOf !== 'function' || typeof sweepOf !== 'function')
-        throw new TypeError(`${who}: store is not a LoginStore`);
+    // each method of the store is read once and called on the store it came on; the clock is called on the options
+    const mine = storeOf(who, store);
+    const now = clockOf(who, nowOf, options);
     if (randomOf !== undefined && typeof randomOf !== 'function')
         throw new TypeError(`${who}: random is not a function`);
-    // each method is read once, above, and called on the store it came on
-    const mine = {
-        transact: (keys, change) => Reflect.apply(transactOf, store, [keys, change]),
-        read: (key) => Reflect.apply(readOf, store, [key]),
-        sweep: (prefix, at) => Reflect.apply(sweepOf, store, [prefix, at]),
-    };
     const step = (keys, clock, decide) => stepOn(mine, keys, clock, decide);
     const read = mine.read;
-    const now = () => {
-        const t = Reflect.apply(nowOf, options, []);
-        if (!Number.isSafeInteger(t) || t < 0)
-            throw new TypeError(`login verifier: the clock gave no time: ${String(t)}`);
-        return t;
-    };
     async function issueNonce() {
         if (randomOf === undefined)
             throw new TypeError('login verifier: issueNonce needs the option random');

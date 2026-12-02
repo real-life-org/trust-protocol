@@ -32,7 +32,7 @@
 import { jwsRead, jwsVerify } from '../jws.js'
 import { rawOfMultikey } from '../did-log/log.js'
 import { freezeDeep } from '../util-freeze.js'
-import { locate, serviceOf, type Location, type VerifiedService } from './service.js'
+import { locate, serviceOf, type Location, type ServiceFacts, type VerifiedService } from './service.js'
 
 /** OpenID4VP 1.0, Client Identifier Prefixes. */
 export const CLIENT_ID_PREFIX = 'decentralized_identifier:'
@@ -142,6 +142,18 @@ export function readLink (link: unknown, appLink: string): LinkRead {
   }
 }
 
+/**
+ * The key a service signs its requests with, by the profile's rule: the
+ * document of the head has exactly one entry for `authentication`, counted
+ * as written (an entry a login cannot use counts too), it is a key a login
+ * can use, and its id is `<DID>#key-1`. Null where the head names no such
+ * key (a deactivated service has none). The wallet checks a request against
+ * it, and a service holds its own head to it before it signs.
+ */
+export function requestKeyOf (facts: ServiceFacts): { readonly id: string, readonly multikey: string } | null {
+  return facts.authenticationEntries === 1 && facts.keys.length === 1 && facts.keys[0]!.id === `${facts.did}#${SERVICE_KEY_FRAGMENT}` ? facts.keys[0]! : null
+}
+
 export type RequestCheck =
   | { ok: true, claims: Readonly<RequestClaims> }
   | { ok: false, reason: string }
@@ -170,10 +182,8 @@ export async function checkRequestObject (jwt: unknown, o: { clientId: string, s
     const read = jwsRead(jwt)
     if (!read.ok) return no(read.reason)
     if (read.header.typ !== REQUEST_TYP) return no(`typ is not ${REQUEST_TYP}`)
-    // OpenID4VP 1.0: the key is identified by `kid` in the DID document. Profile rule: the document of the head
-    // has exactly one entry for `authentication`, counted as written (an entry a login cannot use counts too), it
-    // is a key a login can use, `<DID>#key-1`, and `kid` is its id (a deactivated service has none).
-    const key = facts.authenticationEntries === 1 && facts.keys.length === 1 && facts.keys[0]!.id === `${facts.did}#${SERVICE_KEY_FRAGMENT}` ? facts.keys[0]! : null
+    // OpenID4VP 1.0: the key is identified by `kid` in the DID document, and `kid` is the id of `requestKeyOf`.
+    const key = requestKeyOf(facts)
     if (key === null) return no(`the service DID does not name exactly one authentication key, #${SERVICE_KEY_FRAGMENT}, at its current head`)
     if (read.header.kid !== key.id) return no('kid is not the key of the service DID at its current head')
     const checked = await jwsVerify(jwt, rawOfMultikey(key.multikey), subtle)

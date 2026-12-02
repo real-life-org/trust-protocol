@@ -119,6 +119,40 @@ export function rowWrites(keys, writes) {
     return out;
 }
 /**
+ * A caller's store as a module holds it: each method read once and called
+ * on the store it came on. Anything that is no `LoginStore` is the caller's
+ * error (a TypeError named after `who`).
+ */
+export function storeOf(who, store) {
+    if (store === null || typeof store !== 'object')
+        throw new TypeError(`${who}: store is not a LoginStore`);
+    const from = store;
+    const transactOf = from.transact, readOf = from.read, sweepOf = from.sweep;
+    if (typeof transactOf !== 'function' || typeof readOf !== 'function' || typeof sweepOf !== 'function')
+        throw new TypeError(`${who}: store is not a LoginStore`);
+    return {
+        transact: (keys, change) => Reflect.apply(transactOf, store, [keys, change]),
+        read: (key) => Reflect.apply(readOf, store, [key]),
+        sweep: (prefix, at) => Reflect.apply(sweepOf, store, [prefix, at]),
+    };
+}
+/**
+ * A caller's clock as a module holds it: `nowOf` called on `self`, and its
+ * answer a time in whole milliseconds from 0 that a Date can hold (at most
+ * 8.64e15), else a TypeError: every time a step decides at is one a log can
+ * be verified at.
+ */
+export function clockOf(who, nowOf, self) {
+    if (typeof nowOf !== 'function')
+        throw new TypeError(`${who}: now is not a function`);
+    return () => {
+        const t = Reflect.apply(nowOf, self, []);
+        if (!Number.isSafeInteger(t) || t < 0 || t > 8.64e15)
+            throw new TypeError(`${who}: the clock gave no time: ${String(t)}`);
+        return t;
+    };
+}
+/**
  * One step on a store: inside the store's transaction, the clock is read
  * and `decide` is run with its answer, every time the store runs the
  * change; the rows of the last run are what the store writes, and its

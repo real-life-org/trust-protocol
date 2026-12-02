@@ -437,18 +437,26 @@ export interface RotateOptions {
  * it is unclear what the key change replaces, is refused with an error:
  * anything but exactly one verification method that `authentication` lists
  * by id, as its only entry. Whether the login can use the result is checked
- * by `rotate` on the new document (`loginKeys`).
+ * by `rotate` on the new document (`loginKeys`). `authKeyChangeProblem` is
+ * that rule, for whoever must know before it signs (not in the entry point).
  */
-function withAuthKey (doc: Record<string, unknown>, authKey: Uint8Array): Record<string, unknown> {
+export function authKeyChangeProblem (doc: Record<string, unknown>): string | null {
   const vms = doc.verificationMethod
   const auth = doc.authentication
   const vm = Array.isArray(vms) && vms.length === 1 ? vms[0] as Record<string, unknown> : undefined
   if (!vm || typeof vm !== 'object' || typeof vm.id !== 'string' || !Array.isArray(auth) || auth.length !== 1 || auth[0] !== vm.id) {
-    throw new Error('rotate: cannot change the authentication key: the document must have exactly one verification method, listed as the only entry of authentication')
+    return 'the document must have exactly one verification method, listed as the only entry of authentication'
   }
   if (loginKeys(doc).length !== 1) {
-    throw new Error('rotate: cannot change the authentication key: the method is not one the login can use (an Ed25519 Multikey controlled by the DID, with the id <did>#<fragment>)')
+    return 'the method is not one the login can use (an Ed25519 Multikey controlled by the DID, with the id <did>#<fragment>)'
   }
+  return null
+}
+
+function withAuthKey (doc: Record<string, unknown>, authKey: Uint8Array): Record<string, unknown> {
+  const problem = authKeyChangeProblem(doc)
+  if (problem !== null) throw new Error(`rotate: cannot change the authentication key: ${problem}`)
+  const vm = (doc.verificationMethod as Array<Record<string, unknown>>)[0] as Record<string, unknown>
   return { ...doc, verificationMethod: [{ ...vm, publicKeyMultibase: multikey(authKey) }] }
 }
 
