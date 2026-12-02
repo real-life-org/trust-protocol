@@ -62,6 +62,11 @@
 // the login may have been admitted, and `holding` and a new login say what
 // holds; the verifier never repeats a step on its own.
 //
+// The rows of a verifier stand under its audience (`idKey`, `nonceKey`):
+// several services may share one stock of rows, and none sees a nonce or an
+// identifier of another. (`sweep` of the store removes whatever has run
+// out, of every audience; a row that has run out is of no use to any.)
+//
 // The profile handed in is the caller's object and is read at every login
 // (did-log copies what it reads): it must not change while the verifier is
 // in use.
@@ -78,10 +83,17 @@ export const NONCE_MAX = 128;
 export const EVIDENCE_MAX = 4;
 /** The longest log of an identifier a verifier takes, in characters of its JSON. */
 export const IDENTIFIER_LOG_MAX = 256 * 1024;
-/** The prefixes of the verifier's rows: every row under them is the verifier's own. */
-const ID_PREFIX = 'login/id/', NONCE_PREFIX = 'login/nonce/';
-export const idKey = (did) => `${ID_PREFIX}${did}`;
-export const nonceKey = (nonce) => `${NONCE_PREFIX}${nonce}`;
+/**
+ * The rows of a verifier stand under its audience: `login/<audience>/id/<DID>` and
+ * `login/<audience>/nonce/<nonce>`, the audience percent-encoded so that it is one segment (no `/`). Two
+ * services on one stock of rows so have their own nonces and their own copies of the identifiers, whatever the
+ * adapter does; nothing a service's adapter must separate.
+ */
+const scopeOf = (audience) => `login/${encodeURIComponent(audience)}/`;
+export const idKey = (audience, did) => `${scopeOf(audience)}id/${did}`;
+export const nonceKey = (audience, nonce) => `${scopeOf(audience)}nonce/${nonce}`;
+/** Every row of a verifier, of whatever audience: no hook names one. */
+const VERIFIER_ROW = /^login\/[^/]*\/(?:id|nonce)\//;
 /** How a verified copy stands to the log kept ("Comparing Copies of a DID Log"): one `versionId` decides, because each
  *  entry hash covers the entry before it. */
 function relate(held, copy) {
@@ -157,11 +169,11 @@ export function verifierCore(options) {
             if (!(bytes instanceof Uint8Array) || bytes.length !== 16)
                 throw new TypeError('login verifier: random did not answer 16 bytes');
             const text = b64uOf(new Uint8Array(bytes));
-            const free = await step([nonceKey(text)], now, (rows, at) => {
-                if (rows.has(nonceKey(text)))
+            const free = await step([nonceKey(audience, text)], now, (rows, at) => {
+                if (rows.has(nonceKey(audience, text)))
                     return { result: false };
                 const row = { expires: at + REQUEST_LIFETIME_S * 1000, spent: false, owner: OWN };
-                return { write: { [nonceKey(text)]: row }, result: true };
+                return { write: { [nonceKey(audience, text)]: row }, result: true };
             });
             if (free)
                 return text;
@@ -175,7 +187,7 @@ export function verifierCore(options) {
         const extra = keysOf === undefined ? [] : [...keysOf];
         // The verifier's rows are its own, all of them: a hook names none under either of its prefixes, of this login
         // or of another (the caller's error, before anything is read)
-        if (extra.some((k) => typeof k !== 'string' || k.startsWith(ID_PREFIX) || k.startsWith(NONCE_PREFIX)))
+        if (extra.some((k) => typeof k !== 'string' || VERIFIER_ROW.test(k)))
             throw new TypeError('login verifier: the hooks name a row of the verifier');
         // Each part of the answer is taken on its own, before anything waits, so that nothing the caller changes later
         // reaches what is checked or kept, and so that one part cannot stand in the way of another: a token or a nonce
@@ -196,7 +208,7 @@ export function verifierCore(options) {
         // A nonce names a row: one that is no text, empty, or longer than any this verifier issued names none. The
         // answer is still read: a log that continues one the service keeps is kept whatever the nonce.
         const nonce = typeof given === 'string' && given !== '' && given.length <= NONCE_MAX ? given : null;
-        const NONCE = nonce === null ? null : nonceKey(nonce);
+        const NONCE = nonce === null ? null : nonceKey(audience, nonce);
         const check = await verify(input.log, { profile, now: new Date(now()), ...(subtle !== undefined ? { subtle } : {}) });
         if (!check.ok)
             return { kind: check.kind, reason: `log: ${check.reason} (entry ${check.at + 1})` };
@@ -209,7 +221,7 @@ export function verifierCore(options) {
         const token = nonce === null
             ? { ok: false, reason: noNonce }
             : await checkIdToken(input.token, { did, head, audience, nonce, ...(subtle !== undefined ? { subtle } : {}) });
-        const ID = idKey(did);
+        const ID = idKey(audience, did);
         return step([ID, ...(NONCE === null ? [] : [NONCE]), ...extra], now, (rows, at) => {
             // the hooks are handed their own rows (the step's own copies, as the store gives them): the rows of the
             // verifier are not theirs to see or to change
@@ -297,7 +309,7 @@ export function verifierCore(options) {
     async function holding(did) {
         if (typeof did !== 'string' || did === '')
             throw new TypeError('login verifier: the DID is not text');
-        return heldOf(await read(idKey(did)));
+        return heldOf(await read(idKey(audience, did)));
     }
     // what a login hands back is the verifier's own value, frozen to its depth
     const handed = async (owner, input, hooks) => freezeDeep(await loginAs(owner, input, hooks));
