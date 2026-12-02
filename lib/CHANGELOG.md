@@ -29,8 +29,9 @@ experimental).
   and beside the log kept the first branch that contradicted it is kept as evidence (further ones up
   to four, one place per branch); what continues the log kept is still kept. A token or a nonce that
   is no text never keeps the log from being read. `sweep()` removes the nonces that have run out.
-  The rows of a verifier stand under its audience: services that share a stock of rows share no
-  nonce and no identifier, and each sweeps its own rows by its own clock.
+  The rows of a verifier stand under its audience: services with distinct audiences that share a
+  stock of rows share no nonce and no identifier, and each sweeps its own rows by its own clock.
+  (Two verifiers of one audience on one stock are one service: they share its rows.)
 
 ## 0.34.0
 

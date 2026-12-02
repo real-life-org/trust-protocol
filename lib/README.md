@@ -663,8 +663,9 @@ experimental and may change in any release.
   good: no login for it is admitted, its owner's neither, and its row must
   not be deleted (one of the branches would come back as a first contact);
   the account moves to a new identifier. The rows of a verifier stand
-  under its audience, so several services may share one stock of rows and
-  none sees a nonce or an identifier of another. It still keeps what continues the
+  under its audience, so services with distinct audiences may share one
+  stock of rows and none sees a nonce or an identifier of another (two
+  verifiers of one audience are one service and share its rows). It still keeps what continues the
   log kept (a deactivation of that branch, for one), and of the other
   branches up to four as evidence, one place per branch.
 

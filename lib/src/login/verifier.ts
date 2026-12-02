@@ -227,6 +227,11 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
   const profile = options.profile, audience = options.audience, nowOf = options.now, store = options.store, randomOf = options.random, subtle = options.subtle
   if (!isObj(profile) || typeof profile.did !== 'string' || typeof profile.method !== 'string') throw new TypeError(`${who}: profile is not a profile of did-log`)
   if (typeof audience !== 'string' || audience === '') throw new TypeError(`${who}: audience is not text`)
+  // the scope of this verifier's rows, made once: an audience that cannot be a segment of a key (a lone
+  // surrogate; such an audience can be in no token either) is the caller's error, here and not at the first login
+  let scope: string
+  try { scope = scopeOf(audience) } catch { throw new TypeError(`${who}: audience is not well-formed text`) }
+  const idOf = (did: string): string => `${scope}id/${did}`, nonceOf = (nonce: string): string => `${scope}nonce/${nonce}`
   if (typeof nowOf !== 'function') throw new TypeError(`${who}: now is not a function`)
   if (!isObj(store)) throw new TypeError(`${who}: store is not a LoginStore`)
   const transactOf: unknown = store.transact, readOf: unknown = store.read, sweepOf: unknown = store.sweep
@@ -252,10 +257,10 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
       const bytes: unknown = Reflect.apply(randomOf, options, [16])
       if (!(bytes instanceof Uint8Array) || bytes.length !== 16) throw new TypeError('login verifier: random did not answer 16 bytes')
       const text = b64uOf(new Uint8Array(bytes))
-      const free = await step([nonceKey(audience, text)], now, (rows, at): StepOutcome<boolean> => {
-        if (rows.has(nonceKey(audience, text))) return { result: false }
+      const free = await step([nonceOf(text)], now, (rows, at): StepOutcome<boolean> => {
+        if (rows.has(nonceOf(text))) return { result: false }
         const row: NonceRow = { expires: at + REQUEST_LIFETIME_S * 1000, spent: false, owner: OWN }
-        return { write: { [nonceKey(audience, text)]: row as unknown as Json }, result: true }
+        return { write: { [nonceOf(text)]: row as unknown as Json }, result: true }
       })
       if (free) return text
     }
@@ -273,7 +278,11 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
     // Each part of the answer is taken on its own, before anything waits, so that nothing the caller changes later
     // reaches what is checked or kept, and so that one part cannot stand in the way of another: a token or a nonce
     // that is no text is no token and no nonce, and the log is still read.
-    const given: unknown = raw?.nonce, tokenGiven: unknown = raw?.token
+    // (each is read in a try of its own: an answer is whatever a caller hands in, a member that throws when it
+    // is read among it, and such a token or nonce is none)
+    let given: unknown, tokenGiven: unknown
+    try { given = raw?.nonce } catch { given = undefined }
+    try { tokenGiven = raw?.token } catch { tokenGiven = undefined }
     let logText: string | undefined
     try { logText = JSON.stringify(raw?.log) } catch { return invalid('the log is not JSON data') }
     if (typeof logText !== 'string') return invalid('the log is not JSON data')
@@ -282,7 +291,7 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
     // A nonce names a row: one that is no text, empty, or longer than any this verifier issued names none. The
     // answer is still read: a log that continues one the service keeps is kept whatever the nonce.
     const nonce = typeof given === 'string' && given !== '' && given.length <= NONCE_MAX ? given : null
-    const NONCE = nonce === null ? null : nonceKey(audience, nonce)
+    const NONCE = nonce === null ? null : nonceOf(nonce)
 
     const check = await verify(input.log, { profile, now: new Date(now()), ...(subtle !== undefined ? { subtle } : {}) })
     if (!check.ok) return { kind: check.kind, reason: `log: ${check.reason} (entry ${check.at + 1})` }
@@ -296,7 +305,7 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
       ? { ok: false, reason: noNonce }
       : await checkIdToken(input.token, { did, head, audience, nonce, ...(subtle !== undefined ? { subtle } : {}) })
 
-    const ID = idKey(audience, did)
+    const ID = idOf(did)
     return step([ID, ...(NONCE === null ? [] : [NONCE]), ...extra], now, (rows, at): StepOutcome<LoginResult> => {
       // the hooks are handed their own rows (the step's own copies, as the store gives them): the rows of the
       // verifier are not theirs to see or to change
@@ -360,12 +369,12 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
   }
 
   async function sweep (): Promise<number> {
-    return mine.sweep(scopeOf(audience), now())
+    return mine.sweep(scope, now())
   }
 
   async function holding (did: string): Promise<Held | undefined> {
     if (typeof did !== 'string' || did === '') throw new TypeError('login verifier: the DID is not text')
-    return heldOf(await read(idKey(audience, did)))
+    return heldOf(await read(idOf(did)))
   }
 
   // what a login hands back is the verifier's own value, frozen to its depth
