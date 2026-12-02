@@ -65,6 +65,7 @@
 // in use.
 import { b64uOf } from '../core.js';
 import { verify } from '../did-log/log.js';
+import { freezeDeep } from '../util-freeze.js';
 import { checkIdToken, tokenWindowHolds } from './token.js';
 import { REQUEST_LIFETIME_S } from './profile.js';
 import { step as stepOn } from './store.js';
@@ -285,5 +286,7 @@ export function verifierCore(options) {
             throw new TypeError('login verifier: the DID is not text');
         return heldOf(await read(idKey(did)));
     }
-    return { issueNonce, login: (input) => loginAs(OWN, input), loginAs, holding, sweep };
+    // what a login hands back is the verifier's own value, frozen to its depth
+    const handed = async (owner, input, hooks) => freezeDeep(await loginAs(owner, input, hooks));
+    return { issueNonce, login: (input) => handed(OWN, input), loginAs: handed, holding, sweep };
 }

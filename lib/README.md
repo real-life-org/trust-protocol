@@ -600,7 +600,8 @@ experimental and may change in any release.
   audience, nonce })` then checks the token against the head of that log:
   `typ` `JWT`, `kid` `<DID>?versionId=<head>#key-1`, exactly one key for the
   login at the head, the signature, `iss` and `sub` the DID, `aud` the
-  service's whole `client_id`, the nonce, `exp` exactly 300 s after `iat`.
+  service's whole `client_id`, the nonce, `exp` exactly 300 s after `iat`,
+  and every claim canonical JSON (so that what is handed on can be kept).
   It answers the token's window and its claims, or a reason, and never
   throws for what a token says. It reads no clock: `tokenWindowHolds(t,
   nowMs)` is the rule for the time, to be asked in the one step that

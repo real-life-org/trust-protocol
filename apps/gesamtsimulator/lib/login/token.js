@@ -15,10 +15,12 @@
 // `<DID>?versionId=<head>#key-1`; the head's document names exactly one key
 // a login can use, `<DID>#key-1` (`loginKeys`); `iss` and `sub` the DID;
 // `aud` the service's whole `client_id`; the nonce of the attempt; `exp`
-// exactly `TOKEN_LIFETIME_S` after `iat`.
+// exactly `TOKEN_LIFETIME_S` after `iat`; and every claim canonical JSON
+// (JCS), so that what is handed on can be kept and copied.
 //
 // `readProfileClaims` takes the name and the picture out of a checked
 // token, each only where the one rule of login/given.ts takes it.
+import { jcs } from '../core.js';
 import { loginKeys } from '../did-log/log.js';
 import { jwsRead, jwsVerify } from '../jws.js';
 import { freezeDeep } from '../util-freeze.js';
@@ -79,6 +81,14 @@ export async function checkIdToken(token, expected) {
             return no('iat or exp is not a whole number of seconds');
         if (exp !== iat + TOKEN_LIFETIME_S)
             return no(`exp is not ${TOKEN_LIFETIME_S} s after iat`);
+        // the claims are handed on, kept in rows and copied: only as canonical JSON (a lone surrogate, for one, is
+        // JSON text and has no canonical form)
+        try {
+            jcs(c);
+        }
+        catch {
+            return no('a claim is not canonical JSON');
+        }
         return { ok: true, iat: iat, exp: exp, claims: freezeDeep(c) };
     }
     catch {

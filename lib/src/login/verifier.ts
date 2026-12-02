@@ -65,6 +65,7 @@
 import { b64uOf } from '../core.js'
 import type { Json } from '../core.js'
 import { verify, type Entry, type Profile } from '../did-log/log.js'
+import { freezeDeep } from '../util-freeze.js'
 import { checkIdToken, tokenWindowHolds, type TokenCheck } from './token.js'
 import { REQUEST_LIFETIME_S } from './profile.js'
 import { step as stepOn } from './store.js'
@@ -341,5 +342,7 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
     return heldOf(await read(idKey(did)))
   }
 
-  return { issueNonce, login: (input) => loginAs(OWN, input), loginAs, holding, sweep }
+  // what a login hands back is the verifier's own value, frozen to its depth
+  const handed = async (owner: string, input: { log: unknown, token: unknown, nonce: unknown }, hooks?: LoginHooks): Promise<LoginResult> => freezeDeep(await loginAs(owner, input, hooks)) as LoginResult
+  return { issueNonce, login: (input) => handed(OWN, input), loginAs: handed, holding, sweep }
 }
