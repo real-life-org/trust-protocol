@@ -21,8 +21,8 @@
 //                 content, size), pictureDimensions, pngDimensions
 //   login/http    who may read which answer of the service, and its limits:
 //                 loginResponseHeaders, LOGIN_SERVICE_LIMITS
-//   login/store   LoginStore, the contract of what a service keeps (a step
-//                 over named rows), and memoryLoginStock; the suite that
+//   login/store   LoginStore, the contract of what a service keeps (a
+//                 transaction over named rows), and memoryLoginStock; the suite that
 //                 holds an adapter to the contract is loginStoreContract
 //                 of `./testing`
 //   login/verifier createVerifier: issueNonce, login, holding
@@ -39,7 +39,7 @@ export type { LoginProfile, PictureKind } from './login/given.js'
 export { loginResponseHeaders, LOGIN_SERVICE_LIMITS } from './login/http.js'
 export type { LoginResponseKind } from './login/http.js'
 export { ID_TOKEN_TYP, TOKEN_LIFETIME_S } from './login/profile.js'
-export { LoginStoreError, memoryLoginStock, stepKeys, stepWrites, stepResult, rowCopy, rowExpired, STEP_KEYS_MAX } from './login/store.js'
-export type { LoginStore, Decide, StepOutcome, LoginStoreErrorCode, MemoryLoginStock } from './login/store.js'
+export { LoginStoreError, memoryLoginStock, stepKeys, rowWrites, rowCopy, rowExpired, STEP_KEYS_MAX } from './login/store.js'
+export type { LoginStore, Change, RowWrites, LoginStoreErrorCode, MemoryLoginStock } from './login/store.js'
 export { createVerifier, EVIDENCE_MAX, IDENTIFIER_LOG_MAX, NONCE_MAX } from './login/verifier.js'
 export type { Verifier, VerifierOptions, Held, LoginResult, Admitted } from './login/verifier.js'

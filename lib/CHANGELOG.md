@@ -5,12 +5,15 @@
 The verifier of the service's side of a login, and the contract of its store (`./login-service`,
 experimental).
 
-- `LoginStore`: what a service keeps for logins as rows of JSON under text keys, changed only in
-  steps over named rows (`step(keys, clock, decide)`): the rows named are the step's, two steps that
-  share a row decide one after the other (also for a row that does not exist yet, and across
-  connections), the time is read in the step, the writes land together or not at all, and a step
-  ends written, `failed` (nothing written) or `unknown` (`LoginStoreError`). `sweep(now)` removes rows
-  that have run out, in the order of the steps. `memoryLoginStock()` is the stock in memory.
+- `LoginStore`: what a service keeps for logins as rows of JSON under text keys. An adapter has
+  one task, `transact(keys, change)`: run `change` in one transaction over the rows named and write
+  what it returns. Transactions that share a row run one after the other (also for a row that does
+  not exist yet, and across connections); a store that runs `change` again writes what the run it
+  commits returned; the rows land together or not at all; a transaction ends written, `failed`
+  (nothing written) or `unknown` (`LoginStoreError`). `sweep(now)` removes rows that have run out,
+  in the order of the transactions. The adapter is handed no clock and no result: the library reads
+  the clock and decides inside the transaction, in every run. `memoryLoginStock()` is the stock in
+  memory.
 - `loginStoreContract(open, { test, assert })` in `./testing`: the contract as a suite for a
   service's own adapter, run with two connections on one stock.
 - `createVerifier({ profile, audience, now, store, random? })`: `issueNonce()`, `login({ log, token,
@@ -19,8 +22,8 @@ experimental).
   the time of that step: `ok` (first contact, same head, continued), `stale` (with the head kept),
   `contested`, `invalid`, `unsupported`. A verified continuation, a fork and a deactivation are kept
   whatever the token says; the nonce is spent only with an admitted login; a first contact keeps a
-  log only with an admitted login, and for an identifier the service does not keep, under a nonce
-  that is not open, nothing is verified. A contested identifier stays contested: nothing clears it,
+  log only with an admitted login, and for an identifier the service never admitted nothing is kept,
+  a deactivation neither. A contested identifier stays contested: nothing clears it,
   and beside the log kept the first branch that contradicted it is kept as evidence (further ones up
   to four). `sweep()` removes the nonces that have run out.
 

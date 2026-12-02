@@ -624,14 +624,19 @@ experimental and may change in any release.
   sets these, and a test there holds them.
 - **The store.** What a service keeps for logins (the state of each
   person's identifier, each nonce) are rows of JSON under text keys in a
-  `LoginStore`, changed only by `step(keys, clock, decide)`: the step names
-  its rows, two steps that share a row decide one after the other (also
-  for a row that does not exist yet, and across connections), the time is
-  read inside the step, the writes land together or not at all, and a step
-  ends written, `failed` or `unknown` (`LoginStoreError`).
-  `memoryLoginStock()` is a stock in memory. A service on a database
-  writes its own adapter and holds it to the contract with
-  `loginStoreContract` of `./testing`, which runs steps on two connections.
+  `LoginStore`. An adapter has one task, `transact(keys, change)`: run
+  `change` in one transaction over the rows named and write what it
+  returns. Two transactions that share a row run one after the other (also
+  for a row that does not exist yet, and across connections), a store that
+  runs `change` again writes what the run it commits returned, the rows
+  land together or not at all, and a transaction ends written, `failed`
+  or `unknown` (`LoginStoreError`). The adapter is handed no clock and no
+  result: the library reads the clock and decides inside the transaction,
+  in every run. `memoryLoginStock()` is a stock in memory. A service on a
+  database writes its own adapter and holds it to the contract with
+  `loginStoreContract` of `./testing`, which runs transactions on two
+  connections; a conflict inside the database and a connection lost in the
+  middle of a commit it tests against the database itself.
 - **The verifier.** `createVerifier({ profile, audience, now, store,
   random })` gives `issueNonce()`, `login({ log, token, nonce })` and
   `holding(did)`, `sweep()`. A login is checked without state (the log with
@@ -645,7 +650,9 @@ experimental and may change in any release.
   only with an admitted login, so a refused answer uses up nothing. At a
   first contact a log is kept only with an admitted login; for an
   identifier the service never admitted nothing is kept, a deactivation
-  neither, and under a nonce that is not open nothing is even verified.
+  neither. Every answer of at most 256 KiB is verified before the step:
+  how many answers a sender may make a service verify is the service's to
+  bound, in front of the verifier.
   `sweep()` removes the nonces that have run out; the service calls it.
   An identifier with two valid continuations is contested for
   good: no login for it is admitted, its owner's neither, and its row must
@@ -663,7 +670,7 @@ Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
 | `login/profile`, `login/transport` | none (experimental, as above) | the outer link (`readLink`: exactly `client_id` and `request_uri`, RFC 9101 5.2; OpenID4VP 1.0 Client Identifier Prefixes), the Request Object against a `VerifiedService` (`checkRequestObject`: `typ` and `kid` after OpenID4VP 1.0, `aud` and the claims after SIOPv2, no `request` or `request_uri` inside, RFC 9101 4), the one window rule (`checkWindow`, RFC 7519 4.1.4), `subjectSupported` (SIOPv2 `subject_syntax_types_supported`), the one origin rule (`onOrigin`); the limits of every exchange (`limitedTransport`) and the platform's `fetch` as its way to send (`fetchSend`) |
 | `login/holder` | none (experimental, as above) | the login on the holder: `open` (two fetches, the checks of `login/profile` and `login/state`, the handle), the attempt and its decision in the act journal, the gated acts `login.confirm` (the person's identifier, the ID token, name and picture by `profileGiven`), `login.cancel` and `login.deactivated`, `readReply`, the view `logins()` |
 | `login/issue`, `login/token`, `login/given`, `login/http` | none (experimental, as above) | the service's side: `windowFrom`, `signRequestObject` and `loginLink`, each with the wallet side's reader as its postcondition; `checkIdToken` (the token against a verified head, without the time) and `tokenWindowHolds`; the one rule for a name and a picture that go with a login (`givenOf`: the form of a picture, its content as a single still picture of the kind named, read from the header of a JPEG, a WebP or a PNG, and its size), which `profileGiven` of the holder and `readProfileClaims` both decide by; `loginResponseHeaders` (CORS and caching of the three answers a wallet reads) |
-| `login/store`, `login/store-contract`, `login/verifier` | none (experimental, as above) | `LoginStore` (a step over named rows: ordered per row, the time read inside, all or nothing, three ends) with `memoryLoginStock` and the suite `loginStoreContract`; the verifier of a service: one copy of each identifier's log (did:vh, Applying Peer-to-Peer Updates: same, continued, stale, a fork kept as evidence and contested for good), a login admitted in one step that spends its nonce |
+| `login/store`, `login/store-contract`, `login/verifier` | none (experimental, as above) | `LoginStore` (a transaction over named rows: ordered per row, the last run written, all or nothing, three ends) with `memoryLoginStock` and the suite `loginStoreContract`; `step`, which reads the clock and decides inside that transaction; the verifier of a service: one copy of each identifier's log (did:vh, Applying Peer-to-Peer Updates: same, continued, stale, a fork kept as evidence and contested for good), a login admitted in one step that spends its nonce |
 | `login/state` | none (experimental, as above) | the rules of `HolderState.logins` (codec 7): `relate` and `refusal` (a verified service log against the head held), `goesOn` (a new state of the slice after an old one), `violations` (one state), and the only two changes, `admit` (the person confirms the first login at a service) and `advance` (a verified log moves the head held, or marks it deactivated); `login/holder` calls all three from its gated acts; no entry point exports them |
 | `crypto` | primitives | HKDF, key pairs, did:key and multikey, X25519, the `eddsa-jcs-2022` Data Integrity proof: `diSign` signs for `assertionMethod`, `diVerify` reads `assertionMethod` and `authentication` (`PROOF_PURPOSES_READ`; Delivery DO-10) |
 | `identity` | Identity 0.55 §6.1, §6.2, §5.4, §5.5 | context derivation under the closed label registry: `group/<digest>` and its generations, `pair/…`, `persona/…`, `device/<n>/<c>`; the name pipeline pinned to Unicode 15.0 |

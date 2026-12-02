@@ -710,10 +710,9 @@
   "readProfileClaims",
   "rowCopy",
   "rowExpired",
+  "rowWrites",
   "signRequestObject",
   "stepKeys",
-  "stepResult",
-  "stepWrites",
   "tokenWindowHolds",
   "windowFrom"
  ],
