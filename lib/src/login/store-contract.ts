@@ -83,6 +83,13 @@ export function loginStoreContract (open: () => Promise<LoginStoreStock> | Login
     assert.equal(j(await b.read('x')), j({ at: 5, n: 1 }))
     assert.equal(await b.read('y'), undefined)
     assert.equal(j(await counted(b, ['x', 'y'], (rows) => ({ result: [rows.has('x'), rows.has('y')] }))), j([true, false]))
+    // a change sees the rows it named that exist, and no other row of the stock
+    await a.transact(['outside'], () => ({ outside: 123 }))
+    let keys: string[] = []
+    await b.transact(['x', 'y'], (rows) => { keys = [...rows.keys()].sort(); return {} })
+    assert.equal(j(keys), j(['x']), 'the rows a change is handed')
+    await b.transact(['y'], (rows) => { keys = [...rows.keys()]; return {} })
+    assert.equal(j(keys), j([]), 'no row where none of those named exists')
   })
 
   test('login store contract: rows are copies, in and out', async () => {

@@ -55,7 +55,9 @@
 // and the result handed back is the result of the last run. `decide` is
 // synchronous, does no I/O, and changes nothing outside what it returns: a
 // store may run it more than once, and nothing can take back what a run did
-// beside its rows.
+// beside its rows. Neither it nor the clock may use the store: what a
+// transaction begun inside another one comes to is not part of the
+// contract (the stock in memory refuses it).
 //
 // A row whose value is an object with a number under `expires` is removed
 // by `sweep(now)` once `expires <= now`. Nothing else removes a row.
@@ -108,9 +110,12 @@ export function rowWrites(keys, writes) {
  * One step on a store: inside the store's transaction, the clock is read
  * and `decide` is run with its answer, every time the store runs the
  * change; the rows of the last run are what the store writes, and its
- * result is what is handed back. Rejections are the store's
- * (`LoginStoreError`), or what `decide` or the clock threw (nothing was
- * written then). The store's method is called on the store.
+ * result is what is handed back. The result is a JSON value and comes back
+ * as the step's own copy, taken inside the run: so nothing of it is read
+ * after the write, and a result that is no JSON writes nothing. Rejections
+ * are the store's (`LoginStoreError`), or what `decide` or the clock threw
+ * (nothing was written then). The store's method is called on the store.
+ * Neither `clock` nor `decide` may use the store.
  */
 export async function step(store, keys, clock, decide) {
     const named = stepKeys(keys);
@@ -120,11 +125,12 @@ export async function step(store, keys, clock, decide) {
         const outcome = decide(rows, now);
         if (outcome === null || typeof outcome !== 'object')
             throw new TypeError('login store: decide returns { write?, result }');
-        // everything of the outcome is taken here, inside the run: what fails writes nothing
-        const write = outcome.write ?? {};
-        rowWrites(named, write);
-        last = { result: outcome.result };
-        return write;
+        // Everything of the outcome is taken here, inside the run, once, as the step's own values: what fails writes
+        // nothing, and what was checked is what the store is handed and what the caller gets back.
+        const given = outcome.write;
+        const writes = Object.fromEntries(rowWrites(named, given === undefined ? {} : given));
+        last = { result: rowCopy(outcome.result) };
+        return writes;
     });
     if (last === undefined)
         throw new Error('login store: the store resolved a transaction without running its change');
@@ -132,6 +138,8 @@ export async function step(store, keys, clock, decide) {
 }
 export function memoryLoginStock() {
     const rows = new Map();
+    /** a transaction is running: its change must not begin another one on this stock */
+    let running = false;
     const stock = {
         plan: [],
         size: () => rows.size,
@@ -145,6 +153,8 @@ export function memoryLoginStock() {
                         throw new LoginStoreError('failed');
                     if (how === 'unknown-lost')
                         throw new LoginStoreError('unknown');
+                    if (running)
+                        throw new Error('login store: a transaction was begun inside another one');
                     const seen = new Map();
                     for (const k of named) {
                         const text = rows.get(k);
@@ -152,7 +162,14 @@ export function memoryLoginStock() {
                             seen.set(k, JSON.parse(text));
                     }
                     // everything is taken before the first row changes
-                    const writes = rowWrites(named, change(seen));
+                    let writes;
+                    running = true;
+                    try {
+                        writes = rowWrites(named, change(seen));
+                    }
+                    finally {
+                        running = false;
+                    }
                     for (const [k, v] of writes) {
                         if (v === null)
                             rows.delete(k);
@@ -167,6 +184,8 @@ export function memoryLoginStock() {
                     return text === undefined ? undefined : JSON.parse(text);
                 },
                 async sweep(now) {
+                    if (running)
+                        throw new Error('login store: a sweep was begun inside a transaction');
                     let n = 0;
                     for (const [k, text] of rows)
                         if (rowExpired(JSON.parse(text), now)) {

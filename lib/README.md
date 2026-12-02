@@ -650,7 +650,9 @@ experimental and may change in any release.
   only with an admitted login, so a refused answer uses up nothing. At a
   first contact a log is kept only with an admitted login; for an
   identifier the service never admitted nothing is kept, a deactivation
-  neither. Every answer of at most 256 KiB is verified before the step:
+  neither. Every answer whose log has at most 262 144 characters of JSON
+  (`IDENTIFIER_LOG_MAX`; characters, not the bytes of an HTTP body) is
+  verified before the step:
   how many answers a sender may make a service verify is the service's to
   bound, in front of the verifier.
   `sweep()` removes the nonces that have run out; the service calls it.
