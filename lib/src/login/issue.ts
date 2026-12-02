@@ -56,6 +56,26 @@ export interface RequestOptions {
   subtle?: SubtleCrypto
 }
 
+/** The claims of a request, in their fixed order. */
+function claimsOf (clientId: string, redirectUri: unknown, nonce: unknown, state: unknown, supported: unknown[], clientName: unknown, iat: unknown, nbf: unknown, exp: unknown): Record<string, unknown> {
+  return {
+    iss: clientId,
+    aud: SIOP_AUD,
+    client_id: clientId,
+    response_type: 'id_token',
+    response_mode: 'direct_post',
+    scope: 'openid',
+    id_token_type: ID_TOKEN_TYPE,
+    redirect_uri: redirectUri,
+    nonce,
+    state,
+    client_metadata: { subject_syntax_types_supported: supported, ...(clientName !== undefined ? { client_name: clientName } : {}) },
+    iat,
+    nbf,
+    exp,
+  }
+}
+
 /**
  * Write and sign a Request Object. The header is `typ`
  * `oauth-authz-req+jwt` and `kid` `<DID>#key-1`; the claims are those of
@@ -84,22 +104,10 @@ export async function signRequestObject (options: RequestOptions): Promise<{ jwt
   const supported = [...types] as unknown[]
   if (typeof sign !== 'function') throw new TypeError(`${who}: sign is not a function`)
   const clientId = CLIENT_ID_PREFIX + facts.did
-  const claims = {
-    iss: clientId,
-    aud: SIOP_AUD,
-    client_id: clientId,
-    response_type: 'id_token',
-    response_mode: 'direct_post',
-    scope: 'openid',
-    id_token_type: ID_TOKEN_TYPE,
-    redirect_uri: redirectUri,
-    nonce,
-    state,
-    client_metadata: { subject_syntax_types_supported: supported, ...(clientName !== undefined ? { client_name: clientName } : {}) },
-    iat,
-    nbf,
-    exp,
-  }
+  // the claims as the data they are written as, taken once: what is measured and checked below is what is signed
+  // (a value of the caller's that writes itself differently each time it is asked cannot say two things)
+  let claims: Record<string, unknown>
+  try { claims = JSON.parse(JSON.stringify(claimsOf(clientId, redirectUri, nonce, state, supported, clientName, iat, nbf, exp))) as Record<string, unknown> } catch { throw new TypeError(`${who}: the options are not JSON data`) }
   // What can be known before the signer is asked is refused before it is asked.
   // One window for an attempt, the one `windowFrom` makes: from a time it takes, with its `nbf` and its `exp`
   let made: AttemptWindow | null
@@ -108,12 +116,37 @@ export async function signRequestObject (options: RequestOptions): Promise<{ jwt
   // a request a wallet can open names at least one method, and nothing that is none
   if (supported.length === 0) throw new Error(`${who}: not a request a wallet takes: it names no method for a person's identifier`)
   for (const entry of supported) if (!namesMethod(entry)) throw new Error(`${who}: not a request a wallet takes: ${JSON.stringify(entry)} is not the name of a DID method (did, or did:<name>)`)
-  const jwt = await jwsSignWith({ typ: REQUEST_TYP, kid: `${facts.did}#${SERVICE_KEY_FRAGMENT}` }, claims, sign)
+  // nor is a request longer than a wallet fetches: its length is known before it is signed
+  const header = { typ: REQUEST_TYP, kid: `${facts.did}#${SERVICE_KEY_FRAGMENT}` }
+  const length = signedLength(header, claims)
+  if (length === null || length > LOGIN_LIMITS.requestBytes) throw new Error(`${who}: not a request a wallet takes: longer than the ${LOGIN_LIMITS.requestBytes} bytes a wallet fetches`)
+  const jwt = await jwsSignWith(header, claims, sign)
   const read = await checkRequestObject(jwt, { clientId, service, nowS: made.iat, ...(subtle !== undefined ? { subtle } : {}) })
   if (!read.ok) throw new Error(`${who}: the result is not a request the wallet takes: ${read.reason}`)
-  // the form of a request is not all a wallet asks: it fetches no more than this
-  if (jwt.length > LOGIN_LIMITS.requestBytes) throw new Error(`${who}: the result is not a request the wallet takes: longer than the ${LOGIN_LIMITS.requestBytes} bytes a wallet fetches`)
+  // the length that was held before the signature is the length of what was signed
+  if (jwt.length !== length) throw new Error(`${who}: the result is not the request that was measured: ${jwt.length} characters, not ${length}`)
   return { jwt, claims: read.claims }
+}
+
+/** The length of the compact JWS of a header and claims once signed (EdDSA), in characters, or null where they are no JSON. */
+function signedLength (header: Record<string, unknown>, claims: Record<string, unknown>): number | null {
+  try {
+    const b64 = (text: string): number => Math.ceil(new TextEncoder().encode(text).length * 4 / 3)
+    return b64(JSON.stringify({ alg: 'EdDSA', ...header })) + 1 + b64(JSON.stringify(claims)) + 1 + 86
+  } catch { return null }
+}
+
+/**
+ * How long the signed request of a service would be, in characters, for
+ * the values a service fixes once (its DID, where the answer goes, its
+ * name, the methods it takes) and a nonce, a state and a window of the
+ * form `windowFrom` makes: the same length `signRequestObject` holds
+ * against `LOGIN_LIMITS.requestBytes` before it asks the signer. For a
+ * service to know, when it is made, that its requests will fit.
+ */
+export function requestLength (o: { did: string, redirectUri: string, nonce: string, state: string, window: AttemptWindow, subjectSyntaxTypes: readonly string[], clientName?: string }): number | null {
+  const clientId = CLIENT_ID_PREFIX + o.did
+  return signedLength({ typ: REQUEST_TYP, kid: `${o.did}#${SERVICE_KEY_FRAGMENT}` }, claimsOf(clientId, o.redirectUri, o.nonce, o.state, [...o.subjectSyntaxTypes], o.clientName, o.window.iat, o.window.nbf, o.window.exp))
 }
 
 /**

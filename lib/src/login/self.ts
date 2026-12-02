@@ -57,7 +57,9 @@
 //
 // What holds within one instance, beyond that: its calls of `open`,
 // `rotateKey` and `deactivate` run one after the other, each from its
-// reading of the row to its end (a queue of the instance). So once this
+// reading of the row to its end (an order of the instance; what else a
+// service signs, the requests of its attempts, runs between them and
+// never beside one of them). So once this
 // instance has published the deactivation, it calls nothing of the keys
 // any more. Across instances this does not hold: an instance that read
 // the row before another one deactivated may still call a key and sign;
@@ -117,7 +119,8 @@ export interface ServiceKeys {
   auth (n: number): Signer | Promise<Signer>
 }
 
-export interface LoginServiceOptions {
+/** What the service's own identifier is made from. */
+export interface SelfOptions {
   /** the service's did:webvh, as its first entry made it */
   did: string
   keys: ServiceKeys
@@ -151,7 +154,8 @@ export type KeyChange =
    *  signature was made); `deactivate` still works. */
   | { readonly kind: 'full' }
 
-export interface LoginService {
+/** The service's own identifier: its log, and the changes a service makes to it. */
+export interface ServiceSelf {
   /**
    * Open the service on its store. At the first opening `log` is the log
    * the operator wrote (JSON Lines) and is installed; later the log kept
@@ -174,21 +178,35 @@ interface SelfRow { log: string, index: number }
 /** A signing capability as this module holds it: its own copy of the key, the function bound to its object. */
 type HeldSigner = Readonly<Signer>
 /** A log verified as the log of the service's DID: the handle `verifyService` issued, what it stands for, and the head. */
-interface Checked { service: VerifiedService, facts: ServiceFacts, head: Version }
+export interface Checked { service: VerifiedService, facts: ServiceFacts, head: Version }
 /** The row as read and verified at the service's clock. `text` is what a later step holds the row against. */
-interface Reading extends Checked { text: string, index: number }
+export interface Reading extends Checked { text: string, index: number }
 
 /**
  * The parts the service's attempts build on (login/attempts): the same
  * four calls, the queue of the instance, a verified reading of the row and
  * a held key. Not part of the entry point.
  */
-export interface SelfCore extends LoginService {
-  /** run `job` after every call of this instance that began before it, whatever those came to */
+export interface SelfCore extends ServiceSelf {
+  /** run `job` alone: after every call of this instance that began before it, whatever those came to, and before
+   *  every call that begins after it (`open`, a key change) */
   queued<T> (job: () => Promise<T>): Promise<T>
+  /** run `job` beside other jobs of its kind (the start of an attempt), but never beside one that runs alone:
+   *  after every such job that began before it, and before every one that begins after it */
+  shared<T> (job: () => Promise<T>): Promise<T>
+  /** the store and the clock, as held; the scope of the service's rows; the origin of its DID */
+  readonly store: LoginStore
+  readonly now: () => number
+  readonly scope: string
+  readonly origin: string
+  readonly did: string
+  /** the WebCrypto handle of the options, as read once */
+  readonly subtle: SubtleCrypto | undefined
   /** the row, verified at the clock of now, or undefined where there is none; throws where it does not verify */
   current (): Promise<Reading | undefined>
   key (role: 'update' | 'auth', n: number): Promise<HeldSigner>
+  /** whether a row of the service, as a step sees it, still holds the very log of a reading */
+  holds (row: Json | undefined, reading: Reading): boolean
   /** the key of the row */
   readonly selfKey: string
   readonly clientId: string
@@ -206,17 +224,13 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const isoSeconds = (ms: number): string => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(/\.000Z$/, 'Z')
 
 /**
- * The service's own identifier over a store. The options are read once;
- * a `did` that is no did:webvh this code resolves, and `keys`, `now` or
- * `store` of another kind than they must be, are the caller's error and
- * throw a TypeError here. Making the service reads nothing from the store.
+ * The service's own identifier over a store, with what the attempts build
+ * on. The options are read once; a `did` that is no did:webvh this code
+ * resolves, and `keys`, `now` or `store` of another kind than they must
+ * be, are the caller's error and throw a TypeError here. Making it reads
+ * nothing from the store.
  */
-export function createLoginService (options: LoginServiceOptions): LoginService {
-  const { open, didLog, rotateKey, deactivate } = selfCore(options)
-  return Object.freeze({ open, didLog, rotateKey, deactivate })
-}
-
-export function selfCore (options: LoginServiceOptions): SelfCore {
+export function selfCore (options: SelfOptions): SelfCore {
   const who = 'createLoginService'
   if (!isObj(options)) throw new TypeError(`${who}: the options are not an object`)
   const did = options.did, keys = options.keys, nowOf = options.now, storeGiven = options.store, subtle = options.subtle
@@ -335,11 +349,22 @@ export function selfCore (options: LoginServiceOptions): SelfCore {
   const beginsWith = (longer: ServiceFacts, shorter: ServiceFacts): boolean =>
     shorter.versions <= longer.versions && longer.versionIds[shorter.versions - 1] === shorter.head
 
-  // ── the queue of the instance ────────────────────────────────────────
-  let tail: Promise<unknown> = Promise.resolve()
+  // ── the order of the instance ────────────────────────────────────────
+  // A job that runs alone (an opening, a key change) waits for every job begun before it and holds up every job
+  // begun after it. Jobs that share (starts of attempts) run beside each other in between.
+  const settled = (p: Promise<unknown>): Promise<void> => p.then(() => undefined, () => undefined)
+  let alone: Promise<void> = Promise.resolve()
+  const sharing = new Set<Promise<void>>()
   function queued<T> (job: () => Promise<T>): Promise<T> {
-    const run = tail.then(job)
-    tail = run.then(() => undefined, () => undefined)
+    const run = Promise.all([alone, ...sharing]).then(job)
+    alone = settled(run)
+    return run
+  }
+  function shared<T> (job: () => Promise<T>): Promise<T> {
+    const run = alone.then(job)
+    const done = settled(run)
+    sharing.add(done)
+    void done.then(() => sharing.delete(done))
     return run
   }
 
@@ -467,9 +492,17 @@ export function selfCore (options: LoginServiceOptions): SelfCore {
     rotateKey: () => queued(rotateNow),
     deactivate: () => queued(deactivateNow),
     queued,
+    shared,
     current,
+    holds: (row, reading) => rowOf(row)?.log === reading.text,
     key,
     selfKey: SELF,
     clientId,
+    store,
+    now,
+    scope: scopeOf(clientId),
+    origin: where.origin,
+    did,
+    subtle,
   }
 }

@@ -6,8 +6,9 @@
 // needs as arguments, the time included; and the verifier, which keeps the
 // state of each person's identifier and of each nonce in a store and
 // decides a login in one step; and the service's own identifier, its
-// did:webvh log kept in the same store. The attempts of a service (from a
-// browser's start to its pickup) are not here yet.
+// did:webvh log kept in the same store, with the start of an attempt and
+// the request a wallet fetches. Receiving the answer and handing out the
+// login are not here yet.
 //
 //   login/issue   windowFrom (the window of an attempt), signRequestObject
 //                 (the signed request, through a signing capability) and
@@ -27,13 +28,15 @@
 //                 holds an adapter to the contract is loginStoreContract
 //                 of `./testing`
 //   login/verifier createVerifier: issueNonce, login, holding
-//   login/self    createLoginService: open (the service's own log, kept
-//                 in the store), didLog, rotateKey, deactivate
+//   login/self    the service's own log, kept in the store: open, didLog,
+//                 rotateKey, deactivate
+//   login/attempts createLoginService: those four, and start (an attempt:
+//                 a signed request behind a link), requestObject, sweep
 //
 // The service's own DID log is written with `./did-log` and verified with
 // `verifyService` of `./login`; a person's log is verified with `verify`
 // of `./did-log` under the profile `vh`.
-export { windowFrom, signRequestObject, loginLink } from './login/issue.js'
+export { windowFrom, signRequestObject, requestLength, loginLink } from './login/issue.js'
 export type { AttemptWindow, RequestOptions } from './login/issue.js'
 export { checkIdToken, tokenWindowHolds, readProfileClaims } from './login/token.js'
 export type { TokenCheck, TokenExpectation } from './login/token.js'
@@ -46,5 +49,6 @@ export { LoginStoreError, memoryLoginStock, stepKeys, rowWrites, rowCopy, rowExp
 export type { LoginStore, Change, RowWrites, LoginStoreErrorCode, MemoryLoginStock } from './login/store.js'
 export { createVerifier, EVIDENCE_MAX, IDENTIFIER_LOG_MAX, NONCE_MAX } from './login/verifier.js'
 export type { Verifier, VerifierOptions, Held, LoginResult, Admitted } from './login/verifier.js'
-export { createLoginService } from './login/self.js'
-export type { LoginService, LoginServiceOptions, ServiceKeys, ServiceState, KeyChange } from './login/self.js'
+export type { ServiceSelf, SelfOptions, ServiceKeys, ServiceState, KeyChange } from './login/self.js'
+export { createLoginService, LOGIN_PATHS, ATTEMPTS_MAX, BINDING_MAX } from './login/attempts.js'
+export type { LoginService, LoginServiceOptions, LoginMode, Started } from './login/attempts.js'

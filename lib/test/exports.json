@@ -687,9 +687,12 @@
   "windowHolds"
  ],
  "./login-service": [
+  "ATTEMPTS_MAX",
+  "BINDING_MAX",
   "EVIDENCE_MAX",
   "IDENTIFIER_LOG_MAX",
   "ID_TOKEN_TYP",
+  "LOGIN_PATHS",
   "LOGIN_SERVICE_LIMITS",
   "LoginStoreError",
   "NONCE_MAX",
@@ -709,6 +712,7 @@
   "pictureTaken",
   "pngDimensions",
   "readProfileClaims",
+  "requestLength",
   "rowCopy",
   "rowExpired",
   "rowWrites",
