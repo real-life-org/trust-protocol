@@ -75,7 +75,7 @@ import { verify, type Entry, type Profile } from '../did-log/log.js'
 import { freezeDeep } from '../util-freeze.js'
 import { checkIdToken, tokenWindowHolds, type TokenCheck } from './token.js'
 import { REQUEST_LIFETIME_S } from './profile.js'
-import { step as stepOn } from './store.js'
+import { clockOf, step as stepOn, storeOf } from './store.js'
 import type { Decide, LoginStore, StepOutcome } from './store.js'
 import { validFromOf } from './service.js'
 
@@ -172,7 +172,7 @@ export interface Verifier {
  * services on one stock of rows so have their own nonces and their own copies of the identifiers, whatever the
  * adapter does; nothing a service's adapter must separate.
  */
-const scopeOf = (audience: string): string => `login/${encodeURIComponent(audience)}/`
+export const scopeOf = (audience: string): string => `login/${encodeURIComponent(audience)}/`
 export const idKey = (audience: string, did: string): string => `${scopeOf(audience)}id/${did}`
 export const nonceKey = (audience: string, nonce: string): string => `${scopeOf(audience)}nonce/${nonce}`
 /** Every row of a verifier, of whatever audience: no hook names one. */
@@ -232,24 +232,12 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
   let scope: string
   try { scope = scopeOf(audience) } catch { throw new TypeError(`${who}: audience is not well-formed text`) }
   const idOf = (did: string): string => `${scope}id/${did}`, nonceOf = (nonce: string): string => `${scope}nonce/${nonce}`
-  if (typeof nowOf !== 'function') throw new TypeError(`${who}: now is not a function`)
-  if (!isObj(store)) throw new TypeError(`${who}: store is not a LoginStore`)
-  const transactOf: unknown = store.transact, readOf: unknown = store.read, sweepOf: unknown = store.sweep
-  if (typeof transactOf !== 'function' || typeof readOf !== 'function' || typeof sweepOf !== 'function') throw new TypeError(`${who}: store is not a LoginStore`)
+  // each method of the store is read once and called on the store it came on; the clock is called on the options
+  const mine = storeOf(who, store)
+  const now = clockOf(who, nowOf, options)
   if (randomOf !== undefined && typeof randomOf !== 'function') throw new TypeError(`${who}: random is not a function`)
-  // each method is read once, above, and called on the store it came on
-  const mine: LoginStore = {
-    transact: (keys, change) => Reflect.apply(transactOf, store, [keys, change]) as Promise<void>,
-    read: (key) => Reflect.apply(readOf, store, [key]) as Promise<Json | undefined>,
-    sweep: (prefix, at) => Reflect.apply(sweepOf, store, [prefix, at]) as Promise<number>,
-  }
   const step = <T>(keys: readonly string[], clock: () => number, decide: Decide<T>): Promise<T> => stepOn(mine, keys, clock, decide)
   const read = mine.read
-  const now = (): number => {
-    const t: unknown = Reflect.apply(nowOf, options, [])
-    if (!Number.isSafeInteger(t) || (t as number) < 0) throw new TypeError(`login verifier: the clock gave no time: ${String(t)}`)
-    return t as number
-  }
 
   async function issueNonce (): Promise<string> {
     if (randomOf === undefined) throw new TypeError('login verifier: issueNonce needs the option random')

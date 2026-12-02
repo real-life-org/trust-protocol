@@ -142,6 +142,38 @@ export function rowWrites (keys: readonly string[], writes: unknown): Array<[str
   return out
 }
 
+/**
+ * A caller's store as a module holds it: each method read once and called
+ * on the store it came on. Anything that is no `LoginStore` is the caller's
+ * error (a TypeError named after `who`).
+ */
+export function storeOf (who: string, store: unknown): LoginStore {
+  if (store === null || typeof store !== 'object') throw new TypeError(`${who}: store is not a LoginStore`)
+  const from = store as Record<string, unknown>
+  const transactOf: unknown = from.transact, readOf: unknown = from.read, sweepOf: unknown = from.sweep
+  if (typeof transactOf !== 'function' || typeof readOf !== 'function' || typeof sweepOf !== 'function') throw new TypeError(`${who}: store is not a LoginStore`)
+  return {
+    transact: (keys, change) => Reflect.apply(transactOf, store, [keys, change]) as Promise<void>,
+    read: (key) => Reflect.apply(readOf, store, [key]) as Promise<Json | undefined>,
+    sweep: (prefix, at) => Reflect.apply(sweepOf, store, [prefix, at]) as Promise<number>,
+  }
+}
+
+/**
+ * A caller's clock as a module holds it: `nowOf` called on `self`, and its
+ * answer a time in whole milliseconds from 0 that a Date can hold (at most
+ * 8.64e15), else a TypeError: every time a step decides at is one a log can
+ * be verified at.
+ */
+export function clockOf (who: string, nowOf: unknown, self: unknown): () => number {
+  if (typeof nowOf !== 'function') throw new TypeError(`${who}: now is not a function`)
+  return () => {
+    const t: unknown = Reflect.apply(nowOf, self, [])
+    if (!Number.isSafeInteger(t) || (t as number) < 0 || (t as number) > 8.64e15) throw new TypeError(`${who}: the clock gave no time: ${String(t)}`)
+    return t as number
+  }
+}
+
 // ── the step of the library's own modules ──────────────────────────────
 
 /** What a step decides: the rows to write (`null` removes one), and its result. */
