@@ -519,7 +519,7 @@ export async function verify(raw, options) {
 /** How deep an entry may nest (the entry itself is level 1). The entries this
  *  module writes have 5 levels; a DID document with services has a few more. */
 export const MAX_DEPTH = 32;
-function deeperThan(v, max) {
+export function deeperThan(v, max) {
     let level = [v];
     for (let d = 1; level.length > 0; d++) {
         const next = [];

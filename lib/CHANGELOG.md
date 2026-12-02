@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.35.0
+
+The verifier of the service's side of a login, and the contract of its store (`./login-service`,
+experimental).
+
+- `LoginStore`: what a service keeps for logins as rows of JSON under text keys. An adapter has
+  one task, `transact(keys, change)`: run `change` in one transaction over the rows named and write
+  what it returns. Transactions that share a row run one after the other (also for a row that does
+  not exist yet, and across connections); a store that runs `change` again writes what the run it
+  commits returned; the rows land together or not at all; a transaction ends written, `failed`
+  (nothing written) or `unknown` (`LoginStoreError`). `sweep(prefix, now)` removes the rows under a
+  prefix that have run out, in the order of the transactions, and no row outside it. The adapter is handed no clock and no result: the library reads
+  the clock and decides inside the transaction, in every run. `memoryLoginStock()` is the stock in
+  memory.
+- `checkIdToken` refuses a token with a claim that is no canonical JSON (a lone surrogate, for one)
+  or that is nested deeper than 32 levels: what it hands on is kept in rows and copied.
+- `loginStoreContract(open, { test, assert })` in `./testing`: the contract as a suite for a
+  service's own adapter, run with two connections on one stock.
+- `createVerifier({ profile, audience, now, store, random? })`: `issueNonce()`, `login({ log, token,
+  nonce })`, `holding(did)`. A login is checked without state (the log with `verify`, the token with
+  `checkIdToken`) and then decided in one step over the row of the DID and the row of the nonce, at
+  the time of that step: `ok` (first contact, same head, continued), `stale` (with the head kept),
+  `contested`, `invalid`, `unsupported`. A verified continuation, a fork and a deactivation are kept
+  whatever the token says; the nonce is spent only with an admitted login; a first contact keeps a
+  log only with an admitted login, and for an identifier the service never admitted nothing is kept,
+  a deactivation neither. A contested identifier stays contested: nothing clears it,
+  and beside the log kept the first branch that contradicted it is kept as evidence (further ones up
+  to four, one place per branch); what continues the log kept is still kept. A token or a nonce that
+  is no text never keeps the log from being read. `sweep()` removes the nonces that have run out.
+  The rows of a verifier stand under its audience: services with distinct audiences that share a
+  stock of rows share no nonce and no identifier, and each sweeps its own rows by its own clock.
+  (Two verifiers of one audience on one stock are one service: they share its rows.)
+
 ## 0.34.0
 
 A new entry point, `./login-service` (experimental): building blocks of the service's side of a

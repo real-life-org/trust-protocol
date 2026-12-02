@@ -127,9 +127,11 @@ request a service shows (`login.open`), confirms it with an identifier of
 the person's own for that service (`login.confirm`) or declines it
 (`login.cancel`). The entry point
 `@real-life/trust-protocol/login-service` (experimental) holds building
-blocks of the service's side: writing the signed request, checking the
-answer's token, and reading name and picture by the rule the wallet gives
-them by.
+blocks of the service's side (writing the signed request, checking the
+answer's token, reading name and picture by the rule the wallet gives
+them by) and the verifier, which keeps one copy of each person's
+identifier log in a store the service supplies and admits a login in one
+step.
 
 The [library README](https://github.com/real-life-org/trust-protocol/blob/main/lib/README.md)
 lists every act, every export and entry point, and for each module the

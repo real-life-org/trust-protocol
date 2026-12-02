@@ -662,7 +662,7 @@ export async function verify (raw: unknown, options: VerifyOptions): Promise<Log
 /** How deep an entry may nest (the entry itself is level 1). The entries this
  *  module writes have 5 levels; a DID document with services has a few more. */
 export const MAX_DEPTH = 32
-function deeperThan (v: unknown, max: number): boolean {
+export function deeperThan (v: unknown, max: number): boolean {
   let level: unknown[] = [v]
   for (let d = 1; level.length > 0; d++) {
     const next: unknown[] = []

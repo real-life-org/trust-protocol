@@ -126,7 +126,7 @@ const FUTURE_TOLERANCE_MS = 300_000;
  * milliseconds exactly when `versionTime <= now + tolerance`, so the bound
  * is the time rounded up to the millisecond, less the tolerance.
  */
-function validFromOf(versionTime) {
+export function validFromOf(versionTime) {
     const whole = Date.parse(`${versionTime.slice(0, 19)}Z`);
     const frac = (/\.(\d+)(?:Z|\+00:00)$/.exec(versionTime)?.[1] ?? '').replace(/0+$/, '');
     const ms = Number(frac.slice(0, 3).padEnd(3, '0'));
