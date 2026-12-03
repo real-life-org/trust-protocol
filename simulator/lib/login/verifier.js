@@ -113,11 +113,18 @@ function heldOf(row) {
     }
     return row;
 }
+/** The row of a nonce as it is issued: open until `expires`, to be spent by its owner alone. */
+export const nonceRowOf = (owner, expires) => ({ expires, spent: false, owner });
+/** Whether a row is the row of a nonce issued by `owner`. */
+export const nonceOwnedBy = (row, owner) => isObj(row) && typeof row.expires === 'number' && typeof row.spent === 'boolean' && row.owner === owner;
+/** The row of a nonce, spent: nothing is admitted under it any more. */
+export const nonceSpent = (row) => ({ ...row, spent: true });
 const nonceWhy = (state) => (state === 'spent' ? 'already used' : state === 'expired' ? 'expired' : 'not issued here');
 function nonceStateOf(row, owner, now) {
-    if (!isObj(row) || typeof row.expires !== 'number' || typeof row.spent !== 'boolean' || row.owner !== owner)
+    if (!nonceOwnedBy(row, owner))
         return 'unknown';
-    return row.spent ? 'spent' : now >= row.expires ? 'expired' : 'open';
+    const held = row;
+    return held.spent ? 'spent' : now >= held.expires ? 'expired' : 'open';
 }
 const OWN = 'verifier';
 /**
@@ -166,8 +173,7 @@ export function verifierCore(options) {
             const free = await step([nonceOf(text)], now, (rows, at) => {
                 if (rows.has(nonceOf(text)))
                     return { result: false };
-                const row = { expires: at + REQUEST_LIFETIME_S * 1000, spent: false, owner: OWN };
-                return { write: { [nonceOf(text)]: row }, result: true };
+                return { write: { [nonceOf(text)]: nonceRowOf(OWN, at + REQUEST_LIFETIME_S * 1000) }, result: true };
             });
             if (free)
                 return text;
@@ -270,8 +276,7 @@ export function verifierCore(options) {
                 const theirs = taken.write ?? {};
                 if (Object.hasOwn(theirs, ID) || Object.hasOwn(theirs, NONCE))
                     throw new Error('login verifier: admit writes a row of the verifier');
-                const row = rows.get(NONCE);
-                return { write: { ...theirs, ...kept, [NONCE]: { ...row, spent: true } }, result: ok };
+                return { write: { ...theirs, ...kept, [NONCE]: nonceSpent(rows.get(NONCE)) }, result: ok };
             };
             if (held === undefined) {
                 // First contact: the log is kept only with a login that is admitted. A deactivated one admits nothing and

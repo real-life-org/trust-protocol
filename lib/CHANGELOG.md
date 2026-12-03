@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.37.0
+
+The start of an attempt (`./login-service`, experimental).
+
+- `createLoginService` takes four more options (`profile`, `random`, `appLink`, and optionally
+  `name`, `paths`, `limit`) and has three more calls. **This changes how a service is made**: the
+  three new options without a default are required.
+- `start(mode, { binding? })` answers `started` (with `attempt`, `link`, `requestUri`, `state`,
+  `expiresAt`), `full`, `deactivated`, `invalid` or `unsettled`. One attempt is one signed request
+  with its own `state`, nonce, request id and attempt id, kept as four rows that are written in one
+  step or not at all. What makes an attempt this attempt is its serial, counted in the store with
+  the reservation of its start (it rests on neither the random source nor the clock): the nonce is
+  owned by `attempt/<serial>`, and a later step acts on a row only where it carries that serial. For any number of instances on
+  one store: the step that created the attempt held the very log the request was signed under, at a
+  time that log verifies at and the window holds at. Within one instance a start never runs beside
+  a key change, the deactivation, an opening or a sweep (starts run beside each other), and the
+  clock is asked again as the last thing a start does: a link that goes out is one a wallet can
+  fetch at that reading. An attempt created too late is closed and the start tries again, at most
+  three rounds.
+- The starts are bounded (`limit`, 10 000 unless said otherwise) by a reservation in one row before
+  anything is signed: for a clock that does not go back, at most `limit` reservations in any 300 s.
+  A start beyond it answers `full`.
+- `requestObject(requestId)` answers the signed request while its attempt is open, else null: the
+  rows and the clock are asked together, in one step that writes nothing; whatever is asked for,
+  nothing is written. `sweep()` removes the
+  service's rows that have run out.
+- A service whose addresses a wallet could not use, or whose request would be longer than a wallet
+  fetches, is refused when it is made. `signRequestObject` refuses a request longer than
+  `LOGIN_LIMITS.requestBytes` before the signer is asked; `requestLength` says how long one would be.
+- `LOGIN_PATHS`: where the answer and the request live on the origin of the service's DID unless
+  the service says otherwise.
+
 ## 0.36.0
 
 The service's own identifier (`./login-service`, experimental).

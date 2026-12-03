@@ -197,10 +197,17 @@ function heldOf (row: Json | undefined): Held | undefined {
   }
   return row as unknown as Held
 }
+/** The row of a nonce as it is issued: open until `expires`, to be spent by its owner alone. */
+export const nonceRowOf = (owner: string, expires: number): Json => ({ expires, spent: false, owner } satisfies NonceRow) as unknown as Json
+/** Whether a row is the row of a nonce issued by `owner`. */
+export const nonceOwnedBy = (row: Json | undefined, owner: string): boolean => isObj(row) && typeof row.expires === 'number' && typeof row.spent === 'boolean' && row.owner === owner
+/** The row of a nonce, spent: nothing is admitted under it any more. */
+export const nonceSpent = (row: Json): Json => ({ ...(row as unknown as NonceRow), spent: true }) as unknown as Json
 const nonceWhy = (state: NonceState): string => (state === 'spent' ? 'already used' : state === 'expired' ? 'expired' : 'not issued here')
 function nonceStateOf (row: Json | undefined, owner: string, now: number): NonceState {
-  if (!isObj(row) || typeof row.expires !== 'number' || typeof row.spent !== 'boolean' || row.owner !== owner) return 'unknown'
-  return row.spent ? 'spent' : now >= row.expires ? 'expired' : 'open'
+  if (!nonceOwnedBy(row, owner)) return 'unknown'
+  const held = row as unknown as NonceRow
+  return held.spent ? 'spent' : now >= held.expires ? 'expired' : 'open'
 }
 
 /** The parts of a verifier a service's attempts build on (login/attempts): the same login, under a nonce of
@@ -247,8 +254,7 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
       const text = b64uOf(new Uint8Array(bytes))
       const free = await step([nonceOf(text)], now, (rows, at): StepOutcome<boolean> => {
         if (rows.has(nonceOf(text))) return { result: false }
-        const row: NonceRow = { expires: at + REQUEST_LIFETIME_S * 1000, spent: false, owner: OWN }
-        return { write: { [nonceOf(text)]: row as unknown as Json }, result: true }
+        return { write: { [nonceOf(text)]: nonceRowOf(OWN, at + REQUEST_LIFETIME_S * 1000) }, result: true }
       })
       if (free) return text
     }
@@ -321,8 +327,7 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
         // the rows of the identifier and of the nonce are the verifier's: a caller that writes them is a defect, and the step writes nothing
         const theirs = taken.write ?? {}
         if (Object.hasOwn(theirs, ID) || Object.hasOwn(theirs, NONCE)) throw new Error('login verifier: admit writes a row of the verifier')
-        const row = rows.get(NONCE) as unknown as NonceRow
-        return { write: { ...theirs, ...kept, [NONCE]: { ...row, spent: true } as unknown as Json }, result: ok }
+        return { write: { ...theirs, ...kept, [NONCE]: nonceSpent(rows.get(NONCE) as Json) }, result: ok }
       }
 
       if (held === undefined) {

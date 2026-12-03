@@ -59,7 +59,9 @@
 //
 // What holds within one instance, beyond that: its calls of `open`,
 // `rotateKey` and `deactivate` run one after the other, each from its
-// reading of the row to its end (a queue of the instance). So once this
+// reading of the row to its end (an order of the instance; what else a
+// service signs, the requests of its attempts, runs between them and
+// never beside one of them). So once this
 // instance has published the deactivation, it calls nothing of the keys
 // any more. Across instances this does not hold: an instance that read
 // the row before another one deactivated may still call a key and sign;
@@ -113,15 +115,12 @@ export const ENTRY_BESIDE_DOCUMENT = 1024;
 const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isoSeconds = (ms) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(/\.000Z$/, 'Z');
 /**
- * The service's own identifier over a store. The options are read once;
- * a `did` that is no did:webvh this code resolves, and `keys`, `now` or
- * `store` of another kind than they must be, are the caller's error and
- * throw a TypeError here. Making the service reads nothing from the store.
+ * The service's own identifier over a store, with what the attempts build
+ * on. The options are read once; a `did` that is no did:webvh this code
+ * resolves, and `keys`, `now` or `store` of another kind than they must
+ * be, are the caller's error and throw a TypeError here. Making it reads
+ * nothing from the store.
  */
-export function createLoginService(options) {
-    const { open, didLog, rotateKey, deactivate } = selfCore(options);
-    return Object.freeze({ open, didLog, rotateKey, deactivate });
-}
 export function selfCore(options) {
     const who = 'createLoginService';
     if (!isObj(options))
@@ -248,11 +247,22 @@ export function selfCore(options) {
     }
     /** Whether `shorter` is `longer` or a beginning of it (each entry hash covers the entry before it). */
     const beginsWith = (longer, shorter) => shorter.versions <= longer.versions && longer.versionIds[shorter.versions - 1] === shorter.head;
-    // ── the queue of the instance ────────────────────────────────────────
-    let tail = Promise.resolve();
+    // ── the order of the instance ────────────────────────────────────────
+    // A job that runs alone (an opening, a key change) waits for every job begun before it and holds up every job
+    // begun after it. Jobs that share (starts of attempts) run beside each other in between.
+    const settled = (p) => p.then(() => undefined, () => undefined);
+    let alone = Promise.resolve();
+    const sharing = new Set();
     function queued(job) {
-        const run = tail.then(job);
-        tail = run.then(() => undefined, () => undefined);
+        const run = Promise.all([alone, ...sharing]).then(job);
+        alone = settled(run);
+        return run;
+    }
+    function shared(job) {
+        const run = alone.then(job);
+        const done = settled(run);
+        sharing.add(done);
+        void done.then(() => sharing.delete(done));
         return run;
     }
     async function openNow(given) {
@@ -406,9 +416,17 @@ export function selfCore(options) {
         rotateKey: () => queued(rotateNow),
         deactivate: () => queued(deactivateNow),
         queued,
+        shared,
         current,
+        holds: (row, reading) => rowOf(row)?.log === reading.text,
         key,
         selfKey: SELF,
         clientId,
+        store,
+        now,
+        scope: scopeOf(clientId),
+        origin: where.origin,
+        did,
+        subtle,
     };
 }
