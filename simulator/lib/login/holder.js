@@ -405,9 +405,12 @@ export function taken(answer) {
  * Read what a service answered to a POST. Never throws. The answer is
  * taken once (`taken`). The return address of a 200 is handed on only
  * where it lies on the service's own origin (`onOrigin`); `did_log_result`
- * and `held_version_id` only where they are text and the status is 400.
+ * only where the status is 400 and it is one of the profile's four
+ * verdicts, `held_version_id` only with `stale`.
  * Anything else in the body is not handed on.
  */
+/** The verdicts a service gives on a person's log in a refusal (login profile, section 4). */
+const isVerdict = (v) => v === 'stale' || v === 'contested' || v === 'invalid' || v === 'unsupported';
 export function readReply(reply, origin) {
     try {
         const r = taken(reply);
@@ -426,9 +429,10 @@ export function readReply(reply, origin) {
         return {
             status: r.status,
             ...(r.status === 200 && typeof back === 'string' && onOrigin(origin, back) ? { returnTo: new URL(back).href } : {}),
-            // the service's verdict belongs to its refusal, 400, and to no other status
-            ...(r.status === 400 && typeof result === 'string' ? { didLogResult: result } : {}),
-            ...(r.status === 400 && typeof held === 'string' ? { heldVersionId: held } : {}),
+            // the service's verdict belongs to its refusal, 400, and to no other status; it is one of the profile's
+            // four, and the head the service keeps comes with `stale` and with no other verdict
+            ...(r.status === 400 && isVerdict(result) ? { didLogResult: result } : {}),
+            ...(r.status === 400 && result === 'stale' && typeof held === 'string' ? { heldVersionId: held } : {}),
         };
     }
     catch {

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.40.0
+
+The wire to the wallet, and the wallet against the service (`./login-service`, experimental).
+
+- `receiveForm(body)` takes the body of the wallet's POST as it arrived
+  (`application/x-www-form-urlencoded`) and answers `{ status, body }`, the JSON body as the wallet
+  side reads it (`readReply`): 200 with `{}`, on the same device with `redirect_uri` (the way back
+  on the service's origin, with the code as `response_code`); 400 with `error: invalid_request`,
+  `error_description` (at most 200 characters), `did_log_result` where the log was judged and
+  `held_version_id` with `stale` alone. An attempt that is not open, a state that names none and an
+  instance made for another method are answered alike.
+- `readAnswerForm(body)` reads that form: each pair decoded once, each of the four fields of the
+  profile at most once, other fields decoded and left out; a percent sequence that is none and bytes that are
+  no UTF-8 are no form.
+- `paths.return` (`LOGIN_PATHS.return`, `/login/return`): where the wallet's browser returns to on
+  the same device. It is checked like the other paths when the service is made.
+- **`receive` is stricter:** an error answer is a code and nothing beside it. An `error` beside a
+  token or a log, and an `error` that is no text or empty, are `refused` before anything is read
+  (they were taken as error answers). A field that is `null` is there, not absent. An instance made for another method than the request named
+  answers `misdirected` (it answered `refused`).
+- `readReply` of the wallet side hands on a `did_log_result` only where it is one of the profile's
+  four verdicts, and `held_version_id` only with `stale`.
+- The library's own wallet side (`holder.login`) runs against `createLoginService` in
+  `lib/test/login-end-to-end.test.mjs`, on both ways, and the vector of the test bench is read from
+  the service's side.
+
 ## 0.39.0
 
 Handing the admitted login to the browser (`./login-service`, experimental).

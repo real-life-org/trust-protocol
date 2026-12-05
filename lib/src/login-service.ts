@@ -32,8 +32,9 @@
 //                 rotateKey, deactivate
 //   login/attempts createLoginService: those four, and start (an attempt:
 //                 a signed request behind a link), requestObject, receive
-//                 (the wallet's answer), forget, collect and redeem (the
-//                 admitted login, handed out once), sweep
+//                 (the wallet's answer; receiveForm takes it off the wire
+//                 and answers what goes back on it), forget, collect and
+//                 redeem (the admitted login, handed out once), sweep
 //
 // The service's own DID log is written with `./did-log` and verified with
 // `verifyService` of `./login`; a person's log is verified with `verify`
@@ -52,5 +53,5 @@ export type { LoginStore, Change, RowWrites, LoginStoreErrorCode, MemoryLoginSto
 export { createVerifier, EVIDENCE_MAX, IDENTIFIER_LOG_MAX, NONCE_MAX } from './login/verifier.js'
 export type { Verifier, VerifierOptions, Held, LoginResult, Admitted } from './login/verifier.js'
 export type { ServiceSelf, SelfOptions, ServiceKeys, ServiceState, KeyChange } from './login/self.js'
-export { createLoginService, LOGIN_PATHS, ATTEMPTS_MAX, BINDING_MAX, CODE_LIFETIME_MS, PICKUP_LIFETIME_MS } from './login/attempts.js'
-export type { LoginService, LoginServiceOptions, LoginMode, Started, WalletAnswer, Received, Forgotten, Collected, Redeemed, HandedLogin } from './login/attempts.js'
+export { createLoginService, readAnswerForm, LOGIN_PATHS, ATTEMPTS_MAX, BINDING_MAX, CODE_LIFETIME_MS, PICKUP_LIFETIME_MS } from './login/attempts.js'
+export type { LoginService, LoginServiceOptions, LoginMode, Started, WalletAnswer, Received, Forgotten, Collected, Redeemed, HandedLogin, LoginReplyOnWire } from './login/attempts.js'

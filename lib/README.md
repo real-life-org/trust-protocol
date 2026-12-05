@@ -775,12 +775,15 @@ experimental and may change in any release.
   is noted at an attempt of the other device), `refused` (with
   `didLogResult` `stale`, `contested`, `invalid` or `unsupported` where it
   was the log that was judged so, and `heldVersionId` with `stale`),
-  `closed` (the attempt is not open) or `unknown` (the state names no
-  attempt). An attempt is answered under the method its request named:
+  `closed` (the attempt is not open), `unknown` (the state names no
+  attempt) or `misdirected` (this instance was made for another method
+  than the request named). An attempt is answered under the method its
+  request named:
   the profile's `did`, `method`, `family` and parameter names are taken
   once when the service is made (its `syntax` check stays the caller's
   function, called on the caller's object), and an instance made for
-  another method answers `refused` and judges nothing of it. Only a login the verifier admits ends an attempt: in the
+  another method answers `misdirected` and judges nothing of the attempt,
+  open or not. Only a login the verifier admits ends an attempt: in the
   verifier's one step, which spends the nonce, the attempt is marked
   admitted with the identifier, its head, and name and picture where the
   token gives them by the rule of `givenOf`; on the same device the code
@@ -788,7 +791,11 @@ experimental and may change in any release.
   is open is asked in that step before anything is judged, so an answer
   for an attempt that is not open is judged, kept and spent nowhere, and
   a state that names no attempt ends at the first read: nothing a
-  stranger sends is verified. A refused answer leaves the attempt and its
+  stranger sends is verified. The profile knows two answers and no
+  third: an error answer is a code and nothing beside it, and an `error`
+  beside a token or a log, or an `error` that is no text or empty, is
+  `refused` before anything is read. A refused answer leaves the attempt
+  and its
   nonce open; the verifier may still keep a verified continuation, a fork
   or a deactivation of an identifier it holds. `forget(attempt, {
   binding })` closes an attempt for the browser that began it, with the
@@ -801,6 +808,29 @@ experimental and may change in any release.
   answer sent again finds the attempt as the store holds it, and on the
   same device, where the code went with the lost answer, the person
   starts again.
+- **On the wire.** `receiveForm(body)` is `receive` with the wire before
+  and behind it: `body` is the body of the POST as it arrived (text,
+  `application/x-www-form-urlencoded`), read once by `readAnswerForm`
+  (each of `state`, `id_token`, `did_log`, `error` at most once; other
+  fields are decoded and left out), and the answer is `{ status, body }` with the JSON
+  body the wallet side reads: 200 with `{}`, or on the same device with
+  `redirect_uri`, the way back `<origin><paths.return>?response_code=<code>`;
+  400 with `error: invalid_request`, an `error_description` of at most
+  200 characters, `did_log_result` where the log was judged and
+  `held_version_id` with `stale` alone. An attempt that is not open, a
+  state that names none and an instance made for another method are
+  answered alike, in status and body: which of the three it was is not
+  said. The library runs
+  no server. What stays with the HTTP part of a service: reading the body
+  within `LOGIN_SERVICE_LIMITS` (bytes counted while they are read, the
+  read ended after its time), turning those bytes into text and refusing
+  what is no UTF-8 there, the media type of the form, `Content-Type:
+  application/json` and the headers of `loginResponseHeaders` on every
+  answer of an endpoint (an error answer too), a binding per attempt from
+  the browser that began it on both ways (given to `start`, `collect`,
+  `redeem` and `forget`), and the session: only a `login` makes one;
+  `pending` asks again; `refused` and `unknown` look alike to a browser
+  and use nothing up; `blocked` and `gone` start anew.
 - **Handing over.** `collect(attempt, { binding })` is what the browser
   that waits on another device asks, `redeem(attempt, code, { binding })`
   what the browser on the same device returns with. Both answer `login`
@@ -840,7 +870,7 @@ Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
 | `login/issue`, `login/token`, `login/given`, `login/http` | none (experimental, as above) | the service's side: `windowFrom`, `signRequestObject` and `loginLink`, each with the wallet side's reader as its postcondition; `checkIdToken` (the token against a verified head, without the time) and `tokenWindowHolds`; the one rule for a name and a picture that go with a login (`givenOf`: the form of a picture, its content as a single still picture of the kind named, read from the header of a JPEG, a WebP or a PNG, and its size), which `profileGiven` of the holder and `readProfileClaims` both decide by; `loginResponseHeaders` (CORS and caching of the three answers a wallet reads) |
 | `login/store`, `login/store-contract`, `login/verifier` | none (experimental, as above) | `LoginStore` (a transaction over named rows: ordered per row, the last run written, all or nothing, three ends) with `memoryLoginStock` and the suite `loginStoreContract`; `step`, which reads the clock and decides inside that transaction; the verifier of a service: one copy of each identifier's log (did:vh, Applying Peer-to-Peer Updates: same, continued, stale, a fork kept as evidence and contested for good), a login admitted in one step that spends its nonce |
 | `login/self` | none (experimental, as above) | the service's own did:webvh log in one row of its store: installed once from the log the operator wrote, continued by a key change or the deactivation (did:webvh 1.0, Update, Deactivate, under pre-rotation) in a step that holds the row against the head the change was built on; the keys held against the head before anything signs; the calls of one instance in one order |
-| `login/attempts` | none (experimental, as above) | the attempts of a service: a reservation (the starts of 300 s in slices of 30 s, one row, and the serial of every attempt), a Request Object signed under the head read (`signRequestObject`, SIOPv2, OpenID4VP 1.0 Client Identifier Prefixes), four rows in a step that holds the service's log against that reading and the window against its time; `requestObject` (RFC 9101 5.2: the request behind `request_uri`); `receive` (OpenID4VP 1.0 Response Mode `direct_post`: the answer and the error answer, the login decided in the verifier's step with the attempt's rows in it) and `forget`; one rule for an attempt that is open; `collect` and `redeem` (the admitted login handed out once, in a step that asks the verifier whether the identifier still stands) |
+| `login/attempts` | none (experimental, as above) | the attempts of a service: a reservation (the starts of 300 s in slices of 30 s, one row, and the serial of every attempt), a Request Object signed under the head read (`signRequestObject`, SIOPv2, OpenID4VP 1.0 Client Identifier Prefixes), four rows in a step that holds the service's log against that reading and the window against its time; `requestObject` (RFC 9101 5.2: the request behind `request_uri`); `receive` and `receiveForm` (OpenID4VP 1.0 Response Mode `direct_post`: the answer and the error answer, read off the form and answered as the JSON the wallet reads; the login decided in the verifier's step with the attempt's rows in it) and `forget`; one rule for an attempt that is open; `collect` and `redeem` (the admitted login handed out once, in a step that asks the verifier whether the identifier still stands) |
 | `login/state` | none (experimental, as above) | the rules of `HolderState.logins` (codec 7): `relate` and `refusal` (a verified service log against the head held), `goesOn` (a new state of the slice after an old one), `violations` (one state), and the only two changes, `admit` (the person confirms the first login at a service) and `advance` (a verified log moves the head held, or marks it deactivated); `login/holder` calls all three from its gated acts; no entry point exports them |
 | `crypto` | primitives | HKDF, key pairs, did:key and multikey, X25519, the `eddsa-jcs-2022` Data Integrity proof: `diSign` signs for `assertionMethod`, `diVerify` reads `assertionMethod` and `authentication` (`PROOF_PURPOSES_READ`; Delivery DO-10) |
 | `identity` | Identity 0.55 §6.1, §6.2, §5.4, §5.5 | context derivation under the closed label registry: `group/<digest>` and its generations, `pair/…`, `persona/…`, `device/<n>/<c>`; the name pipeline pinned to Unicode 15.0 |
