@@ -68,8 +68,11 @@
 // by its own clock (two services on one stock need no common time).
 //
 // The profile handed in is read once, when the verifier is made, into the
-// verifier's own frozen copy (`profileHeld`): what a caller does to its
-// object afterwards changes nothing a login is judged under.
+// verifier's own frozen copy (`profileHeld`): its `did`, `method`, `family`
+// and parameter names are those of that moment, whatever a caller does to
+// its object afterwards. Its `syntax` check is the caller's function,
+// called on the caller's object: what that function reads there is its
+// own matter (a pure function, as did-log asks, reads nothing that moves).
 
 import { b64uOf } from '../core.js'
 import type { Json } from '../core.js'
@@ -205,6 +208,8 @@ export const nonceRowOf = (owner: string, expires: number): Json => ({ expires, 
 export const nonceOwnedBy = (row: Json | undefined, owner: string): boolean => isObj(row) && typeof row.expires === 'number' && typeof row.spent === 'boolean' && row.owner === owner
 /** The row of a nonce, spent: nothing is admitted under it any more. */
 export const nonceSpent = (row: Json): Json => ({ ...(row as unknown as NonceRow), spent: true }) as unknown as Json
+/** A text with every lone surrogate replaced (U+FFFD): text in the domain of a row. */
+const wellFormed = (text: string): string => text.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd')
 const nonceWhy = (state: NonceState): string => (state === 'spent' ? 'already used' : state === 'expired' ? 'expired' : 'not issued here')
 function nonceStateOf (row: Json | undefined, owner: string, now: number): NonceState {
   if (!nonceOwnedBy(row, owner)) return 'unknown'
@@ -295,7 +300,9 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
   }
 
   async function loginAs (owner: string, raw: { log: unknown, token: unknown, nonce: unknown }, hooks: LoginHooks = {}): Promise<CoreResult> {
-    const invalid = (reason: string, about: 'log' | 'login' = 'log'): CoreResult => ({ kind: 'invalid', reason, about })
+    // What a result says is text a row can carry (a reason may quote what the answer carried, a name that is half
+    // a surrogate pair among it): it goes through the step's copy and to whoever keeps or sends it.
+    const invalid = (reason: string, about: 'log' | 'login' = 'log'): CoreResult => ({ kind: 'invalid', reason: wellFormed(reason), about })
     // the hooks' parts, read once
     const keysOf: unknown = hooks.keys, before = hooks.before, admitBy = hooks.admit
     const extra = keysOf === undefined ? [] : [...keysOf as readonly string[]]
@@ -317,12 +324,12 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
      * hooks' rows, where `before` decides whether the answer is considered at all. So what a caller is told of
      * a log never depends on the log where its own rows say the answer is not to be considered.
      */
-    const refused = (result: CoreResult): Promise<CoreResult> | CoreResult => (before === undefined
-      ? result
-      : step(extra, now, (rows, at): StepOutcome<CoreResult> => {
-        const skip = before(new Map(rows), at)
-        return { result: skip !== null ? { kind: 'skipped', reason: skip } : result }
-      }))
+    const refused = async (result: CoreResult): Promise<CoreResult> => {
+      if (before === undefined) return result
+      // the step decides one thing, whether the answer is considered; what is said of the log is said after it
+      const skip = await step(extra, now, (rows, at): StepOutcome<string | null> => ({ result: before(new Map(rows), at) }))
+      return skip !== null ? { kind: 'skipped', reason: skip } : result
+    }
     let logText: string | undefined
     try { logText = JSON.stringify(raw?.log) } catch { return refused(invalid('the log is not JSON data')) }
     if (typeof logText !== 'string') return refused(invalid('the log is not JSON data'))
@@ -334,7 +341,7 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
     const NONCE = nonce === null ? null : nonceOf(nonce)
 
     const check = await verify(input.log, { profile, now: new Date(now()), ...(subtle !== undefined ? { subtle } : {}) })
-    if (!check.ok) { const reason = `log: ${check.reason} (entry ${check.at + 1})`; return refused(check.kind === 'invalid' ? invalid(reason) : { kind: 'unsupported', reason }) }
+    if (!check.ok) { const reason = `log: ${check.reason} (entry ${check.at + 1})`; return refused(check.kind === 'invalid' ? invalid(reason) : { kind: 'unsupported', reason: wellFormed(reason) }) }
     const { did, log, head } = check
     // the earliest time at which this log verifies (its head is the latest entry): asked again in the step
     const from = validFromOf(head.versionTime)
@@ -352,7 +359,7 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
       const theirRows = new Map<string, Json>()
       for (const k of extra) { const row = rows.get(k); if (row !== undefined) theirRows.set(k, row) }
       const skip = before === undefined ? null : before(theirRows, at)
-      if (skip !== null) return { result: { kind: 'skipped', reason: skip } }
+      if (skip !== null) return { result: { kind: 'skipped', reason: wellFormed(skip) } }
       // a clock set back since the log was checked: at the time of the decision the log must verify as well
       if (at < from) return { result: invalid('log: the head lies in the future at the time of the step') }
       const held = heldOf(rows.get(ID))

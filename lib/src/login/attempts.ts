@@ -313,17 +313,23 @@ const isMode = (v: unknown): v is LoginMode => v === 'cross-device' || v === 'sa
  *  what a caller hands in is held to it before anything is reserved or signed. */
 const isRowText = (text: string): boolean => { try { rowCopy(text); return true } catch { return false } }
 
-/** The row of an attempt as this module wrote it, or undefined; a row of another form is a defect of the store. */
+/**
+ * The row of an attempt as this module wrote it, or undefined. A row an
+ * earlier version wrote, an attempt without the method its request named,
+ * is no attempt of this version: it is not served, answered or closed, and
+ * runs out. A row of any other form is a defect of the store.
+ */
 function attemptOf (row: Json | undefined): AttemptRow | undefined {
   if (row === undefined) return undefined
   const w = isObj(row) ? row.window : undefined
   if (!isObj(row) || typeof row.serial !== 'string' || typeof row.id !== 'string' || typeof row.nonce !== 'string' || typeof row.requestId !== 'string' || typeof row.jwt !== 'string' ||
-    !isMode(row.mode) || typeof row.method !== 'string' || typeof row.head !== 'string' || typeof row.expires !== 'number' || !isObj(w) ||
+    !isMode(row.mode) || (row.method !== undefined && typeof row.method !== 'string') || typeof row.head !== 'string' || typeof row.expires !== 'number' || !isObj(w) ||
     (row.binding !== undefined && typeof row.binding !== 'string') || (row.closed !== undefined && row.closed !== true) ||
     (row.admitted !== undefined && !(isObj(row.admitted) && typeof row.admitted.did === 'string' && typeof row.admitted.versionId === 'string' && typeof row.admitted.at === 'number')) ||
     (row.notice !== undefined && row.notice !== 'user_cancelled')) {
     throw new Error('login service: the row of an attempt is not one this module wrote')
   }
+  if (row.method === undefined) return undefined
   return row as unknown as AttemptRow
 }
 

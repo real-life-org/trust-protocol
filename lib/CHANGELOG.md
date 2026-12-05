@@ -25,10 +25,13 @@ The answer of the wallet, and giving up an attempt (`./login-service`, experimen
   of different inputs do: an old address, link or token names its own attempt or nothing. That no
   one can guess an id, and that it says nothing of the serial, rests on the random source as before.
 - An attempt carries the method its request named, and an answer is judged under it: an instance
-  made with another `profile` judges nothing of that attempt. The profile is taken once, when the
-  service or a verifier is made (`createVerifier` as well): changing the object afterwards changes
-  nothing. (Rows of attempts written by 0.37.0
-  carry no method and are not read: they run out within ten minutes.)
+  made with another `profile` judges nothing of that attempt. A profile is taken once, when the
+  service or a verifier is made (`createVerifier` as well): its `did`, `method`, `family` and
+  parameter names are those of that moment. Its `syntax` check stays the caller's function, called
+  on the caller's object. An attempt written by 0.37.0 carries no method and is no attempt of this
+  version: it is not served, answered or closed (`null`, `unknown`), and runs out within ten minutes.
+- What a refusal says is text a store can carry, whatever the answer carried (a reason may quote
+  it): a lone surrogate in it is replaced.
 - `CODE_LIFETIME_MS`, and the types `WalletAnswer`, `Received`, `Forgotten`.
 
 ## 0.37.0

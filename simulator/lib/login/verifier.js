@@ -70,8 +70,11 @@
 // by its own clock (two services on one stock need no common time).
 //
 // The profile handed in is read once, when the verifier is made, into the
-// verifier's own frozen copy (`profileHeld`): what a caller does to its
-// object afterwards changes nothing a login is judged under.
+// verifier's own frozen copy (`profileHeld`): its `did`, `method`, `family`
+// and parameter names are those of that moment, whatever a caller does to
+// its object afterwards. Its `syntax` check is the caller's function,
+// called on the caller's object: what that function reads there is its
+// own matter (a pure function, as did-log asks, reads nothing that moves).
 import { b64uOf } from '../core.js';
 import { verify } from '../did-log/log.js';
 import { freezeDeep } from '../util-freeze.js';
@@ -121,6 +124,8 @@ export const nonceRowOf = (owner, expires) => ({ expires, spent: false, owner })
 export const nonceOwnedBy = (row, owner) => isObj(row) && typeof row.expires === 'number' && typeof row.spent === 'boolean' && row.owner === owner;
 /** The row of a nonce, spent: nothing is admitted under it any more. */
 export const nonceSpent = (row) => ({ ...row, spent: true });
+/** A text with every lone surrogate replaced (U+FFFD): text in the domain of a row. */
+const wellFormed = (text) => text.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd');
 const nonceWhy = (state) => (state === 'spent' ? 'already used' : state === 'expired' ? 'expired' : 'not issued here');
 function nonceStateOf(row, owner, now) {
     if (!nonceOwnedBy(row, owner))
@@ -203,7 +208,9 @@ export function verifierCore(options) {
         throw new Error('login verifier: random keeps answering nonces that are taken');
     }
     async function loginAs(owner, raw, hooks = {}) {
-        const invalid = (reason, about = 'log') => ({ kind: 'invalid', reason, about });
+        // What a result says is text a row can carry (a reason may quote what the answer carried, a name that is half
+        // a surrogate pair among it): it goes through the step's copy and to whoever keeps or sends it.
+        const invalid = (reason, about = 'log') => ({ kind: 'invalid', reason: wellFormed(reason), about });
         // the hooks' parts, read once
         const keysOf = hooks.keys, before = hooks.before, admitBy = hooks.admit;
         const extra = keysOf === undefined ? [] : [...keysOf];
@@ -237,12 +244,13 @@ export function verifierCore(options) {
          * hooks' rows, where `before` decides whether the answer is considered at all. So what a caller is told of
          * a log never depends on the log where its own rows say the answer is not to be considered.
          */
-        const refused = (result) => (before === undefined
-            ? result
-            : step(extra, now, (rows, at) => {
-                const skip = before(new Map(rows), at);
-                return { result: skip !== null ? { kind: 'skipped', reason: skip } : result };
-            }));
+        const refused = async (result) => {
+            if (before === undefined)
+                return result;
+            // the step decides one thing, whether the answer is considered; what is said of the log is said after it
+            const skip = await step(extra, now, (rows, at) => ({ result: before(new Map(rows), at) }));
+            return skip !== null ? { kind: 'skipped', reason: skip } : result;
+        };
         let logText;
         try {
             logText = JSON.stringify(raw?.log);
@@ -262,7 +270,7 @@ export function verifierCore(options) {
         const check = await verify(input.log, { profile, now: new Date(now()), ...(subtle !== undefined ? { subtle } : {}) });
         if (!check.ok) {
             const reason = `log: ${check.reason} (entry ${check.at + 1})`;
-            return refused(check.kind === 'invalid' ? invalid(reason) : { kind: 'unsupported', reason });
+            return refused(check.kind === 'invalid' ? invalid(reason) : { kind: 'unsupported', reason: wellFormed(reason) });
         }
         const { did, log, head } = check;
         // the earliest time at which this log verifies (its head is the latest entry): asked again in the step
@@ -285,7 +293,7 @@ export function verifierCore(options) {
             }
             const skip = before === undefined ? null : before(theirRows, at);
             if (skip !== null)
-                return { result: { kind: 'skipped', reason: skip } };
+                return { result: { kind: 'skipped', reason: wellFormed(skip) } };
             // a clock set back since the log was checked: at the time of the decision the log must verify as well
             if (at < from)
                 return { result: invalid('log: the head lies in the future at the time of the step') };

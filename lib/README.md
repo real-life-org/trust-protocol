@@ -778,8 +778,10 @@ experimental and may change in any release.
   was the log that was judged so, and `heldVersionId` with `stale`),
   `closed` (the attempt is not open) or `unknown` (the state names no
   attempt). An attempt is answered under the method its request named:
-  the profile is taken once when the service is made, and an instance
-  made for another method answers `refused` and judges nothing of it. Only a login the verifier admits ends an attempt: in the
+  the profile's `did`, `method`, `family` and parameter names are taken
+  once when the service is made (its `syntax` check stays the caller's
+  function, called on the caller's object), and an instance made for
+  another method answers `refused` and judges nothing of it. Only a login the verifier admits ends an attempt: in the
   verifier's one step, which spends the nonce, the attempt is marked
   admitted with the identifier, its head, and name and picture where the
   token gives them by the rule of `givenOf`; on the same device the code
