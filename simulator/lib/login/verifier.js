@@ -80,7 +80,7 @@ import { verify } from '../did-log/log.js';
 import { freezeDeep } from '../util-freeze.js';
 import { checkIdToken, tokenWindowHolds } from './token.js';
 import { REQUEST_LIFETIME_S } from './profile.js';
-import { clockOf, step as stepOn, storeOf } from './store.js';
+import { clockOf, rowWrites, step as stepOn, storeOf } from './store.js';
 import { validFromOf } from './service.js';
 /** The longest nonce a login is looked up under, in characters. */
 export const NONCE_MAX = 128;
@@ -124,6 +124,12 @@ export const nonceRowOf = (owner, expires) => ({ expires, spent: false, owner })
 export const nonceOwnedBy = (row, owner) => isObj(row) && typeof row.expires === 'number' && typeof row.spent === 'boolean' && row.owner === owner;
 /** The row of a nonce, spent: nothing is admitted under it any more. */
 export const nonceSpent = (row) => ({ ...row, spent: true });
+/**
+ * The rows a caller's decision writes, read once and copied, and only rows
+ * among those the caller named (`rowWrites` refuses any other): what was
+ * checked is what the step is handed.
+ */
+const ownWrites = (named, given) => Object.fromEntries(rowWrites(named, given === undefined ? {} : given));
 /** A text with every lone surrogate replaced (U+FFFD): text in the domain of a row. */
 const wellFormed = (text) => text.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd');
 const nonceWhy = (state) => (state === 'spent' ? 'already used' : state === 'expired' ? 'expired' : 'not issued here');
@@ -319,10 +325,10 @@ export function verifierCore(options) {
                 const taken = admitBy === undefined ? {} : admitBy(Object.freeze({ ...ok }), theirRows, at);
                 if ('refuse' in taken)
                     return no(taken.refuse);
-                // the rows of the identifier and of the nonce are the verifier's: a caller that writes them is a defect, and the step writes nothing
-                const theirs = taken.write ?? {};
-                if (Object.hasOwn(theirs, ID) || Object.hasOwn(theirs, NONCE))
-                    throw new Error('login verifier: admit writes a row of the verifier');
+                // What the caller writes is taken once, as the verifier's own copy, and held to the rows the caller named:
+                // the rows of the identifier and of the nonce are the verifier's, and a caller that writes them, or any
+                // row it did not name, is a defect (the step writes nothing).
+                const theirs = ownWrites(extra, taken.write);
                 return { write: { ...theirs, ...kept, [NONCE]: nonceSpent(rows.get(NONCE)) }, result: ok };
             };
             if (held === undefined) {
@@ -366,6 +372,28 @@ export function verifierCore(options) {
     async function sweep() {
         return mine.sweep(scope, now());
     }
+    async function standing(did, versionId, keys, decide) {
+        if (typeof did !== 'string' || did === '' || typeof versionId !== 'string')
+            throw new TypeError('login verifier: the DID and the version are text');
+        const extra = [...keys];
+        if (extra.some((k) => typeof k !== 'string' || VERIFIER_ROW.test(k)))
+            throw new TypeError('login verifier: the keys name a row of the verifier');
+        const ID = idOf(did);
+        return step([ID, ...extra], now, (rows, at) => {
+            const held = heldOf(rows.get(ID));
+            const stands = held !== undefined && !held.contested && !held.deactivated && held.log.some((entry) => entry.versionId === versionId);
+            // the caller decides over its own rows; the rows of the verifier are not its to see or to write
+            const theirs = new Map();
+            for (const k of extra) {
+                const row = rows.get(k);
+                if (row !== undefined)
+                    theirs.set(k, row);
+            }
+            const outcome = decide(stands, theirs, at);
+            // (taken once, and held to the caller's rows: the row of the identifier is named by this step, not by it)
+            return { write: ownWrites(extra, outcome.write), result: outcome.result };
+        });
+    }
     async function holding(did) {
         if (typeof did !== 'string' || did === '')
             throw new TypeError('login verifier: the DID is not text');
@@ -380,5 +408,5 @@ export function verifierCore(options) {
             throw new Error('login verifier: a login without hooks was skipped');
         return freezeDeep(r.kind === 'invalid' ? { kind: 'invalid', reason: r.reason } : r);
     };
-    return { issueNonce, login, loginAs: handed, holding, sweep };
+    return { issueNonce, login, loginAs: handed, standing, holding, sweep };
 }

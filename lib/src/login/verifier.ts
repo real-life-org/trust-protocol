@@ -80,7 +80,7 @@ import { verify, type Entry, type Profile } from '../did-log/log.js'
 import { freezeDeep } from '../util-freeze.js'
 import { checkIdToken, tokenWindowHolds, type TokenCheck } from './token.js'
 import { REQUEST_LIFETIME_S } from './profile.js'
-import { clockOf, step as stepOn, storeOf } from './store.js'
+import { clockOf, rowWrites, step as stepOn, storeOf } from './store.js'
 import type { Decide, LoginStore, StepOutcome } from './store.js'
 import { validFromOf } from './service.js'
 
@@ -208,6 +208,13 @@ export const nonceRowOf = (owner: string, expires: number): Json => ({ expires, 
 export const nonceOwnedBy = (row: Json | undefined, owner: string): boolean => isObj(row) && typeof row.expires === 'number' && typeof row.spent === 'boolean' && row.owner === owner
 /** The row of a nonce, spent: nothing is admitted under it any more. */
 export const nonceSpent = (row: Json): Json => ({ ...(row as unknown as NonceRow), spent: true }) as unknown as Json
+/**
+ * The rows a caller's decision writes, read once and copied, and only rows
+ * among those the caller named (`rowWrites` refuses any other): what was
+ * checked is what the step is handed.
+ */
+const ownWrites = (named: readonly string[], given: unknown): Record<string, Json | null> => Object.fromEntries(rowWrites(named, given === undefined ? {} : given))
+
 /** A text with every lone surrogate replaced (U+FFFD): text in the domain of a row. */
 const wellFormed = (text: string): string => text.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd')
 const nonceWhy = (state: NonceState): string => (state === 'spent' ? 'already used' : state === 'expired' ? 'expired' : 'not issued here')
@@ -233,6 +240,17 @@ export type CoreResult =
  *  another owner, with further rows and decisions in its step. Not part of the entry point. */
 export interface VerifierCore extends Verifier {
   loginAs (owner: string, input: { log: unknown, token: unknown, nonce: unknown }, hooks?: LoginHooks): Promise<CoreResult>
+  /**
+   * One step over the row of an identifier and rows of the caller's, for
+   * a decision that depends on how the identifier stands at that moment.
+   * `decide` is handed the verifier's judgement and never its row:
+   * `stands` says that the verifier holds a log of `did` that contains the
+   * entry `versionId` (the head a login was admitted under, or a head
+   * before the one held now), and that the identifier is neither
+   * deactivated nor contested. It decides over its own rows (`keys`, none
+   * of them a verifier's), synchronously, and may run more than once.
+   */
+  standing<T> (did: string, versionId: string, keys: readonly string[], decide: (stands: boolean, rows: ReadonlyMap<string, Json>, now: number) => StepOutcome<T>): Promise<T>
 }
 
 const OWN = 'verifier'
@@ -378,9 +396,10 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
         // the caller decides on a view of the login; the result is the verifier's own
         const taken = admitBy === undefined ? {} : admitBy(Object.freeze({ ...ok }), theirRows, at)
         if ('refuse' in taken) return no(taken.refuse)
-        // the rows of the identifier and of the nonce are the verifier's: a caller that writes them is a defect, and the step writes nothing
-        const theirs = taken.write ?? {}
-        if (Object.hasOwn(theirs, ID) || Object.hasOwn(theirs, NONCE)) throw new Error('login verifier: admit writes a row of the verifier')
+        // What the caller writes is taken once, as the verifier's own copy, and held to the rows the caller named:
+        // the rows of the identifier and of the nonce are the verifier's, and a caller that writes them, or any
+        // row it did not name, is a defect (the step writes nothing).
+        const theirs = ownWrites(extra, taken.write)
         return { write: { ...theirs, ...kept, [NONCE]: nonceSpent(rows.get(NONCE) as Json) }, result: ok }
       }
 
@@ -419,6 +438,23 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
     return mine.sweep(scope, now())
   }
 
+  async function standing<T> (did: string, versionId: string, keys: readonly string[], decide: (stands: boolean, rows: ReadonlyMap<string, Json>, now: number) => StepOutcome<T>): Promise<T> {
+    if (typeof did !== 'string' || did === '' || typeof versionId !== 'string') throw new TypeError('login verifier: the DID and the version are text')
+    const extra = [...keys]
+    if (extra.some((k) => typeof k !== 'string' || VERIFIER_ROW.test(k))) throw new TypeError('login verifier: the keys name a row of the verifier')
+    const ID = idOf(did)
+    return step([ID, ...extra], now, (rows, at): StepOutcome<T> => {
+      const held = heldOf(rows.get(ID))
+      const stands = held !== undefined && !held.contested && !held.deactivated && held.log.some((entry) => entry.versionId === versionId)
+      // the caller decides over its own rows; the rows of the verifier are not its to see or to write
+      const theirs = new Map<string, Json>()
+      for (const k of extra) { const row = rows.get(k); if (row !== undefined) theirs.set(k, row) }
+      const outcome = decide(stands, theirs, at)
+      // (taken once, and held to the caller's rows: the row of the identifier is named by this step, not by it)
+      return { write: ownWrites(extra, outcome.write), result: outcome.result }
+    })
+  }
+
   async function holding (did: string): Promise<Held | undefined> {
     if (typeof did !== 'string' || did === '') throw new TypeError('login verifier: the DID is not text')
     return heldOf(await read(idOf(did)))
@@ -432,5 +468,5 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
     if (r.kind === 'skipped') throw new Error('login verifier: a login without hooks was skipped')
     return freezeDeep(r.kind === 'invalid' ? { kind: 'invalid', reason: r.reason } : r) as LoginResult
   }
-  return { issueNonce, login, loginAs: handed, holding, sweep }
+  return { issueNonce, login, loginAs: handed, standing, holding, sweep }
 }

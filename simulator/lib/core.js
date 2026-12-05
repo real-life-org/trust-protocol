@@ -54,11 +54,13 @@ export const jcs = (o) => {
             throw new Error('jcs: object with non-enumerable own properties');
         const rec = o;
         return '{' + Object.keys(rec).sort().map((k) => {
-            if (rec[k] === undefined)
+            // each member is read once: what is checked is what is written (a getter may answer differently each time)
+            const value = rec[k];
+            if (value === undefined)
                 throw new Error('jcs: undefined property ' + k);
             if (!k.isWellFormed())
                 throw new Error('jcs: lone surrogate in key');
-            return JSON.stringify(k) + ':' + jcs(rec[k]);
+            return JSON.stringify(k) + ':' + jcs(value);
         }).join(',') + '}';
     }
     const s = JSON.stringify(o);

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.39.0
+
+Handing the admitted login to the browser (`./login-service`, experimental).
+
+- `collect(attempt, { binding? })` (the browser that waits on another device) answers `login`
+  (`did`, `versionId`, `name?`, `picture?`), `pending` (with the notice of a cancellation),
+  `refused`, `blocked`, `gone` or `unknown`. `redeem(attempt, code, { binding? })` (the browser on
+  the same device, with the code of `receive`) answers the same but `pending`.
+- A login is handed out at most once per attempt, in one step, which marks the attempt handed and
+  keeps of the login only the identifier, its head and the time. The step asks with its own time
+  whether the attempt is neither closed nor handed, whether the time holds (from the admission to
+  300 s after it, 60 s for the code, at both ends), and, of the verifier, whether the identifier
+  still stands: contested or deactivated by then, the answer is `blocked` and the attempt is used
+  up. After a closing that was written nothing is handed out.
+- Only the call that is entitled changes anything: an id or a code that is not the attempt's,
+  another way than the attempt's (`unknown`), another binding than the attempt's (`refused`) write
+  nothing, and the login stays for the browser that began the attempt.
+- `PICKUP_LIFETIME_MS`, and the types `Collected`, `Redeemed`, `HandedLogin`.
+- `jcs` (and so every copy of a row and of a step's result) reads each member of an object once.
+
 ## 0.38.0
 
 The answer of the wallet, and giving up an attempt (`./login-service`, experimental).
