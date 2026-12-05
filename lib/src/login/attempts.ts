@@ -1,6 +1,5 @@
 // login/attempts — the attempts of a service: from a browser's start to
-// the login the verifier admits for it. Experimental. (Handing the
-// admitted login to the browser comes with the next step.)
+// the admitted login in that browser's hands. Experimental.
 //
 // `createLoginService` is the service's own identifier (login/self) and,
 // on the same store and in the same order of the instance, the attempts.
@@ -122,11 +121,17 @@
 //                  that names no attempt: nothing more.
 //   forget         two reads (which attempt), and at most one step over
 //                  the attempt, its name and its nonce.
+//   collect        two reads (which attempt), and one step: over the attempt
+//                  alone while nothing is admitted, else the verifier's
+//                  step over the identifier and the attempt.
+//   redeem         two reads (which attempt the code names), and one step,
+//                  the verifier's, over the identifier, the attempt and
+//                  the code.
 //   sweep          one sweep under the service's rows, alone in the order of
 //                  the instance.
 //
-// `receive` and `forget` sign nothing and are no jobs in the order of the
-// instance: what they decide, a step decides.
+// `receive`, `forget`, `collect` and `redeem` sign nothing and are no jobs
+// in the order of the instance: what they decide, a step decides.
 //
 // The answer of the wallet (`receive`). Only a login the verifier admits
 // ends an attempt: in the verifier's one step, which spends the nonce,
@@ -150,6 +155,32 @@
 // yet handed out is closed all the same, and is never handed out. Which
 // of a closing and an admission comes first is the order of their steps;
 // a closing whose step failed closed nothing.
+//
+// Handing over (`collect` on another device, `redeem` with the code on the
+// same one). An admitted login is handed to the browser at most once, in
+// one step, which marks the attempt handed and keeps of the login only
+// what says so (the identifier, its head, the time; name, picture and code
+// go). The step asks, with its own time: is this the attempt that was
+// read, picked up its own way and with its binding; is it neither closed
+// nor handed; does the time hold, from the moment of the admission
+// (included) to 300 s after it (excluded; 60 s for the code); and, of the
+// verifier, does the
+// identifier still stand (it holds a log with the admitted head in it,
+// neither deactivated nor contested). Where it does not stand the answer
+// is `blocked` and the attempt is used up all the same: a login that was
+// refused for its identifier is not handed out later. Only the call that
+// is entitled changes anything: an id or a code that is not this
+// attempt's, another way, another binding write nothing, and the login
+// stays for the browser that began the attempt. An attempt begun without
+// a binding is picked up by whoever holds its id (and, on the same
+// device, its code): a service that binds its attempts to the browser
+// gives `start` a binding. `gone` for a time that does not hold is said of
+// the moment of the step, and written nowhere.
+//
+// A service makes its session from a `login`, and from nothing else. A
+// step of a handing-over whose end is not known may have used the login
+// up without anyone holding it; so may a service that falls over between
+// the answer and its session: the person logs in again.
 //
 // A step whose end is not known rejects (`LoginStoreError('unknown')`), and
 // nothing here repeats it. After a start: the attempt may exist; it was
@@ -256,6 +287,30 @@ export type Forgotten =
   /** the id names no attempt of this service */
   | { readonly kind: 'unknown' }
 
+/** The login a service makes its session from: the identifier, the head the login was admitted under, and name and
+ *  picture where the person gave them. */
+export interface HandedLogin { readonly kind: 'login', readonly did: string, readonly versionId: string, readonly name?: string, readonly picture?: string }
+
+export type Collected =
+  /** the admitted login, handed out by this call and by no other */
+  | HandedLogin
+  /** nothing to hand out yet, and the attempt may still come to something: ask again (nothing is admitted and
+   *  the attempt is open, or a login was admitted this very moment). `notice` where the person cancelled in the
+   *  wallet */
+  | { readonly kind: 'pending', readonly notice?: 'user_cancelled' }
+  /** the attempt was begun with another binding than the one given: nothing was changed, the login stays for the
+   *  browser that began it */
+  | { readonly kind: 'refused' }
+  /** the identifier is contested or deactivated by now (or no longer held): no login, now or later, for this attempt */
+  | { readonly kind: 'blocked' }
+  /** nothing to hand out at this moment: given up, handed out before, or outside the time it can be picked up in */
+  | { readonly kind: 'gone' }
+  /** what was handed in names no attempt of this service that is picked up this way. (Toward a browser, a
+   *  service answers this and `refused` alike: the difference says that an id names an attempt.) */
+  | { readonly kind: 'unknown' }
+
+export type Redeemed = Exclude<Collected, { kind: 'pending' }>
+
 export interface LoginService extends ServiceSelf {
   /**
    * A browser asks to log in. `mode`: `cross-device` (the link is shown as
@@ -279,6 +334,15 @@ export interface LoginService extends ServiceSelf {
   /** The browser that began an attempt gives it up: `attempt` as `start` answered it, `binding` as it was given to
    *  `start`. Whatever they are, the call answers a value. */
   forget (attempt: unknown, o?: { binding?: unknown }): Promise<Forgotten>
+  /**
+   * The browser that waits on another device asks for the login of its
+   * attempt: `attempt` as `start` answered it, `binding` as it was given to
+   * `start`. An admitted login is handed out once, within 300 s of its
+   * admission, and only where the identifier still stands (S3, S4).
+   */
+  collect (attempt: unknown, o?: { binding?: unknown }): Promise<Collected>
+  /** The browser on the same device returns with the code of `receive`: the same, within 60 s of the admission. */
+  redeem (attempt: unknown, code: unknown, o?: { binding?: unknown }): Promise<Redeemed>
   /** Remove the service's rows that have run out (attempts, nonces, codes), by the service's clock; answers how many.
    *  Nothing here calls it: a service does, from time to time. */
   sweep (): Promise<number>
@@ -305,6 +369,8 @@ interface AttemptRow {
   admitted?: { did: string, versionId: string, at: number, name?: string, picture?: string, code?: string }
   /** what the waiting browser is told while the attempt is open */
   notice?: 'user_cancelled'
+  /** the admitted login was handed to the browser, or finally refused to it: there is no second time */
+  handed?: true
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -326,7 +392,7 @@ function attemptOf (row: Json | undefined): AttemptRow | undefined {
     !isMode(row.mode) || (row.method !== undefined && typeof row.method !== 'string') || typeof row.head !== 'string' || typeof row.expires !== 'number' || !isObj(w) ||
     (row.binding !== undefined && typeof row.binding !== 'string') || (row.closed !== undefined && row.closed !== true) ||
     (row.admitted !== undefined && !(isObj(row.admitted) && typeof row.admitted.did === 'string' && typeof row.admitted.versionId === 'string' && typeof row.admitted.at === 'number')) ||
-    (row.notice !== undefined && row.notice !== 'user_cancelled')) {
+    (row.notice !== undefined && row.notice !== 'user_cancelled') || (row.handed !== undefined && row.handed !== true)) {
     throw new Error('login service: the row of an attempt is not one this module wrote')
   }
   if (row.method === undefined) return undefined
@@ -637,9 +703,99 @@ export function createLoginService (options: LoginServiceOptions): LoginService 
     return Object.freeze(done)
   }
 
+  /**
+   * The one decision that hands an admitted login to a browser, for both
+   * ways. It runs in a step over the attempt and (redeeming) the code,
+   * with the time of that step, and with the
+   * verifier's judgement of the identifier where the step holds its row
+   * (`stands`; null where it does not: the login was admitted after the
+   * reading that named the rows). Everything is judged here, on the rows
+   * of the step: the readings before it only say which rows to name.
+   *
+   * Only the call that is entitled changes anything: an id or a code that
+   * does not name this attempt, another way than the attempt's, another
+   * binding than the attempt's write nothing and use nothing up.
+   */
+  function handOver (way: 'collect' | 'redeem', named: { attempt: string, state: string, serial: string, did?: string, code?: string }, binding: unknown,
+    rows: ReadonlyMap<string, Json>, at: number, stands: boolean | null): StepOutcome<Collected> {
+    const A = attemptKey(named.state)
+    const kept = attemptOf(rows.get(A))
+    const mode: LoginMode = way === 'collect' ? 'cross-device' : 'same-device'
+    // this very attempt: the row carries the id handed in and the serial that was read, and is picked up this way
+    if (kept === undefined || kept.id !== named.attempt || kept.serial !== named.serial || kept.mode !== mode) return { result: { kind: 'unknown' } }
+    if (kept.binding !== undefined && kept.binding !== binding) return { result: { kind: 'refused' } }
+    if (kept.closed === true || kept.handed === true) return { result: { kind: 'gone' } }
+    const admitted = kept.admitted
+    if (admitted === undefined) {
+      // nothing admitted: the browser that waits asks again while the attempt is open
+      return { result: way === 'collect' && openAt(kept, at) ? { kind: 'pending', ...(kept.notice !== undefined ? { notice: kept.notice } : {}) } : { kind: 'gone' } }
+    }
+    let C: string | undefined
+    if (way === 'redeem') {
+      // the code handed in is this attempt's, and its row is there and names this attempt
+      if (named.code === undefined || admitted.code !== named.code) return { result: { kind: 'unknown' } }
+      C = codeKey(named.code)
+      const code = rows.get(C)
+      if (!isObj(code) || code.state !== named.state || code.serial !== named.serial) return { result: { kind: 'gone' } }
+    }
+    // the time a login can be picked up in, half-open from its admission, by the time of this step
+    const lifetime = way === 'collect' ? PICKUP_LIFETIME_MS : CODE_LIFETIME_MS
+    if (at < admitted.at || at >= admitted.at + lifetime) return { result: { kind: 'gone' } }
+    // admitted after the rows of this step were named: the identifier was not asked about; the browser asks again
+    if (stands === null || named.did !== admitted.did) return { result: way === 'collect' ? { kind: 'pending' } : { kind: 'gone' } }
+    // Handed out, or refused for good: either way this was the one time. What stays is what says so; name,
+    // picture and code do not lie about.
+    const { notice: _told, ...rest } = kept
+    const write = {
+      [A]: { ...rest, admitted: { did: admitted.did, versionId: admitted.versionId, at: admitted.at }, handed: true } as unknown as Json,
+      ...(C !== undefined ? { [C]: null } : {}),
+    }
+    if (!stands) return { write, result: { kind: 'blocked' } }
+    return {
+      write,
+      result: { kind: 'login', did: admitted.did, versionId: admitted.versionId, ...(admitted.name !== undefined ? { name: admitted.name } : {}), ...(admitted.picture !== undefined ? { picture: admitted.picture } : {}) },
+    }
+  }
+
+  async function collect (attempt: unknown, o?: { binding?: unknown }): Promise<Collected> {
+    const binding = member(o, 'binding')
+    const unknown: Collected = Object.freeze({ kind: 'unknown' })
+    if (typeof attempt !== 'string' || !ID.test(attempt)) return unknown
+    // which attempt the id names, and the identifier admitted for it (if any), are read first: a step names its rows
+    const T = tryKey(attempt)
+    const pointer = await store.read(T)
+    if (!isObj(pointer) || typeof pointer.state !== 'string') return unknown
+    const state = pointer.state, A = attemptKey(state)
+    const read = attemptOf(await store.read(A))
+    if (read === undefined) return unknown
+    const named = { attempt, state, serial: read.serial, ...(read.admitted !== undefined ? { did: read.admitted.did } : {}) }
+    const result = read.admitted === undefined
+      ? await stepOn(store, [A], now, (rows, at) => handOver('collect', named, binding, rows, at, null))
+      : await verifier.standing(read.admitted.did, read.admitted.versionId, [A], (stands, rows, at) => handOver('collect', named, binding, rows, at, stands))
+    return Object.freeze(result)
+  }
+
+  async function redeem (attempt: unknown, code: unknown, o?: { binding?: unknown }): Promise<Redeemed> {
+    const binding = member(o, 'binding')
+    const unknown: Redeemed = Object.freeze({ kind: 'unknown' })
+    if (typeof attempt !== 'string' || !ID.test(attempt) || typeof code !== 'string' || !ID.test(code)) return unknown
+    // which attempt the code names is read first, and the attempt: a step names its rows
+    const C = codeKey(code)
+    const pointer = await store.read(C)
+    if (!isObj(pointer) || typeof pointer.state !== 'string' || typeof pointer.serial !== 'string') return unknown
+    const state = pointer.state, A = attemptKey(state)
+    const read = attemptOf(await store.read(A))
+    if (read === undefined || read.admitted === undefined) return unknown
+    // (whether the code is the code of the attempt handed in, the step says: a code of another attempt entitles to
+    // nothing, and nothing is changed)
+    const named = { attempt, state, serial: read.serial, did: read.admitted.did, code }
+    const result = await verifier.standing(read.admitted.did, read.admitted.versionId, [A, C], (stands, rows, at) => handOver('redeem', named, binding, rows, at, stands))
+    return Object.freeze(result as Redeemed)
+  }
+
   // alone in the order of the instance: no start of this instance is between its creating step and its answer then
   const sweep = (): Promise<number> => self.queued(async () => store.sweep(scope, now()))
 
   const { open, didLog, rotateKey, deactivate } = self
-  return Object.freeze({ open, didLog, rotateKey, deactivate, start, requestObject, receive, forget, sweep })
+  return Object.freeze({ open, didLog, rotateKey, deactivate, start, requestObject, receive, forget, collect, redeem, sweep })
 }

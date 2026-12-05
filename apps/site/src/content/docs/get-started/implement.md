@@ -134,8 +134,9 @@ identifier log in a store the service supplies and admits a login in one
 step, the service's own did:webvh log, kept in the same store and
 continued there by a key change or the deactivation, and the attempts
 of a service: a signed request behind a link, served to the wallet while
-its attempt is open, and the wallet's answer, which ends the attempt
-where the verifier admits the login.
+its attempt is open, the wallet's answer, which ends the attempt where
+the verifier admits the login, and the handing of that login to the
+browser that began the attempt, once.
 
 The [library README](https://github.com/real-life-org/trust-protocol/blob/main/lib/README.md)
 lists every act, every export and entry point, and for each module the

@@ -360,7 +360,7 @@ Other entry points:
 | `./internal` | The structural `HolderState`, `encodeState` and the codec chain, the engine's module types, the pure view functions, the modules' factories and pure reads. For the library's own modules and tests; not an app contract. |
 | `./did-log` | Experimental. A did:webvh-format log of a login identifier: `create`, `rotate`, `deactivate` (signing through a `Signer`, never a private key; what they return verifies under the same profile), `verify`, `toJsonl`, `fromJsonl`, `loginKeys`, `didOf`, `didDocument`, `multikey`, `rawOfMultikey`, `keyHash`, and the profiles `vh`, `scidVh`, `webvh(host)`, `webvhSyntax`. See [A did:webvh-format log](#a-didwebvh-format-log-experimental). |
 | `./login` | Experimental. The building blocks of the wallet side of a login, without the flow: the compact JWS (`jwsSignWith`, `jwsRead`, `jwsVerify`, `edVerify`; EdDSA only), the verified service (`locate`, `verifyService`, `serviceOf`, `isVerifiedService`) and `keyContext`, the profile (`readLink`, `checkRequestObject`, `checkWindow`, `windowHolds`, `subjectSupported`, `onOrigin` and its constants) and the transport (`limitedTransport`, `fetchSend`, `LOGIN_LIMITS`). See [The login's building blocks](#the-logins-building-blocks-experimental). |
-| `./login-service` | Experimental. Building blocks of the service's side of a login, without a flow: the window of an attempt, the signed Request Object and the outer link, each checked with the wallet side's reader (`windowFrom`, `signRequestObject`, `requestLength`, `loginLink`); the check of an ID token against the verified head of the log it came with (`checkIdToken`, `tokenWindowHolds`); the one rule for a name and a picture on both sides (`nameTaken`, `pictureTaken`, `givenOf`, `readProfileClaims`); who may read which answer across origins (`loginResponseHeaders`, `LOGIN_SERVICE_LIMITS`); the store of a service and its verifier (`LoginStore`, `createVerifier`); the service's own identifier and its attempts, from a start to the answer of the wallet (`createLoginService`). See [The service's side of a login](#the-services-side-of-a-login-experimental). |
+| `./login-service` | Experimental. Building blocks of the service's side of a login, without a flow: the window of an attempt, the signed Request Object and the outer link, each checked with the wallet side's reader (`windowFrom`, `signRequestObject`, `requestLength`, `loginLink`); the check of an ID token against the verified head of the log it came with (`checkIdToken`, `tokenWindowHolds`); the one rule for a name and a picture on both sides (`nameTaken`, `pictureTaken`, `givenOf`, `readProfileClaims`); who may read which answer across origins (`loginResponseHeaders`, `LOGIN_SERVICE_LIMITS`); the store of a service and its verifier (`LoginStore`, `createVerifier`); the service's own identifier and its attempts, from a start to the admitted login in the browser's hands (`createLoginService`). See [The service's side of a login](#the-services-side-of-a-login-experimental). |
 | `./adapters/vti-mediator/software-keys` | `connectionSeed(connection)`: the 32-byte seed of a carrier context's connection DID, for a wire over OpenVTC's packages, which take raw key bytes. Released only for a context of `seedKeys(seed, { exportConnectionSeed: true })`; any other connection throws. Goes away once OpenVTC takes signing and agreement callbacks. |
 | `./adapters/vti-mediator` | The VTI mediator as a transport adapter (profile 0.30): every sealed envelope carried as a `sealed-envelope/0.1` document in the Trust Tasks TSP binding (`wrapSealed`, `readBindingEnvelope`), a counterpart's `trust-task-error` and `trust-task-next-step` bound by the carried document's `id` and applied (`readTrustTaskNextStep`; `accepted` with `held`); its submission states as `DeliveryReport`, collection and ack handling, the selective conclusion of a collection (`conclude(c, now, {keep})`, `concludable(result)`: a `failed(rate-limited)` item stays with the carrier), the sending form of §3a: every deposit names its `SendMode` (`routed`, or `direct` after the one-way switch of RLTP-VTI-3130), the send state (mode, open routed deposits) travels in `AckState.send` (a `submit()` without a digest opens nothing), a `WireError('routed-refused')` switches at once, a refusal of direct delivery in `direct` (`wire.directRefused?()`, or `WireError('direct-refused')`) is recorded as `AckState.send.directRefusedAt` and stops every hand-over across openings, a wire without `queueEmpty()` never completes a collection and so never switches, `answered(digest, now)` carries the holder's answers to a later instance, `depositAddressing(mode, self, peerConnection, carrier)` gives both layers' addressing, `MediatorCarrierAdapter.open(context, wire)` opens from a carrier context and refuses a wire whose `connectionDid` is not the context's, and `deliveryHintOf(connection)`, `readDeliveryHint(hint, C)`, `readDeliveryHints(hints, C, self)` build and read the delivery hint of §1b (total readers), and `readTrustTaskError(doc)` reads a counterpart's `trust-task-error` of a version in `TRUST_TASK_ERROR_TYPES` (0.2 to 0.6; RLTP-VTI-5015) into a verdict (§5, total), whose retry `receiverRetry(id, retryAfter)` takes. |
 
@@ -582,9 +582,8 @@ One opening per store at a time is the app's to keep, as for the hand-over.
 `@real-life/trust-protocol/login-service` holds building blocks for the
 side that asks a person to log in and checks the answer, the verifier
 that decides whether a login is admitted, the service's own identifier,
-and the attempts of a service from a browser's start to the login
-admitted for it. Handing the admitted login to the browser is not here
-yet. The entry point is
+and the attempts of a service, from a browser's start to the admitted
+login in that browser's hands. The entry point is
 experimental and may change in any release.
 
 - **What a service writes.** `windowFrom(nowMs)` makes the window of an
@@ -802,6 +801,31 @@ experimental and may change in any release.
   answer sent again finds the attempt as the store holds it, and on the
   same device, where the code went with the lost answer, the person
   starts again.
+- **Handing over.** `collect(attempt, { binding })` is what the browser
+  that waits on another device asks, `redeem(attempt, code, { binding })`
+  what the browser on the same device returns with. Both answer `login`
+  with `did`, `versionId` (the head the login was admitted under) and
+  `name` and `picture` where the person gave them: a service makes its
+  session from that, and from nothing else. `collect` answers `pending`
+  while nothing is admitted and the attempt is open (with `notice:
+  'user_cancelled'` where the person declined in the wallet). A login is
+  handed out at most once per attempt, in one step that marks the attempt
+  handed and keeps only the identifier, its head and the time. That step
+  asks with its own time: the attempt is neither closed nor handed; the
+  time holds, half-open: from the moment of the admission (included) to
+  300 s after it (excluded), 60 s for the code; and the identifier still stands for the verifier (a log with
+  the admitted head in it, neither deactivated nor contested). Where it
+  does not stand the answer is `blocked`, and the attempt is used up: a
+  login refused for its identifier is not handed out later. `gone` says
+  there is nothing to hand out at that moment (given up, handed out
+  before, outside its time). Only the call that is entitled changes
+  anything: an id or a code that is not the attempt's and another way
+  than the attempt's answer `unknown`, another binding `refused`, and the
+  login stays for the browser that began the attempt. An attempt begun
+  without a binding is picked up by whoever holds its id (and its code):
+  a service that binds attempts to a browser gives `start` a binding. A
+  step whose end is not known may have used a login up without anyone
+  holding it; the person logs in again.
 
 ## The modules and the rules they implement
 
@@ -816,7 +840,7 @@ Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
 | `login/issue`, `login/token`, `login/given`, `login/http` | none (experimental, as above) | the service's side: `windowFrom`, `signRequestObject` and `loginLink`, each with the wallet side's reader as its postcondition; `checkIdToken` (the token against a verified head, without the time) and `tokenWindowHolds`; the one rule for a name and a picture that go with a login (`givenOf`: the form of a picture, its content as a single still picture of the kind named, read from the header of a JPEG, a WebP or a PNG, and its size), which `profileGiven` of the holder and `readProfileClaims` both decide by; `loginResponseHeaders` (CORS and caching of the three answers a wallet reads) |
 | `login/store`, `login/store-contract`, `login/verifier` | none (experimental, as above) | `LoginStore` (a transaction over named rows: ordered per row, the last run written, all or nothing, three ends) with `memoryLoginStock` and the suite `loginStoreContract`; `step`, which reads the clock and decides inside that transaction; the verifier of a service: one copy of each identifier's log (did:vh, Applying Peer-to-Peer Updates: same, continued, stale, a fork kept as evidence and contested for good), a login admitted in one step that spends its nonce |
 | `login/self` | none (experimental, as above) | the service's own did:webvh log in one row of its store: installed once from the log the operator wrote, continued by a key change or the deactivation (did:webvh 1.0, Update, Deactivate, under pre-rotation) in a step that holds the row against the head the change was built on; the keys held against the head before anything signs; the calls of one instance in one order |
-| `login/attempts` | none (experimental, as above) | the attempts of a service: a reservation (the starts of 300 s in slices of 30 s, one row, and the serial of every attempt), a Request Object signed under the head read (`signRequestObject`, SIOPv2, OpenID4VP 1.0 Client Identifier Prefixes), four rows in a step that holds the service's log against that reading and the window against its time; `requestObject` (RFC 9101 5.2: the request behind `request_uri`); `receive` (OpenID4VP 1.0 Response Mode `direct_post`: the answer and the error answer, the login decided in the verifier's step with the attempt's rows in it) and `forget`; one rule for an attempt that is open |
+| `login/attempts` | none (experimental, as above) | the attempts of a service: a reservation (the starts of 300 s in slices of 30 s, one row, and the serial of every attempt), a Request Object signed under the head read (`signRequestObject`, SIOPv2, OpenID4VP 1.0 Client Identifier Prefixes), four rows in a step that holds the service's log against that reading and the window against its time; `requestObject` (RFC 9101 5.2: the request behind `request_uri`); `receive` (OpenID4VP 1.0 Response Mode `direct_post`: the answer and the error answer, the login decided in the verifier's step with the attempt's rows in it) and `forget`; one rule for an attempt that is open; `collect` and `redeem` (the admitted login handed out once, in a step that asks the verifier whether the identifier still stands) |
 | `login/state` | none (experimental, as above) | the rules of `HolderState.logins` (codec 7): `relate` and `refusal` (a verified service log against the head held), `goesOn` (a new state of the slice after an old one), `violations` (one state), and the only two changes, `admit` (the person confirms the first login at a service) and `advance` (a verified log moves the head held, or marks it deactivated); `login/holder` calls all three from its gated acts; no entry point exports them |
 | `crypto` | primitives | HKDF, key pairs, did:key and multikey, X25519, the `eddsa-jcs-2022` Data Integrity proof: `diSign` signs for `assertionMethod`, `diVerify` reads `assertionMethod` and `authentication` (`PROOF_PURPOSES_READ`; Delivery DO-10) |
 | `identity` | Identity 0.55 §6.1, §6.2, §5.4, §5.5 | context derivation under the closed label registry: `group/<digest>` and its generations, `pair/…`, `persona/…`, `device/<n>/<c>`; the name pipeline pinned to Unicode 15.0 |
