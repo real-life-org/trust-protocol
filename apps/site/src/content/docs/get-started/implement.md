@@ -136,7 +136,9 @@ continued there by a key change or the deactivation, and the attempts
 of a service: a signed request behind a link, served to the wallet while
 its attempt is open, the wallet's answer, which ends the attempt where
 the verifier admits the login, and the handing of that login to the
-browser that began the attempt, once.
+browser that began the attempt, once. The wallet side and the service
+side of the library run against each other in its tests; the HTTP
+server, the browser's cookies and the session are the service's own.
 
 The [library README](https://github.com/real-life-org/trust-protocol/blob/main/lib/README.md)
 lists every act, every export and entry point, and for each module the

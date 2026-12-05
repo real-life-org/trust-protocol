@@ -130,6 +130,9 @@
 //   sweep          one sweep under the service's rows, alone in the order of
 //                  the instance.
 //
+//   receiveForm    what `receive` causes, and nothing more: it reads the
+//                  form before and writes the answer after.
+//
 // `receive`, `forget`, `collect` and `redeem` sign nothing and are no jobs
 // in the order of the instance: what they decide, a step decides.
 //
@@ -145,7 +148,26 @@
 // deactivation of an identifier it holds), and so does an error answer of
 // the wallet; `user_cancelled` is noted at an open attempt of the other
 // device, for the waiting browser. A state that names no attempt in the
-// store ends at the first read: nothing a stranger sends is verified.
+// store ends at the first read: nothing a stranger sends is verified. The
+// profile knows two answers and no third: an error answer is a code and
+// nothing beside it, and an error beside a token or a log, or an error
+// that is no text or empty, is refused before anything is read.
+//
+// On the wire (`receiveForm`). The body of the POST is read as a form,
+// once (`readAnswerForm`), and the answer is a status and a JSON body as
+// the wallet side of this library reads it (`readReply`): 200 with `{}`,
+// or on the same device with `redirect_uri`, the way back on the
+// service's origin with the code; 400 with `error: invalid_request`, and
+// `did_log_result` where the log was judged, `held_version_id` with
+// `stale` alone. An attempt that is not open, a state that names none and
+// an instance made for another method are answered alike, in status and
+// body: which of the three it was is not said. (That an attempt is open,
+// an answer for it does say: an error answer is acknowledged for an open
+// attempt alone.) What a refusal says is cut to 200 characters.
+// The library runs no server: reading the body within
+// `LOGIN_SERVICE_LIMITS`, the media types, the headers of
+// `loginResponseHeaders`, the browser's cookies and the service's session
+// are the HTTP part's.
 //
 // Giving up (`forget`). The browser that began an attempt closes it, with
 // the binding it began it with where it has one (an attempt begun without
@@ -205,12 +227,14 @@ import { CLIENT_NAME_MAX, REQUEST_LIFETIME_S, namesMethod, requestKeyOf, windowH
 import { selfCore, type SelfOptions, type ServiceSelf } from './self.js'
 import { rowCopy, step as stepOn } from './store.js'
 import type { StepOutcome } from './store.js'
+import { LOGIN_SERVICE_LIMITS } from './http.js'
 import { LOGIN_LIMITS } from './transport.js'
 import { readProfileClaims } from './token.js'
 import { nonceOwnedBy, nonceRowOf, nonceSpent, profileHeld, verifierCore, type LoginHooks } from './verifier.js'
 
-/** Where the wallet's two exchanges with a service live, as paths on the origin of its DID, unless the service says otherwise. */
-export const LOGIN_PATHS: Readonly<{ response: string, request: string }> = Object.freeze({ response: '/login/response', request: '/login/request/' })
+/** Where the wallet's two exchanges with a service live, and where the wallet's browser returns to on the same
+ *  device, as paths on the origin of its DID, unless the service says otherwise. */
+export const LOGIN_PATHS: Readonly<{ response: string, request: string, return: string }> = Object.freeze({ response: '/login/response', request: '/login/request/', return: '/login/return' })
 /** How many starts a service takes in 300 s, unless it says otherwise. */
 export const ATTEMPTS_MAX = 10_000
 /** The longest `binding` of an attempt, in characters. */
@@ -241,8 +265,9 @@ export interface LoginServiceOptions extends SelfOptions {
   appLink: string
   /** the name the service gives itself in a request, at most 200 characters */
   name?: string
-  /** the paths of the answer and of the request on the origin of the service's DID (`LOGIN_PATHS` when absent) */
-  paths?: { response: string, request: string }
+  /** the paths of the answer, of the request and of the way back on the origin of the service's DID (`LOGIN_PATHS`
+   *  when absent; `return` alone may be left out) */
+  paths?: { response: string, request: string, return?: string }
   /** how many starts are taken in 300 s (`ATTEMPTS_MAX` when absent) */
   limit?: number
 }
@@ -271,13 +296,49 @@ export type Received =
   /** an error answer of the wallet for an open attempt, taken note of (HTTP 200) */
   | { readonly kind: 'acknowledged' }
   /** the answer was judged and is not admitted; the attempt stays open. `didLogResult` only where it was the log
-   *  that was judged so, `heldVersionId` with `stale` (HTTP 400 `invalid_request`). Also the answer of an
-   *  instance made for another method than the request named: it judges nothing of the attempt, open or not */
+   *  that was judged so, `heldVersionId` with `stale` (HTTP 400 `invalid_request`). Also an answer that is none
+   *  of the profile's two (an error beside a token or a log, an error that is no text or empty): nothing was read */
   | { readonly kind: 'refused', readonly reason: string, readonly didLogResult?: 'stale' | 'contested' | 'invalid' | 'unsupported', readonly heldVersionId?: string }
   /** the attempt named is not open (admitted, given up, run out): nothing was judged (HTTP 400) */
   | { readonly kind: 'closed' }
   /** the state names no attempt of this service: nothing was read beyond that (HTTP 400) */
   | { readonly kind: 'unknown' }
+  /** this instance was made for another method than the request named: it judges nothing of the attempt, open or
+   *  not (HTTP 400, as `closed` and `unknown`) */
+  | { readonly kind: 'misdirected', readonly reason: string }
+
+/** What a service answers the wallet's POST with: the status, and the JSON body as text. */
+export interface LoginReplyOnWire { readonly status: 200 | 400, readonly body: string }
+
+/**
+ * The fields of the wallet's answer, from the body of its POST
+ * (`application/x-www-form-urlencoded`), or null where the body is no
+ * form of the profile (a body that is no text is none). Each pair is decoded once (`+` is a blank, `%2B` a
+ * plus); a percent sequence that is none, or bytes that are no UTF-8, are
+ * no form (whoever turns the bytes of the body into text refuses bytes
+ * that are no UTF-8 there: a replacement character cannot be told from
+ * one that was sent). Each of the four fields of the profile is there at most once
+ * (twice, which one would hold?). Other fields are decoded like these and
+ * then left out (OpenID4VP 1.0
+ * allows them).
+ */
+export function readAnswerForm (body: unknown): WalletAnswer | null {
+  if (typeof body !== 'string') return null
+  const out: Record<string, string> = {}
+  for (const pair of body.split('&')) {
+    if (pair === '') continue
+    const cut = pair.indexOf('=')
+    let name: string, value: string
+    try {
+      name = decodeURIComponent((cut === -1 ? pair : pair.slice(0, cut)).replaceAll('+', ' '))
+      value = decodeURIComponent((cut === -1 ? '' : pair.slice(cut + 1)).replaceAll('+', ' '))
+    } catch { return null }
+    if (name !== 'state' && name !== 'id_token' && name !== 'did_log' && name !== 'error') continue
+    if (Object.hasOwn(out, name)) return null
+    out[name] = value
+  }
+  return out
+}
 
 export type Forgotten =
   /** the attempt is closed (by this call or before it) */
@@ -331,6 +392,16 @@ export interface LoginService extends ServiceSelf {
    * state that names no attempt in the store.
    */
   receive (answer: WalletAnswer): Promise<Received>
+  /**
+   * The same, on the wire: `body` is the body of the POST as it arrived
+   * (text, `application/x-www-form-urlencoded`), and the answer is the
+   * status and the JSON body the wallet reads. The HTTP part of a service
+   * sends it with `Content-Type: application/json` and the headers of
+   * `loginResponseHeaders('answer', …)`. Whatever the body is, the call
+   * answers; the store's errors and the clock's reject (a 500 without a
+   * body of the service).
+   */
+  receiveForm (body: unknown): Promise<LoginReplyOnWire>
   /** The browser that began an attempt gives it up: `attempt` as `start` answered it, `binding` as it was given to
    *  `start`. Whatever they are, the call answers a value. */
   forget (attempt: unknown, o?: { binding?: unknown }): Promise<Forgotten>
@@ -442,6 +513,8 @@ export function createLoginService (options: LoginServiceOptions): LoginService 
   if (pathsGiven !== undefined && !isObj(pathsGiven)) throw new TypeError(`${who}: paths is not { response, request }`)
   const response: unknown = pathsGiven === undefined ? LOGIN_PATHS.response : pathsGiven.response
   const request: unknown = pathsGiven === undefined ? LOGIN_PATHS.request : pathsGiven.request
+  const backGiven: unknown = pathsGiven === undefined ? undefined : pathsGiven.return
+  const back: unknown = backGiven === undefined ? LOGIN_PATHS.return : backGiven
   const limit = limitGiven === undefined ? ATTEMPTS_MAX : limitGiven
   if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError(`${who}: limit is not a count from 1`)
   // The addresses a start will write, held once to what reads them, with ids of the form a start draws: the
@@ -453,7 +526,11 @@ export function createLoginService (options: LoginServiceOptions): LoginService 
     if (typeof path !== 'string' || !path.startsWith('/')) return false
     try { const url = new URL(origin + path + tail); return url.origin === origin && url.href === origin + path + tail && url.pathname === path + tail } catch { return false }
   }
-  if (!isPath(response, '') || !isPath(request, probe) || !request.endsWith('/')) throw new TypeError(`${who}: paths.response is a path on the origin of the DID, and paths.request one that ends in /, each as the URL parser writes it, without query and fragment`)
+  if (!isPath(response, '') || !isPath(request, probe) || !request.endsWith('/') || !isPath(back, '')) throw new TypeError(`${who}: paths.response and paths.return are paths on the origin of the DID, and paths.request one that ends in /, each as the URL parser writes it, without query and fragment`)
+  /** where the wallet's browser returns to on the same device, with the code of the admission */
+  const returnUriOf = (code: string): string => `${origin}${back}?response_code=${code}`
+  // the answer that carries the way back fits into what a wallet reads of an answer
+  if (new TextEncoder().encode(JSON.stringify({ redirect_uri: returnUriOf(probe) })).length > LOGIN_LIMITS.replyBytes) throw new TypeError(`${who}: paths.return gives an answer longer than the ${LOGIN_LIMITS.replyBytes} bytes a wallet reads`)
   const redirectUri = origin + response
   const requestUriOf = (requestId: string): string => origin + request + requestId
   try {
@@ -613,6 +690,13 @@ export function createLoginService (options: LoginServiceOptions): LoginService 
     // the answer is taken here, each field once, before anything waits: what is judged is what was handed in
     const state = member(answer, 'state'), token = member(answer, 'id_token'), logText = member(answer, 'did_log'), error = member(answer, 'error')
     const unknown: Received = Object.freeze({ kind: 'unknown' }), closed: Received = Object.freeze({ kind: 'closed' })
+    // The profile knows two answers: a token with a log, or an error. An error is a code and nothing beside it;
+    // what is neither is refused here, whatever attempt it names and before anything is read.
+    // (A field that is there is there, whatever it is: only `undefined` is absent.)
+    const isError = error !== undefined
+    if (isError && (typeof error !== 'string' || error === '' || token !== undefined || logText !== undefined)) {
+      return Object.freeze({ kind: 'refused', reason: 'not an answer of the profile: an error answer carries its code and neither a token nor a log' })
+    }
     if (typeof state !== 'string' || !ID.test(state)) return unknown
     // Which attempt the state names is read first: its serial, its nonce, its mode. A state that names none ends
     // here. Whether the attempt is open is not judged by this reading: the step asks, with its own time.
@@ -623,11 +707,11 @@ export function createLoginService (options: LoginServiceOptions): LoginService 
     // The request named a method, and an answer is judged under it. An instance made for another method (the
     // same service on the same store, configured otherwise) judges nothing of this attempt: what the request
     // promised a wallet does not depend on which instance takes the answer.
-    if (read.method !== named) return Object.freeze({ kind: 'refused', reason: `this instance takes ${named}, the request named ${read.method}` })
+    if (read.method !== named) return Object.freeze({ kind: 'misdirected', reason: `this instance takes ${named}, the request named ${read.method}` })
     /** this very attempt, open at a time */
     const mine = (row: Json | undefined, at: number): AttemptRow | null => { const kept = attemptOf(row); return openAt(kept, at) && kept.serial === serial ? kept : null }
 
-    if (error !== undefined && error !== null) {
+    if (isError) {
       // an error answer (OpenID4VP 1.0): processed for an open attempt, and a cancellation noted for the browser
       // that waits on another device
       return stepOn(store, [A], now, (rows, at): StepOutcome<Received> => {
@@ -671,6 +755,30 @@ export function createLoginService (options: LoginServiceOptions): LoginService 
       case 'unsupported': return Object.freeze({ kind: 'refused', reason: r.reason, didLogResult: 'unsupported' })
       // `did_log_result` says how the log was judged: an answer whose log verified and whose login did not has none
       case 'invalid': return Object.freeze({ kind: 'refused', reason: r.reason, ...(r.about === 'log' ? { didLogResult: 'invalid' as const } : {}) })
+    }
+  }
+
+  /** One answer on the wire: a status and a JSON body, as `readReply` of the wallet side reads it. */
+  const onWire = (status: 200 | 400, body: Record<string, unknown>): LoginReplyOnWire => Object.freeze({ status, body: JSON.stringify(body) })
+  /** A refusal on the wire. What it says is cut to 200 characters: a reason may quote what the answer carried. */
+  const refusal = (description: string, more: Record<string, unknown> = {}): LoginReplyOnWire =>
+    onWire(400, { error: 'invalid_request', error_description: Array.from(description).slice(0, 200).join(''), ...more })
+  /** The one refusal for everything that says nothing of an attempt: closed, unknown, or not this instance's. */
+  const NOT_OPEN = 'the request is not open'
+
+  async function receiveForm (body: unknown): Promise<LoginReplyOnWire> {
+    if (typeof body !== 'string') return refusal('the answer is not a form')
+    if (new TextEncoder().encode(body).length > LOGIN_SERVICE_LIMITS.answerBytes) return refusal('the answer is longer than this service reads')
+    const fields = readAnswerForm(body)
+    if (fields === null) return refusal('the answer is not a form of the profile')
+    const r = await receive(fields)
+    switch (r.kind) {
+      case 'admitted': return onWire(200, r.code !== undefined ? { redirect_uri: returnUriOf(r.code) } : {})
+      case 'acknowledged': return onWire(200, {})
+      // the verdict on the log where the log was judged, and the head kept with `stale` alone
+      case 'refused': return refusal(r.reason, { ...(r.didLogResult !== undefined ? { did_log_result: r.didLogResult } : {}), ...(r.didLogResult === 'stale' && r.heldVersionId !== undefined ? { held_version_id: r.heldVersionId } : {}) })
+      // one answer for the three: which of them it was is not said
+      case 'closed': case 'unknown': case 'misdirected': return refusal(NOT_OPEN)
     }
   }
 
@@ -797,5 +905,5 @@ export function createLoginService (options: LoginServiceOptions): LoginService 
   const sweep = (): Promise<number> => self.queued(async () => store.sweep(scope, now()))
 
   const { open, didLog, rotateKey, deactivate } = self
-  return Object.freeze({ open, didLog, rotateKey, deactivate, start, requestObject, receive, forget, collect, redeem, sweep })
+  return Object.freeze({ open, didLog, rotateKey, deactivate, start, requestObject, receive, receiveForm, forget, collect, redeem, sweep })
 }
