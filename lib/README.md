@@ -775,12 +775,15 @@ experimental and may change in any release.
   is noted at an attempt of the other device), `refused` (with
   `didLogResult` `stale`, `contested`, `invalid` or `unsupported` where it
   was the log that was judged so, and `heldVersionId` with `stale`),
-  `closed` (the attempt is not open) or `unknown` (the state names no
-  attempt). An attempt is answered under the method its request named:
+  `closed` (the attempt is not open), `unknown` (the state names no
+  attempt) or `misdirected` (this instance was made for another method
+  than the request named). An attempt is answered under the method its
+  request named:
   the profile's `did`, `method`, `family` and parameter names are taken
   once when the service is made (its `syntax` check stays the caller's
   function, called on the caller's object), and an instance made for
-  another method answers `refused` and judges nothing of it. Only a login the verifier admits ends an attempt: in the
+  another method answers `misdirected` and judges nothing of the attempt,
+  open or not. Only a login the verifier admits ends an attempt: in the
   verifier's one step, which spends the nonce, the attempt is marked
   admitted with the identifier, its head, and name and picture where the
   token gives them by the rule of `givenOf`; on the same device the code
@@ -790,8 +793,9 @@ experimental and may change in any release.
   a state that names no attempt ends at the first read: nothing a
   stranger sends is verified. The profile knows two answers and no
   third: an error answer is a code and nothing beside it, and an `error`
-  beside a token or a log is refused before anything is read. An instance
-  made for another method than the request named answers `misdirected`. A refused answer leaves the attempt and its
+  beside a token or a log, or an `error` that is no text or empty, is
+  `refused` before anything is read. A refused answer leaves the attempt
+  and its
   nonce open; the verifier may still keep a verified continuation, a fork
   or a deactivation of an identifier it holds. `forget(attempt, {
   binding })` closes an attempt for the browser that began it, with the
