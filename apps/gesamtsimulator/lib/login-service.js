@@ -9,8 +9,8 @@
 // state of each person's identifier and of each nonce in a store and
 // decides a login in one step; and the service's own identifier, its
 // did:webvh log kept in the same store, with the start of an attempt and
-// the request a wallet fetches. Receiving the answer and handing out the
-// login are not here yet.
+// the request a wallet fetches, the wallet's answer and giving up. Handing
+// the admitted login to the browser is not here yet.
 //
 //   login/issue   windowFrom (the window of an attempt), signRequestObject
 //                 (the signed request, through a signing capability) and
@@ -33,7 +33,8 @@
 //   login/self    the service's own log, kept in the store: open, didLog,
 //                 rotateKey, deactivate
 //   login/attempts createLoginService: those four, and start (an attempt:
-//                 a signed request behind a link), requestObject, sweep
+//                 a signed request behind a link), requestObject, receive
+//                 (the wallet's answer), forget, sweep
 //
 // The service's own DID log is written with `./did-log` and verified with
 // `verifyService` of `./login`; a person's log is verified with `verify`
@@ -45,4 +46,4 @@ export { loginResponseHeaders, LOGIN_SERVICE_LIMITS } from './login/http.js';
 export { ID_TOKEN_TYP, TOKEN_LIFETIME_S } from './login/profile.js';
 export { LoginStoreError, memoryLoginStock, stepKeys, rowWrites, rowCopy, rowExpired, STEP_KEYS_MAX } from './login/store.js';
 export { createVerifier, EVIDENCE_MAX, IDENTIFIER_LOG_MAX, NONCE_MAX } from './login/verifier.js';
-export { createLoginService, LOGIN_PATHS, ATTEMPTS_MAX, BINDING_MAX } from './login/attempts.js';
+export { createLoginService, LOGIN_PATHS, ATTEMPTS_MAX, BINDING_MAX, CODE_LIFETIME_MS } from './login/attempts.js';

@@ -689,6 +689,7 @@
  "./login-service": [
   "ATTEMPTS_MAX",
   "BINDING_MAX",
+  "CODE_LIFETIME_MS",
   "EVIDENCE_MAX",
   "IDENTIFIER_LOG_MAX",
   "ID_TOKEN_TYP",

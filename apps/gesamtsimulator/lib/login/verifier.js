@@ -56,7 +56,9 @@
 // `sweep`, which the service calls.
 //
 // One call of `login` can cause: one step, which writes at most the row of
-// the DID and the row of the nonce. `issueNonce`: steps that each write one
+// the DID and the row of the nonce. (Where a caller's hook `before` takes
+// part, a log refused without the store is said in a step over the hook's
+// rows, which writes nothing: `before` is asked first there too.) `issueNonce`: steps that each write one
 // row, until one finds its nonce free. `holding`: a read. Nothing is sent.
 // A step whose end is not known rejects (`LoginStoreError('unknown')`):
 // the login may have been admitted, and `holding` and a new login say what
@@ -67,9 +69,9 @@
 // identifier of another, and `sweep` removes only this verifier's own rows,
 // by its own clock (two services on one stock need no common time).
 //
-// The profile handed in is the caller's object and is read at every login
-// (did-log copies what it reads): it must not change while the verifier is
-// in use.
+// The profile handed in is read once, when the verifier is made, into the
+// verifier's own frozen copy (`profileHeld`): what a caller does to its
+// object afterwards changes nothing a login is judged under.
 import { b64uOf } from '../core.js';
 import { verify } from '../did-log/log.js';
 import { freezeDeep } from '../util-freeze.js';
@@ -128,6 +130,27 @@ function nonceStateOf(row, owner, now) {
 }
 const OWN = 'verifier';
 /**
+ * A profile of did-log as a module holds it: each member read once, the
+ * list of parameter names copied, the syntax check bound to the object it
+ * came on, all of it frozen. A value that is no profile is the caller's
+ * error (a TypeError named after `who`).
+ */
+export function profileHeld(who, given) {
+    const no = () => { throw new TypeError(`${who}: profile is not a profile of did-log`); };
+    if (!isObj(given))
+        return no();
+    const did = given.did, method = given.method, parameters = given.parameters, family = given.family, syntax = given.syntax;
+    if (typeof did !== 'string' || typeof method !== 'string' || !Array.isArray(parameters) || (family !== 'vh' && family !== 'webvh') || (syntax !== undefined && typeof syntax !== 'function'))
+        return no();
+    const names = [...parameters];
+    if (!names.every((name) => typeof name === 'string'))
+        return no();
+    return Object.freeze({
+        did, method, family, parameters: Object.freeze(names),
+        ...(syntax !== undefined ? { syntax: (id) => Reflect.apply(syntax, given, [id]) } : {}),
+    });
+}
+/**
  * A verifier over a store. The options are read once. `profile`,
  * `audience`, `now` and `store` of another kind than they must be are the
  * caller's error and throw.
@@ -140,9 +163,8 @@ export function verifierCore(options) {
     const who = 'createVerifier';
     if (!isObj(options))
         throw new TypeError(`${who}: the options are not an object`);
-    const profile = options.profile, audience = options.audience, nowOf = options.now, store = options.store, randomOf = options.random, subtle = options.subtle;
-    if (!isObj(profile) || typeof profile.did !== 'string' || typeof profile.method !== 'string')
-        throw new TypeError(`${who}: profile is not a profile of did-log`);
+    const profile = profileHeld(who, options.profile);
+    const audience = options.audience, nowOf = options.now, store = options.store, randomOf = options.random, subtle = options.subtle;
     if (typeof audience !== 'string' || audience === '')
         throw new TypeError(`${who}: audience is not text`);
     // the scope of this verifier's rows, made once: an audience that cannot be a segment of a key (a lone
@@ -181,10 +203,13 @@ export function verifierCore(options) {
         throw new Error('login verifier: random keeps answering nonces that are taken');
     }
     async function loginAs(owner, raw, hooks = {}) {
-        const invalid = (reason) => ({ kind: 'invalid', reason });
+        const invalid = (reason, about = 'log') => ({ kind: 'invalid', reason, about });
         // the hooks' parts, read once
         const keysOf = hooks.keys, before = hooks.before, admitBy = hooks.admit;
         const extra = keysOf === undefined ? [] : [...keysOf];
+        // a hook that decides whether an answer is considered decides by rows, in a step: it names at least one
+        if (before !== undefined && extra.length === 0)
+            throw new TypeError('login verifier: the hook before names no row to decide by');
         // The verifier's rows are its own, all of them: a hook names none under either of its prefixes, of this login
         // or of another (the caller's error, before anything is read)
         if (extra.some((k) => typeof k !== 'string' || VERIFIER_ROW.test(k)))
@@ -207,25 +232,38 @@ export function verifierCore(options) {
         catch {
             tokenGiven = undefined;
         }
+        /**
+         * A log that is refused without the store: said at once where no hook asks first; else in a step over the
+         * hooks' rows, where `before` decides whether the answer is considered at all. So what a caller is told of
+         * a log never depends on the log where its own rows say the answer is not to be considered.
+         */
+        const refused = (result) => (before === undefined
+            ? result
+            : step(extra, now, (rows, at) => {
+                const skip = before(new Map(rows), at);
+                return { result: skip !== null ? { kind: 'skipped', reason: skip } : result };
+            }));
         let logText;
         try {
             logText = JSON.stringify(raw?.log);
         }
         catch {
-            return invalid('the log is not JSON data');
+            return refused(invalid('the log is not JSON data'));
         }
         if (typeof logText !== 'string')
-            return invalid('the log is not JSON data');
+            return refused(invalid('the log is not JSON data'));
         if (logText.length > IDENTIFIER_LOG_MAX)
-            return invalid(`log: longer than ${IDENTIFIER_LOG_MAX} characters`);
+            return refused(invalid(`log: longer than ${IDENTIFIER_LOG_MAX} characters`));
         const input = { log: JSON.parse(logText), token: typeof tokenGiven === 'string' ? tokenGiven : undefined };
         // A nonce names a row: one that is no text, empty, or longer than any this verifier issued names none. The
         // answer is still read: a log that continues one the service keeps is kept whatever the nonce.
         const nonce = typeof given === 'string' && given !== '' && given.length <= NONCE_MAX ? given : null;
         const NONCE = nonce === null ? null : nonceOf(nonce);
         const check = await verify(input.log, { profile, now: new Date(now()), ...(subtle !== undefined ? { subtle } : {}) });
-        if (!check.ok)
-            return { kind: check.kind, reason: `log: ${check.reason} (entry ${check.at + 1})` };
+        if (!check.ok) {
+            const reason = `log: ${check.reason} (entry ${check.at + 1})`;
+            return refused(check.kind === 'invalid' ? invalid(reason) : { kind: 'unsupported', reason });
+        }
         const { did, log, head } = check;
         // the earliest time at which this log verifies (its head is the latest entry): asked again in the step
         const from = validFromOf(head.versionTime);
@@ -247,7 +285,7 @@ export function verifierCore(options) {
             }
             const skip = before === undefined ? null : before(theirRows, at);
             if (skip !== null)
-                return { result: invalid(skip) };
+                return { result: { kind: 'skipped', reason: skip } };
             // a clock set back since the log was checked: at the time of the decision the log must verify as well
             if (at < from)
                 return { result: invalid('log: the head lies in the future at the time of the step') };
@@ -256,7 +294,8 @@ export function verifierCore(options) {
             // the nonce is spent only here, with a login that is admitted
             const admit = (next, how, keep) => {
                 const kept = keep ? { [ID]: next } : {};
-                const no = (reason) => ({ write: kept, result: invalid(reason) });
+                // (the log verified: what is refused from here on is the login)
+                const no = (reason) => ({ write: kept, result: invalid(reason, 'login') });
                 if (next.deactivated)
                     return no('the DID is deactivated');
                 if (nonce === null)
@@ -326,5 +365,12 @@ export function verifierCore(options) {
     }
     // what a login hands back is the verifier's own value, frozen to its depth
     const handed = async (owner, input, hooks) => freezeDeep(await loginAs(owner, input, hooks));
-    return { issueNonce, login: (input) => handed(OWN, input), loginAs: handed, holding, sweep };
+    // a verifier's own login has no hooks: nothing is skipped, and an invalid answer says its reason and no more
+    const login = async (input) => {
+        const r = await loginAs(OWN, input);
+        if (r.kind === 'skipped')
+            throw new Error('login verifier: a login without hooks was skipped');
+        return freezeDeep(r.kind === 'invalid' ? { kind: 'invalid', reason: r.reason } : r);
+    };
+    return { issueNonce, login, loginAs: handed, holding, sweep };
 }

@@ -127,7 +127,8 @@ export interface SelfOptions {
   /** the service's clock, in milliseconds */
   now: () => number
   store: LoginStore
-  /** the WebCrypto handle every hash and every check runs on; the platform's when absent */
+  /** the WebCrypto handle every hash and every check runs on; the platform's when absent. It is held as the
+   *  object it is: its methods are called on it at each use (a handle is trusted like the platform's own) */
   subtle?: SubtleCrypto
 }
 

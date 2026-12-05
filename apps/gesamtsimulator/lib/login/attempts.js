@@ -1,49 +1,66 @@
 // GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
 // login/attempts — the attempts of a service: from a browser's start to
-// the request a wallet fetches. Experimental. (Receiving the answer and
-// handing out the login come with the next steps; this module issues.)
+// the login the verifier admits for it. Experimental. (Handing the
+// admitted login to the browser comes with the next step.)
 //
 // `createLoginService` is the service's own identifier (login/self) and,
 // on the same store and in the same order of the instance, the attempts.
 //
 // One attempt is one request: its own `state`, nonce, request id and
-// attempt id (each 16 fresh bytes), one window (`windowFrom`: the request's
-// `iat`, `nbf`, `exp` and the life of its nonce from one moment), signed
-// under the head the service's log has then. It is kept as four rows,
-// written in one step or not at all:
+// attempt id, one window (`windowFrom`: the request's `iat`, `nbf`, `exp`
+// and the life of its nonce from one moment), signed under the head the
+// service's log has then. It is kept as four rows, written in one step or
+// not at all:
 //
 //   attempt/<state>       the attempt: ids, window, mode, the signed
 //                         request, the head it was signed under, what the
-//                         caller binds it to (`binding`)
+//                         caller binds it to (`binding`); later what became
+//                         of it (`admitted`, `closed`, `notice`)
 //   nonce/<nonce>         the verifier's row of the nonce (login/verifier),
-//                         owned by the attempts; it runs out with the window
+//                         owned by the attempt; it runs out with the window
 //   request/<request id>  names the attempt, for the wallet's fetch
 //   try/<attempt id>      names the attempt, for the browser that began it
 //
-// An attempt is open while its row is there, is not closed, and its window
-// holds at the time of the question.
+// and, with a login admitted for an attempt on the same device,
+//
+//   code/<code>           names the attempt, for the one redemption
+//
+// An attempt is **open** while its row is there, is neither closed nor
+// admitted, and its window holds at the time of the question. That is one
+// rule (`openAt`), asked in a step with the time of that step by
+// everything that depends on it: the fetch of the request, the answer of
+// the wallet, the notice of a cancellation.
 //
 // What makes an attempt this attempt, and no other, is its serial: the
 // number of its start's reservation, counted in the store (the row
 // `started` counts every reservation the service ever made, and no sweep
 // removes it), and the round. It comes from neither the random source nor
-// the clock, so nothing here rests on either never repeating itself. The
-// attempt carries its serial, and the nonce is owned by
+// the clock, so nothing here rests on either never repeating itself.
+// Every id of an attempt is made from 16 fresh bytes and the serial
+// together (their SHA-256 with the kind of the id, cut to 16 bytes). With
+// a random source that is one, no one can guess an id, and an id says
+// nothing of the serial. And whatever the random source does, the ids of
+// two attempts differ (as two hashes of different inputs do: up to a
+// collision of 128 bits): a row that ran out and was swept is not made
+// again under its ids, the nonce a token was signed over is not issued
+// again, and an old address, link or token names its own attempt or
+// nothing. A source that is known or repeats itself makes ids that can
+// be guessed, not ids that meet.
+// Beside that the attempt carries its serial, the nonce is owned by
 // `attempt/<serial>` (login/verifier admits a login under a nonce only
-// for its owner). An id that is taken when an attempt is created names
-// another attempt, and none of its rows is touched; a later step acts on
-// an attempt only where the row carries this serial (a row that ran out,
-// was swept and was made again under the same ids, even with the same
-// signed request, is another attempt's), and on a nonce only where it is
-// owned by this attempt.
+// for its owner), and a step acts on the rows it finds only where they
+// carry the serial that was read before it. What an id handed in from
+// outside may do is another matter: the id is the whole authority for
+// the fetch of a request, and for giving up an attempt that was begun
+// without a binding.
 //
-// The ids are what the outside names an attempt by, and an id names
-// whatever attempt holds it at the time: where the random source draws
-// an id again after its rows ran out and were swept, the old address and
-// the old link name the later attempt. With 16 fresh bytes per id that
-// is as unlikely as guessing one; it is not a thing this module could
-// tell.
+// An attempt is kept for the pickup time after its window, its nonce and
+// the name of its request only for the window. Where a sweep removed
+// those two and the clock is set back into the window, the attempt counts
+// as open by its row: a cancellation is noted, and the verifier keeps
+// what it keeps for any answer (a continuation of an identifier it
+// holds); no login can be admitted for it, and its request is not served.
 //
 // What is promised of a link `start` hands out.
 //
@@ -98,13 +115,51 @@
 //                  a step that closes it. At most three rounds.
 //   requestObject  a read, and a step that writes nothing. Nothing is written,
 //                  whatever is asked for.
+//   receive        a read (which attempt); then for an answer with a token:
+//                  the checks of the verifier without state (the log, the
+//                  token), 16 bytes of `random` for an attempt on the same
+//                  device, and at most one step, the verifier's, over the
+//                  identifier, the nonce, the attempt and the code. For an
+//                  error answer: one step over the attempt. For a state
+//                  that names no attempt: nothing more.
+//   forget         two reads (which attempt), and at most one step over
+//                  the attempt, its name and its nonce.
 //   sweep          one sweep under the service's rows, alone in the order of
 //                  the instance.
 //
-// A step whose end is not known rejects (`LoginStoreError('unknown')`): the
-// attempt may exist; it was not handed out, runs out, and counts until
-// then. `start` never repeats such a step. Whoever starts again starts a
-// new attempt.
+// `receive` and `forget` sign nothing and are no jobs in the order of the
+// instance: what they decide, a step decides.
+//
+// The answer of the wallet (`receive`). Only a login the verifier admits
+// ends an attempt: in the verifier's one step, which spends the nonce,
+// the attempt is marked admitted (with the identifier, its head, and name
+// and picture where the token gives them by the rule of login/given) and,
+// on the same device, the code is made. Whether the attempt is open is
+// asked in that step, before anything is judged (the verifier's hook
+// `before`): an answer for an attempt that is not open is judged, kept
+// and spent nowhere. A refused answer leaves the attempt and its nonce
+// open (the verifier may still keep a verified continuation, a fork or a
+// deactivation of an identifier it holds), and so does an error answer of
+// the wallet; `user_cancelled` is noted at an open attempt of the other
+// device, for the waiting browser. A state that names no attempt in the
+// store ends at the first read: nothing a stranger sends is verified.
+//
+// Giving up (`forget`). The browser that began an attempt closes it, with
+// the binding it began it with where it has one (an attempt begun without
+// a binding is closed by its attempt id alone). From the step of the
+// closing on, nothing is admitted for the attempt, its request is not
+// served, and its nonce is spent; an attempt that was admitted and not
+// yet handed out is closed all the same, and is never handed out. Which
+// of a closing and an admission comes first is the order of their steps;
+// a closing whose step failed closed nothing.
+//
+// A step whose end is not known rejects (`LoginStoreError('unknown')`), and
+// nothing here repeats it. After a start: the attempt may exist; it was
+// not handed out, runs out, and counts until then; whoever starts again
+// starts a new attempt. After an answer: the login may be admitted; an
+// answer sent again finds the attempt admitted (`closed`) or open, and
+// the waiting browser finds the login where it was written. On the same
+// device the code went with the lost answer: the person starts again.
 //
 // After a key change the attempts signed under the old head are still
 // served by `requestObject` until they run out. A wallet reads a request
@@ -112,13 +167,15 @@
 // changed (a key change of this module always changes it, for keys that
 // do not repeat).
 import { b64uOf } from '../core.js';
-import { multikey } from '../did-log/log.js';
+import { sha } from '../crypto.js';
+import { fromJsonl, multikey } from '../did-log/log.js';
 import { loginLink, requestLength, signRequestObject, windowFrom } from './issue.js';
 import { CLIENT_NAME_MAX, REQUEST_LIFETIME_S, namesMethod, requestKeyOf, windowHolds } from './profile.js';
 import { selfCore } from './self.js';
 import { rowCopy, step as stepOn } from './store.js';
 import { LOGIN_LIMITS } from './transport.js';
-import { nonceOwnedBy, nonceRowOf, nonceSpent } from './verifier.js';
+import { readProfileClaims } from './token.js';
+import { nonceOwnedBy, nonceRowOf, nonceSpent, profileHeld, verifierCore } from './verifier.js';
 /** Where the wallet's two exchanges with a service live, as paths on the origin of its DID, unless the service says otherwise. */
 export const LOGIN_PATHS = Object.freeze({ response: '/login/response', request: '/login/request/' });
 /** How many starts a service takes in 300 s, unless it says otherwise. */
@@ -127,6 +184,8 @@ export const ATTEMPTS_MAX = 10_000;
 export const BINDING_MAX = 128;
 /** How long the row of an attempt is kept after its window: the time an admitted login can be picked up in. */
 export const PICKUP_LIFETIME_MS = 300_000;
+/** How long the code of a login admitted on the same device can be redeemed, from the time of the admission. */
+export const CODE_LIFETIME_MS = 60_000;
 /** Who owns the nonce of an attempt: a login is admitted under it only for that attempt. */
 export const attemptOwner = (serial) => `attempt/${serial}`;
 const SLICE_MS = 30_000;
@@ -152,12 +211,20 @@ function attemptOf(row) {
         return undefined;
     const w = isObj(row) ? row.window : undefined;
     if (!isObj(row) || typeof row.serial !== 'string' || typeof row.id !== 'string' || typeof row.nonce !== 'string' || typeof row.requestId !== 'string' || typeof row.jwt !== 'string' ||
-        !isMode(row.mode) || typeof row.head !== 'string' || typeof row.expires !== 'number' || !isObj(w) ||
-        (row.binding !== undefined && typeof row.binding !== 'string') || (row.closed !== undefined && row.closed !== true)) {
+        !isMode(row.mode) || typeof row.method !== 'string' || typeof row.head !== 'string' || typeof row.expires !== 'number' || !isObj(w) ||
+        (row.binding !== undefined && typeof row.binding !== 'string') || (row.closed !== undefined && row.closed !== true) ||
+        (row.admitted !== undefined && !(isObj(row.admitted) && typeof row.admitted.did === 'string' && typeof row.admitted.versionId === 'string' && typeof row.admitted.at === 'number')) ||
+        (row.notice !== undefined && row.notice !== 'user_cancelled')) {
         throw new Error('login service: the row of an attempt is not one this module wrote');
     }
     return row;
 }
+/**
+ * The one rule for an attempt that is open at a time: its row is there, it
+ * is neither closed nor admitted, and its window holds. Who asks for a
+ * particular attempt compares the serial beside it.
+ */
+const openAt = (row, at) => row !== undefined && row.closed !== true && row.admitted === undefined && windowHolds(row.window, at);
 /** The row `started`: the reservations per slice, by the number of the slice, and how many were ever made. */
 function startedOf(row) {
     if (row === undefined)
@@ -180,14 +247,16 @@ function startedOf(row) {
 export function createLoginService(options) {
     const who = 'createLoginService';
     const self = selfCore(options);
-    const profile = options.profile, randomOf = options.random, appLink = options.appLink, name = options.name, pathsGiven = options.paths, limitGiven = options.limit;
+    const randomOf = options.random, appLink = options.appLink, name = options.name, pathsGiven = options.paths, limitGiven = options.limit;
     const { store, now, scope, origin, clientId, did, subtle } = self;
-    // the method a request names: `did:<name>` of the profile's DID (read once)
-    const template = profile !== null && typeof profile === 'object' ? profile.did : undefined;
-    const method = typeof template === 'string' ? template.split(':').slice(0, 2).join(':') : undefined;
+    // The profile, taken once: the method a request names (`did:<name>` of the profile's DID) and what an answer
+    // is judged under are the same copy, whatever the caller does to its object afterwards.
+    const profile = profileHeld(who, options.profile);
+    const method = profile.did.split(':').slice(0, 2).join(':');
     if (!namesMethod(method) || method === 'did')
         throw new TypeError(`${who}: profile is not a profile of did-log that names a DID method`);
-    const methods = Object.freeze([method]);
+    const named = method;
+    const methods = Object.freeze([named]);
     if (typeof randomOf !== 'function')
         throw new TypeError(`${who}: random is not a function`);
     if (name !== undefined && (typeof name !== 'string' || name.length > CLIENT_NAME_MAX || !isRowText(name)))
@@ -236,13 +305,27 @@ export function createLoginService(options) {
     const nonceKey = (nonce) => `${scope}nonce/${nonce}`;
     const requestKey = (requestId) => `${scope}request/${requestId}`;
     const tryKey = (id) => `${scope}try/${id}`;
-    /** 16 fresh bytes as text: an id no one can guess, and a segment of a key. */
-    function draw() {
+    const codeKey = (code) => `${scope}code/${code}`;
+    /**
+     * An id of the attempt with a serial: 16 fresh bytes and the serial,
+     * hashed together and cut to 16 bytes, as text. No one can guess it
+     * (the bytes), the ids of two attempts differ whatever the bytes are
+     * (the serial), and so do the ids of one attempt (`kind`); it is a
+     * segment of a key. (Two codes drawn for one attempt from the same bytes
+     * are one code: the step that makes a code finds it taken.)
+     */
+    async function draw(kind, serial) {
         const bytes = Reflect.apply(randomOf, options, [16]);
         if (!(bytes instanceof Uint8Array) || bytes.length !== 16)
             throw new TypeError('login service: random did not answer 16 bytes');
-        return b64uOf(new Uint8Array(bytes));
+        const label = new TextEncoder().encode(`login ${kind} ${serial} `);
+        const input = new Uint8Array(label.length + 16);
+        input.set(label);
+        input.set(bytes, label.length);
+        return b64uOf((await sha(input, subtle)).slice(0, 16));
     }
+    // the verifier decides on the store and at the clock the service holds (read once, in login/self)
+    const verifier = verifierCore({ profile, audience: clientId, now, store, ...(subtle !== undefined ? { subtle } : {}) });
     /**
      * The reservation of one start: where the reservations counted at the
      * time of the step leave room, one more, and its number among all the
@@ -284,7 +367,8 @@ export function createLoginService(options) {
             const auth = await self.key('auth', from.index);
             if (requestKeyOf(from.facts)?.multikey !== multikey(auth.publicKey))
                 throw new Error(`login service: the login key of the head is not keys.auth(${from.index})`);
-            const id = draw(), state = draw(), requestId = draw(), nonce = draw();
+            const serial = `${reserved}.${round}`, owner = attemptOwner(serial);
+            const id = await draw('attempt', serial), state = await draw('state', serial), requestId = await draw('request', serial), nonce = await draw('nonce', serial);
             const window = windowFrom(now());
             // everything that can refuse is made before the attempt is: the link, then the signed request
             const requestUri = requestUriOf(requestId);
@@ -296,16 +380,16 @@ export function createLoginService(options) {
             const expiresAt = window.exp * 1000;
             /** Whether, at a time, a wallet can take this request: its window holds and the log it was signed under verifies. */
             const usableAt = (at) => at >= from.facts.validFrom && windowHolds(window, at);
-            const serial = `${reserved}.${round}`, owner = attemptOwner(serial);
             const A = attemptKey(state), N = nonceKey(nonce), R = requestKey(requestId), T = tryKey(id);
-            const row = { serial, id, nonce, requestId, window, mode, jwt, head: from.facts.head, expires: expiresAt + PICKUP_LIFETIME_MS, ...(binding !== undefined ? { binding } : {}) };
+            const row = { serial, id, nonce, requestId, window, mode, method: named, jwt, head: from.facts.head, expires: expiresAt + PICKUP_LIFETIME_MS, ...(binding !== undefined ? { binding } : {}) };
             const how = await stepOn(store, [self.selfKey, A, N, R, T], now, (rows, at) => {
                 // the log is the very one the request was signed under, at a time it verifies at and the window holds at
                 if (!self.holds(rows.get(self.selfKey), from))
                     return { result: 'moved' };
                 if (!usableAt(at))
                     return { result: 'clock' };
-                // an id that is taken (the random source repeated itself) names another attempt: none of the four is touched
+                // a row that is there is another attempt's (ids are never made twice; a store that holds one all the same is
+                // not written over): none of the four is touched
                 if (rows.has(A) || rows.has(N) || rows.has(R) || rows.has(T))
                     return { result: 'taken' };
                 return {
@@ -363,18 +447,128 @@ export function createLoginService(options) {
             return null;
         const state = named.state, A = attemptKey(state);
         // Then one step, which writes nothing: the id still names that attempt, the attempt is this request's and
-        // open, and its window holds, all of it asked of the rows and the clock of one moment. (An id points at a
-        // state, and a state may be another attempt's by now; an attempt read a while ago may be closed or gone.)
+        // open (`openAt`), all of it asked of the rows and the clock of one moment. (An attempt read a while ago may
+        // be closed, admitted or gone.)
         return stepOn(store, [R, A], now, (rows, at) => {
             const still = rows.get(R);
             const attempt = attemptOf(rows.get(A));
-            if (!isObj(still) || still.state !== state || attempt === undefined || attempt.requestId !== requestId || attempt.closed === true)
+            if (!isObj(still) || still.state !== state || attempt === undefined || attempt.requestId !== requestId)
                 return { result: null };
-            return { result: windowHolds(attempt.window, at) ? attempt.jwt : null };
+            return { result: openAt(attempt, at) ? attempt.jwt : null };
         });
+    }
+    /** One member of a caller's object, read once; what cannot be read is absent. */
+    const member = (from, name) => { try {
+        return from === null || from === undefined ? undefined : from[name];
+    }
+    catch {
+        return undefined;
+    } };
+    async function receive(answer) {
+        // the answer is taken here, each field once, before anything waits: what is judged is what was handed in
+        const state = member(answer, 'state'), token = member(answer, 'id_token'), logText = member(answer, 'did_log'), error = member(answer, 'error');
+        const unknown = Object.freeze({ kind: 'unknown' }), closed = Object.freeze({ kind: 'closed' });
+        if (typeof state !== 'string' || !ID.test(state))
+            return unknown;
+        // Which attempt the state names is read first: its serial, its nonce, its mode. A state that names none ends
+        // here. Whether the attempt is open is not judged by this reading: the step asks, with its own time.
+        const A = attemptKey(state);
+        const read = attemptOf(await store.read(A));
+        if (read === undefined)
+            return unknown;
+        const { serial, nonce, mode } = read;
+        // The request named a method, and an answer is judged under it. An instance made for another method (the
+        // same service on the same store, configured otherwise) judges nothing of this attempt: what the request
+        // promised a wallet does not depend on which instance takes the answer.
+        if (read.method !== named)
+            return Object.freeze({ kind: 'refused', reason: `this instance takes ${named}, the request named ${read.method}` });
+        /** this very attempt, open at a time */
+        const mine = (row, at) => { const kept = attemptOf(row); return openAt(kept, at) && kept.serial === serial ? kept : null; };
+        if (error !== undefined && error !== null) {
+            // an error answer (OpenID4VP 1.0): processed for an open attempt, and a cancellation noted for the browser
+            // that waits on another device
+            return stepOn(store, [A], now, (rows, at) => {
+                const kept = mine(rows.get(A), at);
+                if (kept === null)
+                    return { result: closed };
+                if (error !== 'user_cancelled' || kept.mode !== 'cross-device' || kept.notice === 'user_cancelled')
+                    return { result: { kind: 'acknowledged' } };
+                return { write: { [A]: { ...kept, notice: 'user_cancelled' } }, result: { kind: 'acknowledged' } };
+            }).then((r) => Object.freeze(r));
+        }
+        // the log as data (a text that is none is no log: the verifier says so), and on the same device the code,
+        // made before the step: a step decides, it draws nothing
+        const log = typeof logText === 'string' ? fromJsonl(logText) ?? undefined : undefined;
+        const code = mode === 'same-device' ? await draw('code', serial) : undefined;
+        const C = code === undefined ? undefined : codeKey(code);
+        const hooks = {
+            keys: C === undefined ? [A] : [A, C],
+            // not this attempt, or not open at the time of the step: nothing is judged, kept or spent
+            before: (rows, at) => (mine(rows.get(A), at) === null ? 'the request is not open' : null),
+            // admitted: the attempt ends in the step that spends its nonce, and what the browser will be handed is kept
+            admit: (ok, rows, at) => {
+                const kept = mine(rows.get(A), at);
+                if (kept === null)
+                    return { refuse: 'the request is not open' };
+                if (C !== undefined && rows.has(C))
+                    return { refuse: 'the code is taken' };
+                const { notice: _told, ...rest } = kept;
+                const admitted = { did: ok.did, versionId: ok.versionId, at, ...readProfileClaims(ok.claims), ...(code !== undefined ? { code } : {}) };
+                return {
+                    write: {
+                        [A]: { ...rest, admitted },
+                        ...(C !== undefined ? { [C]: { state, serial, expires: at + CODE_LIFETIME_MS } } : {}),
+                    },
+                };
+            },
+        };
+        const r = await verifier.loginAs(attemptOwner(serial), { log, token, nonce }, hooks);
+        switch (r.kind) {
+            case 'ok': return Object.freeze({ kind: 'admitted', mode, ...(code !== undefined ? { code } : {}) });
+            case 'skipped': return closed;
+            case 'stale': return Object.freeze({ kind: 'refused', reason: 'the log is behind the one kept', didLogResult: 'stale', heldVersionId: r.held });
+            case 'contested': return Object.freeze({ kind: 'refused', reason: 'the identifier is contested', didLogResult: 'contested' });
+            case 'unsupported': return Object.freeze({ kind: 'refused', reason: r.reason, didLogResult: 'unsupported' });
+            // `did_log_result` says how the log was judged: an answer whose log verified and whose login did not has none
+            case 'invalid': return Object.freeze({ kind: 'refused', reason: r.reason, ...(r.about === 'log' ? { didLogResult: 'invalid' } : {}) });
+        }
+    }
+    async function forget(attempt, o) {
+        const binding = member(o, 'binding');
+        const unknown = Object.freeze({ kind: 'unknown' });
+        if (typeof attempt !== 'string' || !ID.test(attempt))
+            return unknown;
+        // which attempt the id names, and its nonce, are read first: a step names its rows before it runs
+        const T = tryKey(attempt);
+        const named = await store.read(T);
+        if (!isObj(named) || typeof named.state !== 'string')
+            return unknown;
+        const state = named.state, A = attemptKey(state);
+        const read = attemptOf(await store.read(A));
+        if (read === undefined || read.id !== attempt)
+            return unknown;
+        const { serial } = read, N = nonceKey(read.nonce), owner = attemptOwner(serial);
+        const done = await stepOn(store, [T, A, N], now, (rows) => {
+            // this very attempt, by its name, its id and its serial, as the step finds them
+            const still = rows.get(T), kept = attemptOf(rows.get(A));
+            if (!isObj(still) || still.state !== state || kept === undefined || kept.id !== attempt || kept.serial !== serial)
+                return { result: { kind: 'unknown' } };
+            // an attempt begun with a binding is given up with that binding
+            if (kept.binding !== undefined && kept.binding !== binding)
+                return { result: { kind: 'refused' } };
+            if (kept.closed === true)
+                return { result: { kind: 'forgotten' } };
+            const { notice: _told, ...rest } = kept;
+            const nonce = rows.get(N);
+            return {
+                write: { [A]: { ...rest, closed: true }, ...(nonce !== undefined && nonceOwnedBy(nonce, owner) ? { [N]: nonceSpent(nonce) } : {}) },
+                result: { kind: 'forgotten' },
+            };
+        });
+        return Object.freeze(done);
     }
     // alone in the order of the instance: no start of this instance is between its creating step and its answer then
     const sweep = () => self.queued(async () => store.sweep(scope, now()));
     const { open, didLog, rotateKey, deactivate } = self;
-    return Object.freeze({ open, didLog, rotateKey, deactivate, start, requestObject, sweep });
+    return Object.freeze({ open, didLog, rotateKey, deactivate, start, requestObject, receive, forget, sweep });
 }
