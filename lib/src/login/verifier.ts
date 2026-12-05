@@ -54,7 +54,9 @@
 // `sweep`, which the service calls.
 //
 // One call of `login` can cause: one step, which writes at most the row of
-// the DID and the row of the nonce. `issueNonce`: steps that each write one
+// the DID and the row of the nonce. (Where a caller's hook `before` takes
+// part, a log refused without the store is said in a step over the hook's
+// rows, which writes nothing: `before` is asked first there too.) `issueNonce`: steps that each write one
 // row, until one finds its nonce free. `holding`: a read. Nothing is sent.
 // A step whose end is not known rejects (`LoginStoreError('unknown')`):
 // the login may have been admitted, and `holding` and a new login say what
@@ -65,9 +67,12 @@
 // identifier of another, and `sweep` removes only this verifier's own rows,
 // by its own clock (two services on one stock need no common time).
 //
-// The profile handed in is the caller's object and is read at every login
-// (did-log copies what it reads): it must not change while the verifier is
-// in use.
+// The profile handed in is read once, when the verifier is made, into the
+// verifier's own frozen copy (`profileHeld`): its `did`, `method`, `family`
+// and parameter names are those of that moment, whatever a caller does to
+// its object afterwards. Its `syntax` check is the caller's function,
+// called on the caller's object: what that function reads there is its
+// own matter (a pure function, as did-log asks, reads nothing that moves).
 
 import { b64uOf } from '../core.js'
 import type { Json } from '../core.js'
@@ -122,7 +127,7 @@ interface NonceRow { expires: number, spent: boolean, owner: string }
  * rows of the same step, and two decisions inside it, both synchronous.
  * Both are handed the rows `keys` names and never a row of the verifier.
  * - `before`: why this answer is not considered at all (nothing kept, the
- *   nonce untouched), or null;
+ *   nonce untouched, nothing said of its log), or null; it needs `keys`;
  * - `admit`: for a login the verifier would admit, why the caller refuses
  *   it (the nonce untouched, the log still kept), or null, with rows to
  *   write in the same step. A null admits it, and the nonce is spent with
@@ -203,6 +208,8 @@ export const nonceRowOf = (owner: string, expires: number): Json => ({ expires, 
 export const nonceOwnedBy = (row: Json | undefined, owner: string): boolean => isObj(row) && typeof row.expires === 'number' && typeof row.spent === 'boolean' && row.owner === owner
 /** The row of a nonce, spent: nothing is admitted under it any more. */
 export const nonceSpent = (row: Json): Json => ({ ...(row as unknown as NonceRow), spent: true }) as unknown as Json
+/** A text with every lone surrogate replaced (U+FFFD): text in the domain of a row. */
+const wellFormed = (text: string): string => text.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd')
 const nonceWhy = (state: NonceState): string => (state === 'spent' ? 'already used' : state === 'expired' ? 'expired' : 'not issued here')
 function nonceStateOf (row: Json | undefined, owner: string, now: number): NonceState {
   if (!nonceOwnedBy(row, owner)) return 'unknown'
@@ -210,13 +217,44 @@ function nonceStateOf (row: Json | undefined, owner: string, now: number): Nonce
   return held.spent ? 'spent' : now >= held.expires ? 'expired' : 'open'
 }
 
+/**
+ * What `loginAs` answers beyond a `LoginResult`: an answer the hook `before`
+ * did not let be considered (`skipped`: nothing was judged, kept or spent),
+ * and for an invalid one whether it was the log that was refused (`log`)
+ * or, with a log that verified, the login (`login`: the token, the nonce,
+ * a deactivated identifier, the hook `admit`).
+ */
+export type CoreResult =
+  | Exclude<LoginResult, { kind: 'invalid' }>
+  | { kind: 'invalid', reason: string, about: 'log' | 'login' }
+  | { kind: 'skipped', reason: string }
+
 /** The parts of a verifier a service's attempts build on (login/attempts): the same login, under a nonce of
  *  another owner, with further rows and decisions in its step. Not part of the entry point. */
 export interface VerifierCore extends Verifier {
-  loginAs (owner: string, input: { log: unknown, token: unknown, nonce: unknown }, hooks?: LoginHooks): Promise<LoginResult>
+  loginAs (owner: string, input: { log: unknown, token: unknown, nonce: unknown }, hooks?: LoginHooks): Promise<CoreResult>
 }
 
 const OWN = 'verifier'
+
+/**
+ * A profile of did-log as a module holds it: each member read once, the
+ * list of parameter names copied, the syntax check bound to the object it
+ * came on, all of it frozen. A value that is no profile is the caller's
+ * error (a TypeError named after `who`).
+ */
+export function profileHeld (who: string, given: unknown): Profile {
+  const no = (): never => { throw new TypeError(`${who}: profile is not a profile of did-log`) }
+  if (!isObj(given)) return no()
+  const did = given.did, method = given.method, parameters = given.parameters, family = given.family, syntax = given.syntax
+  if (typeof did !== 'string' || typeof method !== 'string' || !Array.isArray(parameters) || (family !== 'vh' && family !== 'webvh') || (syntax !== undefined && typeof syntax !== 'function')) return no()
+  const names = [...parameters] as unknown[]
+  if (!names.every((name) => typeof name === 'string')) return no()
+  return Object.freeze({
+    did, method, family, parameters: Object.freeze(names as string[]),
+    ...(syntax !== undefined ? { syntax: (id: string) => Reflect.apply(syntax as (id: string) => ReturnType<NonNullable<Profile['syntax']>>, given, [id]) } : {}),
+  })
+}
 
 /**
  * A verifier over a store. The options are read once. `profile`,
@@ -231,8 +269,8 @@ export function createVerifier (options: VerifierOptions): Verifier {
 export function verifierCore (options: VerifierOptions): VerifierCore {
   const who = 'createVerifier'
   if (!isObj(options)) throw new TypeError(`${who}: the options are not an object`)
-  const profile = options.profile, audience = options.audience, nowOf = options.now, store = options.store, randomOf = options.random, subtle = options.subtle
-  if (!isObj(profile) || typeof profile.did !== 'string' || typeof profile.method !== 'string') throw new TypeError(`${who}: profile is not a profile of did-log`)
+  const profile = profileHeld(who, options.profile)
+  const audience = options.audience, nowOf = options.now, store = options.store, randomOf = options.random, subtle = options.subtle
   if (typeof audience !== 'string' || audience === '') throw new TypeError(`${who}: audience is not text`)
   // the scope of this verifier's rows, made once: an audience that cannot be a segment of a key (a lone
   // surrogate; such an audience can be in no token either) is the caller's error, here and not at the first login
@@ -261,11 +299,15 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
     throw new Error('login verifier: random keeps answering nonces that are taken')
   }
 
-  async function loginAs (owner: string, raw: { log: unknown, token: unknown, nonce: unknown }, hooks: LoginHooks = {}): Promise<LoginResult> {
-    const invalid = (reason: string): LoginResult => ({ kind: 'invalid', reason })
+  async function loginAs (owner: string, raw: { log: unknown, token: unknown, nonce: unknown }, hooks: LoginHooks = {}): Promise<CoreResult> {
+    // What a result says is text a row can carry (a reason may quote what the answer carried, a name that is half
+    // a surrogate pair among it): it goes through the step's copy and to whoever keeps or sends it.
+    const invalid = (reason: string, about: 'log' | 'login' = 'log'): CoreResult => ({ kind: 'invalid', reason: wellFormed(reason), about })
     // the hooks' parts, read once
     const keysOf: unknown = hooks.keys, before = hooks.before, admitBy = hooks.admit
     const extra = keysOf === undefined ? [] : [...keysOf as readonly string[]]
+    // a hook that decides whether an answer is considered decides by rows, in a step: it names at least one
+    if (before !== undefined && extra.length === 0) throw new TypeError('login verifier: the hook before names no row to decide by')
     // The verifier's rows are its own, all of them: a hook names none under either of its prefixes, of this login
     // or of another (the caller's error, before anything is read)
     if (extra.some((k) => typeof k !== 'string' || VERIFIER_ROW.test(k))) throw new TypeError('login verifier: the hooks name a row of the verifier')
@@ -277,10 +319,21 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
     let given: unknown, tokenGiven: unknown
     try { given = raw?.nonce } catch { given = undefined }
     try { tokenGiven = raw?.token } catch { tokenGiven = undefined }
+    /**
+     * A log that is refused without the store: said at once where no hook asks first; else in a step over the
+     * hooks' rows, where `before` decides whether the answer is considered at all. So what a caller is told of
+     * a log never depends on the log where its own rows say the answer is not to be considered.
+     */
+    const refused = async (result: CoreResult): Promise<CoreResult> => {
+      if (before === undefined) return result
+      // the step decides one thing, whether the answer is considered; what is said of the log is said after it
+      const skip = await step(extra, now, (rows, at): StepOutcome<string | null> => ({ result: before(new Map(rows), at) }))
+      return skip !== null ? { kind: 'skipped', reason: skip } : result
+    }
     let logText: string | undefined
-    try { logText = JSON.stringify(raw?.log) } catch { return invalid('the log is not JSON data') }
-    if (typeof logText !== 'string') return invalid('the log is not JSON data')
-    if (logText.length > IDENTIFIER_LOG_MAX) return invalid(`log: longer than ${IDENTIFIER_LOG_MAX} characters`)
+    try { logText = JSON.stringify(raw?.log) } catch { return refused(invalid('the log is not JSON data')) }
+    if (typeof logText !== 'string') return refused(invalid('the log is not JSON data'))
+    if (logText.length > IDENTIFIER_LOG_MAX) return refused(invalid(`log: longer than ${IDENTIFIER_LOG_MAX} characters`))
     const input = { log: JSON.parse(logText) as unknown, token: typeof tokenGiven === 'string' ? tokenGiven : undefined }
     // A nonce names a row: one that is no text, empty, or longer than any this verifier issued names none. The
     // answer is still read: a log that continues one the service keeps is kept whatever the nonce.
@@ -288,7 +341,7 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
     const NONCE = nonce === null ? null : nonceOf(nonce)
 
     const check = await verify(input.log, { profile, now: new Date(now()), ...(subtle !== undefined ? { subtle } : {}) })
-    if (!check.ok) return { kind: check.kind, reason: `log: ${check.reason} (entry ${check.at + 1})` }
+    if (!check.ok) { const reason = `log: ${check.reason} (entry ${check.at + 1})`; return refused(check.kind === 'invalid' ? invalid(reason) : { kind: 'unsupported', reason: wellFormed(reason) }) }
     const { did, log, head } = check
     // the earliest time at which this log verifies (its head is the latest entry): asked again in the step
     const from = validFromOf(head.versionTime)
@@ -300,21 +353,22 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
       : await checkIdToken(input.token, { did, head, audience, nonce, ...(subtle !== undefined ? { subtle } : {}) })
 
     const ID = idOf(did)
-    return step([ID, ...(NONCE === null ? [] : [NONCE]), ...extra], now, (rows, at): StepOutcome<LoginResult> => {
+    return step([ID, ...(NONCE === null ? [] : [NONCE]), ...extra], now, (rows, at): StepOutcome<CoreResult> => {
       // the hooks are handed their own rows (the step's own copies, as the store gives them): the rows of the
       // verifier are not theirs to see or to change
       const theirRows = new Map<string, Json>()
       for (const k of extra) { const row = rows.get(k); if (row !== undefined) theirRows.set(k, row) }
       const skip = before === undefined ? null : before(theirRows, at)
-      if (skip !== null) return { result: invalid(skip) }
+      if (skip !== null) return { result: { kind: 'skipped', reason: wellFormed(skip) } }
       // a clock set back since the log was checked: at the time of the decision the log must verify as well
       if (at < from) return { result: invalid('log: the head lies in the future at the time of the step') }
       const held = heldOf(rows.get(ID))
       const nonceState: NonceState = NONCE === null ? 'unknown' : nonceStateOf(rows.get(NONCE), owner, at)
       // the nonce is spent only here, with a login that is admitted
-      const admit = (next: Held, how: Admitted['step'], keep: boolean): StepOutcome<LoginResult> => {
+      const admit = (next: Held, how: Admitted['step'], keep: boolean): StepOutcome<CoreResult> => {
         const kept: Record<string, Json | null> = keep ? { [ID]: next as unknown as Json } : {}
-        const no = (reason: string): StepOutcome<LoginResult> => ({ write: kept, result: invalid(reason) })
+        // (the log verified: what is refused from here on is the login)
+        const no = (reason: string): StepOutcome<CoreResult> => ({ write: kept, result: invalid(reason, 'login') })
         if (next.deactivated) return no('the DID is deactivated')
         if (nonce === null) return no(noNonce)
         if (!token.ok) return no(`token: ${token.reason}`)
@@ -371,6 +425,12 @@ export function verifierCore (options: VerifierOptions): VerifierCore {
   }
 
   // what a login hands back is the verifier's own value, frozen to its depth
-  const handed = async (owner: string, input: { log: unknown, token: unknown, nonce: unknown }, hooks?: LoginHooks): Promise<LoginResult> => freezeDeep(await loginAs(owner, input, hooks)) as LoginResult
-  return { issueNonce, login: (input) => handed(OWN, input), loginAs: handed, holding, sweep }
+  const handed = async (owner: string, input: { log: unknown, token: unknown, nonce: unknown }, hooks?: LoginHooks): Promise<CoreResult> => freezeDeep(await loginAs(owner, input, hooks))
+  // a verifier's own login has no hooks: nothing is skipped, and an invalid answer says its reason and no more
+  const login = async (input: { log: unknown, token: unknown, nonce: unknown }): Promise<LoginResult> => {
+    const r = await loginAs(OWN, input)
+    if (r.kind === 'skipped') throw new Error('login verifier: a login without hooks was skipped')
+    return freezeDeep(r.kind === 'invalid' ? { kind: 'invalid', reason: r.reason } : r) as LoginResult
+  }
+  return { issueNonce, login, loginAs: handed, holding, sweep }
 }

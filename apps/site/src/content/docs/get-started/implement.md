@@ -132,9 +132,10 @@ answer's token, reading name and picture by the rule the wallet gives
 them by), the verifier, which keeps one copy of each person's
 identifier log in a store the service supplies and admits a login in one
 step, the service's own did:webvh log, kept in the same store and
-continued there by a key change or the deactivation, and the start of
-an attempt: a signed request behind a link, served to the wallet while
-its window holds.
+continued there by a key change or the deactivation, and the attempts
+of a service: a signed request behind a link, served to the wallet while
+its attempt is open, and the wallet's answer, which ends the attempt
+where the verifier admits the login.
 
 The [library README](https://github.com/real-life-org/trust-protocol/blob/main/lib/README.md)
 lists every act, every export and entry point, and for each module the

@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.38.0
+
+The answer of the wallet, and giving up an attempt (`./login-service`, experimental).
+
+- `receive(answer)` takes what the wallet posted (`state`, `id_token`, `did_log`, `error`) and
+  answers `admitted` (on the same device with the `code`), `acknowledged` (an error answer for an
+  open attempt), `refused` (with `didLogResult` where it was the log that was judged, and
+  `heldVersionId` with `stale`), `closed` or `unknown`. Only a login the verifier admits ends an
+  attempt: in the verifier's one step, which spends the nonce, the attempt is marked admitted with
+  the identifier, its head, and name and picture by the rule of `givenOf`. Whether the attempt is
+  open is asked in that step, before anything is judged: for an attempt that is not open nothing is
+  judged, kept or spent, and a state that names no attempt ends at the first read. A refused answer
+  leaves the attempt and its nonce open.
+- `forget(attempt, { binding? })` closes an attempt for the browser that began it (with the binding
+  it began it with, where it has one): `forgotten`, `refused` or `unknown`. From that step on
+  nothing is admitted for it and its request is not served.
+- One rule says when an attempt is open (not closed, not admitted, within its window), asked with
+  the time of a step by the fetch of the request, the answer and the notice of a cancellation.
+  **`requestObject` no longer serves the request of an admitted attempt.**
+- The ids of an attempt (`state`, nonce, request id, attempt id, code) are made from 16 fresh bytes
+  and the attempt's serial together (their SHA-256 with the kind of the id, cut to 16 bytes; 22
+  characters as before). Whatever the random source does, the ids of two attempts differ, as hashes
+  of different inputs do: an old address, link or token names its own attempt or nothing. That no
+  one can guess an id, and that it says nothing of the serial, rests on the random source as before.
+- An attempt carries the method its request named, and an answer is judged under it: an instance
+  made with another `profile` judges nothing of that attempt. A profile is taken once, when the
+  service or a verifier is made (`createVerifier` as well): its `did`, `method`, `family` and
+  parameter names are those of that moment. Its `syntax` check stays the caller's function, called
+  on the caller's object. An attempt written by 0.37.0 carries no method and is no attempt of this
+  version: it is not served, answered or closed (`null`, `unknown`), and runs out within ten minutes.
+- What a refusal says is text a store can carry, whatever the answer carried (a reason may quote
+  it): a lone surrogate in it is replaced.
+- `CODE_LIFETIME_MS`, and the types `WalletAnswer`, `Received`, `Forgotten`.
+
 ## 0.37.0
 
 The start of an attempt (`./login-service`, experimental).
