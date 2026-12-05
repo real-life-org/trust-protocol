@@ -10,8 +10,9 @@ Handing the admitted login to the browser (`./login-service`, experimental).
   the same device, with the code of `receive`) answers the same but `pending`.
 - A login is handed out at most once per attempt, in one step, which marks the attempt handed and
   keeps of the login only the identifier, its head and the time. The step asks with its own time
-  whether the attempt is neither closed nor handed, whether the time holds (from the admission to
-  300 s after it, 60 s for the code, at both ends), and, of the verifier, whether the identifier
+  whether the attempt is neither closed nor handed, whether the time holds (half-open: from the
+  moment of the admission, included, to 300 s after it, excluded; 60 s for the code), and, of the
+  verifier, whether the identifier
   still stands: contested or deactivated by then, the answer is `blocked` and the attempt is used
   up. After a closing that was written nothing is handed out.
 - Only the call that is entitled changes anything: an id or a code that is not the attempt's,

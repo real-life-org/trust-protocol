@@ -812,8 +812,8 @@ experimental and may change in any release.
   handed out at most once per attempt, in one step that marks the attempt
   handed and keeps only the identifier, its head and the time. That step
   asks with its own time: the attempt is neither closed nor handed; the
-  time holds, from the admission to 300 s after it (60 s for the code), at
-  both ends; and the identifier still stands for the verifier (a log with
+  time holds, half-open: from the moment of the admission (included) to
+  300 s after it (excluded), 60 s for the code; and the identifier still stands for the verifier (a log with
   the admitted head in it, neither deactivated nor contested). Where it
   does not stand the answer is `blocked`, and the attempt is used up: a
   login refused for its identifier is not handed out later. `gone` says

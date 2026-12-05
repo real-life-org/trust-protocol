@@ -164,8 +164,9 @@
 // what says so (the identifier, its head, the time; name, picture and code
 // go). The step asks, with its own time: is this the attempt that was
 // read, picked up its own way and with its binding; is it neither closed
-// nor handed; does the time hold, from the admission to 300 s (60 s for
-// the code) after it, at both ends; and, of the verifier, does the
+// nor handed; does the time hold, from the moment of the admission
+// (included) to 300 s after it (excluded; 60 s for the code); and, of the
+// verifier, does the
 // identifier still stand (it holds a log with the admitted head in it,
 // neither deactivated nor contested). Where it does not stand the answer
 // is `blocked` and the attempt is used up all the same: a login that was
@@ -643,7 +644,7 @@ export function createLoginService(options) {
             if (!isObj(code) || code.state !== named.state || code.serial !== named.serial)
                 return { result: { kind: 'gone' } };
         }
-        // the time a login can be picked up in, from its admission: both ends, by the time of this step
+        // the time a login can be picked up in, half-open from its admission, by the time of this step
         const lifetime = way === 'collect' ? PICKUP_LIFETIME_MS : CODE_LIFETIME_MS;
         if (at < admitted.at || at >= admitted.at + lifetime)
             return { result: { kind: 'gone' } };
