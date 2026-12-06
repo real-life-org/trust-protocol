@@ -436,9 +436,20 @@ async function counterDoc(ctx, r, issuer, credential, threadId) {
     };
     return { digest: await digestDoc(doc, ctx.crypto.subtle), envelope: await sealWith(ctx, doc, r.card.keyAgreement), threadId };
 }
-/** The displayer's record of a contact the counter-step issues on: the
- *  newest whose own credential is not issued. */
-function counterRecord(state, contactId) {
+/** Whether a record's tuple still takes a new issuance: there, and not
+ *  deactivated by a chain append (6240). */
+function takesIssuance(state, r) {
+    const at = tupleByLabel(state, r.label);
+    return at !== null && at !== undefined && !at.tuple.deactivated;
+}
+/** The displayer's record of a contact the counter-step issues on: among
+ *  those whose own credential is not issued, one the step can still issue
+ *  on. First by what `applyCounter` asks: a tuple that takes the issuance,
+ *  then an issuance window still open at `when` (5530); among equals the
+ *  newest, of two booked at one time the one on its relationship's active
+ *  head, then the greater challenge (a fixed order). Where none can take
+ *  it, the best by that order, which the step refuses with its reason. */
+function counterRecord(state, contactId, when) {
     const c = findContact(state, contactId);
     if (!c)
         return no('unknown-contact');
@@ -446,8 +457,13 @@ function counterRecord(state, contactId) {
     const mine = Object.values(state.encounter.records).filter((r) => r.role === 'displayer' && ids.has(placeOf(state, r).contactId));
     if (!mine.length)
         return no('no-record');
-    const open = mine.filter((r) => r.out === null).sort((a, b) => b.at - a.at);
-    return open.length ? open[0] : no('already-issued');
+    const open = mine.filter((r) => r.out === null);
+    if (!open.length)
+        return no('already-issued');
+    const takes = (r) => (takesIssuance(state, r) ? 1 : 0);
+    const inWindow = (r) => (issuanceOpen(Date.parse(r.card.challenge.issuedAt), when) ? 1 : 0);
+    const head = (r) => (tupleByLabel(state, r.label)?.rel.activeHead === r.label ? 1 : 0);
+    return [...open].sort((a, b) => takes(b) - takes(a) || inWindow(b) - inWindow(a) || b.at - a.at || head(b) - head(a) || (a.own < b.own ? 1 : a.own > b.own ? -1 : 0))[0];
 }
 async function prepareCounter(ctx, r) {
     const S = ctx.crypto.subtle;
@@ -494,7 +510,7 @@ function applyCounter(state, p, when, closePrompt) {
 const counterDef = {
     human: true,
     async prepare(ctx, input) {
-        const r = counterRecord(ctx.snapshot, input?.contactId);
+        const r = counterRecord(ctx.snapshot, input?.contactId, ctx.when);
         return isRefusal(r) ? r : prepareCounter(ctx, r);
     },
     apply: (state, prepared, _input, when) => applyCounter(state, prepared.value, when, true),
@@ -699,6 +715,39 @@ function retainChallenges(state, when) {
         delete challenges[c.value];
     return { ...state, encounter: { ...state.encounter, challenges } };
 }
+/** The confirm prompts no decision can accept any more: of a record whose
+ *  own credential is not issued and whose tuple a chain append deactivated
+ *  (6240: the later encounter's tuple is the relationship's head, and its
+ *  record carries the counter-step). */
+function deadPrompts(state) {
+    const out = [];
+    for (const p of Object.values(state.prompts)) {
+        if (p.kind !== 'encounter-confirm')
+            continue;
+        const r = state.encounter.records[p.id.slice('encounter:'.length)];
+        if (r && r.out === null && !takesIssuance(state, r))
+            out.push(p.id);
+    }
+    return out.sort();
+}
+/** The sweep that ends them (resume runs it after the duties; a commit
+ *  that leaves one wakes it at once): the prompts go without a decision,
+ *  as an expired prompt goes with tick. Until then accepting one is
+ *  refused as tuple-deactivated. */
+const deadPromptSweep = {
+    pending: (state) => deadPrompts(state),
+    reads: ['prompts', 'encounter', 'relationships'],
+    prepare: async () => null,
+    apply(state) {
+        const dead = deadPrompts(state);
+        if (!dead.length)
+            return { state: state };
+        const prompts = { ...state.prompts };
+        for (const id of dead)
+            delete prompts[id];
+        return { state: { ...state, prompts } };
+    },
+};
 /** When retainChallenges drops an aged challenge (5.3): the first whole
  *  second past its maximum age and the skew (the timer contract, engine.ts). */
 const challengeDeadlines = (state) => Object.values(state.encounter.challenges).map((c) => (Math.floor(c.tCh / 1000) + (CHALLENGE_MAX_AGE + SKEW_TOLERANCE) / 1000 + 1) * 1000);
@@ -714,6 +763,7 @@ export function encounterModule() {
         }),
         tasks: Object.freeze({ [BUNDLE_TYPE]: bundleTask, [DELIVERY_TYPE]: deliveryTask }),
         decisions: Object.freeze({ 'encounter-confirm': confirmDecision }),
+        sweeps: Object.freeze({ 'encounter.deadPrompts': deadPromptSweep }),
         retain: retainChallenges,
         deadlines: challengeDeadlines,
     });

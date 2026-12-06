@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.40.3
+
+After a second encounter was chained into the first, the counter-step issues on the record that can
+take it, and the request nothing can accept any more ends.
+
+- `counter(contactId)` chose the newest record of the contact (and its aliases) whose own credential is
+  not issued, whatever the state of its tuple. With two records booked at one time it took the one on the
+  tuple the chain append had deactivated and answered `tuple-deactivated`, although the later
+  encounter's record could take the step. It now chooses a record the step can still issue on: first
+  one whose tuple takes an issuance, then one whose issuance window is still open; among equals the
+  newest, of two booked at one time the one on its relationship's active head. Where none can take it,
+  the answer names why, as before (`tuple-deactivated`, `stale-issuance`).
+- The `encounter-confirm` prompt of a record whose tuple a chain append deactivated stayed open, and
+  accepting it was refused for good. A sweep (`encounter.deadPrompts`) ends such a prompt with the next
+  `resume`; the commit that deactivates the tuple asks for that resume at once (`nextDueAt`). The prompt
+  goes without a decision and without an event, as an expired prompt goes with `tick`; a decision that
+  still names it is answered `unknown-prompt`. The record stays.
+
 ## 0.40.2
 
 The address of a service is judged as text, by no URL parser.
