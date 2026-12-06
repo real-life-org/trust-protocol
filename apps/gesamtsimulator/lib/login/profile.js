@@ -31,7 +31,7 @@
 // with a query or fragment, a service this library instance did not issue,
 // a time that is not a safe integer.
 import { jwsRead, jwsVerify } from '../jws.js';
-import { rawOfMultikey } from '../did-log/log.js';
+import { rawOfMultikey, deeperThan, MAX_DEPTH } from '../did-log/log.js';
 import { freezeDeep } from '../util-freeze.js';
 import { locate, serviceOf } from './service.js';
 /** OpenID4VP 1.0, Client Identifier Prefixes. */
@@ -82,6 +82,32 @@ function placed(origin, uri) {
     return u.protocol === 'https:' && u.origin === origin && u.username === '' && u.password === '' ? u : 'elsewhere';
 }
 /**
+ * The one reading of `name=value` pairs as application/x-www-form-urlencoded
+ * in this profile, for the fragment of the outer link and for the body of
+ * the wallet's POST alike: the text is split at `&`, each part at its first
+ * `=`, and name and value are decoded once (`+` is a blank, `%2B` a plus).
+ * A percent sign that begins no sequence, or bytes that are no UTF-8, make
+ * the text no form: null. (The platform's own form reader mends both, and
+ * not every engine mends them alike: what a link or an answer says must not
+ * depend on the engine that reads it.) An empty part is given as it is
+ * (`['', '']`); what it means is the caller's rule. Never throws.
+ */
+export function formPairs(text) {
+    if (typeof text !== 'string')
+        return null;
+    const out = [];
+    for (const part of text.split('&')) {
+        const cut = part.indexOf('=');
+        try {
+            out.push([decodeURIComponent((cut === -1 ? part : part.slice(0, cut)).replaceAll('+', ' ')), decodeURIComponent((cut === -1 ? '' : part.slice(cut + 1)).replaceAll('+', ' '))]);
+        }
+        catch {
+            return null;
+        }
+    }
+    return out;
+}
+/**
  * Read the outer link. `appLink` is the wallet's address without query and
  * fragment (the library does not fix it); one with `#` or `?` is the
  * caller's error and throws a TypeError. Nothing in `link` makes this throw.
@@ -97,23 +123,24 @@ export function readLink(link, appLink) {
         if (typeof link !== 'string' || !link.startsWith(appLink + '#'))
             return no('not a login link');
         const fragment = link.slice(appLink.length + 1);
-        // one reading as application/x-www-form-urlencoded. The `&` in front keeps a leading `?` part of the
-        // first name (URLSearchParams drops a leading `?` of its input); the empty sequence it adds is skipped.
-        const q = new URLSearchParams('&' + fragment);
-        const names = [];
-        q.forEach((_v, n) => { names.push(n); });
+        // one reading as application/x-www-form-urlencoded, by the profile's own reader (`formPairs`)
+        const pairs = fragment === '' ? [] : formPairs(fragment);
+        if (pairs === null)
+            return no('the fragment is not form-encoded');
+        const names = pairs.map(([n]) => n);
+        const all = (name) => pairs.filter(([n]) => n === name).map(([, v]) => v);
         if (names.includes('request'))
             return no('a request by value is not accepted');
+        if (fragment.split('&').includes('') && fragment !== '')
+            return no('an empty parameter');
         if (names.some((n) => n !== 'client_id' && n !== 'request_uri'))
             return no('a parameter other than client_id and request_uri');
-        if (fragment !== '' && fragment.split('&').includes(''))
-            return no('an empty parameter');
-        const requestUri = q.get('request_uri'), clientId = q.get('client_id');
+        const requestUri = all('request_uri')[0], clientId = all('client_id')[0];
         if (!requestUri)
             return no('no request_uri: an unsigned request is not accepted');
         if (!clientId)
             return no('no client_id');
-        if (q.getAll('client_id').length !== 1 || q.getAll('request_uri').length !== 1)
+        if (all('client_id').length !== 1 || all('request_uri').length !== 1)
             return no('a parameter is given twice');
         if (!clientId.startsWith(CLIENT_ID_PREFIX))
             return no('client_id has no decentralized_identifier prefix');
@@ -183,6 +210,11 @@ export async function checkRequestObject(jwt, o) {
             return no(checked.reason);
         const c = checked.payload;
         const has = (k) => Object.hasOwn(c, k);
+        // The claims are handed on and walked by other code (frozen here, shown, kept with the decision): so they are
+        // taken only within the depth an ID token's claims may have, asked without recursion. Without the bound,
+        // whether a deeply nested request is taken would depend on how deep the engine's stack is.
+        if (deeperThan(c, MAX_DEPTH))
+            return no(`a claim is nested deeper than ${MAX_DEPTH} levels`);
         if (c.client_id !== clientId)
             return no('client_id outside and inside differ');
         if (c.client_id !== CLIENT_ID_PREFIX + facts.did)

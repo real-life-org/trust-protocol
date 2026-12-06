@@ -223,7 +223,7 @@ import { sha } from '../crypto.js'
 import type { Json } from '../core.js'
 import { fromJsonl, multikey, type Profile } from '../did-log/log.js'
 import { loginLink, requestLength, signRequestObject, windowFrom, type AttemptWindow } from './issue.js'
-import { CLIENT_NAME_MAX, REQUEST_LIFETIME_S, namesMethod, requestKeyOf, windowHolds } from './profile.js'
+import { CLIENT_NAME_MAX, REQUEST_LIFETIME_S, formPairs, namesMethod, requestKeyOf, windowHolds } from './profile.js'
 import { selfCore, type SelfOptions, type ServiceSelf } from './self.js'
 import { rowCopy, step as stepOn } from './store.js'
 import type { StepOutcome } from './store.js'
@@ -323,16 +323,10 @@ export interface LoginReplyOnWire { readonly status: 200 | 400, readonly body: s
  * allows them).
  */
 export function readAnswerForm (body: unknown): WalletAnswer | null {
-  if (typeof body !== 'string') return null
+  const pairs = formPairs(body)
+  if (pairs === null) return null
   const out: Record<string, string> = {}
-  for (const pair of body.split('&')) {
-    if (pair === '') continue
-    const cut = pair.indexOf('=')
-    let name: string, value: string
-    try {
-      name = decodeURIComponent((cut === -1 ? pair : pair.slice(0, cut)).replaceAll('+', ' '))
-      value = decodeURIComponent((cut === -1 ? '' : pair.slice(cut + 1)).replaceAll('+', ' '))
-    } catch { return null }
+  for (const [name, value] of pairs) {
     if (name !== 'state' && name !== 'id_token' && name !== 'did_log' && name !== 'error') continue
     if (Object.hasOwn(out, name)) return null
     out[name] = value

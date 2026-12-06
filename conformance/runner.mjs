@@ -2602,6 +2602,13 @@ section('shared-connect-binding.json — the enactment binding of shared-connect
   }
 }
 
+// ── suite: login.json, login-keys.json, login-cases.json — the login profile ──
+section('login.json, login-keys.json, login-cases.json — the login profile x-anmeldung-log/1 (experimental): one run recomputed, its keys from the root, and what a reader takes and refuses')
+{
+  const { runLogin } = await import('./login.mjs')
+  runLogin({ check, J })
+}
+
 // ── result ───────────────────────────────────────────────────────────────
 if (COVERAGE) {
   if (COVERAGE !== 'membership') { console.error(`--coverage: unknown layer ${COVERAGE}`); process.exit(2) }
