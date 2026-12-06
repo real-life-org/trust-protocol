@@ -154,7 +154,8 @@ export interface HumanActOptions { when: Millis, actId: string }
  *  pause ended, trust, a class or group class not off) is then refused
  *  with contact-joined once an entry or a relationship was joined into the
  *  contact since: its caller did not see what the join brought. An act that
- *  restricts runs whatever the mark says. Without it nothing is asked. */
+ *  restricts runs whatever the mark says. Without it nothing is asked. The
+ *  mark says what the contact is made of, not what happened to it. */
 export interface ContactActOptions extends HumanActOptions { ifJoined?: string }
 
 /** A carrier offer for the card of show or scan: the relationship's

@@ -118,12 +118,15 @@ export interface ContactView {
   /** identities merged into this entry (2140) and the fresh contacts its
    *  chains took in (6a.4); contact(alias) finds it too */
   aliases: string[]
-  /** what was joined into this entry so far, as a mark to hand back and not
-   *  to read: it changes when an entry is merged into this one (2140) or a
-   *  relationship is chained onto one of its (6a.4), also when a relationship
-   *  leaves it (2260), and with nothing a setting or a block does.
-   *  A lifting act that carries it as `ifJoined` (unblock, the pause ended,
-   *  trust, a class not off) is refused with contact-joined once it changed */
+  /** what this entry is made of, as a mark to hand back and not to read: it
+   *  changes when an entry is merged into this one (2140), a relationship
+   *  is chained onto one of its (6a.4) or leaves it (2260), or something is
+   *  joined into another entry that one of its relationships stands behind
+   *  too (2145); nothing a setting or a block does changes it. A lifting
+   *  act that carries it as `ifJoined` (unblock, the pause ended, trust, a
+   *  class not off) is refused with contact-joined once it changed. It
+   *  holds no history: an entry whose joined-in part left again has the
+   *  mark it had before */
   joined: string
   /** its relationships (Contact.relIds), each with the number of tuples
    *  its chain holds (one per enactment that continued it, 6.4) and the

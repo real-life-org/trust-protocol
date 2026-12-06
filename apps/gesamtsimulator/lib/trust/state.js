@@ -30,15 +30,26 @@ export const findContact = (state, id) => {
 };
 /** The entry's own relationships (Contact.relIds), as present in the state. */
 export const entryRelationships = (state, c) => c.relIds.filter((id) => Object.hasOwn(state.relationships, id)).map((id) => state.relationships[id]);
-/** What was joined into the entry so far, as a mark to compare and not to
- *  read: its ids (an entry merged into it becomes an alias, 2140) and its
- *  relationships with the number of tuples each holds (a relationship
- *  chained onto one adds a tuple, 6a.4; one standing behind two entries
- *  counts for both, 2145). A relationship that leaves the entry (2260)
- *  moves it too. Nothing a setting, a block or a document does changes it. */
+/** What the entry is made of, as a mark to compare and not to read: its
+ *  ids (an entry merged into it becomes an alias, 2140), its relationships
+ *  with the number of tuples each holds (a relationship chained onto one
+ *  adds a tuple, 6a.4), and, where a relationship stands behind another
+ *  entry too (2145), that entry's ids: a block is the relationship's
+ *  (Message Tasks 6020), so what is joined into the other entry reaches
+ *  this one. Nothing a setting, a block or a document does changes it. It
+ *  says what the entry is made of now, not what happened to it: an entry
+ *  whose joined-in part left again (2260) has the mark it had before. */
 export const joinedMark = (state, c) => {
     const sorted = (xs) => xs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-    return JSON.stringify([sorted([c.id, ...c.aliases]), sorted(entryRelationships(state, c).map((r) => `${r.id}#${r.tuples.length}`))]);
+    const own = new Set([c.id, ...c.aliases]);
+    const rels = entryRelationships(state, c);
+    const others = new Set();
+    for (const r of rels)
+        for (const t of r.tuples)
+            if (!own.has(t.entryId))
+                others.add(t.entryId);
+    const behind = [...others].map((id) => { const o = findContact(state, id); return o ? sorted([o.id, ...o.aliases]).join(' ') : id; });
+    return JSON.stringify([sorted([...own]), sorted(rels.map((r) => `${r.id}#${r.tuples.length}`)), sorted(behind)]);
 };
 /** `ifJoined` of a contact act, where given: the contact's mark as the
  *  caller read it. */

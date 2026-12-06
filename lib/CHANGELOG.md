@@ -5,11 +5,13 @@
 A lifting act on a contact can name the contact as its caller read it, and is refused once something was
 joined into that contact since.
 
-- `ContactView.joined`: a mark of what was joined into the entry so far. It changes when an entry is
-  merged into this one (an alias more) or a relationship is chained onto one of its (a tuple more; a
-  chain behind two entries moves both marks), also when a relationship leaves the entry, and with
-  nothing a setting, a block or a document does.
-  It is a value to hand back, not to read.
+- `ContactView.joined`: a mark of what the entry is made of. It changes when an entry is merged into
+  this one (an alias more), a relationship is chained onto one of its (a tuple more) or leaves it, or
+  something is joined into another entry that one of its relationships stands behind too (a chain
+  behind two entries: a block is the relationship's, so it reaches both). Nothing a setting, a block or
+  a document does changes it. It is a value to hand back, not to read, and it holds no history: an
+  entry whose merged-in relationship left again has the mark it had before, and an act taken for that
+  contact runs on it.
 - The contact acts take it as `ifJoined` (`ContactActOptions`: `trust`, `untrust`, `pauseTrust`,
   `setClass`, `setGroupClass`, `block`, `unblock`; in the commands the input field `ifJoined`). An act
   that lifts (`unblock`, `pauseTrust(…, false)`, `trust`, a class or group class set to `on` or
