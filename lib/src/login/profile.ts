@@ -103,7 +103,7 @@ export function onOrigin (origin: unknown, uri: unknown): boolean {
 const ORIGIN = /^https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[1-9][0-9]{0,4})?$/
 function placed (origin: unknown, uri: unknown): { href: string } | 'not a URL' | 'elsewhere' {
   // an origin as `locate` writes one, and nothing else: https, a host name in lower case, a port in decimal that is not 443
-  if (typeof origin !== 'string' || !ORIGIN.test(origin) || origin.endsWith(':443')) return 'not a URL'
+  if (typeof origin !== 'string' || !ORIGIN.test(origin) || origin.endsWith(':443') || Number(/:([0-9]+)$/.exec(origin)?.[1] ?? 1) > 65535) return 'not a URL'
   if (typeof uri !== 'string' || !/^[\x21-\x7e]+$/.test(uri) || uri.includes('\\')) return 'not a URL'
   if (!/^https:\/\/[^/?#]/.test(uri)) return uri.startsWith('http://') ? 'elsewhere' : 'not a URL'
   if (!uri.startsWith(origin)) return 'elsewhere'

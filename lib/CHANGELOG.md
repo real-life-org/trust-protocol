@@ -18,6 +18,14 @@ The address of a service is judged as text, by no URL parser.
 - `readLink` answers `requestUri` as the text of the link, no longer as the URL parser writes it; the way
   back (`returnTo`) likewise. The `host` of a login request and of a kept login is the origin without
   `https://`.
+- For a service that writes with this library: `createLoginService` writes its addresses from
+  `locate(did).origin` and is not affected. Whoever calls the writers directly gives them addresses in that
+  writing: `signRequestObject` and `loginLink` hold their result to the wallet's reader and now throw for a
+  `redirectUri` or `requestUri` with a written `:443`, a host in capitals or any other form above (use
+  `locate(did).origin + path`). `loginLink` no longer asks that a `requestUri` be written as a URL parser
+  writes it: `/r/../x` is handed out as it is, and a fetch resolves the dot segments.
+- `locate(did).logUrl` of a DID that names the port 443 has no port, like its origin (before, the origin had
+  none and the log's URL had `:443`).
 - `createLoginService` asks whether its paths are written as paths on a fixed host, not on its own.
 - Not changed: the transport hands the fetch a parsed URL and keeps its own host check; a host an engine
   cannot parse is a fetch that fails. A `watchers` entry of a DID log is still read by the URL parser.
