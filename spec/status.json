@@ -105,7 +105,7 @@
     "direction-identity": {
       "short": "An identifier that survives a key change, linked devices and guardians are planned; the library's holder has none of them.",
       "long": "The library's holder has neither linked devices, generated personal keys nor guardians, and the person's own identity has no identifier with a log. Experimental: a holder built with `login` keeps one identifier with a log for each service the person logs into, under keys derived from the root ([D8](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md)), and no act changes the key of such an identifier.",
-      "evidence": ["lib/src/keys-seed.ts", "lib/src/holder-api.ts", "lib/src/did-log.ts", "lib/src/login.ts", "lib/src/login/holder.ts", "lib/test/login-confirm.test.mjs", "lib/test/multi-device-baseline.test.mjs"]
+      "evidence": ["lib/src/keys-seed.ts", "lib/src/holder-api.ts", "lib/src/did-log.ts", "lib/src/login.ts", "lib/src/login/holder.ts", "lib/test/login-confirm.test.mjs", "lib/test/multi-device-baseline.test.mjs", "vectors/login.json", "vectors/login-keys.json", "vectors/login-cases.json", "conformance/login.mjs"]
     },
     "vti-adapter": {
       "short": "The library implements this adapter; the wire binding under `binding/` has live probes against a public development instance of the mediator.",

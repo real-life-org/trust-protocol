@@ -1,7 +1,7 @@
 {
   "description": "The keys of the login identifier from the root (seedKeys.loginLogKey): secret = HKDF-SHA-256(root, salt empty, info \"rltp/v1/x-login-log/\", 32); key = Ed25519 from HKDF-SHA-256(secret, salt empty, info keyContext, 32). Generated once from lib 0.27.0 and fixed.",
   "root": "rootIkm of vectors/identity-derivation.json",
-  "service": "service_did and service_log of test/login-log-vector.json, verified at inputs.time",
+  "service": "service_did and service_log of vectors/login.json, verified at inputs.time",
   "service_did": "did:webvh:QmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H:dienst.example",
   "subject_method": "did:vh",
   "keys": [

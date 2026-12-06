@@ -138,8 +138,9 @@ pages (`scripts/check-doc-specs.mjs`), the check of this file and `CLAUDE.md`
 against the repository (`scripts/check-agents-md.mjs`), the check of
 `spec/status.json` against `spec/status.schema.json` and the repository,
 and of the regions generated from it (`scripts/build-spec-status.mjs --check`),
-the schema and vector validation, the reading of the Trust Tasks TF's
-shared proof vectors (`conformance/tf-proof-vectors.mjs` over
+the schema and vector validation, the conformance runner over the shipped
+vectors (`conformance/runner.mjs`, which prints only what fails), the
+reading of the Trust Tasks TF's shared proof vectors (`conformance/tf-proof-vectors.mjs` over
 `vectors/tf-proof/`), the freshness of the generated
 `lib/src/schemas.ts` and `lib/src/wire.ts`, and the vector generators in
 `--check` mode: each committed vector must be reproduced byte for byte.
