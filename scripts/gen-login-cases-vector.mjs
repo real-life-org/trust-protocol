@@ -145,7 +145,7 @@ const requestObjects = [
   // the compact form and the header rule of the JWS reader
   ro('request-two-parts', 'no signature part', `${r0h}.${r0p}`, false, 'form'),
   ro('request-four-parts', 'a fourth part', `${V.request_object.compact}.x`, false, 'form'),
-  ro('request-padded', 'the payload padded', `${r0h}.${r0p}=.${r0s}`, false, 'form'),
+  ro('request-padded', 'the payload in base64url with its padding, signed over that spelling: only the padding can refuse it', (() => { const padded = r0p + '='.repeat((4 - r0p.length % 4) % 4); if (padded === r0p) throw new Error('the payload of the run needs no padding'); const input = `${r0h}.${padded}`; return `${input}.${crypto.sign(null, Buffer.from(input), SERVICE_AUTH).toString('base64url')}` })(), false, 'form'),
   ro('request-base64', 'the payload in base64 with + and /', (() => { const input = `${r0h}.${Buffer.from(JSON.stringify({ ...RP, state: '~~~>>>???' })).toString('base64').replace(/=+$/, '')}`; return `${input}.${crypto.sign(null, Buffer.from(input), SERVICE_AUTH).toString('base64url')}` })(), false, 'form'),
   ro('request-payload-array', 'a payload that is an array', signedR(RH, [RP]), false, 'form'),
   ro('request-payload-not-json', 'a payload that is no JSON', signedR(RH, '{"aud":'), false, 'form'),
@@ -169,7 +169,7 @@ const requestObjects = [
   roHead('request-no-kid', 'no kid', (h) => { delete h.kid }),
   // the signature
   ro('request-other-key', 'signed with another key of the service (its update key)', jws(RH, RP, SERVICE_UPDATE), false, 'signature'),
-  ro('request-payload-changed', 'the payload changed after signing', `${r0h}.${b64u({ ...RP, state: 'changed' })}.${r0s}`, false, 'signature'),
+  ro('request-payload-changed', 'a claim the profile does not name added after signing, all else as in the run: only the signature can refuse it', `${r0h}.${b64u({ ...RP, display: 'page' })}.${r0s}`, false, 'signature'),
   // the claims
   ro('request-outer-client-id', 'the client_id of the link differs from the signed one', V.request_object.compact, false, 'claims', { outer_client_id: `${CLIENT_ID}x` }),
   { ...roClaim('request-other-did', 'client_id of another service DID, in the link and in the signed claims alike', (c) => { c.client_id = c.client_id.replace('dienst.example', 'anderer.example') }), outer_client_id: CLIENT_ID.replace('dienst.example', 'anderer.example') },
@@ -244,7 +244,7 @@ const idTokens = [
   tkHead('token-kid-other-version', 'kid under another versionId', (h) => { h.kid = `${V.person_did}?versionId=1-${V.service_scid}#key-1` }),
   tkHead('token-kid-other-fragment', 'kid with another fragment', (h) => { h.kid = `${V.person_did}?versionId=${PERSON_HEAD}#key-2` }),
   tk('token-other-key', 'signed with the update key of the identifier', jws(TH, TP, PERSON_UPDATE), false, 'signature'),
-  tk('token-payload-changed', 'the payload changed after signing', `${t0h}.${b64u({ ...TP, nonce: 'changed' })}.${t0s}`, false, 'signature'),
+  tk('token-payload-changed', 'a claim the profile does not name added after signing, all else as in the run: only the signature can refuse it', `${t0h}.${b64u({ ...TP, locale: 'de' })}.${t0s}`, false, 'signature'),
   tkClaim('token-iss', 'iss of another DID', (c) => { c.iss = V.service_did }),
   tkClaim('token-sub', 'sub of another DID', (c) => { c.sub = V.service_did }),
   tkClaim('token-aud-no-prefix', 'aud without the prefix of the client_id', (c) => { c.aud = V.service_did }),
