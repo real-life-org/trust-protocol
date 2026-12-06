@@ -114,7 +114,9 @@ function originOf (did) {
   try { host = decodeURIComponent(m[1]) } catch { return null }
   const labels = host.split('.')
   if (labels.length < 2 || host.length > 253 || !labels.every((l) => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(l))) return null
-  if (!m[1].split('.').every((l) => /^(?:[A-Za-z0-9-]|%[0-9A-Fa-f]{2})+$/.test(l))) return null
+  // the dots that part the labels are written as dots: an encoded one parts nothing
+  const written = m[1].split('.')
+  if (written.length < 2 || !written.every((l) => /^(?:[A-Za-z0-9-]|%[0-9A-Fa-f]{2})+$/.test(l))) return null
   if (/^(?:[0-9]+|0[xX][0-9A-Fa-f]*)$/.test(labels[labels.length - 1])) return null
   for (const segment of segments) {
     if (!/^(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})+$/.test(segment)) return null
@@ -147,7 +149,8 @@ function decoded (text, lenient) {
   for (let i = 0; i < plus.length; i++) {
     if (plus[i] === '%' && /^[0-9A-Fa-f]{2}$/.test(plus.slice(i + 1, i + 3))) { bytes.push(parseInt(plus.slice(i + 1, i + 3), 16)); i += 2 } else bytes.push(...Buffer.from(plus[i] + (plus.charCodeAt(i) >= 0xd800 && plus.charCodeAt(i) <= 0xdbff ? plus[++i] ?? '' : ''), 'utf8'))
   }
-  return new TextDecoder().decode(Buffer.from(bytes))
+  // a byte order mark is a character like any other here: it stays
+  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(Buffer.from(bytes))
 }
 function pairs (text, lenient = false) {
   const out = []
@@ -208,8 +211,8 @@ function deeper (v, max) {
   }
   return false
 }
-/** Has every text in `v`, names included, a canonical form (JCS: no lone surrogate)? `v` is not nested too deep. */
-const canonical = (v) => (typeof v === 'string' ? v.isWellFormed() : typeof v !== 'object' || v === null ? true : Object.entries(v).every(([k, x]) => k.isWellFormed() && canonical(x)))
+/** Has `v` a canonical form (JCS): no lone surrogate in a text or a name, no number that is none (JSON `1e400` reads as one)? `v` is not nested too deep. */
+const canonical = (v) => (typeof v === 'string' ? v.isWellFormed() : typeof v === 'number' ? Number.isFinite(v) : typeof v !== 'object' || v === null ? true : Object.entries(v).every(([k, x]) => k.isWellFormed() && canonical(x)))
 /** The stage at which a service refuses this ID token under the person's log, or null. */
 export function readToken (compact, { person, audience, nonce, at }) {
   const jws = readJws(compact)

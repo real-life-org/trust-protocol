@@ -64,6 +64,20 @@
    "stage": "link"
   },
   {
+   "id": "link-encoded-dot",
+   "change": "a service DID whose host name has its only dot percent-encoded",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst%252Eexample&request_uri=https%3A%2F%2Fdienst.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-byte-order-mark",
+   "change": "a byte order mark in front of the first name",
+   "link": "https://web-of-trust.de/a#%EF%BB%BFclient_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%2F%2Fdienst.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
    "id": "link-ip-host",
    "change": "a service DID on an IP address",
    "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3A192.0.2.1&request_uri=https%3A%2F%2F192.0.2.1%2Fr%2F1",
@@ -412,7 +426,7 @@
   {
    "id": "request-unused-bits",
    "change": "the last character of the payload with other unused bits (the same bytes, another spelling)",
-   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlL2FubWVsZHVuZy1sb2cvYW50d29ydCIsIm5vbmNlIjoiYm05dVkyVXRkbVZyZEc5eUxUQXgiLCJzdGF0ZSI6ImMzUmhkR1V0ZG1WcmRHOXlMVEF4IiwiY2xpZW50X21ldGFkYXRhIjp7InN1YmplY3Rfc3ludGF4X3R5cGVzX3N1cHBvcnRlZCI6WyJkaWQ6dmgiXSwiY2xpZW50X25hbWUiOiJCZWlzcGllbGRpZW5zdCJ9LCJpYXQiOjE3OTU4NjcyMDAsIm5iZiI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3NTAwfR.4xX7tsuCJLlFrcsk97ltjf79JKW9w6tEXSKx1EmRGSr7A2HkHo1MNakm0nHEQOIK0UkxOBsIfX81_xYxoJzPBw",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlL2FubWVsZHVuZy1sb2cvYW50d29ydCIsIm5vbmNlIjoiYm05dVkyVXRkbVZyZEc5eUxUQXgiLCJzdGF0ZSI6ImMzUmhkR1V0ZG1WcmRHOXlMVEF4IiwiY2xpZW50X21ldGFkYXRhIjp7InN1YmplY3Rfc3ludGF4X3R5cGVzX3N1cHBvcnRlZCI6WyJkaWQ6dmgiXSwiY2xpZW50X25hbWUiOiJCZWlzcGllbGRpZW5zdCJ9LCJpYXQiOjE3OTU4NjcyMDAsIm5iZiI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3NTAwfR.56ghkjH9HXoHVPzvctEhp42xpCk_ZqBqBbj68jz0YEWyTNOsAI8849Tb0mydzNvQrAzuj-1Tpys_VrYxqbDzAg",
    "at": 1795867200,
    "accepted": false,
    "stage": "form"
@@ -986,6 +1000,14 @@
    "id": "token-lone-surrogate",
    "change": "a claim with a lone surrogate: JSON, but without a canonical form",
    "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImRpZDp2aDpRbVhhd0N3OFFkbmlHWnJQQWpzeEZZUmVjUGJvVDlHVEdjU2JvRnJkSHFFVWFyP3ZlcnNpb25JZD0xLVFtWTNGMThDd3pFUHNRSkY1d0ZmSmtuTG1rQTNoUmZuQXFRS29RMXFNbUxMR1Aja2V5LTEifQ.eyJpc3MiOiJkaWQ6dmg6UW1YYXdDdzhRZG5pR1pyUEFqc3hGWVJlY1Bib1Q5R1RHY1Nib0ZyZEhxRVVhciIsInN1YiI6ImRpZDp2aDpRbVhhd0N3OFFkbmlHWnJQQWpzeEZZUmVjUGJvVDlHVEdjU2JvRnJkSHFFVWFyIiwiYXVkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwibm9uY2UiOiJibTl1WTJVdGRtVnJkRzl5TFRBeCIsImlhdCI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3NTAwLCJuYW1lIjoiXHVkODAwIn0.Fvr1liHXU74sHszGZ0389lyAncLsYUtcFxxY-Nv-vTXlUfpvelzDykYa3shzQ93T_TKmX26FmK-epFCPNZhJDw",
+   "at": 1795867200,
+   "accepted": false,
+   "stage": "claims"
+  },
+  {
+   "id": "token-number-that-is-none",
+   "change": "a claim with a number JSON reads as infinite",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImRpZDp2aDpRbVhhd0N3OFFkbmlHWnJQQWpzeEZZUmVjUGJvVDlHVEdjU2JvRnJkSHFFVWFyP3ZlcnNpb25JZD0xLVFtWTNGMThDd3pFUHNRSkY1d0ZmSmtuTG1rQTNoUmZuQXFRS29RMXFNbUxMR1Aja2V5LTEifQ.eyJpc3MiOiJkaWQ6dmg6UW1YYXdDdzhRZG5pR1pyUEFqc3hGWVJlY1Bib1Q5R1RHY1Nib0ZyZEhxRVVhciIsInN1YiI6ImRpZDp2aDpRbVhhd0N3OFFkbmlHWnJQQWpzeEZZUmVjUGJvVDlHVEdjU2JvRnJkSHFFVWFyIiwiYXVkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwibm9uY2UiOiJibTl1WTJVdGRtVnJkRzl5TFRBeCIsImlhdCI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3NTAwLCJleHRyYSI6MWU0MDB9.DYv6Z24snxHVfVW6t5pal-MYPgFHboFUwq1OXfxgb1LF0KytKzvic_FRR4rHMFuq_dOloVy9f_3BgszkAD84CQ",
    "at": 1795867200,
    "accepted": false,
    "stage": "claims"
