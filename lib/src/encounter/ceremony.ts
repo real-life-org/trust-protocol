@@ -480,12 +480,13 @@ function takesIssuance (state: Readonly<HolderState>, r: Readonly<EnactmentRecor
 }
 
 /** The displayer's record of a contact the counter-step issues on: among
- *  those whose own credential is not issued, one whose tuple still takes
- *  the issuance, the newest of them; of two booked at one time the one on
- *  its relationship's active head, then the greater challenge (a fixed
- *  order). Where no tuple takes it, the newest, which the step refuses as
- *  tuple-deactivated. */
-function counterRecord (state: Readonly<HolderState>, contactId: string): EnactmentRecord | Refusal {
+ *  those whose own credential is not issued, one the step can still issue
+ *  on. First by what `applyCounter` asks: a tuple that takes the issuance,
+ *  then an issuance window still open at `when` (5530); among equals the
+ *  newest, of two booked at one time the one on its relationship's active
+ *  head, then the greater challenge (a fixed order). Where none can take
+ *  it, the best by that order, which the step refuses with its reason. */
+function counterRecord (state: Readonly<HolderState>, contactId: string, when: Millis): EnactmentRecord | Refusal {
   const c = findContact(state, contactId)
   if (!c) return no('unknown-contact')
   const ids = new Set([c.id, ...c.aliases])
@@ -493,9 +494,10 @@ function counterRecord (state: Readonly<HolderState>, contactId: string): Enactm
   if (!mine.length) return no('no-record')
   const open = mine.filter((r) => r.out === null)
   if (!open.length) return no('already-issued')
-  const taking = open.filter((r) => takesIssuance(state, r))
+  const takes = (r: Readonly<EnactmentRecord>): number => (takesIssuance(state, r) ? 1 : 0)
+  const inWindow = (r: Readonly<EnactmentRecord>): number => (issuanceOpen(Date.parse((r.card as Card).challenge.issuedAt), when) ? 1 : 0)
   const head = (r: Readonly<EnactmentRecord>): number => (tupleByLabel(state, r.label)?.rel.activeHead === r.label ? 1 : 0)
-  return [...(taking.length ? taking : open)].sort((a, b) => b.at - a.at || head(b) - head(a) || (a.own < b.own ? 1 : a.own > b.own ? -1 : 0))[0]
+  return [...open].sort((a, b) => takes(b) - takes(a) || inWindow(b) - inWindow(a) || b.at - a.at || head(b) - head(a) || (a.own < b.own ? 1 : a.own > b.own ? -1 : 0))[0]
 }
 
 async function prepareCounter (ctx: PrepareCtx, r: Readonly<EnactmentRecord>): Promise<CounterPrep> {
@@ -539,7 +541,7 @@ function applyCounter (state: Readonly<HolderState>, p: CounterPrep, when: Milli
 const counterDef: CommandDef<CounterInput, CounterPrep> = {
   human: true,
   async prepare (ctx, input) {
-    const r = counterRecord(ctx.snapshot, input?.contactId)
+    const r = counterRecord(ctx.snapshot, input?.contactId, ctx.when)
     return isRefusal(r) ? r : prepareCounter(ctx, r)
   },
   apply: (state, prepared, _input, when) => applyCounter(state, prepared.value, when, true),

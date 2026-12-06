@@ -443,12 +443,13 @@ function takesIssuance(state, r) {
     return at !== null && at !== undefined && !at.tuple.deactivated;
 }
 /** The displayer's record of a contact the counter-step issues on: among
- *  those whose own credential is not issued, one whose tuple still takes
- *  the issuance, the newest of them; of two booked at one time the one on
- *  its relationship's active head, then the greater challenge (a fixed
- *  order). Where no tuple takes it, the newest, which the step refuses as
- *  tuple-deactivated. */
-function counterRecord(state, contactId) {
+ *  those whose own credential is not issued, one the step can still issue
+ *  on. First by what `applyCounter` asks: a tuple that takes the issuance,
+ *  then an issuance window still open at `when` (5530); among equals the
+ *  newest, of two booked at one time the one on its relationship's active
+ *  head, then the greater challenge (a fixed order). Where none can take
+ *  it, the best by that order, which the step refuses with its reason. */
+function counterRecord(state, contactId, when) {
     const c = findContact(state, contactId);
     if (!c)
         return no('unknown-contact');
@@ -459,9 +460,10 @@ function counterRecord(state, contactId) {
     const open = mine.filter((r) => r.out === null);
     if (!open.length)
         return no('already-issued');
-    const taking = open.filter((r) => takesIssuance(state, r));
+    const takes = (r) => (takesIssuance(state, r) ? 1 : 0);
+    const inWindow = (r) => (issuanceOpen(Date.parse(r.card.challenge.issuedAt), when) ? 1 : 0);
     const head = (r) => (tupleByLabel(state, r.label)?.rel.activeHead === r.label ? 1 : 0);
-    return [...(taking.length ? taking : open)].sort((a, b) => b.at - a.at || head(b) - head(a) || (a.own < b.own ? 1 : a.own > b.own ? -1 : 0))[0];
+    return [...open].sort((a, b) => takes(b) - takes(a) || inWindow(b) - inWindow(a) || b.at - a.at || head(b) - head(a) || (a.own < b.own ? 1 : a.own > b.own ? -1 : 0))[0];
 }
 async function prepareCounter(ctx, r) {
     const S = ctx.crypto.subtle;
@@ -508,7 +510,7 @@ function applyCounter(state, p, when, closePrompt) {
 const counterDef = {
     human: true,
     async prepare(ctx, input) {
-        const r = counterRecord(ctx.snapshot, input?.contactId);
+        const r = counterRecord(ctx.snapshot, input?.contactId, ctx.when);
         return isRefusal(r) ? r : prepareCounter(ctx, r);
     },
     apply: (state, prepared, _input, when) => applyCounter(state, prepared.value, when, true),
