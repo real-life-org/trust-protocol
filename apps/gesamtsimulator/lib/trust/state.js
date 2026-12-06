@@ -30,6 +30,30 @@ export const findContact = (state, id) => {
 };
 /** The entry's own relationships (Contact.relIds), as present in the state. */
 export const entryRelationships = (state, c) => c.relIds.filter((id) => Object.hasOwn(state.relationships, id)).map((id) => state.relationships[id]);
+/** What was joined into the entry so far, as a mark to compare and not to
+ *  read: its ids (an entry merged into it becomes an alias, 2140) and its
+ *  relationships with the number of tuples each holds (a relationship
+ *  chained onto one adds a tuple, 6a.4; one standing behind two entries
+ *  counts for both, 2145). A relationship that leaves the entry (2260)
+ *  moves it too. Nothing a setting, a block or a document does changes it. */
+export const joinedMark = (state, c) => {
+    const sorted = (xs) => xs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    return JSON.stringify([sorted([c.id, ...c.aliases]), sorted(entryRelationships(state, c).map((r) => `${r.id}#${r.tuples.length}`))]);
+};
+/** `ifJoined` of a contact act, where given: the contact's mark as the
+ *  caller read it. */
+export const needIfJoined = (x) => {
+    if (x !== undefined && typeof x !== 'string')
+        throw new TypeError('ifJoined must be a contact\'s joined mark');
+    return x;
+};
+/** A lifting act (a block cleared, a pause ended, trust given, a class set
+ *  to anything but off) on a mark read before something was joined into
+ *  the contact: its caller did not see what the join brought (the entry is
+ *  blocked where one of the two was, Message Tasks 6030; a class is off
+ *  where one held off, 2160), so the act is refused. A restricting act
+ *  holds for the contact as it is now and asks nothing. */
+export const joinedSince = (state, c, ifJoined) => ifJoined !== undefined && ifJoined !== joinedMark(state, c);
 /**
  * Whether a relationship lags in its entry (Section 2, 6595): its anchor
  * head is held in the entry as superseded, the `prev` of a link one of

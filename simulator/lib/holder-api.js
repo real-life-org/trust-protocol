@@ -153,6 +153,8 @@ export async function createHolder(ports, opts = {}) {
     const read = async () => (await engine.snapshot()).state;
     /** a human act: `when` and actId from the options, a missing actId refused by the engine */
     /** a human act: `when` and actId from the options, each read once; a missing actId is refused by the engine */
+    /** `ifJoined` as act input, where the caller gave it (bound and journaled with the act) */
+    const mark = (o) => (o?.ifJoined === undefined ? {} : { ifJoined: o.ifJoined });
     const human = (command, input, o) => {
         const when = o?.when, actId = o?.actId;
         return engine.act(command, input, when, actId === undefined ? {} : { actId });
@@ -160,11 +162,11 @@ export async function createHolder(ports, opts = {}) {
     return Object.freeze({
         act: (command, input, when, o) => engine.act(command, input, when, o),
         decide: (promptId, choice, o) => human(DECIDE, { promptId, choice }, o),
-        trust: (contactId, o) => human(TRUST_COMMANDS.set, { contactId, on: true }, o),
-        untrust: (contactId, o) => human(TRUST_COMMANDS.set, { contactId, on: false }, o),
-        pauseTrust: (contactId, paused, o) => human(TRUST_COMMANDS.pause, { contactId, paused }, o),
-        setClass: (contactId, cls, setting, o) => human(TRUST_COMMANDS.setClass, { contactId, cls, setting }, o),
-        setGroupClass: (contactId, groupId, setting, o) => human(TRUST_COMMANDS.setGroupClass, { contactId, groupId, setting }, o),
+        trust: (contactId, o) => human(TRUST_COMMANDS.set, { contactId, on: true, ...mark(o) }, o),
+        untrust: (contactId, o) => human(TRUST_COMMANDS.set, { contactId, on: false, ...mark(o) }, o),
+        pauseTrust: (contactId, paused, o) => human(TRUST_COMMANDS.pause, { contactId, paused, ...mark(o) }, o),
+        setClass: (contactId, cls, setting, o) => human(TRUST_COMMANDS.setClass, { contactId, cls, setting, ...mark(o) }, o),
+        setGroupClass: (contactId, groupId, setting, o) => human(TRUST_COMMANDS.setGroupClass, { contactId, groupId, setting, ...mark(o) }, o),
         merge: (contactIds, o) => human(ENTRY_COMMANDS.merge, { contactIds }, o),
         depart: (contactId, o) => human(ENTRY_COMMANDS.depart, o?.relationshipId === undefined ? { contactId } : { contactId, relationshipId: o.relationshipId }, o),
         recover: (o) => engine.act(TRUST_COMMANDS.recover, {}, o?.when),
@@ -195,8 +197,8 @@ export async function createHolder(ports, opts = {}) {
         introduce: (requesterId, targetId, o) => human(INTRODUCTION_COMMANDS.introduce, o?.label === undefined ? { requesterId, targetId } : { requesterId, targetId, label: o.label }, o),
         sendMessage: (contactId, text, o) => human(MESSAGE_COMMANDS.send, o?.replyTo === undefined ? { contactId, text } : { contactId, text, replyTo: o.replyTo }, o),
         takeMessages: (ids, o) => engine.act(MESSAGE_COMMANDS.take, { ids }, o?.when),
-        block: (contactId, o) => human(MESSAGE_COMMANDS.block, { contactId, blocked: true }, o),
-        unblock: (contactId, o) => human(MESSAGE_COMMANDS.block, { contactId, blocked: false }, o),
+        block: (contactId, o) => human(MESSAGE_COMMANDS.block, { contactId, blocked: true, ...mark(o) }, o),
+        unblock: (contactId, o) => human(MESSAGE_COMMANDS.block, { contactId, blocked: false, ...mark(o) }, o),
         addDevice: (name, o) => human(IDENTITY_COMMANDS.addDevice, { name }, o),
         revokeDevice: (name, o) => human(IDENTITY_COMMANDS.revokeDevice, { name }, o),
         deviceKey: async (name, contextLabel) => deviceKeyOf(await read(), ports.keys, name, contextLabel),

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.41.0
+
+A lifting act on a contact can name the contact as its caller read it, and is refused once something was
+joined into that contact since.
+
+- `ContactView.joined`: a mark of what was joined into the entry so far. It changes when an entry is
+  merged into this one (an alias more) or a relationship is chained onto one of its (a tuple more; a
+  chain behind two entries moves both marks), also when a relationship leaves the entry, and with
+  nothing a setting, a block or a document does.
+  It is a value to hand back, not to read.
+- The contact acts take it as `ifJoined` (`ContactActOptions`: `trust`, `untrust`, `pauseTrust`,
+  `setClass`, `setGroupClass`, `block`, `unblock`; in the commands the input field `ifJoined`). An act
+  that lifts (`unblock`, `pauseTrust(…, false)`, `trust`, a class or group class set to `on` or
+  `default`) is refused with the new code `contact-joined` where the mark is no longer the contact's.
+  The join is restrictive: the entry is blocked where one of the two was, a class is `off` where one
+  held `off`. A gesture taken before the join did not see what it brought, and without the mark an
+  `unblock` taken for one contact lifted the block the other brought in. An act that restricts
+  (`block`, `pauseTrust(…, true)`, `untrust`, a class `off`) runs whatever the mark says: a restriction
+  taken for either contact holds for the one they became.
+- Without `ifJoined` every act runs as before.
+
 ## 0.40.3
 
 After a second encounter was chained into the first, the counter-step issues on the record that can

@@ -1,6 +1,6 @@
 // GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
-import { activeTuple, entryOf, findContact, liveRel, tupleByLabel } from '../trust/state.js';
+import { activeTuple, entryOf, findContact, joinedSince, liveRel, needIfJoined, tupleByLabel } from '../trust/state.js';
 import { tupleByRkid } from '../receive.js';
 import { calOK, iso } from '../core.js';
 import { digestDoc, xRawOfMk } from '../crypto.js';
@@ -266,9 +266,12 @@ const blockDef = {
     apply(state, _p, input) {
         if (typeof input?.contactId !== 'string' || typeof input.blocked !== 'boolean')
             throw new TypeError('message.block needs {contactId, blocked}');
+        const ifJoined = needIfJoined(input.ifJoined);
         const c = findContact(state, input.contactId);
         if (!c)
             return no('unknown-contact');
+        if (!input.blocked && joinedSince(state, c, ifJoined))
+            return no('contact-joined');
         // every relationship of the entry (6020); unblocking deletes nothing
         // else and surfaces nothing (6510)
         const blocked = withBlocked(state.messages.blocked, c.relIds, input.blocked);

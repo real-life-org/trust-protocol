@@ -85,7 +85,7 @@
 //   - a contact without a relationship breaks an invariant and throws
 import { freezeDeep } from './util-freeze.js';
 import { heldOf, triasOf, sharedConnectOriginOf, sharedConnectIndex } from './state.js';
-import { CLASSES, activeTuple, classOn, findContact, lags, trusted as isTrusted, tupleByLabel } from './trust/state.js';
+import { CLASSES, activeTuple, classOn, findContact, joinedMark, lags, trusted as isTrusted, tupleByLabel } from './trust/state.js';
 import { sealedOn } from './trust/group-star.js';
 import { classOfDuty } from './trust/duties.js';
 import { messageChannel } from './message/holder.js';
@@ -216,6 +216,7 @@ const project = (state, c, ix, rix, scix) => {
         commitSeq: state.commitSeq,
         id: c.id,
         aliases: [...c.aliases],
+        joined: joinedMark(state, c),
         relationships: own.map((r) => relationshipView(state, r, rix, scix)),
         ...(profile?.name !== undefined ? { displayName: profile.name } : cardName !== undefined ? { displayName: cardName } : {}),
         provenance: origin.provenance.kind,

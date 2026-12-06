@@ -84,7 +84,7 @@
 import { freezeDeep } from './util-freeze.js'
 import type { Json } from './core.js'
 import { heldOf, triasOf, sharedConnectOriginOf, sharedConnectIndex } from './state.js'
-import { CLASSES, activeTuple, classOn, findContact, lags, trusted as isTrusted, tupleByLabel } from './trust/state.js'
+import { CLASSES, activeTuple, classOn, findContact, joinedMark, lags, trusted as isTrusted, tupleByLabel } from './trust/state.js'
 import { sealedOn } from './trust/group-star.js'
 import { classOfDuty } from './trust/duties.js'
 import { messageChannel } from './message/holder.js'
@@ -118,6 +118,13 @@ export interface ContactView {
   /** identities merged into this entry (2140) and the fresh contacts its
    *  chains took in (6a.4); contact(alias) finds it too */
   aliases: string[]
+  /** what was joined into this entry so far, as a mark to hand back and not
+   *  to read: it changes when an entry is merged into this one (2140) or a
+   *  relationship is chained onto one of its (6a.4), also when a relationship
+   *  leaves it (2260), and with nothing a setting or a block does.
+   *  A lifting act that carries it as `ifJoined` (unblock, the pause ended,
+   *  trust, a class not off) is refused with contact-joined once it changed */
+  joined: string
   /** its relationships (Contact.relIds), each with the number of tuples
    *  its chain holds (one per enactment that continued it, 6.4) and the
    *  fresh relationships chained into it (6a.4); a relationship that
@@ -413,6 +420,7 @@ const project = (state: Readonly<HolderState>, c: Readonly<Contact>, ix: EntryIn
     commitSeq: state.commitSeq,
     id: c.id,
     aliases: [...c.aliases],
+    joined: joinedMark(state, c),
     relationships: own.map((r) => relationshipView(state, r, rix, scix)),
     ...(profile?.name !== undefined ? { displayName: profile.name } : cardName !== undefined ? { displayName: cardName } : {}),
     provenance: origin.provenance.kind,

@@ -149,6 +149,14 @@ export interface HolderOptions {
  *  mints when the human acts. */
 export interface HumanActOptions { when: Millis, actId: string }
 
+/** A human act on a contact. `ifJoined`: the contact's `joined` mark as the
+ *  caller read it (ContactView.joined). An act that lifts (unblock, the
+ *  pause ended, trust, a class or group class not off) is then refused
+ *  with contact-joined once an entry or a relationship was joined into the
+ *  contact since: its caller did not see what the join brought. An act that
+ *  restricts runs whatever the mark says. Without it nothing is asked. */
+export interface ContactActOptions extends HumanActOptions { ifJoined?: string }
+
 /** A carrier offer for the card of show or scan: the relationship's
  *  carrier nonce N, 32 bytes the app draws fresh (Identity §7a.3), and the
  *  delivery hints it built from N for the card (at least one; Encounter
@@ -178,15 +186,15 @@ export interface Holder {
    *  actId (note §4.2); a missing actId is also refused at runtime */
   decide (promptId: string, choice: PromptChoice, opts: HumanActOptions): Promise<ActResult>
   /** the Trust act: the anchor mapping class on toward the contact (2770); human */
-  trust (contactId: string, opts: HumanActOptions): Promise<ActResult>
+  trust (contactId: string, opts: ContactActOptions): Promise<ActResult>
   /** trust withdrawn: the anchor mapping class off (2840, 2850); human */
-  untrust (contactId: string, opts: HumanActOptions): Promise<ActResult>
+  untrust (contactId: string, opts: ContactActOptions): Promise<ActResult>
   /** the pause of 5.4: star and blinded group star off, or back to default; human */
-  pauseTrust (contactId: string, paused: boolean, opts: HumanActOptions): Promise<ActResult>
+  pauseTrust (contactId: string, paused: boolean, opts: ContactActOptions): Promise<ActResult>
   /** one class's setting toward the contact (2780, 2810); human */
-  setClass (contactId: string, cls: TrustClass, setting: Setting, opts: HumanActOptions): Promise<ActResult>
+  setClass (contactId: string, cls: TrustClass, setting: Setting, opts: ContactActOptions): Promise<ActResult>
   /** the sealed group star's setting for one group toward the contact (2830); human */
-  setGroupClass (contactId: string, groupId: string, setting: Setting, opts: HumanActOptions): Promise<ActResult>
+  setGroupClass (contactId: string, groupId: string, setting: Setting, opts: ContactActOptions): Promise<ActResult>
   /** the manual merge (6640): at most one of them holds an entry; human */
   merge (contactIds: string[], opts: HumanActOptions): Promise<ActResult>
   /** departure (2260): the entry, the relationships of an alias, or one
@@ -285,10 +293,10 @@ export interface Holder {
    *  contact's entry. Messages, invitations and the holder's own offers on
    *  them stop; the protocol steps owed continue; the contact observes
    *  nothing it would not without the block. Event contact.blocked; human */
-  block (contactId: string, opts: HumanActOptions): Promise<ActResult>
+  block (contactId: string, opts: ContactActOptions): Promise<ActResult>
   /** the block cleared on every relationship of the entry: nothing that
    *  was discarded under it reappears (6510); human */
-  unblock (contactId: string, opts: HumanActOptions): Promise<ActResult>
+  unblock (contactId: string, opts: ContactActOptions): Promise<ActResult>
   /** the device key of a held, unrevoked device name under an own anchor
    *  context (Identity §5.5); reads, changes nothing */
   deviceKey (name: string, contextLabel: string): Promise<DeviceKeyResult>
@@ -373,6 +381,8 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
   const read = async () => (await engine.snapshot()).state
   /** a human act: `when` and actId from the options, a missing actId refused by the engine */
   /** a human act: `when` and actId from the options, each read once; a missing actId is refused by the engine */
+  /** `ifJoined` as act input, where the caller gave it (bound and journaled with the act) */
+  const mark = (o: ContactActOptions | undefined): { ifJoined?: string } => (o?.ifJoined === undefined ? {} : { ifJoined: o.ifJoined })
   const human = (command: string, input: unknown, o: HumanActOptions | undefined) => {
     const when = o?.when as Millis, actId = o?.actId
     return engine.act(command, input, when, actId === undefined ? {} : { actId })
@@ -380,12 +390,12 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
   return Object.freeze({
     act: (command: string, input: unknown, when: Millis, o?: { actId?: string }) => engine.act(command, input, when, o),
     decide: (promptId: string, choice: PromptChoice, o: HumanActOptions) => human(DECIDE, { promptId, choice }, o),
-    trust: (contactId: string, o: HumanActOptions) => human(TRUST_COMMANDS.set, { contactId, on: true }, o),
-    untrust: (contactId: string, o: HumanActOptions) => human(TRUST_COMMANDS.set, { contactId, on: false }, o),
-    pauseTrust: (contactId: string, paused: boolean, o: HumanActOptions) => human(TRUST_COMMANDS.pause, { contactId, paused }, o),
-    setClass: (contactId: string, cls: TrustClass, setting: Setting, o: HumanActOptions) => human(TRUST_COMMANDS.setClass, { contactId, cls, setting }, o),
-    setGroupClass: (contactId: string, groupId: string, setting: Setting, o: HumanActOptions) =>
-      human(TRUST_COMMANDS.setGroupClass, { contactId, groupId, setting }, o),
+    trust: (contactId: string, o: ContactActOptions) => human(TRUST_COMMANDS.set, { contactId, on: true, ...mark(o) }, o),
+    untrust: (contactId: string, o: ContactActOptions) => human(TRUST_COMMANDS.set, { contactId, on: false, ...mark(o) }, o),
+    pauseTrust: (contactId: string, paused: boolean, o: ContactActOptions) => human(TRUST_COMMANDS.pause, { contactId, paused, ...mark(o) }, o),
+    setClass: (contactId: string, cls: TrustClass, setting: Setting, o: ContactActOptions) => human(TRUST_COMMANDS.setClass, { contactId, cls, setting, ...mark(o) }, o),
+    setGroupClass: (contactId: string, groupId: string, setting: Setting, o: ContactActOptions) =>
+      human(TRUST_COMMANDS.setGroupClass, { contactId, groupId, setting, ...mark(o) }, o),
     merge: (contactIds: string[], o: HumanActOptions) => human(ENTRY_COMMANDS.merge, { contactIds }, o),
     depart: (contactId: string, o: HumanActOptions & { relationshipId?: string }) =>
       human(ENTRY_COMMANDS.depart, o?.relationshipId === undefined ? { contactId } : { contactId, relationshipId: o.relationshipId }, o),
@@ -420,8 +430,8 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
     sendMessage: (contactId: string, text: string, o: HumanActOptions & { replyTo?: string }) =>
       human(MESSAGE_COMMANDS.send, o?.replyTo === undefined ? { contactId, text } : { contactId, text, replyTo: o.replyTo }, o),
     takeMessages: (ids: string[], o: { when: Millis }) => engine.act(MESSAGE_COMMANDS.take, { ids }, o?.when as Millis),
-    block: (contactId: string, o: HumanActOptions) => human(MESSAGE_COMMANDS.block, { contactId, blocked: true }, o),
-    unblock: (contactId: string, o: HumanActOptions) => human(MESSAGE_COMMANDS.block, { contactId, blocked: false }, o),
+    block: (contactId: string, o: ContactActOptions) => human(MESSAGE_COMMANDS.block, { contactId, blocked: true, ...mark(o) }, o),
+    unblock: (contactId: string, o: ContactActOptions) => human(MESSAGE_COMMANDS.block, { contactId, blocked: false, ...mark(o) }, o),
     addDevice: (name: string, o: HumanActOptions) => human(IDENTITY_COMMANDS.addDevice, { name }, o),
     revokeDevice: (name: string, o: HumanActOptions) => human(IDENTITY_COMMANDS.revokeDevice, { name }, o),
     deviceKey: async (name: string, contextLabel: string) => deviceKeyOf(await read(), ports.keys, name, contextLabel),
