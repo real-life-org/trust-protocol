@@ -111,7 +111,7 @@ import { SCHEMAS } from '../schemas.js'
 import { carrierNonceHeld, withCarrierNonce, withPairNonce } from '../identity-state.js'
 import { tupleByRkid } from '../receive.js'
 import type { Channel, TaskRefusal } from '../receive.js'
-import type { Applied, CommandDef, DecisionDef, EventDraft, HolderModule, OutboundDraft, PrepareCtx, Refusal, TaskHandler } from '../engine.js'
+import type { Applied, CommandDef, DecisionDef, EventDraft, HolderModule, OutboundDraft, PrepareCtx, Refusal, SweepHandler, TaskHandler } from '../engine.js'
 import type { EnactmentRecord, HeldCredential, HolderState, Millis, Prompt } from '../state.js'
 import { openTuple } from '../trust/continuity.js'
 import { entryOf, findContact, tupleByLabel } from '../trust/state.js'
@@ -472,16 +472,30 @@ async function counterDoc (ctx: PrepareCtx, r: Readonly<EnactmentRecord>, issuer
   return { digest: await digestDoc(doc, ctx.crypto.subtle), envelope: await sealWith(ctx, doc as unknown as Json, (r.card as Card).keyAgreement), threadId }
 }
 
-/** The displayer's record of a contact the counter-step issues on: the
- *  newest whose own credential is not issued. */
+/** Whether a record's tuple still takes a new issuance: there, and not
+ *  deactivated by a chain append (6240). */
+function takesIssuance (state: Readonly<HolderState>, r: Readonly<EnactmentRecord>): boolean {
+  const at = tupleByLabel(state, r.label)
+  return at !== null && at !== undefined && !at.tuple.deactivated
+}
+
+/** The displayer's record of a contact the counter-step issues on: among
+ *  those whose own credential is not issued, one whose tuple still takes
+ *  the issuance, the newest of them; of two booked at one time the one on
+ *  its relationship's active head, then the greater challenge (a fixed
+ *  order). Where no tuple takes it, the newest, which the step refuses as
+ *  tuple-deactivated. */
 function counterRecord (state: Readonly<HolderState>, contactId: string): EnactmentRecord | Refusal {
   const c = findContact(state, contactId)
   if (!c) return no('unknown-contact')
   const ids = new Set([c.id, ...c.aliases])
   const mine = Object.values(state.encounter.records).filter((r) => r.role === 'displayer' && ids.has(placeOf(state, r).contactId))
   if (!mine.length) return no('no-record')
-  const open = mine.filter((r) => r.out === null).sort((a, b) => b.at - a.at)
-  return open.length ? open[0] : no('already-issued')
+  const open = mine.filter((r) => r.out === null)
+  if (!open.length) return no('already-issued')
+  const taking = open.filter((r) => takesIssuance(state, r))
+  const head = (r: Readonly<EnactmentRecord>): number => (tupleByLabel(state, r.label)?.rel.activeHead === r.label ? 1 : 0)
+  return [...(taking.length ? taking : open)].sort((a, b) => b.at - a.at || head(b) - head(a) || (a.own < b.own ? 1 : a.own > b.own ? -1 : 0))[0]
 }
 
 async function prepareCounter (ctx: PrepareCtx, r: Readonly<EnactmentRecord>): Promise<CounterPrep> {
@@ -720,6 +734,36 @@ function retainChallenges (state: Readonly<HolderState>, when: Millis): HolderSt
   return { ...state, encounter: { ...state.encounter, challenges } }
 }
 
+/** The confirm prompts no decision can accept any more: of a record whose
+ *  own credential is not issued and whose tuple a chain append deactivated
+ *  (6240: the later encounter's tuple is the relationship's head, and its
+ *  record carries the counter-step). */
+function deadPrompts (state: Readonly<HolderState>): string[] {
+  const out: string[] = []
+  for (const p of Object.values(state.prompts)) {
+    if (p.kind !== 'encounter-confirm') continue
+    const r = state.encounter.records[p.id.slice('encounter:'.length)]
+    if (r && r.out === null && !takesIssuance(state, r)) out.push(p.id)
+  }
+  return out.sort()
+}
+/** The sweep that ends them (resume runs it after the duties; a commit
+ *  that leaves one wakes it at once): the prompts go without a decision,
+ *  as an expired prompt goes with tick. Until then accepting one is
+ *  refused as tuple-deactivated. */
+const deadPromptSweep: SweepHandler<null> = {
+  pending: (state) => deadPrompts(state),
+  reads: ['prompts', 'encounter', 'relationships'],
+  prepare: async () => null,
+  apply (state) {
+    const dead = deadPrompts(state)
+    if (!dead.length) return { state: state as HolderState }
+    const prompts = { ...state.prompts }
+    for (const id of dead) delete prompts[id]
+    return { state: { ...state, prompts } }
+  },
+}
+
 /** When retainChallenges drops an aged challenge (5.3): the first whole
  *  second past its maximum age and the skew (the timer contract, engine.ts). */
 const challengeDeadlines = (state: Readonly<HolderState>): Millis[] =>
@@ -737,6 +781,7 @@ export function encounterModule (): HolderModule {
     }),
     tasks: Object.freeze({ [BUNDLE_TYPE]: bundleTask, [DELIVERY_TYPE]: deliveryTask }),
     decisions: Object.freeze({ 'encounter-confirm': confirmDecision }),
+    sweeps: Object.freeze({ 'encounter.deadPrompts': deadPromptSweep }),
     retain: retainChallenges,
     deadlines: challengeDeadlines,
   })
