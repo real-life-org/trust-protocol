@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.40.2
+
+The address of a service is judged as text, by no URL parser.
+
+- `locate` builds the origin of a service DID as text: `https://`, the host in lower case, the port the
+  DID names in decimal (443 is left out). Before, the platform's URL parser wrote the origin, and parsers
+  differ on a label in Punycode: `xn--a.example` was a service on Node 24 and none on Node 22 or in Bun.
+  A label that begins with `xn--` is a label like any other now; whether a resolver takes it is the
+  transport's to find out.
+- `onOrigin`, and with it the check of `request_uri` (`readLink`), of `redirect_uri`
+  (`checkRequestObject`) and of the way back in a service's reply: a URL is on an origin where its text is
+  visible ASCII without a backslash, begins with the origin character for character, and then ends or
+  goes on with `/`, `?` or `#`. What a URL parser would mend into the origin is refused: a host or scheme
+  in capitals, `:443`, a tab or a line break inside, a blank in front, backslashes, `https:host`, a
+  letter outside ASCII that a parser maps to an ASCII one (which parsers did not do alike).
+- `readLink` answers `requestUri` as the text of the link, no longer as the URL parser writes it; the way
+  back (`returnTo`) likewise. The `host` of a login request and of a kept login is the origin without
+  `https://`.
+- `createLoginService` asks whether its paths are written as paths on a fixed host, not on its own.
+- Not changed: the transport hands the fetch a parsed URL and keeps its own host check; a host an engine
+  cannot parse is a fetch that fails. A `watchers` entry of a DID log is still read by the URL parser.
+
 ## 0.40.1
 
 - `checkRequestObject` refuses a Request Object whose claims nest deeper than 32 levels, the bound an ID

@@ -366,9 +366,11 @@ export function createLoginService(options) {
     const isPath = (path, tail) => {
         if (typeof path !== 'string' || !path.startsWith('/'))
             return false;
+        // the writing of the path is what is asked, not the host: so it is asked on a host every engine reads alike
+        const fixed = 'https://a.example';
         try {
-            const url = new URL(origin + path + tail);
-            return url.origin === origin && url.href === origin + path + tail && url.pathname === path + tail;
+            const url = new URL(fixed + path + tail);
+            return /^[\x21-\x7e]+$/.test(path) && !path.includes('\\') && url.origin === fixed && url.href === fixed + path + tail && url.pathname === path + tail;
         }
         catch {
             return false;
