@@ -154,8 +154,8 @@ export function requestLength (o: { did: string, redirectUri: string, nonce: str
  * address, `#`, and `client_id` and `request_uri`. Checked with `readLink`:
  * the result reads back as a login link of that wallet with exactly this
  * `client_id` and this `request_uri`, else this throws (a `request_uri`
- * that is not on the origin of the service's DID, or not in the form the
- * URL parser writes; a `client_id` that names no did:webvh).
+ * that is not written on the origin of the service's DID, as `locate`
+ * writes that origin; a `client_id` that names no did:webvh).
  */
 export function loginLink (appLink: string, clientId: string, requestUri: string): string {
   const who = 'loginLink'

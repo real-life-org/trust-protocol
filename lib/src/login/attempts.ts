@@ -518,7 +518,9 @@ export function createLoginService (options: LoginServiceOptions): LoginService 
   const probe = 'A'.repeat(22)
   const isPath = (path: unknown, tail: string): path is string => {
     if (typeof path !== 'string' || !path.startsWith('/')) return false
-    try { const url = new URL(origin + path + tail); return url.origin === origin && url.href === origin + path + tail && url.pathname === path + tail } catch { return false }
+    // the writing of the path is what is asked, not the host: so it is asked on a host every engine reads alike
+    const fixed = 'https://a.example'
+    try { const url = new URL(fixed + path + tail); return /^[\x21-\x7e]+$/.test(path) && !path.includes('\\') && url.origin === fixed && url.href === fixed + path + tail && url.pathname === path + tail } catch { return false }
   }
   if (!isPath(response, '') || !isPath(request, probe) || !request.endsWith('/') || !isPath(back, '')) throw new TypeError(`${who}: paths.response and paths.return are paths on the origin of the DID, and paths.request one that ends in /, each as the URL parser writes it, without query and fragment`)
   /** where the wallet's browser returns to on the same device, with the code of the admission */

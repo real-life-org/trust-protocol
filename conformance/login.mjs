@@ -124,13 +124,18 @@ function originOf (did) {
     try { d = decodeURIComponent(segment) } catch { return null }
     if (d === '.' || d === '..' || /[/\\\u0000]/.test(d) || d.trim() !== d) return null
   }
-  try { return new URL(`https://${host.toLowerCase()}${m[2] ? `:${Number(m[2])}` : ''}`).origin } catch { return null }
+  // the origin is this text: no URL parser is asked what the host is. The port of https is not written
+  const port = m[2] !== undefined && Number(m[2]) !== 443 ? `:${Number(m[2])}` : ''
+  return `https://${host.toLowerCase()}${port}`
 }
+/**
+ * Is `uri` a URL on `origin`, as text: visible ASCII without a backslash,
+ * the origin character for character, and then the end or `/`, `?`, `#`.
+ * What a URL parser would mend into the origin is not on it.
+ */
 const onOrigin = (origin, uri) => {
-  if (typeof uri !== 'string') return false
-  let u
-  try { u = new URL(uri) } catch { return false }
-  return u.protocol === 'https:' && u.origin === origin && u.username === '' && u.password === ''
+  if (typeof origin !== 'string' || typeof uri !== 'string' || !/^[!-~]+$/.test(uri) || uri.includes('\\')) return false
+  return uri.startsWith(origin) && ['', '/', '?', '#'].includes(uri.charAt(origin.length))
 }
 
 // ── the four readers ─────────────────────────────────────────────────────

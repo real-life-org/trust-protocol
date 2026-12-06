@@ -428,7 +428,7 @@ export function readReply(reply, origin) {
         const back = own('redirect_uri'), result = own('did_log_result'), held = own('held_version_id');
         return {
             status: r.status,
-            ...(r.status === 200 && typeof back === 'string' && onOrigin(origin, back) ? { returnTo: new URL(back).href } : {}),
+            ...(r.status === 200 && typeof back === 'string' && onOrigin(origin, back) ? { returnTo: back } : {}),
             // the service's verdict belongs to its refusal, 400, and to no other status; it is one of the profile's
             // four, and the head the service keeps comes with `stale` and with no other verdict
             ...(r.status === 400 && isVerdict(result) ? { didLogResult: result } : {}),
@@ -660,7 +660,7 @@ export function loginEntry(engine, ports, subtle) {
         // what a confirmation would give of the own profile, as this state holds it
         const profile = profileGiven(state.profile.body);
         const handle = Object.freeze({
-            host: new URL(facts.origin).host,
+            host: facts.origin.slice('https://'.length),
             ...(typeof name === 'string' && name !== '' ? { name } : {}),
             expiresAt: claims.exp * 1000,
             profile,
@@ -713,7 +713,7 @@ export function loginsView(state) {
         const where = locate(s.did);
         const first = s.identity.log[0];
         out.push({
-            host: 'error' in where ? s.did : new URL(where.origin).host,
+            host: 'error' in where ? s.did : where.origin.slice('https://'.length),
             service: s.did,
             identifier: typeof first?.state?.id === 'string' ? first.state.id : '',
             deactivated: s.deactivated === true,

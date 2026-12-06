@@ -93,6 +93,108 @@
    "stage": "link"
   },
   {
+   "id": "link-punycode-host",
+   "change": "a service on a host name with a label in Punycode, the DID and the request_uri alike: a host name like any other, whatever a URL parser makes of the label",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Axn--a.example&request_uri=https%3A%2F%2Fxn--a.example%2Fr%2F1",
+   "accepted": true
+  },
+  {
+   "id": "link-port-443",
+   "change": "a service DID that names the port 443, and the request_uri without a port: the port of https is not written",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example%253A443&request_uri=https%3A%2F%2Fdienst.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": true
+  },
+  {
+   "id": "link-request-uri-port-443",
+   "change": "request_uri with the port 443 written",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%2F%2Fdienst.example%3A443%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-host-in-capitals",
+   "change": "request_uri with the host in capitals",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%2F%2FDIENST.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-scheme-in-capitals",
+   "change": "request_uri with the scheme in capitals",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=HTTPS%3A%2F%2Fdienst.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-look-alike-letter",
+   "change": "request_uri on a host with a letter outside ASCII that some URL parsers map to the s of the host",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%2F%2Fdien%EA%9F%B1t.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-wide-dot",
+   "change": "request_uri whose host has an ideographic full stop for its dot",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%2F%2Fdienst%E3%80%82example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-trailing-dot",
+   "change": "request_uri whose host ends with a dot",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%2F%2Fdienst.example.%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-tab-in-host",
+   "change": "request_uri with a tab within the host, which a URL parser strips",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%2F%2Fdie%09nst.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-blank-in-front",
+   "change": "request_uri with a blank in front, which a URL parser strips",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=%20https%3A%2F%2Fdienst.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-backslashes",
+   "change": "request_uri with backslashes for its slashes",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%5C%5C%5C%5Cdienst.example%5C%5Canmeldung-log%5C%5Canfrage%5C%5CYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-one-slash",
+   "change": "request_uri with one slash after the scheme",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%2Fdienst.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-no-slash",
+   "change": "request_uri with no slash after the scheme",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3Adienst.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-path-not-ascii",
+   "change": "request_uri with a letter outside ASCII in its path",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%2F%2Fdienst.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE%2F%C3%A4",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-dot-segments",
+   "change": "request_uri with dot segments in its path: the text is taken as it is",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%2F%2Fdienst.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE%2F..%2Fx",
+   "accepted": true
+  },
+  {
    "id": "link-ip-host",
    "change": "a service DID on an IP address",
    "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3A192.0.2.1&request_uri=https%3A%2F%2F192.0.2.1%2Fr%2F1",
@@ -827,6 +929,61 @@
    "at": 1795867200,
    "accepted": false,
    "stage": "origin"
+  },
+  {
+   "id": "request-redirect-host-in-capitals",
+   "change": "redirect_uri with the host in capitals",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL0RJRU5TVC5leGFtcGxlL2FubWVsZHVuZy1sb2cvYW50d29ydCIsIm5vbmNlIjoiYm05dVkyVXRkbVZyZEc5eUxUQXgiLCJzdGF0ZSI6ImMzUmhkR1V0ZG1WcmRHOXlMVEF4IiwiY2xpZW50X21ldGFkYXRhIjp7InN1YmplY3Rfc3ludGF4X3R5cGVzX3N1cHBvcnRlZCI6WyJkaWQ6dmgiXSwiY2xpZW50X25hbWUiOiJCZWlzcGllbGRpZW5zdCJ9LCJpYXQiOjE3OTU4NjcyMDAsIm5iZiI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3NTAwfQ.uizsLsPvvD1ypy_1pD7JQAqoP7cFNEtFpqRPhAiB1rrch3JRk75uV7vJmKwixZbmTbXO3jKFM4Ra3f_4nNI6CA",
+   "at": 1795867200,
+   "accepted": false,
+   "stage": "origin"
+  },
+  {
+   "id": "request-redirect-port-443",
+   "change": "redirect_uri with the port 443 written",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlOjQ0My9hbm1lbGR1bmctbG9nL2FudHdvcnQiLCJub25jZSI6ImJtOXVZMlV0ZG1WcmRHOXlMVEF4Iiwic3RhdGUiOiJjM1JoZEdVdGRtVnJkRzl5TFRBeCIsImNsaWVudF9tZXRhZGF0YSI6eyJzdWJqZWN0X3N5bnRheF90eXBlc19zdXBwb3J0ZWQiOlsiZGlkOnZoIl0sImNsaWVudF9uYW1lIjoiQmVpc3BpZWxkaWVuc3QifSwiaWF0IjoxNzk1ODY3MjAwLCJuYmYiOjE3OTU4NjcyMDAsImV4cCI6MTc5NTg2NzUwMH0.C1BWdaGJza-A2ZEfkhWgIYPpZhYzb9ohU_HYYdEae6lCTbdl3P5VRB8DnRxUAhbsTWcOB6tHpExpuOhAaj7DCg",
+   "at": 1795867200,
+   "accepted": false,
+   "stage": "origin"
+  },
+  {
+   "id": "request-redirect-look-alike-letter",
+   "change": "redirect_uri on a host with a letter outside ASCII that some URL parsers map to the s of the host",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW7qn7F0LmV4YW1wbGUvYW5tZWxkdW5nLWxvZy9hbnR3b3J0Iiwibm9uY2UiOiJibTl1WTJVdGRtVnJkRzl5TFRBeCIsInN0YXRlIjoiYzNSaGRHVXRkbVZyZEc5eUxUQXgiLCJjbGllbnRfbWV0YWRhdGEiOnsic3ViamVjdF9zeW50YXhfdHlwZXNfc3VwcG9ydGVkIjpbImRpZDp2aCJdLCJjbGllbnRfbmFtZSI6IkJlaXNwaWVsZGllbnN0In0sImlhdCI6MTc5NTg2NzIwMCwibmJmIjoxNzk1ODY3MjAwLCJleHAiOjE3OTU4Njc1MDB9.PuMuMP2UQEtC7y4oCGxXTI1z1W-dtYJeXEciz-yXA5eRQblc8hMAjdrl3xiXnikWXx0B7GEzU2-JbbXBYhhxDg",
+   "at": 1795867200,
+   "accepted": false,
+   "stage": "origin"
+  },
+  {
+   "id": "request-redirect-tab",
+   "change": "redirect_uri with a tab within the host",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZVx0bnN0LmV4YW1wbGUvYW5tZWxkdW5nLWxvZy9hbnR3b3J0Iiwibm9uY2UiOiJibTl1WTJVdGRtVnJkRzl5TFRBeCIsInN0YXRlIjoiYzNSaGRHVXRkbVZyZEc5eUxUQXgiLCJjbGllbnRfbWV0YWRhdGEiOnsic3ViamVjdF9zeW50YXhfdHlwZXNfc3VwcG9ydGVkIjpbImRpZDp2aCJdLCJjbGllbnRfbmFtZSI6IkJlaXNwaWVsZGllbnN0In0sImlhdCI6MTc5NTg2NzIwMCwibmJmIjoxNzk1ODY3MjAwLCJleHAiOjE3OTU4Njc1MDB9.2qtfN9n5axz7iXvOCUIykmBPVy33VC7dwM5SZTpMl3jMeC_srowbDmJ6w6VvAJc4XyHlCtiOCzGD5LKej4CGBw",
+   "at": 1795867200,
+   "accepted": false,
+   "stage": "origin"
+  },
+  {
+   "id": "request-redirect-backslash",
+   "change": "redirect_uri with a backslash after the host",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlXFxcXGFubWVsZHVuZy1sb2cvYW50d29ydCIsIm5vbmNlIjoiYm05dVkyVXRkbVZyZEc5eUxUQXgiLCJzdGF0ZSI6ImMzUmhkR1V0ZG1WcmRHOXlMVEF4IiwiY2xpZW50X21ldGFkYXRhIjp7InN1YmplY3Rfc3ludGF4X3R5cGVzX3N1cHBvcnRlZCI6WyJkaWQ6dmgiXSwiY2xpZW50X25hbWUiOiJCZWlzcGllbGRpZW5zdCJ9LCJpYXQiOjE3OTU4NjcyMDAsIm5iZiI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3NTAwfQ.POhw3e1YIXJ9ch0Xx1CQMXR19gK5DcPJ6WtunmKhVt_i1o-j51t16tq-MEoIkxCZAlI2zxr7PEA1Zr848uXjBw",
+   "at": 1795867200,
+   "accepted": false,
+   "stage": "origin"
+  },
+  {
+   "id": "request-redirect-other-suffix",
+   "change": "redirect_uri on a host that begins with the service's",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlLmFuZGVyZXIuZXhhbXBsZS9hbm1lbGR1bmctbG9nL2FudHdvcnQiLCJub25jZSI6ImJtOXVZMlV0ZG1WcmRHOXlMVEF4Iiwic3RhdGUiOiJjM1JoZEdVdGRtVnJkRzl5TFRBeCIsImNsaWVudF9tZXRhZGF0YSI6eyJzdWJqZWN0X3N5bnRheF90eXBlc19zdXBwb3J0ZWQiOlsiZGlkOnZoIl0sImNsaWVudF9uYW1lIjoiQmVpc3BpZWxkaWVuc3QifSwiaWF0IjoxNzk1ODY3MjAwLCJuYmYiOjE3OTU4NjcyMDAsImV4cCI6MTc5NTg2NzUwMH0.dodTr4TMj8Zl5nqdyh3iZJT2ImsGooy2UK8Mzx3neSqMMQVu4dwYrJ2asNoLj4ISnOGLY0NiteQxFxbuwKw8Cg",
+   "at": 1795867200,
+   "accepted": false,
+   "stage": "origin"
+  },
+  {
+   "id": "request-redirect-query",
+   "change": "redirect_uri with a query and a fragment",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlL2FubWVsZHVuZy1sb2cvYW50d29ydD9hPTEjYiIsIm5vbmNlIjoiYm05dVkyVXRkbVZyZEc5eUxUQXgiLCJzdGF0ZSI6ImMzUmhkR1V0ZG1WcmRHOXlMVEF4IiwiY2xpZW50X21ldGFkYXRhIjp7InN1YmplY3Rfc3ludGF4X3R5cGVzX3N1cHBvcnRlZCI6WyJkaWQ6dmgiXSwiY2xpZW50X25hbWUiOiJCZWlzcGllbGRpZW5zdCJ9LCJpYXQiOjE3OTU4NjcyMDAsIm5iZiI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3NTAwfQ.AUa3WjrVnYBFxBE12vW8UgRiNyb6IxXRicajEL52GhlkdW64uvGtQfYWoDYzo1muCroG4a5LNklxMjykxgGIAg",
+   "at": 1795867200,
+   "accepted": true
   },
   {
    "id": "request-redirect-not-a-url",

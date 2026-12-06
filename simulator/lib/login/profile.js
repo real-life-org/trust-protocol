@@ -62,24 +62,36 @@ const STATE = /^[\x20-\x7e]+$/;
 /** Profile rule: the longest `client_metadata.client_name`, in UTF-16 code units. */
 export const CLIENT_NAME_MAX = 200;
 /**
- * Is `uri` an https URL without credentials on exactly `origin` (scheme,
- * host and port)? Anything that is not such a URL is not. Never throws.
+ * Is `uri` an https URL on exactly `origin` (scheme, host and port, as
+ * `locate` writes an origin), written as that origin? Anything else is
+ * not. Never throws.
  */
 export function onOrigin(origin, uri) {
     return typeof placed(origin, uri) === 'object';
 }
-/** The one rule behind `onOrigin`, with the URL it parsed (once): the URL, or why not. */
+/**
+ * The one rule behind `onOrigin`: the text itself where it is a URL on
+ * `origin`, or why not. Decided on the text alone, by no URL parser: it is
+ * visible ASCII without a backslash, begins with the origin character for
+ * character, and then ends or goes on with `/`, `?` or `#`. What a parser
+ * would mend into such a URL (capitals in scheme or host, `https:host`, a
+ * tab, a blank in front, a backslash, a default port, a host in other
+ * letters that maps to this one) is elsewhere: parsers do not mend alike,
+ * and where the wallet sends its answer must not depend on the engine.
+ */
+const ORIGIN = /^https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[1-9][0-9]{0,4})?$/;
 function placed(origin, uri) {
-    if (typeof origin !== 'string' || typeof uri !== 'string')
+    // an origin as `locate` writes one, and nothing else: https, a host name in lower case, a port in decimal that is not 443
+    if (typeof origin !== 'string' || !ORIGIN.test(origin) || origin.endsWith(':443') || Number(/:([0-9]+)$/.exec(origin)?.[1] ?? 1) > 65535)
         return 'not a URL';
-    let u;
-    try {
-        u = new URL(uri);
-    }
-    catch {
+    if (typeof uri !== 'string' || !/^[\x21-\x7e]+$/.test(uri) || uri.includes('\\'))
         return 'not a URL';
-    }
-    return u.protocol === 'https:' && u.origin === origin && u.username === '' && u.password === '' ? u : 'elsewhere';
+    if (!/^https:\/\/[^/?#]/.test(uri))
+        return uri.startsWith('http://') ? 'elsewhere' : 'not a URL';
+    if (!uri.startsWith(origin))
+        return 'elsewhere';
+    const next = uri.charAt(origin.length);
+    return next === '' || next === '/' || next === '?' || next === '#' ? { href: uri } : 'elsewhere';
 }
 /**
  * The one reading of `name=value` pairs as application/x-www-form-urlencoded
@@ -111,8 +123,8 @@ export function formPairs(text) {
  * Read the outer link. `appLink` is the wallet's address without query and
  * fragment (the library does not fix it); one with `#` or `?` is the
  * caller's error and throws a TypeError. Nothing in `link` makes this throw.
- * The result's `requestUri` is the URL as the URL parser writes it, the one
- * that was checked; the result is frozen.
+ * The result's `requestUri` is the text of the link, the one that was
+ * checked; the result is frozen.
  */
 export function readLink(link, appLink) {
     if (typeof appLink !== 'string' || appLink === '' || appLink.includes('#') || appLink.includes('?')) {
