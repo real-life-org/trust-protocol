@@ -6,6 +6,11 @@
   token's claims have (`checkIdToken`). Before, the claims were frozen by a recursive walk, and whether a
   deeply nested request was taken depended on the depth of the engine's stack: the same signed request
   could be taken by one wallet and refused by another. Found by the oracle of `conformance/login.mjs`.
+- `readLink` reads the fragment of the outer link with the profile's own form reader, the one the body of
+  the wallet's POST is read with (`readAnswerForm`): a percent sign that begins no sequence, or bytes
+  that are no UTF-8, make the link no login link. Before, the platform's `URLSearchParams` read it, which
+  mends both, and not alike on every engine: on Node 24 a character outside ASCII followed by a broken
+  percent sequence came out as another character. What a link says no longer depends on the engine.
 - The vectors of the login live under `vectors/` (`login.json`, `login-keys.json`), with
   `login-cases.json`: what a reader takes and refuses, case by case. `test/login-cases.test.mjs` runs the
   library's readers over them.

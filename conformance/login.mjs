@@ -136,35 +136,23 @@ const onOrigin = (origin, uri) => {
 // ── the four readers ─────────────────────────────────────────────────────
 /**
  * `name=value` pairs, each part decoded once as
- * application/x-www-form-urlencoded. Two readings, as the profile has two:
- * the outer link is read as a browser reads a form (`lenient`: a percent
- * sign that begins no sequence stays, bytes that are no UTF-8 become the
- * replacement character); the body of the POST strictly (either makes it
- * no form: null).
+ * application/x-www-form-urlencoded (`+` is a blank), for the outer link
+ * and the body of the POST alike. A percent sign that begins no sequence,
+ * or bytes that are no UTF-8, make the text no form: null.
  */
-function decoded (text, lenient) {
-  const plus = text.replaceAll('+', ' ')
-  if (!lenient) return decodeURIComponent(plus)
-  const bytes = []
-  for (let i = 0; i < plus.length; i++) {
-    if (plus[i] === '%' && /^[0-9A-Fa-f]{2}$/.test(plus.slice(i + 1, i + 3))) { bytes.push(parseInt(plus.slice(i + 1, i + 3), 16)); i += 2 } else bytes.push(...Buffer.from(plus[i] + (plus.charCodeAt(i) >= 0xd800 && plus.charCodeAt(i) <= 0xdbff ? plus[++i] ?? '' : ''), 'utf8'))
-  }
-  // a byte order mark is a character like any other here: it stays
-  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(Buffer.from(bytes))
-}
-function pairs (text, lenient = false) {
+function pairs (text) {
   const out = []
   for (const piece of text.split('&')) {
     const cut = piece.indexOf('=')
     try {
-      out.push([decoded(cut < 0 ? piece : piece.slice(0, cut), lenient), decoded(cut < 0 ? '' : piece.slice(cut + 1), lenient), piece])
+      out.push([decodeURIComponent((cut < 0 ? piece : piece.slice(0, cut)).replaceAll('+', ' ')), decodeURIComponent((cut < 0 ? '' : piece.slice(cut + 1)).replaceAll('+', ' ')), piece])
     } catch { return null }
   }
   return out
 }
 export function readLink (link, app) {
   if (typeof link !== 'string' || !link.startsWith(`${app}#`)) return false
-  const read = pairs(link.slice(app.length + 1), true)
+  const read = pairs(link.slice(app.length + 1))
   if (read === null || read.some(([, , piece]) => piece === '')) return false
   if (read.length !== 2 || read.some(([name, value]) => (name !== 'client_id' && name !== 'request_uri') || value === '')) return false
   const fields = Object.fromEntries(read)

@@ -223,7 +223,7 @@ import { b64uOf } from '../core.js';
 import { sha } from '../crypto.js';
 import { fromJsonl, multikey } from '../did-log/log.js';
 import { loginLink, requestLength, signRequestObject, windowFrom } from './issue.js';
-import { CLIENT_NAME_MAX, REQUEST_LIFETIME_S, namesMethod, requestKeyOf, windowHolds } from './profile.js';
+import { CLIENT_NAME_MAX, REQUEST_LIFETIME_S, formPairs, namesMethod, requestKeyOf, windowHolds } from './profile.js';
 import { selfCore } from './self.js';
 import { rowCopy, step as stepOn } from './store.js';
 import { LOGIN_SERVICE_LIMITS } from './http.js';
@@ -262,21 +262,11 @@ const ID = /^[A-Za-z0-9_-]{21}[AQgw]$/;
  * allows them).
  */
 export function readAnswerForm(body) {
-    if (typeof body !== 'string')
+    const pairs = formPairs(body);
+    if (pairs === null)
         return null;
     const out = {};
-    for (const pair of body.split('&')) {
-        if (pair === '')
-            continue;
-        const cut = pair.indexOf('=');
-        let name, value;
-        try {
-            name = decodeURIComponent((cut === -1 ? pair : pair.slice(0, cut)).replaceAll('+', ' '));
-            value = decodeURIComponent((cut === -1 ? '' : pair.slice(cut + 1)).replaceAll('+', ' '));
-        }
-        catch {
-            return null;
-        }
+    for (const [name, value] of pairs) {
         if (name !== 'state' && name !== 'id_token' && name !== 'did_log' && name !== 'error')
             continue;
         if (Object.hasOwn(out, name))

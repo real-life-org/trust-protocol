@@ -24,9 +24,24 @@
   },
   {
    "id": "link-broken-percent",
-   "change": "a percent sign that begins no sequence at the end of request_uri: it stays as it is, as a browser reads a form",
+   "change": "a percent sign that begins no sequence at the end of request_uri",
    "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%2F%2Fdienst.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE%zz",
-   "accepted": true
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-not-utf8",
+   "change": "percent-encoded bytes that are no UTF-8 at the end of request_uri",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%2F%2Fdienst.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE%FF",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-broken-percent-after-wide-character",
+   "change": "a character outside ASCII in request_uri and, after it, a percent sign that begins no sequence (a platform form reader gives another character here)",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%2F%2Fdienst。example/r%zz",
+   "accepted": false,
+   "stage": "link"
   },
   {
    "id": "link-old-form",
