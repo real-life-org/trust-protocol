@@ -142,7 +142,7 @@ const requestObjects = [
   roHead('request-kid-number', 'a kid that is no text', (h) => { h.kid = 1 }, 'form'),
   roHead('request-typ-number', 'a typ that is no text', (h) => { h.typ = 7 }, 'form'),
   ro('request-unused-bits', 'the last character of the payload with other unused bits (the same bytes, another spelling)', (() => { const tail = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'; const p = r0p.slice(0, -1) + tail[tail.indexOf(r0p.slice(-1)) + 1]; if (Buffer.from(p, 'base64url').equals(Buffer.from(r0p, 'base64url')) === false || p === r0p) throw new Error('the payload of the run has no unused bits to change'); const input = `${r0h}.${p}`; return `${input}.${crypto.sign(null, Buffer.from(input), SERVICE_AUTH).toString('base64url')}` })(), false, 'form'),
-  ro('request-not-utf8', 'a payload whose bytes are no UTF-8', (() => { const input = `${r0h}.${Buffer.concat([Buffer.from('{"x":"'), Buffer.from([0xff]), Buffer.from('"}')]).toString('base64url')}`; return `${input}.${crypto.sign(null, Buffer.from(input), SERVICE_AUTH).toString('base64url')}` })(), false, 'form'),
+  ro('request-not-utf8', 'a payload with one byte that is no UTF-8 in a further claim, all else as in the run', (() => { const t = JSON.stringify({ ...RP, x: 'X' }); const cut = t.lastIndexOf('X'); const input = `${r0h}.${Buffer.concat([Buffer.from(t.slice(0, cut)), Buffer.from([0xff]), Buffer.from(t.slice(cut + 1))]).toString('base64url')}`; return `${input}.${crypto.sign(null, Buffer.from(input), SERVICE_AUTH).toString('base64url')}` })(), false, 'form'),
   ro('request-byte-order-mark', 'a payload that begins with a byte order mark', (() => { const input = `${r0h}.${Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(RP))]).toString('base64url')}`; return `${input}.${crypto.sign(null, Buffer.from(input), SERVICE_AUTH).toString('base64url')}` })(), false, 'form'),
   // typ and kid
   roHead('request-no-typ', 'no typ', (h) => { delete h.typ }),
@@ -175,6 +175,8 @@ const requestObjects = [
   roClaim('request-methods-number', 'subject_syntax_types_supported with an entry that is no text', (c) => { c.client_metadata.subject_syntax_types_supported = ['did:vh', 7] }),
   roClaim('request-client-name-number', 'a client_name that is no text', (c) => { c.client_metadata.client_name = 5 }),
   roClaim('request-client-name-201', 'a client_name of 201 characters', (c) => { c.client_metadata.client_name = 'n'.repeat(201) }),
+  roClaim('request-nested-31', 'a claim nested to the depth still taken', (c) => { c.extra = Array.from({ length: 31 }).reduce((v) => [v], 'x') }, true),
+  roClaim('request-nested-32', 'a claim nested one level deeper than taken', (c) => { c.extra = Array.from({ length: 32 }).reduce((v) => [v], 'x') }),
   roClaim('request-no-redirect-uri', 'no redirect_uri', (c) => { delete c.redirect_uri }),
   // the window
   { ...roClaim('request-exp-is-iat', 'exp equal to iat, read one second before both', (c) => { c.exp = c.iat }, false, 'window'), at: RP.iat - 1 },

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.40.1
+
+- `checkRequestObject` refuses a Request Object whose claims nest deeper than 32 levels, the bound an ID
+  token's claims have (`checkIdToken`). Before, the claims were frozen by a recursive walk, and whether a
+  deeply nested request was taken depended on the depth of the engine's stack: the same signed request
+  could be taken by one wallet and refused by another. Found by the oracle of `conformance/login.mjs`.
+- The vectors of the login live under `vectors/` (`login.json`, `login-keys.json`), with
+  `login-cases.json`: what a reader takes and refuses, case by case. `test/login-cases.test.mjs` runs the
+  library's readers over them.
+
 ## 0.40.0
 
 The wire to the wallet, and the wallet against the service (`./login-service`, experimental).

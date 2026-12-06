@@ -197,7 +197,7 @@ export function readRequest (compact, { service, clientId, at }) {
     text(c.redirect_uri) && text(c.nonce) && text(c.state) && /^[\x20-\x7e]+$/.test(c.state) && c.state.length <= LIMITS.state &&
     isObj(md) && Array.isArray(md.subject_syntax_types_supported) && md.subject_syntax_types_supported.every((x) => typeof x === 'string') &&
     (!('client_name' in md) || (typeof md.client_name === 'string' && md.client_name.length <= LIMITS.clientName))
-  if (!claims) return 'claims'
+  if (!claims || deeper(c, LIMITS.depth)) return 'claims'
   if (!windowOf(c, at)) return 'window'
   return onOrigin(originOf(service.did), c.redirect_uri) ? null : 'origin'
 }
@@ -244,6 +244,10 @@ export function runLogin ({ check, J }) {
   const hex = (h) => Buffer.from(h, 'hex')
   const enc = encodeURIComponent
 
+  // every list of keys names exactly the keys it is said to: a key left out, or one named twice in place of another, is no list of them
+  const named = (list) => list.map((k) => `${k.role}/${k.index}`).sort().join(' ')
+  check(named(V.service_derivation) === 'auth/0 update/0 update/1' && named(V.derivation) === 'auth/0 update/0 update/1', 'login: the run derives update/0, update/1 and auth/0 for the service and for the person, each once')
+  check(named(K.keys) === 'auth/0 auth/1 update/0 update/1' && new Set(K.keys.map((k) => k.public_key_multibase)).size === 4, 'login-keys: update/0, update/1, auth/0 and auth/1, each once, four keys')
   // the run: the service
   check(V.profile === PROFILE, `login: the run is one of ${PROFILE}`)
   for (const k of V.service_derivation) check(k.hkdf_info === `x-anmeldung-log-service/1/${k.role}/${k.index}` && mkOfSeed(hkdf(hex(V.inputs.service.seed), k.hkdf_info)) === k.public_key_multibase, `login: service key ${k.role}/${k.index} derives from the seed`)
@@ -311,5 +315,5 @@ export function runLogin ({ check, J }) {
   const stages = (list) => [...new Set(list.filter((c) => !c.accepted).map((c) => c.stage))].sort().join(' ')
   check(stages(C.request_objects) === 'claims form header origin signature window', 'login-cases: Request Objects are refused at every stage')
   check(stages(C.id_tokens) === 'claims form header signature window', 'login-cases: ID tokens are refused at every stage')
-  check(C.links.some((c) => c.accepted) && C.links.some((c) => !c.accepted) && C.forms.some((c) => !c.accepted), 'login-cases: links and forms hold both kinds')
+  check([C.links, C.forms].every((list) => list.some((c) => c.accepted) && list.some((c) => !c.accepted)), 'login-cases: links and forms hold both kinds')
 }

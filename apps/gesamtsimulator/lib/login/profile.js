@@ -31,7 +31,7 @@
 // with a query or fragment, a service this library instance did not issue,
 // a time that is not a safe integer.
 import { jwsRead, jwsVerify } from '../jws.js';
-import { rawOfMultikey } from '../did-log/log.js';
+import { rawOfMultikey, deeperThan, MAX_DEPTH } from '../did-log/log.js';
 import { freezeDeep } from '../util-freeze.js';
 import { locate, serviceOf } from './service.js';
 /** OpenID4VP 1.0, Client Identifier Prefixes. */
@@ -183,6 +183,11 @@ export async function checkRequestObject(jwt, o) {
             return no(checked.reason);
         const c = checked.payload;
         const has = (k) => Object.hasOwn(c, k);
+        // The claims are handed on and walked by other code (frozen here, shown, kept with the decision): so they are
+        // taken only within the depth an ID token's claims may have, asked without recursion. Without the bound,
+        // whether a deeply nested request is taken would depend on how deep the engine's stack is.
+        if (deeperThan(c, MAX_DEPTH))
+            return no(`a claim is nested deeper than ${MAX_DEPTH} levels`);
         if (c.client_id !== clientId)
             return no('client_id outside and inside differ');
         if (c.client_id !== CLIENT_ID_PREFIX + facts.did)
