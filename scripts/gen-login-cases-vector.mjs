@@ -74,7 +74,13 @@ const links = [
   ['link-of-the-run', 'none', V.outer_link, true],
   ['link-other-order', 'request_uri before client_id', link([ruri, cid]), true],
   ['link-port', 'a service DID with a port, and the request_uri on that port', link([`client_id=${enc('decentralized_identifier:' + portDid)}`, `request_uri=${enc('https://dienst.example:8443/r/1')}`]), true],
-  ['link-old-form', 'the whole request in an openid:// link', `openid://?client_id=${enc(CLIENT_ID)}&request_uri=${enc(V.request_uri)}`, false],
+  ['link-broken-percent', 'a percent sign that begins no sequence at the end of request_uri: it stays as it is, as a browser reads a form', `${V.outer_link}%zz`, true],
+  ['link-old-form', 'the first form of the login: the whole request, unsigned, in an openid:// link', `openid://?response_type=id_token&scope=openid&id_token_type=subject_signed&client_id=${enc('https://dienst.example')}&response_mode=direct_post&response_uri=${enc('https://dienst.example/antwort')}&nonce=n&state=s`, false],
+  ['link-other-scheme', 'the two parameters behind another scheme', `openid://?${cid}&${ruri}`, false],
+  ['link-empty-path-segment', 'a service DID that ends with a colon', link([`client_id=${enc(CLIENT_ID + ':')}`, ruri]), false],
+  ['link-one-label-host', 'a service DID on a host name without a dot', link([`client_id=${enc('decentralized_identifier:' + V.service_did.replace(':dienst.example', ':localhost'))}`, `request_uri=${enc('https://localhost/r/1')}`]), false],
+  ['link-port-0', 'a service DID with the port 0', link([`client_id=${enc('decentralized_identifier:' + V.service_did.replace(':dienst.example', ':dienst.example%3A0'))}`, `request_uri=${enc('https://dienst.example:0/r/1')}`]), false],
+  ['link-ip-host', 'a service DID on an IP address', link([`client_id=${enc('decentralized_identifier:' + V.service_did.replace(':dienst.example', ':192.0.2.1'))}`, `request_uri=${enc('https://192.0.2.1/r/1')}`]), false],
   ['link-old-form-in-fragment', 'an openid:// link as the fragment', `${APP}#openid://?${cid}&${ruri}`, false],
   ['link-other-wallet', 'another address in front of the fragment', `${APP}x#${cid}&${ruri}`, false],
   ['link-query', 'the parameters in the query, not the fragment', `${APP}?${cid}&${ruri}`, false],
@@ -132,6 +138,10 @@ const requestObjects = [
   roHead('request-crit', 'a crit member', (h) => { h.crit = ['exp'] }, 'form'),
   roHead('request-b64', 'a b64 member', (h) => { h.b64 = false }, 'form'),
   roHead('request-kid-number', 'a kid that is no text', (h) => { h.kid = 1 }, 'form'),
+  roHead('request-typ-number', 'a typ that is no text', (h) => { h.typ = 7 }, 'form'),
+  ro('request-unused-bits', 'the last character of the payload with other unused bits (the same bytes, another spelling)', (() => { const tail = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'; const p = r0p.slice(0, -1) + tail[tail.indexOf(r0p.slice(-1)) + 1]; if (Buffer.from(p, 'base64url').equals(Buffer.from(r0p, 'base64url')) === false || p === r0p) throw new Error('the payload of the run has no unused bits to change'); return `${r0h}.${p}.${r0s}` })(), false, 'form'),
+  ro('request-not-utf8', 'a payload whose bytes are no UTF-8', (() => { const input = `${r0h}.${Buffer.concat([Buffer.from('{"x":"'), Buffer.from([0xff]), Buffer.from('"}')]).toString('base64url')}`; return `${input}.${crypto.sign(null, Buffer.from(input), SERVICE_AUTH).toString('base64url')}` })(), false, 'form'),
+  ro('request-byte-order-mark', 'a payload that begins with a byte order mark', (() => { const input = `${r0h}.${Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(RP))]).toString('base64url')}`; return `${input}.${crypto.sign(null, Buffer.from(input), SERVICE_AUTH).toString('base64url')}` })(), false, 'form'),
   // typ and kid
   roHead('request-no-typ', 'no typ', (h) => { delete h.typ }),
   roHead('request-typ-jwt', 'typ JWT', (h) => { h.typ = 'JWT' }),
@@ -143,7 +153,8 @@ const requestObjects = [
   ro('request-payload-changed', 'the payload changed after signing', `${r0h}.${b64u({ ...RP, state: 'changed' })}.${r0s}`, false, 'signature'),
   // the claims
   ro('request-outer-client-id', 'the client_id of the link differs from the signed one', V.request_object.compact, false, 'claims', { outer_client_id: `${CLIENT_ID}x` }),
-  roClaim('request-other-did', 'client_id of another service DID', (c) => { c.client_id = c.client_id.replace('dienst.example', 'anderer.example') }),
+  { ...roClaim('request-other-did', 'client_id of another service DID, in the link and in the signed claims alike', (c) => { c.client_id = c.client_id.replace('dienst.example', 'anderer.example') }), outer_client_id: CLIENT_ID.replace('dienst.example', 'anderer.example') },
+  roClaim('request-inner-client-id', 'the signed client_id of another service DID, the link as it was', (c) => { c.client_id = c.client_id.replace('dienst.example', 'anderer.example') }),
   roClaim('request-iss-number', 'an iss that is no text', (c) => { c.iss = 7 }),
   roClaim('request-aud', 'another aud', (c) => { c.aud = c.client_id }),
   roClaim('request-in-request', 'a request inside the Request Object', (c) => { c.request = 'x.y.z' }),
@@ -159,11 +170,15 @@ const requestObjects = [
   roClaim('request-state-513', 'a state of 513 characters', (c) => { c.state = 's'.repeat(513) }),
   roClaim('request-no-metadata', 'no client_metadata', (c) => { delete c.client_metadata }),
   roClaim('request-methods-text', 'subject_syntax_types_supported a text', (c) => { c.client_metadata.subject_syntax_types_supported = 'did:vh' }),
+  roClaim('request-methods-number', 'subject_syntax_types_supported with an entry that is no text', (c) => { c.client_metadata.subject_syntax_types_supported = ['did:vh', 7] }),
   roClaim('request-client-name-number', 'a client_name that is no text', (c) => { c.client_metadata.client_name = 5 }),
   roClaim('request-client-name-201', 'a client_name of 201 characters', (c) => { c.client_metadata.client_name = 'n'.repeat(201) }),
   roClaim('request-no-redirect-uri', 'no redirect_uri', (c) => { delete c.redirect_uri }),
   // the window
-  roClaim('request-exp-is-iat', 'exp equal to iat', (c) => { c.exp = c.iat }, false, 'window'),
+  { ...roClaim('request-exp-is-iat', 'exp equal to iat, read one second before both', (c) => { c.exp = c.iat }, false, 'window'), at: RP.iat - 1 },
+  roClaim('request-nbf-61-ahead', 'nbf alone 61 seconds ahead', (c) => { c.nbf = c.iat + 61 }, false, 'window'),
+  roClaim('request-nbf-60-ahead', 'nbf alone 60 seconds ahead', (c) => { c.nbf = c.iat + 60 }, true),
+  { ...roClaim('request-iat-61-ahead', 'iat 61 seconds ahead, no nbf', (c) => { delete c.nbf }, false, 'window'), at: RP.iat - 61 },
   roClaim('request-301-seconds', 'a window of 301 seconds', (c) => { c.exp = c.iat + 301 }, false, 'window'),
   roClaim('request-iat-fraction', 'iat with a fraction', (c) => { c.iat += 0.5 }, false, 'window'),
   roClaim('request-nbf-text', 'nbf as text', (c) => { c.nbf = String(c.nbf) }, false, 'window'),
@@ -212,6 +227,8 @@ const idTokens = [
   tkClaim('token-iat-text', 'iat as text', (c) => { c.iat = String(c.iat) }),
   tkClaim('token-no-exp', 'no exp', (c) => { delete c.exp }),
   tkClaim('token-nested-32', 'a claim nested one level deeper than taken', (c) => { c.extra = deep(32) }),
+  tk('token-lone-surrogate', 'a claim with a lone surrogate: JSON, but without a canonical form', jws(TH, JSON.stringify({ ...TP, name: 'X' }).replace('"X"', '"\\ud800"'), PERSON_AUTH), false, 'claims'),
+  tkHead('token-typ-number', 'a typ that is no text', (h) => { h.typ = 7 }, 'form'),
   { ...tk('token-61-early', 'read 61 seconds before iat', V.id_token.compact, false, 'window'), at: TP.iat - 61 },
   { ...tk('token-60-early', 'read 60 seconds before iat', V.id_token.compact, true), at: TP.iat - 60 },
   { ...tk('token-last-second', 'read one second before exp', V.id_token.compact, true), at: TP.exp - 1 },
@@ -220,12 +237,12 @@ const idTokens = [
 
 // ── forms ────────────────────────────────────────────────────────────────
 const F = V.post.body
-const fm = (id, change, body, accepted, fields) => ({ id, change, body, accepted, ...(accepted ? { fields } : { stage: 'form' }) })
+const fm = (id, change, body, accepted, fields, values) => ({ id, change, body, accepted, ...(accepted ? { fields, ...(values ? { values } : {}) } : { stage: 'form' }) })
 const forms = [
   fm('form-of-the-run', 'none', F, true, ['id_token', 'state', 'did_log']),
-  fm('form-cancelled', 'an error answer', `error=user_cancelled&state=${enc(V.inputs.state)}`, true, ['error', 'state']),
+  fm('form-cancelled', 'an error answer', `error=user_cancelled&state=${enc(V.inputs.state)}`, true, ['error', 'state'], { error: 'user_cancelled', state: V.inputs.state }),
   fm('form-further-field', 'a field the profile does not name', `${F}&vp_token=x`, true, ['id_token', 'state', 'did_log']),
-  fm('form-plus', 'a blank written as +', 'state=a+b', true, ['state']),
+  fm('form-plus', 'a blank written as +, and a plus as %2B', 'state=a+b%2Bc', true, ['state'], { state: 'a b+c' }),
   fm('form-state-twice', 'state given twice', `${F}&state=x`, false),
   fm('form-state-twice-encoded', 'state given twice, once with an encoded name', `${F}&st%61te=x`, false),
   fm('form-broken-percent', 'a percent sequence that is none', 'state=%zz', false),
@@ -250,6 +267,7 @@ for (const c of forms) {
   const r = readAnswerForm(c.body)
   hold(c, r !== null)
   if (r !== null && JSON.stringify(Object.keys(r)) !== JSON.stringify(c.fields)) disagree.push(`${c.id}: declared the fields ${c.fields}, the library reads ${Object.keys(r)}`)
+  if (r !== null) for (const [k, v] of Object.entries(c.values ?? {})) if (r[k] !== v) disagree.push(`${c.id}: declared ${k} = ${JSON.stringify(v)}, the library reads ${JSON.stringify(r[k])}`)
 }
 const ids = [...links, ...requestObjects, ...idTokens, ...forms].map((c) => c.id)
 if (new Set(ids).size !== ids.length) disagree.push('an id is used twice')
@@ -257,7 +275,7 @@ if (disagree.length) { console.error(disagree.join('\n')); process.exit(1) }
 
 const vector = {
   profile: V.profile,
-  description: 'What a reader of the login profile takes and refuses: the run of vectors/login.json with one property changed per case. Signed parts are signed anew with the keys of that run. `accepted` says whether the reader takes the input; `stage` where it refuses it (link, form, header, signature, claims, window, origin). Request Objects are read by a wallet under the service log of the run with the client_id of its link (or `outer_client_id`), ID tokens by a service under the person log, the client_id and the nonce of the run, each at `at` (seconds since 1970). Nothing here needs state.',
+  description: 'What a reader of the login profile takes and refuses: the run of vectors/login.json with one property changed per case. Signed parts are signed anew with the keys of that run. `accepted` says whether the reader takes the input; `stage` where it refuses it (link, form, header, signature, claims, window, origin). Request Objects are read by a wallet under the service log of the run with the client_id of its link (or `outer_client_id`), ID tokens by a service under the person log, the client_id and the nonce of the run, each at `at` (seconds since 1970); a form that is taken names its `fields` in order and, where stated, their `values`. Nothing here needs state. Not among the cases: the bound on the length of a JWS (262 144 characters; the case would be most of this file), and a head that names no login key or is deactivated (every case is read under the two heads of the run).',
   base: 'vectors/login.json',
   app_link: APP,
   links,

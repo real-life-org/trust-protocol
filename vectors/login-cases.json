@@ -1,6 +1,6 @@
 {
  "profile": "x-anmeldung-log/1",
- "description": "What a reader of the login profile takes and refuses: the run of vectors/login.json with one property changed per case. Signed parts are signed anew with the keys of that run. `accepted` says whether the reader takes the input; `stage` where it refuses it (link, form, header, signature, claims, window, origin). Request Objects are read by a wallet under the service log of the run with the client_id of its link (or `outer_client_id`), ID tokens by a service under the person log, the client_id and the nonce of the run, each at `at` (seconds since 1970). Nothing here needs state.",
+ "description": "What a reader of the login profile takes and refuses: the run of vectors/login.json with one property changed per case. Signed parts are signed anew with the keys of that run. `accepted` says whether the reader takes the input; `stage` where it refuses it (link, form, header, signature, claims, window, origin). Request Objects are read by a wallet under the service log of the run with the client_id of its link (or `outer_client_id`), ID tokens by a service under the person log, the client_id and the nonce of the run, each at `at` (seconds since 1970); a form that is taken names its `fields` in order and, where stated, their `values`. Nothing here needs state. Not among the cases: the bound on the length of a JWS (262 144 characters; the case would be most of this file), and a head that names no login key or is deactivated (every case is read under the two heads of the run).",
  "base": "vectors/login.json",
  "app_link": "https://web-of-trust.de/a",
  "links": [
@@ -23,9 +23,50 @@
    "accepted": true
   },
   {
+   "id": "link-broken-percent",
+   "change": "a percent sign that begins no sequence at the end of request_uri: it stays as it is, as a browser reads a form",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%2F%2Fdienst.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE%zz",
+   "accepted": true
+  },
+  {
    "id": "link-old-form",
-   "change": "the whole request in an openid:// link",
+   "change": "the first form of the login: the whole request, unsigned, in an openid:// link",
+   "link": "openid://?response_type=id_token&scope=openid&id_token_type=subject_signed&client_id=https%3A%2F%2Fdienst.example&response_mode=direct_post&response_uri=https%3A%2F%2Fdienst.example%2Fantwort&nonce=n&state=s",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-other-scheme",
+   "change": "the two parameters behind another scheme",
    "link": "openid://?client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example&request_uri=https%3A%2F%2Fdienst.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-empty-path-segment",
+   "change": "a service DID that ends with a colon",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example%3A&request_uri=https%3A%2F%2Fdienst.example%2Fanmeldung-log%2Fanfrage%2FYW5mcmFnZS12ZWt0b3ItMDE",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-one-label-host",
+   "change": "a service DID on a host name without a dot",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Alocalhost&request_uri=https%3A%2F%2Flocalhost%2Fr%2F1",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-port-0",
+   "change": "a service DID with the port 0",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3Adienst.example%253A0&request_uri=https%3A%2F%2Fdienst.example%3A0%2Fr%2F1",
+   "accepted": false,
+   "stage": "link"
+  },
+  {
+   "id": "link-ip-host",
+   "change": "a service DID on an IP address",
+   "link": "https://web-of-trust.de/a#client_id=decentralized_identifier%3Adid%3Awebvh%3AQmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H%3A192.0.2.1&request_uri=https%3A%2F%2F192.0.2.1%2Fr%2F1",
    "accepted": false,
    "stage": "link"
   },
@@ -361,6 +402,38 @@
    "stage": "form"
   },
   {
+   "id": "request-typ-number",
+   "change": "a typ that is no text",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Nywia2lkIjoiZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUja2V5LTEifQ.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlL2FubWVsZHVuZy1sb2cvYW50d29ydCIsIm5vbmNlIjoiYm05dVkyVXRkbVZyZEc5eUxUQXgiLCJzdGF0ZSI6ImMzUmhkR1V0ZG1WcmRHOXlMVEF4IiwiY2xpZW50X21ldGFkYXRhIjp7InN1YmplY3Rfc3ludGF4X3R5cGVzX3N1cHBvcnRlZCI6WyJkaWQ6dmgiXSwiY2xpZW50X25hbWUiOiJCZWlzcGllbGRpZW5zdCJ9LCJpYXQiOjE3OTU4NjcyMDAsIm5iZiI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3NTAwfQ.9vJhlOFILgwM8XhgnHhmWLMNNV260efVah7-MG1iRKisidxdN_cYJ8cZFU9uGhGbslcj2tYRiW4cuXr5FVvWBg",
+   "at": 1795867200,
+   "accepted": false,
+   "stage": "form"
+  },
+  {
+   "id": "request-unused-bits",
+   "change": "the last character of the payload with other unused bits (the same bytes, another spelling)",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlL2FubWVsZHVuZy1sb2cvYW50d29ydCIsIm5vbmNlIjoiYm05dVkyVXRkbVZyZEc5eUxUQXgiLCJzdGF0ZSI6ImMzUmhkR1V0ZG1WcmRHOXlMVEF4IiwiY2xpZW50X21ldGFkYXRhIjp7InN1YmplY3Rfc3ludGF4X3R5cGVzX3N1cHBvcnRlZCI6WyJkaWQ6dmgiXSwiY2xpZW50X25hbWUiOiJCZWlzcGllbGRpZW5zdCJ9LCJpYXQiOjE3OTU4NjcyMDAsIm5iZiI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3NTAwfR.4xX7tsuCJLlFrcsk97ltjf79JKW9w6tEXSKx1EmRGSr7A2HkHo1MNakm0nHEQOIK0UkxOBsIfX81_xYxoJzPBw",
+   "at": 1795867200,
+   "accepted": false,
+   "stage": "form"
+  },
+  {
+   "id": "request-not-utf8",
+   "change": "a payload whose bytes are no UTF-8",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJ4Ijoi_yJ9.m__gZh8sSwvy3zgYRIevCgTKIrV8A1PkJSD3uDZN7zFC1BWbQlCk89s7G61OfrC1Ux1hxBtgSjUOe046bYE1Ag",
+   "at": 1795867200,
+   "accepted": false,
+   "stage": "form"
+  },
+  {
+   "id": "request-byte-order-mark",
+   "change": "a payload that begins with a byte order mark",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.77u_eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlL2FubWVsZHVuZy1sb2cvYW50d29ydCIsIm5vbmNlIjoiYm05dVkyVXRkbVZyZEc5eUxUQXgiLCJzdGF0ZSI6ImMzUmhkR1V0ZG1WcmRHOXlMVEF4IiwiY2xpZW50X21ldGFkYXRhIjp7InN1YmplY3Rfc3ludGF4X3R5cGVzX3N1cHBvcnRlZCI6WyJkaWQ6dmgiXSwiY2xpZW50X25hbWUiOiJCZWlzcGllbGRpZW5zdCJ9LCJpYXQiOjE3OTU4NjcyMDAsIm5iZiI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3NTAwfQ.YULLKKMupxA_9gnBAXwyz9gFWv3HHR3zUxIIPoorYaRt8qIjDBgkP2ELrHYPmK1RczgfSoJvcvTYW2rjZroEAg",
+   "at": 1795867200,
+   "accepted": false,
+   "stage": "form"
+  },
+  {
    "id": "request-no-typ",
    "change": "no typ",
    "compact": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlI2tleS0xIn0.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlL2FubWVsZHVuZy1sb2cvYW50d29ydCIsIm5vbmNlIjoiYm05dVkyVXRkbVZyZEc5eUxUQXgiLCJzdGF0ZSI6ImMzUmhkR1V0ZG1WcmRHOXlMVEF4IiwiY2xpZW50X21ldGFkYXRhIjp7InN1YmplY3Rfc3ludGF4X3R5cGVzX3N1cHBvcnRlZCI6WyJkaWQ6dmgiXSwiY2xpZW50X25hbWUiOiJCZWlzcGllbGRpZW5zdCJ9LCJpYXQiOjE3OTU4NjcyMDAsIm5iZiI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3NTAwfQ.q2mRM9omPfojDE3l3-VReOpGmSyYmsH9nPKrpCjZGZbP6YkO73R8sjlXA9cxBh_rwNJZJagoeu53lauJzXqYCg",
@@ -427,7 +500,16 @@
   },
   {
    "id": "request-other-did",
-   "change": "client_id of another service DID",
+   "change": "client_id of another service DID, in the link and in the signed claims alike",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmFuZGVyZXIuZXhhbXBsZSIsInJlc3BvbnNlX3R5cGUiOiJpZF90b2tlbiIsInJlc3BvbnNlX21vZGUiOiJkaXJlY3RfcG9zdCIsInNjb3BlIjoib3BlbmlkIiwiaWRfdG9rZW5fdHlwZSI6InN1YmplY3Rfc2lnbmVkX2lkX3Rva2VuIiwicmVkaXJlY3RfdXJpIjoiaHR0cHM6Ly9kaWVuc3QuZXhhbXBsZS9hbm1lbGR1bmctbG9nL2FudHdvcnQiLCJub25jZSI6ImJtOXVZMlV0ZG1WcmRHOXlMVEF4Iiwic3RhdGUiOiJjM1JoZEdVdGRtVnJkRzl5TFRBeCIsImNsaWVudF9tZXRhZGF0YSI6eyJzdWJqZWN0X3N5bnRheF90eXBlc19zdXBwb3J0ZWQiOlsiZGlkOnZoIl0sImNsaWVudF9uYW1lIjoiQmVpc3BpZWxkaWVuc3QifSwiaWF0IjoxNzk1ODY3MjAwLCJuYmYiOjE3OTU4NjcyMDAsImV4cCI6MTc5NTg2NzUwMH0.d9bHC2ALQa8gPSI9qjYGDP5LMjNEBuJI19TwpfIKZom62Sdjvtd-WBF439msplyQ3dqMwzYHDSKzfp6h1A2MCQ",
+   "at": 1795867200,
+   "accepted": false,
+   "stage": "claims",
+   "outer_client_id": "decentralized_identifier:did:webvh:QmbtBSjRdcsHMhYjZEVzsNeZjHJHRjkbwScrqAnbQAJS5H:anderer.example"
+  },
+  {
+   "id": "request-inner-client-id",
+   "change": "the signed client_id of another service DID, the link as it was",
    "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmFuZGVyZXIuZXhhbXBsZSIsInJlc3BvbnNlX3R5cGUiOiJpZF90b2tlbiIsInJlc3BvbnNlX21vZGUiOiJkaXJlY3RfcG9zdCIsInNjb3BlIjoib3BlbmlkIiwiaWRfdG9rZW5fdHlwZSI6InN1YmplY3Rfc2lnbmVkX2lkX3Rva2VuIiwicmVkaXJlY3RfdXJpIjoiaHR0cHM6Ly9kaWVuc3QuZXhhbXBsZS9hbm1lbGR1bmctbG9nL2FudHdvcnQiLCJub25jZSI6ImJtOXVZMlV0ZG1WcmRHOXlMVEF4Iiwic3RhdGUiOiJjM1JoZEdVdGRtVnJkRzl5TFRBeCIsImNsaWVudF9tZXRhZGF0YSI6eyJzdWJqZWN0X3N5bnRheF90eXBlc19zdXBwb3J0ZWQiOlsiZGlkOnZoIl0sImNsaWVudF9uYW1lIjoiQmVpc3BpZWxkaWVuc3QifSwiaWF0IjoxNzk1ODY3MjAwLCJuYmYiOjE3OTU4NjcyMDAsImV4cCI6MTc5NTg2NzUwMH0.d9bHC2ALQa8gPSI9qjYGDP5LMjNEBuJI19TwpfIKZom62Sdjvtd-WBF439msplyQ3dqMwzYHDSKzfp6h1A2MCQ",
    "at": 1795867200,
    "accepted": false,
@@ -554,6 +636,14 @@
    "stage": "claims"
   },
   {
+   "id": "request-methods-number",
+   "change": "subject_syntax_types_supported with an entry that is no text",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlL2FubWVsZHVuZy1sb2cvYW50d29ydCIsIm5vbmNlIjoiYm05dVkyVXRkbVZyZEc5eUxUQXgiLCJzdGF0ZSI6ImMzUmhkR1V0ZG1WcmRHOXlMVEF4IiwiY2xpZW50X21ldGFkYXRhIjp7InN1YmplY3Rfc3ludGF4X3R5cGVzX3N1cHBvcnRlZCI6WyJkaWQ6dmgiLDddLCJjbGllbnRfbmFtZSI6IkJlaXNwaWVsZGllbnN0In0sImlhdCI6MTc5NTg2NzIwMCwibmJmIjoxNzk1ODY3MjAwLCJleHAiOjE3OTU4Njc1MDB9.eZejSqSbBscA0Ojnkvp16gukCONf_709L0y_OQhsaS0cXj2-iu6evy6ajARSrXGyG34vtfJr1FxM2BlFL5d0Bw",
+   "at": 1795867200,
+   "accepted": false,
+   "stage": "claims"
+  },
+  {
    "id": "request-client-name-number",
    "change": "a client_name that is no text",
    "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlL2FubWVsZHVuZy1sb2cvYW50d29ydCIsIm5vbmNlIjoiYm05dVkyVXRkbVZyZEc5eUxUQXgiLCJzdGF0ZSI6ImMzUmhkR1V0ZG1WcmRHOXlMVEF4IiwiY2xpZW50X21ldGFkYXRhIjp7InN1YmplY3Rfc3ludGF4X3R5cGVzX3N1cHBvcnRlZCI6WyJkaWQ6dmgiXSwiY2xpZW50X25hbWUiOjV9LCJpYXQiOjE3OTU4NjcyMDAsIm5iZiI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3NTAwfQ.dflxMczAROLOCsOoMJ6SkcvgtVwNAPVoOw7HgIeyz3wm8_oATQV-9q7KeyZKb_gJfnMUn8wo73CQ_83ldTDLBg",
@@ -579,9 +669,32 @@
   },
   {
    "id": "request-exp-is-iat",
-   "change": "exp equal to iat",
+   "change": "exp equal to iat, read one second before both",
    "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlL2FubWVsZHVuZy1sb2cvYW50d29ydCIsIm5vbmNlIjoiYm05dVkyVXRkbVZyZEc5eUxUQXgiLCJzdGF0ZSI6ImMzUmhkR1V0ZG1WcmRHOXlMVEF4IiwiY2xpZW50X21ldGFkYXRhIjp7InN1YmplY3Rfc3ludGF4X3R5cGVzX3N1cHBvcnRlZCI6WyJkaWQ6dmgiXSwiY2xpZW50X25hbWUiOiJCZWlzcGllbGRpZW5zdCJ9LCJpYXQiOjE3OTU4NjcyMDAsIm5iZiI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3MjAwfQ.bSVnY4jYk7rrie7uBxKjCQvLckP-HuzSXWZ6PQtc2Dc6tHIgqqiijShfkmsL-MLLI6I1p-4Uu5KO2UrKxUgaDw",
+   "at": 1795867199,
+   "accepted": false,
+   "stage": "window"
+  },
+  {
+   "id": "request-nbf-61-ahead",
+   "change": "nbf alone 61 seconds ahead",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlL2FubWVsZHVuZy1sb2cvYW50d29ydCIsIm5vbmNlIjoiYm05dVkyVXRkbVZyZEc5eUxUQXgiLCJzdGF0ZSI6ImMzUmhkR1V0ZG1WcmRHOXlMVEF4IiwiY2xpZW50X21ldGFkYXRhIjp7InN1YmplY3Rfc3ludGF4X3R5cGVzX3N1cHBvcnRlZCI6WyJkaWQ6dmgiXSwiY2xpZW50X25hbWUiOiJCZWlzcGllbGRpZW5zdCJ9LCJpYXQiOjE3OTU4NjcyMDAsIm5iZiI6MTc5NTg2NzI2MSwiZXhwIjoxNzk1ODY3NTAwfQ.osx7vta7EvfhLgpe7ud8uZNSGVogfETmuwoKVw6X1IsqxFgkyHaosp2n8j8wb2RYzeDaMn4MrR-o5_tWFHzKAQ",
    "at": 1795867200,
+   "accepted": false,
+   "stage": "window"
+  },
+  {
+   "id": "request-nbf-60-ahead",
+   "change": "nbf alone 60 seconds ahead",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlL2FubWVsZHVuZy1sb2cvYW50d29ydCIsIm5vbmNlIjoiYm05dVkyVXRkbVZyZEc5eUxUQXgiLCJzdGF0ZSI6ImMzUmhkR1V0ZG1WcmRHOXlMVEF4IiwiY2xpZW50X21ldGFkYXRhIjp7InN1YmplY3Rfc3ludGF4X3R5cGVzX3N1cHBvcnRlZCI6WyJkaWQ6dmgiXSwiY2xpZW50X25hbWUiOiJCZWlzcGllbGRpZW5zdCJ9LCJpYXQiOjE3OTU4NjcyMDAsIm5iZiI6MTc5NTg2NzI2MCwiZXhwIjoxNzk1ODY3NTAwfQ.lLquQNFCYKCac-zfIPI7Xfivh8T3Nkr2aQbxH1zRWaDGWtm38y2WTBBZPXs70T4P-tth1FMxG0tmJZuZLgAUAA",
+   "at": 1795867200,
+   "accepted": true
+  },
+  {
+   "id": "request-iat-61-ahead",
+   "change": "iat 61 seconds ahead, no nbf",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9hdXRoLWF1dGh6LXJlcStqd3QiLCJraWQiOiJkaWQ6d2Vidmg6UW1idEJTalJkY3NITWhZalpFVnpzTmVaakhKSFJqa2J3U2NycUFuYlFBSlM1SDpkaWVuc3QuZXhhbXBsZSNrZXktMSJ9.eyJpc3MiOiJkZWNlbnRyYWxpemVkX2lkZW50aWZpZXI6ZGlkOndlYnZoOlFtYnRCU2pSZGNzSE1oWWpaRVZ6c05lWmpISkhSamtid1NjcnFBbmJRQUpTNUg6ZGllbnN0LmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3NlbGYtaXNzdWVkLm1lL3YyIiwiY2xpZW50X2lkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwicmVzcG9uc2VfdHlwZSI6ImlkX3Rva2VuIiwicmVzcG9uc2VfbW9kZSI6ImRpcmVjdF9wb3N0Iiwic2NvcGUiOiJvcGVuaWQiLCJpZF90b2tlbl90eXBlIjoic3ViamVjdF9zaWduZWRfaWRfdG9rZW4iLCJyZWRpcmVjdF91cmkiOiJodHRwczovL2RpZW5zdC5leGFtcGxlL2FubWVsZHVuZy1sb2cvYW50d29ydCIsIm5vbmNlIjoiYm05dVkyVXRkbVZyZEc5eUxUQXgiLCJzdGF0ZSI6ImMzUmhkR1V0ZG1WcmRHOXlMVEF4IiwiY2xpZW50X21ldGFkYXRhIjp7InN1YmplY3Rfc3ludGF4X3R5cGVzX3N1cHBvcnRlZCI6WyJkaWQ6dmgiXSwiY2xpZW50X25hbWUiOiJCZWlzcGllbGRpZW5zdCJ9LCJpYXQiOjE3OTU4NjcyMDAsImV4cCI6MTc5NTg2NzUwMH0.Dw_HKkYmaBpxhoIqNrqCeOfnAXhaaP7TZ949FfwAA7xhQ5n96njVrvACXbGB8Ie2QK6_ON5SOLbUyK7OW9pCAw",
+   "at": 1795867139,
    "accepted": false,
    "stage": "window"
   },
@@ -870,6 +983,22 @@
    "stage": "claims"
   },
   {
+   "id": "token-lone-surrogate",
+   "change": "a claim with a lone surrogate: JSON, but without a canonical form",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImRpZDp2aDpRbVhhd0N3OFFkbmlHWnJQQWpzeEZZUmVjUGJvVDlHVEdjU2JvRnJkSHFFVWFyP3ZlcnNpb25JZD0xLVFtWTNGMThDd3pFUHNRSkY1d0ZmSmtuTG1rQTNoUmZuQXFRS29RMXFNbUxMR1Aja2V5LTEifQ.eyJpc3MiOiJkaWQ6dmg6UW1YYXdDdzhRZG5pR1pyUEFqc3hGWVJlY1Bib1Q5R1RHY1Nib0ZyZEhxRVVhciIsInN1YiI6ImRpZDp2aDpRbVhhd0N3OFFkbmlHWnJQQWpzeEZZUmVjUGJvVDlHVEdjU2JvRnJkSHFFVWFyIiwiYXVkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwibm9uY2UiOiJibTl1WTJVdGRtVnJkRzl5TFRBeCIsImlhdCI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3NTAwLCJuYW1lIjoiXHVkODAwIn0.Fvr1liHXU74sHszGZ0389lyAncLsYUtcFxxY-Nv-vTXlUfpvelzDykYa3shzQ93T_TKmX26FmK-epFCPNZhJDw",
+   "at": 1795867200,
+   "accepted": false,
+   "stage": "claims"
+  },
+  {
+   "id": "token-typ-number",
+   "change": "a typ that is no text",
+   "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6Nywia2lkIjoiZGlkOnZoOlFtWGF3Q3c4UWRuaUdaclBBanN4RllSZWNQYm9UOUdUR2NTYm9GcmRIcUVVYXI_dmVyc2lvbklkPTEtUW1ZM0YxOEN3ekVQc1FKRjV3RmZKa25MbWtBM2hSZm5BcVFLb1ExcU1tTExHUCNrZXktMSJ9.eyJpc3MiOiJkaWQ6dmg6UW1YYXdDdzhRZG5pR1pyUEFqc3hGWVJlY1Bib1Q5R1RHY1Nib0ZyZEhxRVVhciIsInN1YiI6ImRpZDp2aDpRbVhhd0N3OFFkbmlHWnJQQWpzeEZZUmVjUGJvVDlHVEdjU2JvRnJkSHFFVWFyIiwiYXVkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwibm9uY2UiOiJibTl1WTJVdGRtVnJkRzl5TFRBeCIsImlhdCI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3NTAwfQ.Ye3yUZmzaifbktDEJfEnM8ph6vCX_dJwxMEMWlQD3b_UDNY66Kewadu9nC1il_Amz_frAe5LOipteuur4-VQDQ",
+   "at": 1795867200,
+   "accepted": false,
+   "stage": "form"
+  },
+  {
    "id": "token-61-early",
    "change": "read 61 seconds before iat",
    "compact": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImRpZDp2aDpRbVhhd0N3OFFkbmlHWnJQQWpzeEZZUmVjUGJvVDlHVEdjU2JvRnJkSHFFVWFyP3ZlcnNpb25JZD0xLVFtWTNGMThDd3pFUHNRSkY1d0ZmSmtuTG1rQTNoUmZuQXFRS29RMXFNbUxMR1Aja2V5LTEifQ.eyJpc3MiOiJkaWQ6dmg6UW1YYXdDdzhRZG5pR1pyUEFqc3hGWVJlY1Bib1Q5R1RHY1Nib0ZyZEhxRVVhciIsInN1YiI6ImRpZDp2aDpRbVhhd0N3OFFkbmlHWnJQQWpzeEZZUmVjUGJvVDlHVEdjU2JvRnJkSHFFVWFyIiwiYXVkIjoiZGVjZW50cmFsaXplZF9pZGVudGlmaWVyOmRpZDp3ZWJ2aDpRbWJ0QlNqUmRjc0hNaFlqWkVWenNOZVpqSEpIUmprYndTY3JxQW5iUUFKUzVIOmRpZW5zdC5leGFtcGxlIiwibm9uY2UiOiJibTl1WTJVdGRtVnJkRzl5TFRBeCIsImlhdCI6MTc5NTg2NzIwMCwiZXhwIjoxNzk1ODY3NTAwfQ.0_RvodoEHQcTup72MNAc78YBHM_lVvu4GxMXZRXzqJhyc1HEC0HnOfnPJ-5NQRKZqVRP-afnadG6SF1iXE38DQ",
@@ -920,7 +1049,11 @@
    "fields": [
     "error",
     "state"
-   ]
+   ],
+   "values": {
+    "error": "user_cancelled",
+    "state": "c3RhdGUtdmVrdG9yLTAx"
+   }
   },
   {
    "id": "form-further-field",
@@ -935,12 +1068,15 @@
   },
   {
    "id": "form-plus",
-   "change": "a blank written as +",
-   "body": "state=a+b",
+   "change": "a blank written as +, and a plus as %2B",
+   "body": "state=a+b%2Bc",
    "accepted": true,
    "fields": [
     "state"
-   ]
+   ],
+   "values": {
+    "state": "a b+c"
+   }
   },
   {
    "id": "form-state-twice",

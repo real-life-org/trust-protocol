@@ -71,9 +71,12 @@ const signed = (jws, mk) => { const raw = rawOfMk(mk); return raw !== null && cr
 // ── a DID log of one entry, as the run holds two ─────────────────────────
 /** The facts of a log of exactly one entry under `didOf(scid)`, or why it is none. */
 function firstEntry (logText, didOf) {
-  const lines = logText.split('\n').filter((l) => l !== '')
+  // JSON Lines: at most one final line break, and nothing skipped
+  const lines = (logText.endsWith('\n') ? logText.slice(0, -1) : logText).split('\n')
   if (lines.length !== 1) return { error: 'not one entry' }
-  const entry = JSON.parse(lines[0])
+  let entry
+  try { entry = JSON.parse(lines[0]) } catch { return { error: 'not JSON' } }
+  if (!isObj(entry) || namesTwice(lines[0])) return { error: 'not an entry with every member named once' }
   const { proof, ...body } = entry
   const scid = body.parameters?.scid
   if (typeof scid !== 'string') return { error: 'no scid' }
@@ -85,20 +88,41 @@ function firstEntry (logText, didOf) {
   if (!Array.isArray(proof) || proof.length !== 1) return { error: 'not one proof' }
   const signer = proof[0].verificationMethod?.split('#')[0]
   if (!body.parameters.updateKeys?.some((k) => signer === `did:key:${k}`)) return { error: 'the proof is not by an update key' }
-  if (proof[0].cryptosuite !== 'eddsa-jcs-2022' || proof[0].proofPurpose !== 'assertionMethod' || !diVerify({ ...body, proof: proof[0] }).ok) return { error: 'the proof does not verify' }
+  if (proof[0].type !== 'DataIntegrityProof' || proof[0].cryptosuite !== 'eddsa-jcs-2022' || proof[0].proofPurpose !== 'assertionMethod' || !diVerify({ ...body, proof: proof[0] }).ok) return { error: 'the proof does not verify' }
   const auth = body.state.authentication, vms = body.state.verificationMethod
-  const key = Array.isArray(auth) && auth.length === 1 && Array.isArray(vms) ? vms.find((v) => v.id === auth[0] && v.type === 'Multikey') : undefined
+  const key = Array.isArray(auth) && auth.length === 1 && Array.isArray(vms) ? vms.find((v) => v.id === auth[0] && v.type === 'Multikey' && v.controller === did) : undefined
   return { did, scid, versionId: body.versionId, body, loginKey: key && key.id === `${did}#key-1` ? key.publicKeyMultibase : null }
 }
 
 // ── where a service lives ────────────────────────────────────────────────
-/** did:webvh 1.0, the DID to HTTPS transformation, for a DID without a path beyond what the cases use. */
+/**
+ * The HTTPS origin of a service DID, or null where the DID is none this
+ * profile resolves: did:webvh 1.0, Method-Specific Identifier and The DID to
+ * HTTPS Transformation. A dotted host name of RFC 1123 in ASCII (no IDNA,
+ * no IP address), a port from 1 to 65535 as `%3A<port>`, path segments of
+ * unreserved characters and percent-encodings that are neither empty nor
+ * `.` nor `..`.
+ */
 function originOf (did) {
   if (typeof did !== 'string' || /[/?#]/.test(did) || !did.startsWith('did:webvh:')) return null
-  const [scid, domain] = did.slice('did:webvh:'.length).split(':')
-  if (!/^[1-9A-HJ-NP-Za-km-z]{46}$/.test(scid ?? '') || !domain) return null
+  const [scid, domain, ...segments] = did.slice('did:webvh:'.length).split(':')
+  if (!/^[1-9A-HJ-NP-Za-km-z]{46}$/.test(scid ?? '') || domain === undefined) return null
   const m = /^(.*?)(?:%3[Aa]([0-9]{1,5}))?$/.exec(domain)
-  try { return new URL(`https://${decodeURIComponent(m[1]).toLowerCase()}${m[2] ? `:${Number(m[2])}` : ''}`).origin } catch { return null }
+  if (!m || /%3[Aa]/.test(m[1])) return null
+  if (m[2] !== undefined && !(Number(m[2]) >= 1 && Number(m[2]) <= 65535)) return null
+  let host
+  try { host = decodeURIComponent(m[1]) } catch { return null }
+  const labels = host.split('.')
+  if (labels.length < 2 || host.length > 253 || !labels.every((l) => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(l))) return null
+  if (!m[1].split('.').every((l) => /^(?:[A-Za-z0-9-]|%[0-9A-Fa-f]{2})+$/.test(l))) return null
+  if (/^(?:[0-9]+|0[xX][0-9A-Fa-f]*)$/.test(labels[labels.length - 1])) return null
+  for (const segment of segments) {
+    if (!/^(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})+$/.test(segment)) return null
+    let d
+    try { d = decodeURIComponent(segment) } catch { return null }
+    if (d === '.' || d === '..' || /[/\\\u0000]/.test(d) || d.trim() !== d) return null
+  }
+  try { return new URL(`https://${host.toLowerCase()}${m[2] ? `:${Number(m[2])}` : ''}`).origin } catch { return null }
 }
 const onOrigin = (origin, uri) => {
   if (typeof uri !== 'string') return false
@@ -108,20 +132,36 @@ const onOrigin = (origin, uri) => {
 }
 
 // ── the four readers ─────────────────────────────────────────────────────
-/** One reading of `name=value` pairs as application/x-www-form-urlencoded, or null. */
-function pairs (text) {
+/**
+ * `name=value` pairs, each part decoded once as
+ * application/x-www-form-urlencoded. Two readings, as the profile has two:
+ * the outer link is read as a browser reads a form (`lenient`: a percent
+ * sign that begins no sequence stays, bytes that are no UTF-8 become the
+ * replacement character); the body of the POST strictly (either makes it
+ * no form: null).
+ */
+function decoded (text, lenient) {
+  const plus = text.replaceAll('+', ' ')
+  if (!lenient) return decodeURIComponent(plus)
+  const bytes = []
+  for (let i = 0; i < plus.length; i++) {
+    if (plus[i] === '%' && /^[0-9A-Fa-f]{2}$/.test(plus.slice(i + 1, i + 3))) { bytes.push(parseInt(plus.slice(i + 1, i + 3), 16)); i += 2 } else bytes.push(...Buffer.from(plus[i] + (plus.charCodeAt(i) >= 0xd800 && plus.charCodeAt(i) <= 0xdbff ? plus[++i] ?? '' : ''), 'utf8'))
+  }
+  return new TextDecoder().decode(Buffer.from(bytes))
+}
+function pairs (text, lenient = false) {
   const out = []
   for (const piece of text.split('&')) {
     const cut = piece.indexOf('=')
     try {
-      out.push([decodeURIComponent((cut < 0 ? piece : piece.slice(0, cut)).replaceAll('+', ' ')), decodeURIComponent((cut < 0 ? '' : piece.slice(cut + 1)).replaceAll('+', ' ')), piece])
+      out.push([decoded(cut < 0 ? piece : piece.slice(0, cut), lenient), decoded(cut < 0 ? '' : piece.slice(cut + 1), lenient), piece])
     } catch { return null }
   }
   return out
 }
 export function readLink (link, app) {
   if (typeof link !== 'string' || !link.startsWith(`${app}#`)) return false
-  const read = pairs(link.slice(app.length + 1))
+  const read = pairs(link.slice(app.length + 1), true)
   if (read === null || read.some(([, , piece]) => piece === '')) return false
   if (read.length !== 2 || read.some(([name, value]) => (name !== 'client_id' && name !== 'request_uri') || value === '')) return false
   const fields = Object.fromEntries(read)
@@ -158,7 +198,18 @@ export function readRequest (compact, { service, clientId, at }) {
   if (!windowOf(c, at)) return 'window'
   return onOrigin(originOf(service.did), c.redirect_uri) ? null : 'origin'
 }
-const depth = (v) => (typeof v !== 'object' || v === null ? 0 : 1 + Math.max(0, ...Object.values(v).map(depth)))
+/** Is `v` nested deeper than `max` levels (itself level 1)? Asked level by level, without recursion. */
+function deeper (v, max) {
+  let level = [v]
+  for (let d = 1; level.length > 0; d++) {
+    const next = level.flatMap((x) => Object.values(x).filter((y) => typeof y === 'object' && y !== null))
+    if (next.length > 0 && d >= max) return true
+    level = next
+  }
+  return false
+}
+/** Has every text in `v`, names included, a canonical form (JCS: no lone surrogate)? `v` is not nested too deep. */
+const canonical = (v) => (typeof v === 'string' ? v.isWellFormed() : typeof v !== 'object' || v === null ? true : Object.entries(v).every(([k, x]) => k.isWellFormed() && canonical(x)))
 /** The stage at which a service refuses this ID token under the person's log, or null. */
 export function readToken (compact, { person, audience, nonce, at }) {
   const jws = readJws(compact)
@@ -167,20 +218,21 @@ export function readToken (compact, { person, audience, nonce, at }) {
   if (!signed(jws, person.loginKey)) return 'signature'
   const c = jws.payload
   if (c.iss !== person.did || c.sub !== person.did || c.aud !== audience || c.nonce !== nonce) return 'claims'
-  if (!Number.isSafeInteger(c.iat) || !Number.isSafeInteger(c.exp) || c.exp !== c.iat + LIMITS.token || depth(c) > LIMITS.depth) return 'claims'
+  if (!Number.isSafeInteger(c.iat) || !Number.isSafeInteger(c.exp) || c.exp !== c.iat + LIMITS.token || deeper(c, LIMITS.depth) || !canonical(c)) return 'claims'
   return c.iat <= at + LIMITS.skew && at < c.exp ? null : 'window'
 }
 /** The profile's fields of a POST body in the order they come, or null. */
 export function readForm (body) {
+  if (typeof body !== 'string') return null
   const read = pairs(body)
   if (read === null) return null
-  const names = []
-  for (const [name, , piece] of read) {
+  const fields = {}
+  for (const [name, value, piece] of read) {
     if (piece === '' || !['state', 'id_token', 'did_log', 'error'].includes(name)) continue
-    if (names.includes(name)) return null
-    names.push(name)
+    if (Object.hasOwn(fields, name)) return null
+    fields[name] = value
   }
-  return names
+  return fields
 }
 
 // ── the suite ────────────────────────────────────────────────────────────
@@ -191,7 +243,7 @@ export function runLogin ({ check, J }) {
 
   // the run: the service
   check(V.profile === PROFILE, `login: the run is one of ${PROFILE}`)
-  for (const k of V.service_derivation) check(mkOfSeed(hkdf(hex(V.inputs.service.seed), k.hkdf_info)) === k.public_key_multibase, `login: service key ${k.role}/${k.index} derives from the seed`)
+  for (const k of V.service_derivation) check(k.hkdf_info === `x-anmeldung-log-service/1/${k.role}/${k.index}` && mkOfSeed(hkdf(hex(V.inputs.service.seed), k.hkdf_info)) === k.public_key_multibase, `login: service key ${k.role}/${k.index} derives from the seed`)
   const service = firstEntry(V.service_log, (scid) => `did:webvh:${scid}:${V.inputs.service.host}`)
   check(!service.error, `login: the service log is the log of its DID${service.error ? ': ' + service.error : ''}`)
   check(service.did === V.service_did && service.scid === V.service_scid, 'login: the service DID and its SCID are those of the log')
@@ -211,6 +263,7 @@ export function runLogin ({ check, J }) {
   check(readRequest(V.request_object.compact, { service, clientId: PREFIX + V.service_did, at: now }) === null, 'login: a wallet takes the Request Object under the service log at the time of the run')
   const rp = V.request_object.payload
   check(rp.nonce === V.inputs.nonce && rp.state === V.inputs.state && rp.iat === now && rp.exp === now + LIMITS.request && V.request_uri.endsWith(`/${V.inputs.request_id}`), 'login: nonce, state, window and request id are the inputs')
+  check(rp.client_metadata.client_name === V.inputs.service.name && rp.client_metadata.subject_syntax_types_supported.includes(V.subject_method), 'login: the request names the service and takes the method of the person\'s identifier')
 
   // the run: the person
   for (const k of V.derivation) {
@@ -226,6 +279,9 @@ export function runLogin ({ check, J }) {
   check(readToken(V.id_token.compact, { ...expected, at: now }) === null, 'login: a service takes the ID token under the person log, its client_id and the nonce of the run')
   const tk = readJws(V.id_token.compact)
   check(tk !== null && jcs(tk.header) === jcs(V.id_token.header) && jcs(tk.payload) === jcs(V.id_token.payload), 'login: the ID token carries the stated header and claims')
+  check(person.body.versionTime === V.inputs.time && tk !== null && tk.payload.iat === now && tk.payload.exp === now + LIMITS.token, 'login: the person log and the ID token are of the time of the run')
+  check(V.post.content_type === 'application/x-www-form-urlencoded' && jcs(readForm(V.post.body)) === jcs({ did_log: V.person_log, id_token: V.id_token.compact, state: V.inputs.state }), 'login: the POST is a form, and its fields read back')
+  check(V.service_reply.status === 200 && jcs(V.service_reply.body) === '{}', 'login: the service answers 200 with an empty JSON object (two devices: nothing to return to)')
   check(V.post.url === rp.redirect_uri && V.post.body === `id_token=${enc(V.id_token.compact)}&state=${enc(V.inputs.state)}&did_log=${enc(V.person_log)}`, 'login: the POST goes to redirect_uri with id_token, state and did_log')
 
   // the keys from the root
@@ -244,9 +300,9 @@ export function runLogin ({ check, J }) {
   for (const c of C.request_objects) judge(c, readRequest(c.compact, { service, clientId: c.outer_client_id ?? PREFIX + V.service_did, at: c.at }))
   for (const c of C.id_tokens) judge(c, readToken(c.compact, { ...expected, at: c.at }))
   for (const c of C.forms) {
-    const names = readForm(c.body)
-    judge(c, names === null ? 'form' : null)
-    if (c.accepted) check(JSON.stringify(names) === JSON.stringify(c.fields), `login-cases: ${c.id} gives the fields ${c.fields.join(', ')}`)
+    const fields = readForm(c.body)
+    judge(c, fields === null ? 'form' : null)
+    if (c.accepted) check(JSON.stringify(Object.keys(fields)) === JSON.stringify(c.fields) && Object.entries(c.values ?? {}).every(([k, v]) => fields[k] === v), `login-cases: ${c.id} gives the fields ${c.fields.join(', ')}${c.values ? ' with the stated values' : ''}`)
   }
   // a checker that was never shown to fail proves nothing: each family holds refusals at every stage it names
   const stages = (list) => [...new Set(list.filter((c) => !c.accepted).map((c) => c.stage))].sort().join(' ')
