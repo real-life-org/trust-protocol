@@ -84,7 +84,7 @@
 import { freezeDeep } from './util-freeze.js'
 import type { Json } from './core.js'
 import { heldOf, triasOf, sharedConnectOriginOf, sharedConnectIndex } from './state.js'
-import { CLASSES, activeTuple, classOn, findContact, lags, trusted as isTrusted, tupleByLabel } from './trust/state.js'
+import { CLASSES, activeTuple, classOn, findContact, joinedMark, lags, trusted as isTrusted, tupleByLabel } from './trust/state.js'
 import { sealedOn } from './trust/group-star.js'
 import { classOfDuty } from './trust/duties.js'
 import { messageChannel } from './message/holder.js'
@@ -118,6 +118,16 @@ export interface ContactView {
   /** identities merged into this entry (2140) and the fresh contacts its
    *  chains took in (6a.4); contact(alias) finds it too */
   aliases: string[]
+  /** what this entry is made of, as a mark to hand back and not to read: it
+   *  changes when an entry is merged into this one (2140), a relationship
+   *  is chained onto one of its (6a.4) or leaves it (2260), or something is
+   *  joined into another entry that one of its relationships stands behind
+   *  too (2145); nothing a setting or a block does changes it. A lifting
+   *  act that carries it as `ifJoined` (unblock, the pause ended, trust, a
+   *  class not off) is refused with contact-joined once it changed. It
+   *  holds no history: an entry whose joined-in part left again has the
+   *  mark it had before */
+  joined: string
   /** its relationships (Contact.relIds), each with the number of tuples
    *  its chain holds (one per enactment that continued it, 6.4) and the
    *  fresh relationships chained into it (6a.4); a relationship that
@@ -413,6 +423,7 @@ const project = (state: Readonly<HolderState>, c: Readonly<Contact>, ix: EntryIn
     commitSeq: state.commitSeq,
     id: c.id,
     aliases: [...c.aliases],
+    joined: joinedMark(state, c),
     relationships: own.map((r) => relationshipView(state, r, rix, scix)),
     ...(profile?.name !== undefined ? { displayName: profile.name } : cardName !== undefined ? { displayName: cardName } : {}),
     provenance: origin.provenance.kind,

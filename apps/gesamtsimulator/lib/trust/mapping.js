@@ -106,7 +106,7 @@ import { SCHEMAS } from '../schemas.js';
 import { LINEAGE_MAX, MAPPING_CONDITION_RULE, assembleAnchorMapping, bindingOf, classifyMapping, lineageLinks, mappingBindings, rawProofValue, verifyAnchorMappingWith, } from '../anchor.js';
 import { tupleByRkid } from '../receive.js';
 import { sharedConnectOriginOf } from '../state.js';
-import { ADMISSION_BOUND, CLASSES, activeTuple, classOnToward, entryOf, entryRelationships, findContact, lags, liveRel, unionBindings, } from './state.js';
+import { ADMISSION_BOUND, CLASSES, activeTuple, classOnToward, entryOf, entryRelationships, findContact, joinedSince, lags, liveRel, needIfJoined, unionBindings, } from './state.js';
 import { admitPending, entryCommands, mergeDutiesAfter, mergeDuty, settleHead, splitIfUnlinked } from './entries.js';
 import { classOnHandler, followClasses, owedOn } from './duties.js';
 import { profileIssueDuty, profileParts } from './profile.js';
@@ -441,10 +441,12 @@ const needInput = (x, name) => {
 };
 /** A class setting through the one transition; `on` of the anchor mapping
  *  needs a community anchor to issue under. */
-function setClass(state, contactId, cls, setting) {
+function setClass(state, contactId, cls, setting, ifJoined) {
     const c = findContact(state, contactId);
     if (!c)
         return { ok: false, code: 'unknown-contact' };
+    if (setting !== 'off' && joinedSince(state, c, ifJoined))
+        return { ok: false, code: 'contact-joined' };
     const settings = { ...c.settings, [cls]: setting };
     if (cls === 'anchorMapping' && setting === 'on' && state.register.community === null)
         return { ok: false, code: 'no-community' };
@@ -462,12 +464,15 @@ const commands = {
             const contactId = needString(i.contactId, 'contactId');
             if (typeof i.on !== 'boolean')
                 throw new TypeError('trust.set: on must be a boolean');
+            const ifJoined = needIfJoined(i.ifJoined);
             const c = findContact(state, contactId);
             if (!c)
                 return { ok: false, code: 'unknown-contact' };
+            if (i.on && joinedSince(state, c, ifJoined))
+                return { ok: false, code: 'contact-joined' };
             if (i.on && c.settings.anchorMapping === 'on')
                 return { ok: false, code: 'already-given' };
-            return setClass(state, contactId, 'anchorMapping', i.on ? 'on' : 'off');
+            return setClass(state, contactId, 'anchorMapping', i.on ? 'on' : 'off', ifJoined);
         },
     },
     [TRUST_COMMANDS.setClass]: {
@@ -476,7 +481,7 @@ const commands = {
             const i = needInput(input, TRUST_COMMANDS.setClass);
             if (!CLASSES.includes(i.cls))
                 throw new TypeError(`trust.setClass: unknown class ${String(i.cls)}`);
-            return setClass(state, needString(i.contactId, 'contactId'), i.cls, needSetting(i.setting));
+            return setClass(state, needString(i.contactId, 'contactId'), i.cls, needSetting(i.setting), needIfJoined(i.ifJoined));
         },
     },
     [TRUST_COMMANDS.setGroupClass]: {
@@ -485,9 +490,12 @@ const commands = {
             const i = needInput(input, TRUST_COMMANDS.setGroupClass);
             const groupId = needString(i.groupId, 'groupId');
             const setting = needSetting(i.setting);
+            const ifJoined = needIfJoined(i.ifJoined);
             const c = findContact(state, needString(i.contactId, 'contactId'));
             if (!c)
                 return { ok: false, code: 'unknown-contact' };
+            if (setting !== 'off' && joinedSince(state, c, ifJoined))
+                return { ok: false, code: 'contact-joined' };
             const groups = { ...c.groupSettings };
             if (setting === 'default')
                 delete groups[groupId];
@@ -503,9 +511,12 @@ const commands = {
             const i = needInput(input, TRUST_COMMANDS.pause);
             if (typeof i.paused !== 'boolean')
                 throw new TypeError('trust.pause: paused must be a boolean');
+            const ifJoined = needIfJoined(i.ifJoined);
             const c = findContact(state, needString(i.contactId, 'contactId'));
             if (!c)
                 return { ok: false, code: 'unknown-contact' };
+            if (!i.paused && joinedSince(state, c, ifJoined))
+                return { ok: false, code: 'contact-joined' };
             const s = i.paused ? 'off' : 'default';
             return changeSettings(state, c, { ...c.settings, star: s, groupStar: s }, c.groupSettings);
         },

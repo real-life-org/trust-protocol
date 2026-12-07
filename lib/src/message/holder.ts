@@ -92,7 +92,7 @@
 import type { CommandDef, HolderModule, OutboundDraft, Refusal, TaskHandler } from '../engine.js'
 import type { HolderState, InboxEntry, Millis, Rates, Relationship, Tuple } from '../state.js'
 import type { JsonObject } from '../core.js'
-import { activeTuple, entryOf, findContact, liveRel, tupleByLabel } from '../trust/state.js'
+import { activeTuple, entryOf, findContact, joinedSince, liveRel, needIfJoined, tupleByLabel } from '../trust/state.js'
 import { tupleByRkid } from '../receive.js'
 import type { Arrival, ReceivedDocument, TaskRefusal } from '../receive.js'
 import { calOK, iso } from '../core.js'
@@ -112,7 +112,9 @@ export const RATE_WINDOW = 86_400_000
  *  and window (RLTP-MSG-4115, Membership RLTP-MT-3105). */
 export const INVITE_RATE = 20
 
-export interface BlockInput { contactId: string, blocked: boolean }
+/** `ifJoined`: the contact's `joined` mark as the caller read it; clearing the block is refused with
+ *  contact-joined where the mark changed since. */
+export interface BlockInput { contactId: string, blocked: boolean, ifJoined?: string }
 export interface SendInput { contactId: string, text: string, replyTo?: string }
 export interface TakeInput { ids: string[] }
 
@@ -358,8 +360,10 @@ const blockDef: CommandDef<BlockInput, null> = {
   human: true,
   apply (state, _p, input) {
     if (typeof input?.contactId !== 'string' || typeof input.blocked !== 'boolean') throw new TypeError('message.block needs {contactId, blocked}')
+    const ifJoined = needIfJoined(input.ifJoined)
     const c = findContact(state, input.contactId)
     if (!c) return no('unknown-contact')
+    if (!input.blocked && joinedSince(state, c, ifJoined)) return no('contact-joined')
     // every relationship of the entry (6020); unblocking deletes nothing
     // else and surfaces nothing (6510)
     const blocked = withBlocked(state.messages.blocked, c.relIds, input.blocked)

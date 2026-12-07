@@ -113,7 +113,7 @@ import type { KeyRelease } from '../ports.js'
 import type { ClassOnDuty, Contact, Dec, Duty, HolderState, ReissueMappingDuty, Relationship, Setting, TrustClass, Tuple } from '../state.js'
 import { sharedConnectOriginOf } from '../state.js'
 import {
-  ADMISSION_BOUND, CLASSES, activeTuple, classOnToward, entryOf, entryRelationships, findContact, lags, liveRel, unionBindings,
+  ADMISSION_BOUND, CLASSES, activeTuple, classOnToward, entryOf, entryRelationships, findContact, joinedSince, lags, liveRel, needIfJoined, unionBindings,
 } from './state.js'
 import { admitPending, entryCommands, mergeDutiesAfter, mergeDuty, settleHead, splitIfUnlinked } from './entries.js'
 import { classOnHandler, followClasses, owedOn } from './duties.js'
@@ -137,10 +137,13 @@ export const TRUST_COMMANDS = Object.freeze({
   set: 'trust.set', setClass: 'trust.setClass', setGroupClass: 'trust.setGroupClass', pause: 'trust.pause', recover: 'trust.recover',
 } as const)
 
-export interface TrustSetInput { contactId: string, on: boolean }
-export interface TrustSetClassInput { contactId: string, cls: TrustClass, setting: Setting }
-export interface TrustSetGroupClassInput { contactId: string, groupId: string, setting: Setting }
-export interface TrustPauseInput { contactId: string, paused: boolean }
+/** `ifJoined` on each: the contact's `joined` mark as the caller read it;
+ *  the act is refused with contact-joined where it lifts (on, a setting
+ *  other than off, the pause ended) and the mark changed since. */
+export interface TrustSetInput { contactId: string, on: boolean, ifJoined?: string }
+export interface TrustSetClassInput { contactId: string, cls: TrustClass, setting: Setting, ifJoined?: string }
+export interface TrustSetGroupClassInput { contactId: string, groupId: string, setting: Setting, ifJoined?: string }
+export interface TrustPauseInput { contactId: string, paused: boolean, ifJoined?: string }
 
 /** The mapping body as verified (6020). */
 interface MappingBody {
@@ -462,9 +465,10 @@ const needInput = (x: unknown, name: string): Record<string, unknown> => {
 
 /** A class setting through the one transition; `on` of the anchor mapping
  *  needs a community anchor to issue under. */
-function setClass (state: Readonly<HolderState>, contactId: string, cls: TrustClass, setting: Setting): Applied | Refusal {
+function setClass (state: Readonly<HolderState>, contactId: string, cls: TrustClass, setting: Setting, ifJoined: string | undefined): Applied | Refusal {
   const c = findContact(state, contactId)
   if (!c) return { ok: false, code: 'unknown-contact' }
+  if (setting !== 'off' && joinedSince(state, c, ifJoined)) return { ok: false, code: 'contact-joined' }
   const settings = { ...c.settings, [cls]: setting }
   if (cls === 'anchorMapping' && setting === 'on' && state.register.community === null) return { ok: false, code: 'no-community' }
   // a shared-connect contact over a link only (no code read in one place) is not met: no trust toward it
@@ -480,10 +484,12 @@ const commands: Record<string, CommandDef> = {
       const i = needInput(input, TRUST_COMMANDS.set)
       const contactId = needString(i.contactId, 'contactId')
       if (typeof i.on !== 'boolean') throw new TypeError('trust.set: on must be a boolean')
+      const ifJoined = needIfJoined(i.ifJoined)
       const c = findContact(state, contactId)
       if (!c) return { ok: false, code: 'unknown-contact' }
+      if (i.on && joinedSince(state, c, ifJoined)) return { ok: false, code: 'contact-joined' }
       if (i.on && c.settings.anchorMapping === 'on') return { ok: false, code: 'already-given' }
-      return setClass(state, contactId, 'anchorMapping', i.on ? 'on' : 'off')
+      return setClass(state, contactId, 'anchorMapping', i.on ? 'on' : 'off', ifJoined)
     },
   } satisfies CommandDef<TrustSetInput>,
   [TRUST_COMMANDS.setClass]: {
@@ -491,7 +497,7 @@ const commands: Record<string, CommandDef> = {
     apply (state, _p, input: TrustSetClassInput) {
       const i = needInput(input, TRUST_COMMANDS.setClass)
       if (!(CLASSES as readonly unknown[]).includes(i.cls)) throw new TypeError(`trust.setClass: unknown class ${String(i.cls)}`)
-      return setClass(state, needString(i.contactId, 'contactId'), i.cls as TrustClass, needSetting(i.setting))
+      return setClass(state, needString(i.contactId, 'contactId'), i.cls as TrustClass, needSetting(i.setting), needIfJoined(i.ifJoined))
     },
   } satisfies CommandDef<TrustSetClassInput>,
   [TRUST_COMMANDS.setGroupClass]: {
@@ -500,8 +506,10 @@ const commands: Record<string, CommandDef> = {
       const i = needInput(input, TRUST_COMMANDS.setGroupClass)
       const groupId = needString(i.groupId, 'groupId')
       const setting = needSetting(i.setting)
+      const ifJoined = needIfJoined(i.ifJoined)
       const c = findContact(state, needString(i.contactId, 'contactId'))
       if (!c) return { ok: false, code: 'unknown-contact' }
+      if (setting !== 'off' && joinedSince(state, c, ifJoined)) return { ok: false, code: 'contact-joined' }
       const groups = { ...c.groupSettings }
       if (setting === 'default') delete groups[groupId]
       else groups[groupId] = setting
@@ -514,8 +522,10 @@ const commands: Record<string, CommandDef> = {
     apply (state, _p, input: TrustPauseInput) {
       const i = needInput(input, TRUST_COMMANDS.pause)
       if (typeof i.paused !== 'boolean') throw new TypeError('trust.pause: paused must be a boolean')
+      const ifJoined = needIfJoined(i.ifJoined)
       const c = findContact(state, needString(i.contactId, 'contactId'))
       if (!c) return { ok: false, code: 'unknown-contact' }
+      if (!i.paused && joinedSince(state, c, ifJoined)) return { ok: false, code: 'contact-joined' }
       const s: Setting = i.paused ? 'off' : 'default'
       return changeSettings(state, c, { ...c.settings, star: s, groupStar: s }, c.groupSettings)
     },

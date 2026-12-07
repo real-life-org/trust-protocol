@@ -43,6 +43,41 @@ export const findContact = (state: Readonly<HolderState>, id: string): Contact |
 export const entryRelationships = (state: Readonly<HolderState>, c: Readonly<Contact>): Relationship[] =>
   c.relIds.filter((id) => Object.hasOwn(state.relationships, id)).map((id) => state.relationships[id])
 
+/** What the entry is made of, as a mark to compare and not to read: its
+ *  ids (an entry merged into it becomes an alias, 2140), its relationships
+ *  with the number of tuples each holds (a relationship chained onto one
+ *  adds a tuple, 6a.4), and, where a relationship stands behind another
+ *  entry too (2145), that entry's ids: a block is the relationship's
+ *  (Message Tasks 6020), so what is joined into the other entry reaches
+ *  this one. Nothing a setting, a block or a document does changes it. It
+ *  says what the entry is made of now, not what happened to it: an entry
+ *  whose joined-in part left again (2260) has the mark it had before. */
+export const joinedMark = (state: Readonly<HolderState>, c: Readonly<Contact>): string => {
+  const sorted = (xs: string[]): string[] => xs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const own = new Set([c.id, ...c.aliases])
+  const rels = entryRelationships(state, c)
+  const others = new Set<string>()
+  for (const r of rels) for (const t of r.tuples) if (!own.has(t.entryId)) others.add(t.entryId)
+  const behind = [...others].map((id) => { const o = findContact(state, id); return o ? sorted([o.id, ...o.aliases]).join(' ') : id })
+  return JSON.stringify([sorted([...own]), sorted(rels.map((r) => `${r.id}#${r.tuples.length}`)), sorted(behind)])
+}
+
+/** `ifJoined` of a contact act, where given: the contact's mark as the
+ *  caller read it. */
+export const needIfJoined = (x: unknown): string | undefined => {
+  if (x !== undefined && typeof x !== 'string') throw new TypeError('ifJoined must be a contact\'s joined mark')
+  return x
+}
+
+/** A lifting act (a block cleared, a pause ended, trust given, a class set
+ *  to anything but off) on a mark read before something was joined into
+ *  the contact: its caller did not see what the join brought (the entry is
+ *  blocked where one of the two was, Message Tasks 6030; a class is off
+ *  where one held off, 2160), so the act is refused. A restricting act
+ *  holds for the contact as it is now and asks nothing. */
+export const joinedSince = (state: Readonly<HolderState>, c: Readonly<Contact>, ifJoined: string | undefined): boolean =>
+  ifJoined !== undefined && ifJoined !== joinedMark(state, c)
+
 /**
  * Whether a relationship lags in its entry (Section 2, 6595): its anchor
  * head is held in the entry as superseded, the `prev` of a link one of

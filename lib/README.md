@@ -223,7 +223,14 @@ meet), `untrust`, `pauseTrust`, `setClass`,
 `setGroupClass`, `merge`, `depart`, `setProfile`, `foundPersonalCommunity`,
 `foundGroup`, `invite`, `leaveGroup`,
 `vouchFor`, `introduce`, `sendMessage`, `block`, `unblock`, `rotateAnchor`,
-`addDevice`, `revokeDevice`. Not
+`addDevice`, `revokeDevice`. The acts that set something toward a contact
+(`trust`, `untrust`, `pauseTrust`, `setClass`, `setGroupClass`, `block`,
+`unblock`) take `ifJoined`, the contact's `ContactView.joined` as the caller
+read it: one that lifts is refused `contact-joined` while the contact is
+made of something else than it was then (an entry merged in, a
+relationship chained on, or one that left), one that restricts runs
+anyway. The mark holds no history: where what was joined in has left
+again, it is the mark from before and the act runs. Not
 human: `receive`, `report`, `resume`, `tick`, `recover`, `takeMessages`,
 `syncGroups` (ask the group's members for the log when the app comes back
 online).
@@ -318,7 +325,7 @@ journal, and acting anew is the human's decision. Custody:
 
 ## What the root exports
 
-- `createHolder` and its types (`Holder`, `HolderOptions`, `HumanActOptions`, `CarrierOffer`,
+- `createHolder` and its types (`Holder`, `HolderOptions`, `HumanActOptions`, `ContactActOptions`, `CarrierOffer`,
   `HolderSnapshot`).
 - The ports: `Store`, `KeyProvider`, `Entropy`, `Log`, `Access`,
   `RetryPolicy`, `DeliveryReport`, `Outbound`; `seedKeys(seed)` is the
@@ -336,7 +343,7 @@ journal, and acting anew is the human's decision. Custody:
   `VerifiedService` from `./login` (the type is in the root export); anything else, and a
   deactivated service, is refused. See [The login's building blocks](#the-logins-building-blocks-experimental).
 - The views: `ContactView` (with `sharedConnect`: the origin and class of a
-  shared-connect contact), `GroupView`, `PromptView`, `ProfileView`,
+  shared-connect contact, and `joined`: what the contact is made of, the mark a caller passes to a contact act as `ifJoined`), `GroupView`, `PromptView`, `ProfileView`,
   `InboxMessageView`, `DeliveryStatusView`, `SharedConnectView` and their parts.
 - The results and events: `ActResult`, `ReceiveResult`, `ResumeResult`,
   `InfraError`, `CryptoUnavailableError`, `HolderEvent`.
