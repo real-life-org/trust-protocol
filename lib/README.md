@@ -343,7 +343,7 @@ journal, and acting anew is the human's decision. Custody:
   `VerifiedService` from `./login` (the type is in the root export); anything else, and a
   deactivated service, is refused. See [The login's building blocks](#the-logins-building-blocks-experimental).
 - The views: `ContactView` (with `sharedConnect`: the origin and class of a
-  shared-connect contact, and `joined`: what the contact is made of, the mark a lifting act hands back), `GroupView`, `PromptView`, `ProfileView`,
+  shared-connect contact, and `joined`: what the contact is made of, the mark a caller passes to a contact act as `ifJoined`), `GroupView`, `PromptView`, `ProfileView`,
   `InboxMessageView`, `DeliveryStatusView`, `SharedConnectView` and their parts.
 - The results and events: `ActResult`, `ReceiveResult`, `ResumeResult`,
   `InfraError`, `CryptoUnavailableError`, `HolderEvent`.
