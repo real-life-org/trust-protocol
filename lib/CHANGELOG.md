@@ -2,20 +2,29 @@
 
 ## 0.42.0
 
-A request to confirm an encounter is asked only while the relationship is not verified both ways.
+A request to confirm an encounter is asked only while a confirmation would change something.
 
 - A displayer's `encounter-confirm` prompt opens with its record, on a fresh tuple of which nothing says
   yet whose relationship it continues. Once the continuity chained that tuple onto a relationship that is
-  verified both ways (some record on its tuples holds the own credential, some the counterpart's), the
-  sweep `encounter.deadPrompts` ends the prompt with the next `resume`: without a decision and without an
-  event, like the prompt of a deactivated tuple. Before, every later meeting of two people who had
-  confirmed each other asked again, and the answer changed nothing the views show. A decision that still
-  names the prompt is answered `unknown-prompt`; one that arrives before the sweep is taken.
-- Nothing is issued for that record: the scanner holds no credential of the displayer for the later
-  meeting. `ContactView.verification` is formed per contact over all its records and stays `mutual`.
-- Unchanged: a relationship not verified both ways keeps the request of its later meeting through the
-  chaining, and its accept verifies both ways. A contact merged by hand into one verified both ways keeps
-  its request: a merge does not show that the two are one relationship.
+  settled both ways, the sweep `encounter.deadPrompts` ends the prompt with the next `resume`: without a
+  decision and without an event, like the prompt of a deactivated tuple. Before, every later meeting of
+  two people who had confirmed each other asked again, and the answer changed nothing the views show. A
+  decision that still names the prompt is answered `unknown-prompt`; one that arrives before the sweep is
+  taken.
+- Settled both ways, read over the records on the tuples of the relationship that belong to the
+  prompt's entry: one holds the counterpart's credential, and one the own credential in a document the
+  outbox holds as delivered. So the request stays
+  - where the own credential did not arrive (its document failed, or is still on the way): the
+    counterpart is not verified then, and the request of the later meeting is what repairs it;
+  - where the delivery is not known any more: the outbox keeps a delivered item for the retention
+    (90 days by default), and a meeting later than that asks again;
+  - under an entry that shows only the counterpart's credential, also where the relationship stands
+    behind a second entry that is verified both ways (Trust 2145);
+  - for a contact merged by hand into one verified both ways: a merge does not show that the two are
+    one relationship.
+- Nothing is issued for a record whose request ended this way: the scanner holds no credential of the
+  displayer for that later meeting. `ContactView.verification` is formed per contact over all its
+  records and stays `mutual`.
 
 ## 0.41.0
 

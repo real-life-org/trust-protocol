@@ -213,7 +213,9 @@ Every act returns `{ok: true, outbound, events} | {ok: false, code, ref?}`;
 `envelope.rkid` and reports what its transport saw by `digest`.
 
 The human acts: `show`, `scan`, `captureSentCard`, `counter` (the encounter),
-`decide` (a prompt: confirm an encounter, accept an invitation, take up or
+`decide` (a prompt: confirm an encounter, which is asked only while a
+confirmation would change something: not for a later meeting of two who
+confirmed each other and whose credentials arrived; accept an invitation, take up or
 consent to an introduction, confirm a shared-connect proposal),
 `sharedConnectShow`, `sharedConnectPropose`, `sharedConnectBack` (the ceremony
 across apps; the document the carrier delivers goes to `sharedConnectReceive`,

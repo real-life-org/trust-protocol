@@ -113,6 +113,7 @@ import { tupleByRkid } from '../receive.js'
 import type { Channel, TaskRefusal } from '../receive.js'
 import type { Applied, CommandDef, DecisionDef, EventDraft, HolderModule, OutboundDraft, PrepareCtx, Refusal, SweepHandler, TaskHandler } from '../engine.js'
 import type { EnactmentRecord, HeldCredential, HolderState, Millis, Prompt } from '../state.js'
+import { triasOf } from '../state.js'
 import { openTuple } from '../trust/continuity.js'
 import { entryOf, findContact, tupleByLabel } from '../trust/state.js'
 
@@ -736,33 +737,50 @@ function retainChallenges (state: Readonly<HolderState>, when: Millis): HolderSt
   return { ...state, encounter: { ...state.encounter, challenges } }
 }
 
-/** Whether the relationship a record's tuple belongs to is verified both
- *  ways: some record on one of its tuples holds the own credential and
- *  some the counterpart's. The relationship, not the entry: tuples are one
- *  relationship once the continuity showed they are (6a.4); an entry
- *  merged by hand (2140) shows nothing of the kind. */
-function verifiedBothWays (state: Readonly<HolderState>, r: Readonly<EnactmentRecord>): boolean {
+/** Whether a further confirmation toward the contact of a record would
+ *  change nothing: the contact shows verified both ways by records of this
+ *  one relationship, and the counterpart is known to hold the own
+ *  credential. Read over the records on the tuples of the record's
+ *  relationship that belong to the record's entry:
+ *   - the entry, as the contact view forms `verification` (a relationship
+ *     behind two entries, 2145, verifies each by its own tuples);
+ *   - the relationship, since tuples are one relationship once the
+ *     continuity showed they are (6a.4), which a merge of entries (2140)
+ *     does not show;
+ *   - one of them holds the counterpart's credential, and one the own
+ *     credential in a document (the counter-step's, or a scanner's
+ *     bundle) the outbox holds as delivered. An own
+ *     credential that did not arrive leaves the counterpart unverified,
+ *     and the request of a later meeting is what repairs it. The outbox
+ *     keeps a terminal item for the retention (engine.ts); past it the
+ *     delivery is not known any more and the request is asked again. */
+function settledBothWays (state: Readonly<HolderState>, r: Readonly<EnactmentRecord>): boolean {
   const at = tupleByLabel(state, r.label)
   if (!at) return false
-  const labels = new Set(at.rel.tuples.map((t) => t.ownPairLabel))
-  const rs = Object.values(state.encounter.records).filter((x) => labels.has(x.label))
-  return rs.some((x) => x.out !== null) && rs.some((x) => x.in !== null)
+  const entry = findContact(state, at.tuple.entryId)
+  const ids = new Set(entry ? [entry.id, ...entry.aliases] : [at.tuple.entryId])
+  const tuples = new Map(at.rel.tuples.filter((t) => ids.has(t.entryId)).map((t) => [t.ownPairLabel, t]))
+  const rs = Object.values(state.encounter.records).filter((x) => tuples.has(x.label))
+  if (!rs.some((x) => x.in !== null)) return false
+  const arrived = (x: Readonly<EnactmentRecord>): boolean => Object.values(state.outbox).some((o) =>
+    (o.type === DELIVERY_TYPE || o.type === BUNDLE_TYPE) && o.recipient.rkid === tuples.get(x.label)!.rkid && (o.threadId === x.thread || Object.hasOwn(x.threads, o.threadId)) && triasOf(o) === 'delivered')
+  return rs.some((x) => x.out !== null && arrived(x))
 }
 
 /** The confirm prompts that are not asked any more, of a record whose own
  *  credential is not issued: its tuple was deactivated by a chain append,
  *  so no decision can accept it (6240: the later encounter's tuple is the
- *  relationship's head, and its record carries the counter-step); or its
- *  relationship is verified both ways already, so a decision would change
- *  nothing the human sees. A fresh tuple's request opens with its record,
- *  when nothing says yet whose relationship it continues, and goes here
- *  once the continuity chained it onto one verified both ways. */
+ *  relationship's head, and its record carries the counter-step); or a
+ *  decision would change nothing (settledBothWays). A fresh tuple's
+ *  request opens with its record, when nothing says yet whose relationship
+ *  it continues, and goes here once the continuity chained it onto one
+ *  settled both ways. */
 function deadPrompts (state: Readonly<HolderState>): string[] {
   const out: string[] = []
   for (const p of Object.values(state.prompts)) {
     if (p.kind !== 'encounter-confirm') continue
     const r = state.encounter.records[p.id.slice('encounter:'.length)]
-    if (r && r.out === null && (!takesIssuance(state, r) || verifiedBothWays(state, r))) out.push(p.id)
+    if (r && r.out === null && (!takesIssuance(state, r) || settledBothWays(state, r))) out.push(p.id)
   }
   return out.sort()
 }
@@ -770,10 +788,10 @@ function deadPrompts (state: Readonly<HolderState>): string[] {
  *  that leaves one wakes it at once): the prompts go without a decision,
  *  as an expired prompt goes with tick. Until then accepting one of a
  *  deactivated tuple is refused as tuple-deactivated; one of a
- *  relationship verified both ways is still taken (the human saw it). */
+ *  relationship settled both ways is still taken (the human saw it). */
 const deadPromptSweep: SweepHandler<null> = {
   pending: (state) => deadPrompts(state),
-  reads: ['prompts', 'encounter', 'relationships'],
+  reads: ['prompts', 'encounter', 'relationships', 'contacts', 'outbox'],
   prepare: async () => null,
   apply (state) {
     const dead = deadPrompts(state)
