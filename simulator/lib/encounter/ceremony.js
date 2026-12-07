@@ -715,25 +715,43 @@ function retainChallenges(state, when) {
         delete challenges[c.value];
     return { ...state, encounter: { ...state.encounter, challenges } };
 }
-/** The confirm prompts no decision can accept any more: of a record whose
- *  own credential is not issued and whose tuple a chain append deactivated
- *  (6240: the later encounter's tuple is the relationship's head, and its
- *  record carries the counter-step). */
+/** Whether the relationship a record's tuple belongs to is verified both
+ *  ways: some record on one of its tuples holds the own credential and
+ *  some the counterpart's. The relationship, not the entry: tuples are one
+ *  relationship once the continuity showed they are (6a.4); an entry
+ *  merged by hand (2140) shows nothing of the kind. */
+function verifiedBothWays(state, r) {
+    const at = tupleByLabel(state, r.label);
+    if (!at)
+        return false;
+    const labels = new Set(at.rel.tuples.map((t) => t.ownPairLabel));
+    const rs = Object.values(state.encounter.records).filter((x) => labels.has(x.label));
+    return rs.some((x) => x.out !== null) && rs.some((x) => x.in !== null);
+}
+/** The confirm prompts that are not asked any more, of a record whose own
+ *  credential is not issued: its tuple was deactivated by a chain append,
+ *  so no decision can accept it (6240: the later encounter's tuple is the
+ *  relationship's head, and its record carries the counter-step); or its
+ *  relationship is verified both ways already, so a decision would change
+ *  nothing the human sees. A fresh tuple's request opens with its record,
+ *  when nothing says yet whose relationship it continues, and goes here
+ *  once the continuity chained it onto one verified both ways. */
 function deadPrompts(state) {
     const out = [];
     for (const p of Object.values(state.prompts)) {
         if (p.kind !== 'encounter-confirm')
             continue;
         const r = state.encounter.records[p.id.slice('encounter:'.length)];
-        if (r && r.out === null && !takesIssuance(state, r))
+        if (r && r.out === null && (!takesIssuance(state, r) || verifiedBothWays(state, r)))
             out.push(p.id);
     }
     return out.sort();
 }
 /** The sweep that ends them (resume runs it after the duties; a commit
  *  that leaves one wakes it at once): the prompts go without a decision,
- *  as an expired prompt goes with tick. Until then accepting one is
- *  refused as tuple-deactivated. */
+ *  as an expired prompt goes with tick. Until then accepting one of a
+ *  deactivated tuple is refused as tuple-deactivated; one of a
+ *  relationship verified both ways is still taken (the human saw it). */
 const deadPromptSweep = {
     pending: (state) => deadPrompts(state),
     reads: ['prompts', 'encounter', 'relationships'],

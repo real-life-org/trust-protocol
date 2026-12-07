@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.42.0
+
+A request to confirm an encounter is asked only while the relationship is not verified both ways.
+
+- A displayer's `encounter-confirm` prompt opens with its record, on a fresh tuple of which nothing says
+  yet whose relationship it continues. Once the continuity chained that tuple onto a relationship that is
+  verified both ways (some record on its tuples holds the own credential, some the counterpart's), the
+  sweep `encounter.deadPrompts` ends the prompt with the next `resume`: without a decision and without an
+  event, like the prompt of a deactivated tuple. Before, every later meeting of two people who had
+  confirmed each other asked again, and the answer changed nothing the views show. A decision that still
+  names the prompt is answered `unknown-prompt`; one that arrives before the sweep is taken.
+- Nothing is issued for that record: the scanner holds no credential of the displayer for the later
+  meeting. `ContactView.verification` is formed per contact over all its records and stays `mutual`.
+- Unchanged: a relationship not verified both ways keeps the request of its later meeting through the
+  chaining, and its accept verifies both ways. A contact merged by hand into one verified both ways keeps
+  its request: a merge does not show that the two are one relationship.
+
 ## 0.41.0
 
 A lifting act on a contact can name the contact as its caller read it, and is refused while the contact
