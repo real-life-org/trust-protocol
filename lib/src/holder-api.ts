@@ -152,10 +152,12 @@ export interface HumanActOptions { when: Millis, actId: string }
 /** A human act on a contact. `ifJoined`: the contact's `joined` mark as the
  *  caller read it (ContactView.joined). An act that lifts (unblock, the
  *  pause ended, trust, a class or group class not off) is then refused
- *  with contact-joined once an entry or a relationship was joined into the
- *  contact since: its caller did not see what the join brought. An act that
+ *  with contact-joined while the contact is made of something else than
+ *  the mark says (an entry or a relationship joined in since, or one that
+ *  left): its caller did not see what the join brought. An act that
  *  restricts runs whatever the mark says. Without it nothing is asked. The
- *  mark says what the contact is made of, not what happened to it. */
+ *  mark holds no history: where what was joined in has left again, it is
+ *  the mark from before and the act runs. */
 export interface ContactActOptions extends HumanActOptions { ifJoined?: string }
 
 /** A carrier offer for the card of show or scan: the relationship's

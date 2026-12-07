@@ -2,8 +2,8 @@
 
 ## 0.41.0
 
-A lifting act on a contact can name the contact as its caller read it, and is refused once something was
-joined into that contact since.
+A lifting act on a contact can name the contact as its caller read it, and is refused while the contact
+is made of something else.
 
 - `ContactView.joined`: a mark of what the entry is made of. It changes when an entry is merged into
   this one (an alias more), a relationship is chained onto one of its (a tuple more) or leaves it, or
