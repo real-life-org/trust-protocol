@@ -111,9 +111,8 @@ import { SCHEMAS } from '../schemas.js'
 import { carrierNonceHeld, withCarrierNonce, withPairNonce } from '../identity-state.js'
 import { tupleByRkid } from '../receive.js'
 import type { Channel, TaskRefusal } from '../receive.js'
-import type { Applied, CommandDef, DecisionDef, EventDraft, HolderModule, OutboundDraft, PrepareCtx, Refusal, SweepHandler, TaskHandler } from '../engine.js'
+import type { AckHandler, Applied, CommandDef, DecisionDef, EventDraft, HolderModule, OutboundDraft, PrepareCtx, Refusal, SweepHandler, TaskHandler } from '../engine.js'
 import type { EnactmentRecord, HeldCredential, HolderState, Millis, Prompt } from '../state.js'
-import { triasOf } from '../state.js'
 import { openTuple } from '../trust/continuity.js'
 import { entryOf, findContact, tupleByLabel } from '../trust/state.js'
 
@@ -748,23 +747,20 @@ function retainChallenges (state: Readonly<HolderState>, when: Millis): HolderSt
  *     continuity showed they are (6a.4), which a merge of entries (2140)
  *     does not show;
  *   - one of them holds the counterpart's credential, and one the own
- *     credential in a document (the counter-step's, or a scanner's
- *     bundle) the outbox holds as delivered. An own
- *     credential that did not arrive leaves the counterpart unverified,
- *     and the request of a later meeting is what repairs it. The outbox
- *     keeps a terminal item for the retention (engine.ts); past it the
- *     delivery is not known any more and the request is asked again. */
+ *     credential acknowledged (`outAcked`: a verified ack of the document
+ *     that carried it). An own credential that did not arrive leaves the
+ *     counterpart unverified, and the request of a later meeting is what
+ *     repairs it; an adapter's report of delivery is no such knowledge,
+ *     and a record written before codec 8 carries none. */
 function settledBothWays (state: Readonly<HolderState>, r: Readonly<EnactmentRecord>): boolean {
   const at = tupleByLabel(state, r.label)
   if (!at) return false
   const entry = findContact(state, at.tuple.entryId)
   const ids = new Set(entry ? [entry.id, ...entry.aliases] : [at.tuple.entryId])
-  const tuples = new Map(at.rel.tuples.filter((t) => ids.has(t.entryId)).map((t) => [t.ownPairLabel, t]))
+  const tuples = new Set(at.rel.tuples.filter((t) => ids.has(t.entryId)).map((t) => t.ownPairLabel))
   const rs = Object.values(state.encounter.records).filter((x) => tuples.has(x.label))
   if (!rs.some((x) => x.in !== null)) return false
-  const arrived = (x: Readonly<EnactmentRecord>): boolean => Object.values(state.outbox).some((o) =>
-    (o.type === DELIVERY_TYPE || o.type === BUNDLE_TYPE) && o.recipient.rkid === tuples.get(x.label)!.rkid && (o.threadId === x.thread || Object.hasOwn(x.threads, o.threadId)) && triasOf(o) === 'delivered')
-  return rs.some((x) => x.out !== null && arrived(x))
+  return rs.some((x) => x.out !== null && x.outAcked === true)
 }
 
 /** The confirm prompts that are not asked any more, of a record whose own
@@ -791,7 +787,7 @@ function deadPrompts (state: Readonly<HolderState>): string[] {
  *  relationship settled both ways is still taken (the human saw it). */
 const deadPromptSweep: SweepHandler<null> = {
   pending: (state) => deadPrompts(state),
-  reads: ['prompts', 'encounter', 'relationships', 'contacts', 'outbox'],
+  reads: ['prompts', 'encounter', 'relationships', 'contacts'],
   prepare: async () => null,
   apply (state) {
     const dead = deadPrompts(state)
@@ -800,6 +796,33 @@ const deadPromptSweep: SweepHandler<null> = {
     for (const id of dead) delete prompts[id]
     return { state: { ...state, prompts } }
   },
+}
+
+// ── the own credential acknowledged ────────────────────────────────────
+
+/** The record whose own credential the outbox item `ref` carried: a
+ *  scanner's bundle by its digest (the opening one, or one re-issued on a
+ *  later thread); a displayer's counter-step document by the tuple it went
+ *  out on and its thread, the bundle's. No other document of the module
+ *  carries an own credential. */
+function recordOfSent (state: Readonly<HolderState>, ref: string): EnactmentRecord | undefined {
+  const item = state.outbox[ref]
+  if (!item) return undefined
+  for (const r of Object.values(state.encounter.records)) {
+    if (r.out === null) continue
+    if (item.type === BUNDLE_TYPE && r.role === 'scanner' &&
+      ((r.bundleDigest !== null && sameDigest(r.bundleDigest, ref)) || Object.values(r.threads).some((d) => sameDigest(d, ref)))) return r
+    if (item.type === DELIVERY_TYPE && r.role === 'displayer' && r.thread === item.threadId && tupleByLabel(state, r.label)?.tuple.rkid === item.recipient.rkid) return r
+  }
+  return undefined
+}
+
+/** A verified acknowledgement of a document that carried an own credential
+ *  (the engine runs this for an ack alone, never for an adapter's report):
+ *  the record says from now on that the counterpart holds it. */
+const credentialAcked: AckHandler = (state, ref) => {
+  const r = recordOfSent(state, ref)
+  return { state: !r || r.outAcked === true ? state as HolderState : withRecord(state as HolderState, { ...r, outAcked: true }) }
 }
 
 /** When retainChallenges drops an aged challenge (5.3): the first whole
@@ -820,6 +843,7 @@ export function encounterModule (): HolderModule {
     tasks: Object.freeze({ [BUNDLE_TYPE]: bundleTask, [DELIVERY_TYPE]: deliveryTask }),
     decisions: Object.freeze({ 'encounter-confirm': confirmDecision }),
     sweeps: Object.freeze({ 'encounter.deadPrompts': deadPromptSweep }),
+    acks: Object.freeze({ [BUNDLE_TYPE]: credentialAcked, [DELIVERY_TYPE]: credentialAcked }),
     retain: retainChallenges,
     deadlines: challengeDeadlines,
   })

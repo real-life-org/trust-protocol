@@ -39,7 +39,7 @@ import { jcs } from './core.js';
 import { TASK_NAMESPACE } from './task-uri.js';
 import { serviceViolations } from './login/state.js';
 /** The codec this library writes. */
-export const CODEC = 7;
+export const CODEC = 8;
 /**
  * Migrations keyed by the codec they read: MIGRATIONS[n] maps a valid
  * codec-n state to a codec-(n+1) state. Pure, never async, never keys.
@@ -63,6 +63,8 @@ export const MIGRATIONS = Object.freeze({
     5: (state) => ({ ...state, codec: 6, sharedConnect: { enactments: {} } }),
     // codec 7 (lib 0.28.0): the logins slice, empty on a migrated state
     6: (state) => ({ ...state, codec: 7, logins: { services: {} } }),
+    // codec 8 (lib 0.42.0): an encounter record may carry `outAcked`; the version alone
+    7: (state) => ({ ...state, codec: 8 }),
 });
 /** A stored state the library will not load (or a state it will not write). */
 export class StateCodecError extends Error {
@@ -386,11 +388,14 @@ const group5 = listedGroup(obj({
     preludes: rec(obj({ contactId: str, rkid: str, at: millis })), syncs: rec(obj({ contactId: str, rkid: str, at: millis }, { want: arr(str) })),
 }, { did: str, log: groupLogKeyed(groupLog), memberAnchor: str, memberOp: str, acceptDigest: str, issuer: obj({ anchor: str }, { contactId: str, rkid: str }), joinUntil: millis, endedAt: millis }));
 const heldCredential = obj({ digest: str, credential: anyObj });
-const enactmentRecord = obj({
+/** an encounter record of codec n: from codec 8 on, it may carry
+ *  `outAcked: true` (the counterpart acknowledged the document that
+ *  carried the own credential) */
+const enactmentRecordOf = (n) => obj({
     ceremony: str, own: str, tCh: millis, peer: str, counterpart: str, card: anyObj, bind: str, at: millis, label: str, relId: str,
     role: lit('scanner', 'displayer'), out: nullable(heldCredential), in: nullable(heldCredential),
     thread: nullable(str), bundleDigest: nullable(str), threads: rec(str), sentCard: nullable(anyObj), counterPending: bool,
-});
+}, n >= 8 ? { outAcked: lit(true) } : {});
 const introAct = obj({
     key: str, act: str, role: lit('requester', 'mediator', 'target'),
     status: lit('sent', 'acked', 'completed', 'failed', 'received', 'forwarded', 'consented', 'refused'),
@@ -418,8 +423,9 @@ const receivedInvite = (x, p) => {
     if ((i.contactId === undefined) !== (i.rkid === undefined))
         fail(`${p}.rkid`, 'present exactly with contactId');
 };
-/** the HolderState of codec n (3 or 4): codec 4 adds `held` on an
- *  accepted outbox step and on its delivery.status event */
+/** the HolderState of codec n (3 to 8): codec 4 adds `held` on an
+ *  accepted outbox step and on its delivery.status event; the later
+ *  codecs' additions are marked where they apply */
 const codecShape = (n) => obj({
     codec: lit(n),
     commitSeq: dec,
@@ -448,7 +454,7 @@ const codecShape = (n) => obj({
     acts: keyed(obj({ actId: str, inputHash: str, commitSeq: dec, outboundDigests: arr(str), events: arr(eventOf(n)), at: millis }), 'actId'),
     encounter: obj({
         challenges: keyed(obj({ value: str, tCh: millis, label: str, card: anyObj }), 'value'),
-        records: keyed(enactmentRecord, 'own'),
+        records: keyed(enactmentRecordOf(n), 'own'),
         introductions: keyed(introAct, 'key'),
         offers: keyed(obj({ id: str, mediatorContactId: str, pin: str, target: str, at: millis }, { label: str }), 'id'),
         designators: rec(str),
@@ -505,12 +511,14 @@ const codec4 = codecShape(4);
 const codec5 = codecShape(5);
 const codec6 = codecShape(6);
 const codec7 = codecShape(7);
+const codec8 = codecShape(8);
 export const VALIDATORS = Object.freeze({
     3: (raw) => codec3(raw, '$'),
     4: (raw) => codec4(raw, '$'),
     5: (raw) => codec5(raw, '$'),
     6: (raw) => codec6(raw, '$'),
     7: (raw) => codec7(raw, '$'),
+    8: (raw) => codec8(raw, '$'),
 });
 // ── the codec ──────────────────────────────────────────────────────────
 /** Canonical JSON text of a JSON-pure value, or not-json. */

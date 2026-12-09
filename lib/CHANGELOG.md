@@ -2,8 +2,18 @@
 
 ## 0.42.0
 
-A request to confirm an encounter is asked only while a confirmation would change something.
+A request to confirm an encounter is asked only while a confirmation would change something. Codec 8:
+an encounter record says when the counterpart holds the own credential.
 
+- `EnactmentRecord.outAcked` (`true`, or absent): the counterpart acknowledged the document that
+  carried the record's own credential, a scanner's bundle or a displayer's counter-step document. It is
+  set where a verified delivery-ack arrives and nowhere else: an adapter's `delivered` report marks the
+  outbox item and leaves the record as it is. The outbox drops a delivered item after the retention;
+  the record keeps the fact.
+- The stored state is codec 8. A codec-7 state is read through a migration that changes the version
+  alone; no record written before carries the member, also where its document was acknowledged then.
+  A state written by this version is not read by an earlier one (`codec-unknown`).
+- `schemas/holder-state-v8.schema.json` and the type `HolderStateV8` are published with the package.
 - A displayer's `encounter-confirm` prompt opens with its record, on a fresh tuple of which nothing says
   yet whose relationship it continues. Once the continuity chained that tuple onto a relationship that is
   settled both ways, the sweep `encounter.deadPrompts` ends the prompt with the next `resume`: without a
@@ -12,12 +22,13 @@ A request to confirm an encounter is asked only while a confirmation would chang
   decision that still names the prompt is answered `unknown-prompt`; one that arrives before the sweep is
   taken.
 - Settled both ways, read over the records on the tuples of the relationship that belong to the
-  prompt's entry: one holds the counterpart's credential, and one the own credential in a document the
-  outbox holds as delivered. So the request stays
-  - where the own credential did not arrive (its document failed, or is still on the way): the
-    counterpart is not verified then, and the request of the later meeting is what repairs it;
-  - where the delivery is not known any more: the outbox keeps a delivered item for the retention
-    (90 days by default), and a meeting later than that asks again;
+  prompt's entry: one holds the counterpart's credential, and one holds the own credential
+  acknowledged (`outAcked`). So the request stays
+  - where the own credential was not acknowledged: its document failed, is still on the way, or the
+    adapter reported it delivered and no ack came. The counterpart is not known to be verified then,
+    and the request of the later meeting is what repairs it;
+  - for records written before codec 8, which carry no acknowledgement: such a relationship asks
+    once more, and the accept of that request settles it;
   - under an entry that shows only the counterpart's credential, also where the relationship stands
     behind a second entry that is verified both ways (Trust 2145);
   - for a contact merged by hand into one verified both ways: a merge does not show that the two are
@@ -25,6 +36,7 @@ A request to confirm an encounter is asked only while a confirmation would chang
 - Nothing is issued for a record whose request ended this way: the scanner holds no credential of the
   displayer for that later meeting. `ContactView.verification` is formed per contact over all its
   records and stays `mutual`.
+
 
 ## 0.41.0
 
