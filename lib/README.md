@@ -921,7 +921,12 @@ A holder's state is pure JSON under a codec version. The Store port takes
 the state as opaque JSON and gives it back; the library decodes it
 (`decodeState`), the adapter never migrates.
 
-- **Codec 7** is the format this library writes: codec 6 and the
+- **Codec 8** is the format this library writes: codec 7, and an
+  encounter record may carry `outAcked: true` (the counterpart
+  acknowledged the document that carried the own credential: a verified
+  delivery-ack, never an adapter's report). Codec 7 is read through a
+  migration that changes the version alone.
+- **Codec 7** (lib 0.28.0 to 0.41.0): codec 6 and the
   services the person logged into (`logins.services`, keyed by the SCID
   of the service's DID log: the head of that log as the number of entries
   and the `versionId` of the last, whether it is deactivated, and the
@@ -969,11 +974,11 @@ the state as opaque JSON and gives it back; the library decodes it
   invitation, the invite and accept of buffered evidence); text a person
   wrote never refuses a state. The app discards such a state and starts
   afresh.
-- `schemas/holder-state-v7.schema.json` (and `-v3` to `-v6` for the
+- `schemas/holder-state-v8.schema.json` (and `-v3` to `-v7` for the
   codecs it reads) describes the codec as a non-normative JSON Schema
-  (published with the package). The types `HolderStateV7` to
+  (published with the package). The types `HolderStateV8` to
   `HolderStateV3` (`./internal`) are generated from them
-  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV7`
+  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV8`
   against the library's `HolderState`, and the tests hold each schema
   against the codec's validator on the fixtures and on mutations of them.
   Rules only the codec states: a record's id equals its key, an

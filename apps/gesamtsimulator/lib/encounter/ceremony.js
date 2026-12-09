@@ -748,6 +748,34 @@ const deadPromptSweep = {
         return { state: { ...state, prompts } };
     },
 };
+// ── the own credential acknowledged ────────────────────────────────────
+/** The record whose own credential the outbox item `ref` carried: a
+ *  scanner's bundle by its digest (the opening one, or one re-issued on a
+ *  later thread); a displayer's counter-step document by the tuple it went
+ *  out on and its thread, the bundle's. No other document of the module
+ *  carries an own credential. */
+function recordOfSent(state, ref) {
+    const item = state.outbox[ref];
+    if (!item)
+        return undefined;
+    for (const r of Object.values(state.encounter.records)) {
+        if (r.out === null)
+            continue;
+        if (item.type === BUNDLE_TYPE && r.role === 'scanner' &&
+            ((r.bundleDigest !== null && sameDigest(r.bundleDigest, ref)) || Object.values(r.threads).some((d) => sameDigest(d, ref))))
+            return r;
+        if (item.type === DELIVERY_TYPE && r.role === 'displayer' && r.thread === item.threadId && tupleByLabel(state, r.label)?.tuple.rkid === item.recipient.rkid)
+            return r;
+    }
+    return undefined;
+}
+/** A verified acknowledgement of a document that carried an own credential
+ *  (the engine runs this for an ack alone, never for an adapter's report):
+ *  the record says from now on that the counterpart holds it. */
+const credentialAcked = (state, ref) => {
+    const r = recordOfSent(state, ref);
+    return { state: !r || r.outAcked === true ? state : withRecord(state, { ...r, outAcked: true }) };
+};
 /** When retainChallenges drops an aged challenge (5.3): the first whole
  *  second past its maximum age and the skew (the timer contract, engine.ts). */
 const challengeDeadlines = (state) => Object.values(state.encounter.challenges).map((c) => (Math.floor(c.tCh / 1000) + (CHALLENGE_MAX_AGE + SKEW_TOLERANCE) / 1000 + 1) * 1000);
@@ -764,6 +792,7 @@ export function encounterModule() {
         tasks: Object.freeze({ [BUNDLE_TYPE]: bundleTask, [DELIVERY_TYPE]: deliveryTask }),
         decisions: Object.freeze({ 'encounter-confirm': confirmDecision }),
         sweeps: Object.freeze({ 'encounter.deadPrompts': deadPromptSweep }),
+        acks: Object.freeze({ [BUNDLE_TYPE]: credentialAcked, [DELIVERY_TYPE]: credentialAcked }),
         retain: retainChallenges,
         deadlines: challengeDeadlines,
     });

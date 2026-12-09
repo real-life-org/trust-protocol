@@ -888,6 +888,10 @@ export interface EnactmentRecord {
   /** the displayer issued its counter credential on the optical leg
    *  before the bundle landed: its document waits for the thread (5780) */
   counterPending: boolean
+  /** the counterpart acknowledged the document that carried the own
+   *  credential (`out`): a verified delivery-ack, never an adapter's
+   *  report; set by the encounter module's ack handler */
+  outAcked?: true
 }
 
 /** An outbox item's trias position (Delivery §6.1): its last step that is
