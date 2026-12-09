@@ -297,6 +297,7 @@ function socialViolations (v: Violation[], state: Readonly<HolderState>): void {
     if (!labels.has(r.label)) v.push({ invariant: 'encounter', detail: `record ${r.own}: its label is not in the register (4110)` })
     if (r.role === 'scanner' && r.out === null) v.push({ invariant: 'encounter', detail: `record ${r.own}: a scanner's record without its step credential (5630)` })
     if (r.counterPending && r.out === null) v.push({ invariant: 'encounter', detail: `record ${r.own}: a counter document pending without the credential (5770)` })
+    if (r.outAcked === true && r.out === null) v.push({ invariant: 'encounter', detail: `record ${r.own}: acknowledged without an own credential` })
   }
   for (const p of Object.values(state.prompts)) {
     if (p.kind === 'encounter-confirm' && !Object.hasOwn(e.records, p.id.slice('encounter:'.length))) v.push({ invariant: 'encounter', detail: `prompt ${p.id} names no record` })

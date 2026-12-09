@@ -40,7 +40,7 @@ import { serviceViolations } from './login/state.js'
 import type { HolderEventType } from './events.js'
 
 /** The codec this library writes. */
-export const CODEC = 7
+export const CODEC = 8
 
 /**
  * Migrations keyed by the codec they read: MIGRATIONS[n] maps a valid
@@ -65,6 +65,8 @@ export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.
   5: (state: any) => ({ ...state, codec: 6, sharedConnect: { enactments: {} } }),
   // codec 7 (lib 0.28.0): the logins slice, empty on a migrated state
   6: (state: any) => ({ ...state, codec: 7, logins: { services: {} } }),
+  // codec 8 (lib 0.42.0): an encounter record may carry `outAcked`; the version alone
+  7: (state: any) => ({ ...state, codec: 8 }),
 })
 
 /** A codec's structural validator: throws StateCodecError('shape') or returns. */
@@ -383,11 +385,23 @@ const group5 = listedGroup(obj({
 }, { did: str, log: groupLogKeyed(groupLog), memberAnchor: str, memberOp: str, acceptDigest: str, issuer: obj({ anchor: str }, { contactId: str, rkid: str }), joinUntil: millis, endedAt: millis }))
 
 const heldCredential = obj({ digest: str, credential: anyObj })
-const enactmentRecord = obj({
+/** an encounter record of codec n: from codec 8 on, it may carry
+ *  `outAcked: true` (the counterpart acknowledged the document that
+ *  carried the own credential) */
+const enactmentRecordShape = (n: number): V => obj({
   ceremony: str, own: str, tCh: millis, peer: str, counterpart: str, card: anyObj, bind: str, at: millis, label: str, relId: str,
   role: lit('scanner', 'displayer'), out: nullable(heldCredential), in: nullable(heldCredential),
   thread: nullable(str), bundleDigest: nullable(str), threads: rec(str), sentCard: nullable(anyObj), counterPending: bool,
-})
+}, n >= 8 ? { outAcked: lit(true) } : {})
+/** and an acknowledgement needs what was acknowledged: `outAcked` only beside an own credential */
+const enactmentRecordOf = (n: number): V => {
+  const shape = enactmentRecordShape(n)
+  return (x, p) => {
+    shape(x, p)
+    const r = x as { out: unknown, outAcked?: unknown }
+    if (r.outAcked !== undefined && r.out === null) fail(`${p}.outAcked`, 'acknowledged without an own credential')
+  }
+}
 
 const introAct = obj({
   key: str, act: str, role: lit('requester', 'mediator', 'target'),
@@ -416,8 +430,9 @@ const receivedInvite: V = (x, p) => {
   if ((i.contactId === undefined) !== (i.rkid === undefined)) fail(`${p}.rkid`, 'present exactly with contactId')
 }
 
-/** the HolderState of codec n (3 or 4): codec 4 adds `held` on an
- *  accepted outbox step and on its delivery.status event */
+/** the HolderState of codec n (3 to 8): codec 4 adds `held` on an
+ *  accepted outbox step and on its delivery.status event; the later
+ *  codecs' additions are marked where they apply */
 const codecShape = (n: number): V => obj({
   codec: lit(n),
   commitSeq: dec,
@@ -446,7 +461,7 @@ const codecShape = (n: number): V => obj({
   acts: keyed(obj({ actId: str, inputHash: str, commitSeq: dec, outboundDigests: arr(str), events: arr(eventOf(n)), at: millis }), 'actId'),
   encounter: obj({
     challenges: keyed(obj({ value: str, tCh: millis, label: str, card: anyObj }), 'value'),
-    records: keyed(enactmentRecord, 'own'),
+    records: keyed(enactmentRecordOf(n), 'own'),
     introductions: keyed(introAct, 'key'),
     offers: keyed(obj({ id: str, mediatorContactId: str, pin: str, target: str, at: millis }, { label: str }), 'id'),
     designators: rec(str),
@@ -502,12 +517,14 @@ const codec4 = codecShape(4)
 const codec5 = codecShape(5)
 const codec6 = codecShape(6)
 const codec7 = codecShape(7)
+const codec8 = codecShape(8)
 export const VALIDATORS: Readonly<Record<number, StateValidator>> = Object.freeze({
   3: (raw: unknown) => codec3(raw, '$'),
   4: (raw: unknown) => codec4(raw, '$'),
   5: (raw: unknown) => codec5(raw, '$'),
   6: (raw: unknown) => codec6(raw, '$'),
   7: (raw: unknown) => codec7(raw, '$'),
+  8: (raw: unknown) => codec8(raw, '$'),
 })
 
 // ── the codec ──────────────────────────────────────────────────────────
