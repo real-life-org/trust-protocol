@@ -31,12 +31,10 @@ export const pairOf = (x, y) => (x < y ? `${x}+${y}` : `${y}+${x}`);
 export const tuplesOf = (p) => { const i = p.indexOf('+'); return [p.slice(0, i), p.slice(i + 1)]; };
 export const noFacts = () => ({ tuples: [], candidates: {}, probes: {}, united: [], owed: {}, acknowledged: [] });
 const sorted = (xs) => [...new Set(xs)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-/** The facts of two holders as one: the union of each list. Where both
- *  name a tuple for an owed pair, the lower one (one intent per pair). */
+/** The facts of two holders as one: the union of each list, in either
+ *  order the same. Nothing either held is dropped, the tuples named for an
+ *  owed pair included. */
 export function unionFacts(a, b) {
-    const owed = { ...b.owed };
-    for (const [p, via] of Object.entries(a.owed))
-        owed[p] = Object.hasOwn(owed, p) && owed[p] < via ? owed[p] : via;
     const lists = (x, y) => {
         const out = {};
         for (const k of sorted([...Object.keys(x), ...Object.keys(y)]))
@@ -45,7 +43,7 @@ export function unionFacts(a, b) {
     };
     return {
         tuples: sorted([...a.tuples, ...b.tuples]), candidates: lists(a.candidates, b.candidates), probes: lists(a.probes, b.probes),
-        united: sorted([...a.united, ...b.united]), owed, acknowledged: sorted([...a.acknowledged, ...b.acknowledged]),
+        united: sorted([...a.united, ...b.united]), owed: lists(a.owed, b.owed), acknowledged: sorted([...a.acknowledged, ...b.acknowledged]),
     };
 }
 /** The relationships: the tuples held, grouped by the united pairs whose
@@ -67,17 +65,22 @@ export function relationships(tuples, united) {
 export const heads = (f, above) => sorted(relationships(f.tuples, f.united).map((g) => g.reduce((x, y) => (above(x, y) ? x : y))));
 /** R3: one was a candidate of the other, either way round. */
 export const admitted = (f, x, y) => (f.candidates[x] ?? []).includes(y) || (f.candidates[y] ?? []).includes(x);
-/** R10: `named`, listed in the probe on `t`, is a head now and a proven
- *  pair joins it directly to one of the own candidates of `t`. A tuple
- *  that is no head never hits this way: the key of a replaced tuple opens
- *  nothing. */
-export const provenHead = (f, above, t, named) => heads(f, above).includes(named) &&
+/** R10: `named`, listed in the probe on `t`, is a head now (`now`: the
+ *  heads of these facts) and a proven pair joins it directly to one of the
+ *  own candidates of `t`. A tuple that is no head never hits this way: the
+ *  key of a replaced tuple opens nothing. */
+export const provenHead = (f, now, t, named) => now.includes(named) &&
     (f.candidates[t] ?? []).some((c) => f.united.includes(pairOf(c, named)) && f.acknowledged.includes(pairOf(c, named)));
+/** The tuple the person sends its mapping over `pair` on: the lowest of
+ *  those named for it (one sending per pair, whoever of its holders
+ *  sends); undefined where the pair is not taken on. */
+export const travelsOn = (f, pair) => sorted(f.owed[pair] ?? [])[0];
 /** R4, R5, R10: the pairs the kept probes hit that are not taken on yet,
  *  each with the tuple its mapping travels on (the probe's). Read again
  *  whenever the facts grew. */
 export function hits(f, above) {
     const out = [];
+    const now = heads(f, above);
     for (const t of sorted(Object.keys(f.probes))) {
         if (!f.tuples.includes(t))
             continue;
@@ -87,7 +90,7 @@ export function hits(f, above) {
             const pair = pairOf(t, named);
             if (Object.hasOwn(f.owed, pair) || out.some((h) => h.pair === pair))
                 continue;
-            if (admitted(f, t, named) || provenHead(f, above, t, named))
+            if (admitted(f, t, named) || provenHead(f, now, t, named))
                 out.push({ pair, via: t });
         }
     }
@@ -100,13 +103,15 @@ export function withHits(f, above) {
         return f;
     const owed = { ...f.owed };
     for (const h of found)
-        owed[h.pair] = h.via;
+        owed[h.pair] = [h.via];
     return { ...f, owed };
 }
-/** R6, R7: whether the counterpart's mapping over `pair` is verified here:
- *  both tuples held, and the pair admitted or its own mapping taken on
- *  (the hit decided, also where the head changed since). */
-export function verifies(f, pair) {
+/** R6, R7: whether the counterpart's mapping over `pair` can be verified
+ *  here by the rule: both tuples held, and the pair admitted or its own
+ *  mapping taken on (the hit decided, also where the head changed since).
+ *  That the mapping proves the keys of both tuples is the holder's to
+ *  check. */
+export function canVerify(f, pair) {
     const [x, y] = tuplesOf(pair);
     return f.tuples.includes(x) && f.tuples.includes(y) && (admitted(f, x, y) || Object.hasOwn(f.owed, pair));
 }
@@ -114,14 +119,15 @@ export function verifies(f, pair) {
  *  `via`, was verified: the pair united, the own mapping over it taken on
  *  (on `via`, unless another tuple is named for it already). */
 export function withUnited(f, pair, via) {
-    if (!verifies(f, pair))
-        throw new Error(`recognition: ${pair} is not verified on these facts`);
-    return { ...f, united: sorted([...f.united, pair]), owed: Object.hasOwn(f.owed, pair) ? f.owed : { ...f.owed, [pair]: via } };
+    if (!canVerify(f, pair))
+        throw new Error(`recognition: ${pair} cannot be verified on these facts`);
+    return { ...f, united: sorted([...f.united, pair]), owed: Object.hasOwn(f.owed, pair) ? f.owed : { ...f.owed, [pair]: [via] } };
 }
 /** R8: the pairs whose mapping is still owed: taken on, not acknowledged,
  *  and not settled by a path of proven pairs between its two tuples (the
  *  counterpart holds them in one relationship already). `all`: every
- *  tuple of the two people, held here or not. */
+ *  tuple of the two people, held here or not; it must name every tuple
+ *  a proven pair ends on, or a path through one left out is not seen. */
 export function outstanding(f, all = f.tuples) {
     const proven = f.united.filter((p) => f.acknowledged.includes(p));
     const joined = relationships(all, proven);

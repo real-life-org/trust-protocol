@@ -41,8 +41,12 @@ export interface RecognitionFacts {
   probes: Readonly<Record<string, readonly string[]>>
   /** pairs united: the counterpart's mapping over them verified (R6) */
   united: readonly Pair[]
-  /** pairs over which the person took on its own mapping, with the tuple it travels on (R4, R6) */
-  owed: Readonly<Record<Pair, string>>
+  /** pairs over which the person took on its own mapping, each with the
+   *  tuples a holder took it on for: the one the probe or the mapping that
+   *  caused it arrived on (R4, R6). One holder names one; two that took it
+   *  on apart may name two, and both stay (what was issued on a tuple is
+   *  bound to it). `travelsOn` says which one the person sends on */
+  owed: Readonly<Record<Pair, readonly string[]>>
   /** pairs whose own mapping the counterpart acknowledged (R8) */
   acknowledged: readonly Pair[]
 }
@@ -51,11 +55,10 @@ export const noFacts = (): RecognitionFacts => ({ tuples: [], candidates: {}, pr
 
 const sorted = (xs: Iterable<string>): string[] => [...new Set(xs)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 
-/** The facts of two holders as one: the union of each list. Where both
- *  name a tuple for an owed pair, the lower one (one intent per pair). */
+/** The facts of two holders as one: the union of each list, in either
+ *  order the same. Nothing either held is dropped, the tuples named for an
+ *  owed pair included. */
 export function unionFacts (a: RecognitionFacts, b: RecognitionFacts): RecognitionFacts {
-  const owed: Record<Pair, string> = { ...b.owed }
-  for (const [p, via] of Object.entries(a.owed)) owed[p] = Object.hasOwn(owed, p) && owed[p] < via ? owed[p] : via
   const lists = (x: Readonly<Record<string, readonly string[]>>, y: Readonly<Record<string, readonly string[]>>): Record<string, string[]> => {
     const out: Record<string, string[]> = {}
     for (const k of sorted([...Object.keys(x), ...Object.keys(y)])) out[k] = sorted([...(x[k] ?? []), ...(y[k] ?? [])])
@@ -63,7 +66,7 @@ export function unionFacts (a: RecognitionFacts, b: RecognitionFacts): Recogniti
   }
   return {
     tuples: sorted([...a.tuples, ...b.tuples]), candidates: lists(a.candidates, b.candidates), probes: lists(a.probes, b.probes),
-    united: sorted([...a.united, ...b.united]), owed, acknowledged: sorted([...a.acknowledged, ...b.acknowledged]),
+    united: sorted([...a.united, ...b.united]), owed: lists(a.owed, b.owed), acknowledged: sorted([...a.acknowledged, ...b.acknowledged]),
   }
 }
 
@@ -89,26 +92,32 @@ export const heads = (f: RecognitionFacts, above: Above): string[] =>
 export const admitted = (f: RecognitionFacts, x: string, y: string): boolean =>
   (f.candidates[x] ?? []).includes(y) || (f.candidates[y] ?? []).includes(x)
 
-/** R10: `named`, listed in the probe on `t`, is a head now and a proven
- *  pair joins it directly to one of the own candidates of `t`. A tuple
- *  that is no head never hits this way: the key of a replaced tuple opens
- *  nothing. */
-export const provenHead = (f: RecognitionFacts, above: Above, t: string, named: string): boolean =>
-  heads(f, above).includes(named) &&
+/** R10: `named`, listed in the probe on `t`, is a head now (`now`: the
+ *  heads of these facts) and a proven pair joins it directly to one of the
+ *  own candidates of `t`. A tuple that is no head never hits this way: the
+ *  key of a replaced tuple opens nothing. */
+export const provenHead = (f: RecognitionFacts, now: readonly string[], t: string, named: string): boolean =>
+  now.includes(named) &&
   (f.candidates[t] ?? []).some((c) => f.united.includes(pairOf(c, named)) && f.acknowledged.includes(pairOf(c, named)))
+
+/** The tuple the person sends its mapping over `pair` on: the lowest of
+ *  those named for it (one sending per pair, whoever of its holders
+ *  sends); undefined where the pair is not taken on. */
+export const travelsOn = (f: RecognitionFacts, pair: Pair): string | undefined => sorted(f.owed[pair] ?? [])[0]
 
 /** R4, R5, R10: the pairs the kept probes hit that are not taken on yet,
  *  each with the tuple its mapping travels on (the probe's). Read again
  *  whenever the facts grew. */
 export function hits (f: RecognitionFacts, above: Above): Array<{ pair: Pair, via: string }> {
   const out: Array<{ pair: Pair, via: string }> = []
+  const now = heads(f, above)
   for (const t of sorted(Object.keys(f.probes))) {
     if (!f.tuples.includes(t)) continue
     for (const named of f.probes[t]) {
       if (named === t || !f.tuples.includes(named)) continue
       const pair = pairOf(t, named)
       if (Object.hasOwn(f.owed, pair) || out.some((h) => h.pair === pair)) continue
-      if (admitted(f, t, named) || provenHead(f, above, t, named)) out.push({ pair, via: t })
+      if (admitted(f, t, named) || provenHead(f, now, t, named)) out.push({ pair, via: t })
     }
   }
   return out
@@ -119,14 +128,16 @@ export function withHits (f: RecognitionFacts, above: Above): RecognitionFacts {
   const found = hits(f, above)
   if (!found.length) return f
   const owed = { ...f.owed }
-  for (const h of found) owed[h.pair] = h.via
+  for (const h of found) owed[h.pair] = [h.via]
   return { ...f, owed }
 }
 
-/** R6, R7: whether the counterpart's mapping over `pair` is verified here:
- *  both tuples held, and the pair admitted or its own mapping taken on
- *  (the hit decided, also where the head changed since). */
-export function verifies (f: RecognitionFacts, pair: Pair): boolean {
+/** R6, R7: whether the counterpart's mapping over `pair` can be verified
+ *  here by the rule: both tuples held, and the pair admitted or its own
+ *  mapping taken on (the hit decided, also where the head changed since).
+ *  That the mapping proves the keys of both tuples is the holder's to
+ *  check. */
+export function canVerify (f: RecognitionFacts, pair: Pair): boolean {
   const [x, y] = tuplesOf(pair)
   return f.tuples.includes(x) && f.tuples.includes(y) && (admitted(f, x, y) || Object.hasOwn(f.owed, pair))
 }
@@ -135,14 +146,15 @@ export function verifies (f: RecognitionFacts, pair: Pair): boolean {
  *  `via`, was verified: the pair united, the own mapping over it taken on
  *  (on `via`, unless another tuple is named for it already). */
 export function withUnited (f: RecognitionFacts, pair: Pair, via: string): RecognitionFacts {
-  if (!verifies(f, pair)) throw new Error(`recognition: ${pair} is not verified on these facts`)
-  return { ...f, united: sorted([...f.united, pair]), owed: Object.hasOwn(f.owed, pair) ? f.owed : { ...f.owed, [pair]: via } }
+  if (!canVerify(f, pair)) throw new Error(`recognition: ${pair} cannot be verified on these facts`)
+  return { ...f, united: sorted([...f.united, pair]), owed: Object.hasOwn(f.owed, pair) ? f.owed : { ...f.owed, [pair]: [via] } }
 }
 
 /** R8: the pairs whose mapping is still owed: taken on, not acknowledged,
  *  and not settled by a path of proven pairs between its two tuples (the
  *  counterpart holds them in one relationship already). `all`: every
- *  tuple of the two people, held here or not. */
+ *  tuple of the two people, held here or not; it must name every tuple
+ *  a proven pair ends on, or a path through one left out is not seen. */
 export function outstanding (f: RecognitionFacts, all: readonly string[] = f.tuples): Pair[] {
   const proven = f.united.filter((p) => f.acknowledged.includes(p))
   const joined = relationships(all, proven)
