@@ -11,7 +11,10 @@ Codec 8: an encounter record says when the counterpart holds the own credential.
   the record keeps the fact.
 - The stored state is codec 8. A codec-7 state is read through a migration that changes the version
   alone; no record written before carries the member, also where its document was acknowledged then.
-  A state written by this version is not read by an earlier one (`codec-unknown`).
+  A state written by this version is not read by an earlier one (`codec-newer`).
+- A record with `outAcked` and no own credential (`out: null`) is refused by the decoder and by the
+  schema: an acknowledgement needs what was acknowledged, and a credential issued later would otherwise
+  count as acknowledged before its first ack.
 - `schemas/holder-state-v8.schema.json` and the type `HolderStateV8` are published with the package.
 
 ## 0.41.0

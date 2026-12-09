@@ -388,11 +388,20 @@ const heldCredential = obj({ digest: str, credential: anyObj })
 /** an encounter record of codec n: from codec 8 on, it may carry
  *  `outAcked: true` (the counterpart acknowledged the document that
  *  carried the own credential) */
-const enactmentRecordOf = (n: number): V => obj({
+const enactmentRecordShape = (n: number): V => obj({
   ceremony: str, own: str, tCh: millis, peer: str, counterpart: str, card: anyObj, bind: str, at: millis, label: str, relId: str,
   role: lit('scanner', 'displayer'), out: nullable(heldCredential), in: nullable(heldCredential),
   thread: nullable(str), bundleDigest: nullable(str), threads: rec(str), sentCard: nullable(anyObj), counterPending: bool,
 }, n >= 8 ? { outAcked: lit(true) } : {})
+/** and an acknowledgement needs what was acknowledged: `outAcked` only beside an own credential */
+const enactmentRecordOf = (n: number): V => {
+  const shape = enactmentRecordShape(n)
+  return (x, p) => {
+    shape(x, p)
+    const r = x as { out: unknown, outAcked?: unknown }
+    if (r.outAcked !== undefined && r.out === null) fail(`${p}.outAcked`, 'acknowledged without an own credential')
+  }
+}
 
 const introAct = obj({
   key: str, act: str, role: lit('requester', 'mediator', 'target'),
