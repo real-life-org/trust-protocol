@@ -110,14 +110,15 @@ export const travelsOn = (f: RecognitionFacts, pair: Pair): string | undefined =
  *  whenever the facts grew. */
 export function hits (f: RecognitionFacts, above: Above): Array<{ pair: Pair, via: string }> {
   const out: Array<{ pair: Pair, via: string }> = []
+  const found = new Set<Pair>()
   const now = heads(f, above)
   for (const t of sorted(Object.keys(f.probes))) {
     if (!f.tuples.includes(t)) continue
     for (const named of f.probes[t]) {
       if (named === t || !f.tuples.includes(named)) continue
       const pair = pairOf(t, named)
-      if (Object.hasOwn(f.owed, pair) || out.some((h) => h.pair === pair)) continue
-      if (admitted(f, t, named) || provenHead(f, now, t, named)) out.push({ pair, via: t })
+      if (Object.hasOwn(f.owed, pair) || found.has(pair)) continue
+      if (admitted(f, t, named) || provenHead(f, now, t, named)) { found.add(pair); out.push({ pair, via: t }) }
     }
   }
   return out

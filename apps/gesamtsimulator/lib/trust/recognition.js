@@ -80,6 +80,7 @@ export const travelsOn = (f, pair) => sorted(f.owed[pair] ?? [])[0];
  *  whenever the facts grew. */
 export function hits(f, above) {
     const out = [];
+    const found = new Set();
     const now = heads(f, above);
     for (const t of sorted(Object.keys(f.probes))) {
         if (!f.tuples.includes(t))
@@ -88,10 +89,12 @@ export function hits(f, above) {
             if (named === t || !f.tuples.includes(named))
                 continue;
             const pair = pairOf(t, named);
-            if (Object.hasOwn(f.owed, pair) || out.some((h) => h.pair === pair))
+            if (Object.hasOwn(f.owed, pair) || found.has(pair))
                 continue;
-            if (admitted(f, t, named) || provenHead(f, now, t, named))
+            if (admitted(f, t, named) || provenHead(f, now, t, named)) {
+                found.add(pair);
                 out.push({ pair, via: t });
+            }
         }
     }
     return out;
