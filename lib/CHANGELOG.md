@@ -2,7 +2,8 @@
 
 ## 0.42.0
 
-Codec 8: an encounter record says when the counterpart holds the own credential.
+A request to confirm an encounter is asked only while a confirmation would change something. Codec 8:
+an encounter record says when the counterpart holds the own credential.
 
 - `EnactmentRecord.outAcked` (`true`, or absent): the counterpart acknowledged the document that
   carried the record's own credential, a scanner's bundle or a displayer's counter-step document. It is
@@ -16,6 +17,29 @@ Codec 8: an encounter record says when the counterpart holds the own credential.
   schema: an acknowledgement needs what was acknowledged, and a credential issued later would otherwise
   count as acknowledged before its first ack.
 - `schemas/holder-state-v8.schema.json` and the type `HolderStateV8` are published with the package.
+- A displayer's `encounter-confirm` prompt opens with its record, on a fresh tuple of which nothing says
+  yet whose relationship it continues. Once the continuity chained that tuple onto a relationship that is
+  settled both ways, the sweep `encounter.deadPrompts` ends the prompt with the next `resume`: without a
+  decision and without an event, like the prompt of a deactivated tuple. Before, every later meeting of
+  two people who had confirmed each other asked again, and the answer changed nothing the views show. A
+  decision that still names the prompt is answered `unknown-prompt`; one that arrives before the sweep is
+  taken.
+- Settled both ways, read over the records on the tuples of the relationship that belong to the
+  prompt's entry: one holds the counterpart's credential, and one holds the own credential
+  acknowledged (`outAcked`). So the request stays
+  - where the own credential was not acknowledged: its document failed, is still on the way, or the
+    adapter reported it delivered and no ack came. The counterpart is not known to be verified then,
+    and the request of the later meeting is what repairs it;
+  - for records written before codec 8, which carry no acknowledgement: such a relationship asks
+    once more, and the accept of that request settles it;
+  - under an entry that shows only the counterpart's credential, also where the relationship stands
+    behind a second entry that is verified both ways (Trust 2145);
+  - for a contact merged by hand into one verified both ways: a merge does not show that the two are
+    one relationship.
+- Nothing is issued for a record whose request ended this way: the scanner holds no credential of the
+  displayer for that later meeting. `ContactView.verification` is formed per contact over all its
+  records and stays `mutual`.
+
 
 ## 0.41.0
 
