@@ -15,3 +15,12 @@ export type HolderStateMatchesSchema = Both<Omit<HolderState, 'codec'>, Omit<Hol
   : never
 const holds: HolderStateMatchesSchema = true
 void holds
+
+// An optional member one of the two lacks does not break assignability, so
+// the members of an encounter record are also held against each other by
+// name: a member the schema drops, or state.ts adds alone, fails the build.
+type RecordOf<S> = S extends { encounter: { records: Record<string, infer R> } } ? R : never
+type SameKeys<A, B> = [keyof A] extends [keyof B] ? ([keyof B] extends [keyof A] ? true : never) : never
+export type EncounterRecordMembersMatch = SameKeys<RecordOf<HolderState>, RecordOf<HolderStateV8>>
+const members: EncounterRecordMembersMatch = true
+void members

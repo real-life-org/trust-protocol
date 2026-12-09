@@ -2,4 +2,6 @@
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
 const holds = true;
 void holds;
+const members = true;
+void members;
 export {};

@@ -4428,7 +4428,19 @@
         "sentCard",
         "counterPending"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "required": [
+          "outAcked"
+        ]
+      },
+      "then": {
+        "properties": {
+          "out": {
+            "$ref": "#/$defs/HeldCredential"
+          }
+        }
+      }
     },
     "IntroAct": {
       "type": "object",
