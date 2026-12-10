@@ -46,8 +46,11 @@
 //     (2145, 2146); where one holds none, it folds into the other as an
 //     alias (2160 settings), Eo surviving where neither does. The leading
 //     tuple's entryId names the entry that takes the verifications; every
-//     other tuple keeps its own. Those entries settle their anchor heads
-//     on what the united relationship holds (6560)
+//     other tuple keeps its owner: the entry its entryId named, or the
+//     one that entry folded into, which the fold writes into every tuple
+//     that named it (trust/entries.ts rewriteIdentity). The entries of the
+//     two heads settle their anchor heads on what the united relationship
+//     holds (6560)
 //   - owed after: the anchor mapping on the head where the class is on and
 //     nothing went out on it, or the two were issued under different
 //     community anchors (6980, 6985); the profile (6465); a merge the

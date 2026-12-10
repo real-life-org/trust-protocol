@@ -542,12 +542,7 @@ export const mergeDuty = (bound) => ({
 /** The chain aliases of a relationship (2090): the identities of the
  *  husks chained into it. */
 export function chainAliases(state, relId) {
-    const out = [];
-    for (const r of Object.values(state.relationships)) {
-        if (r.chainedInto === relId)
-            out.push(r.contactId, ...chainAliases(state, r.id));
-    }
-    return unique(out).sort(cmp);
+    return unique(husksOf(state, relId).map((id) => state.relationships[id].contactId)).sort(cmp);
 }
 /**
  * The identity an entry takes when the relationship whose identity it was

@@ -525,11 +525,7 @@ export const mergeDuty = (bound: bigint): DutyHandler => ({
 /** The chain aliases of a relationship (2090): the identities of the
  *  husks chained into it. */
 export function chainAliases (state: Readonly<HolderState>, relId: string): string[] {
-  const out: string[] = []
-  for (const r of Object.values(state.relationships)) {
-    if (r.chainedInto === relId) out.push(r.contactId, ...chainAliases(state, r.id))
-  }
-  return unique(out).sort(cmp)
+  return unique(husksOf(state, relId).map((id) => state.relationships[id].contactId)).sort(cmp)
 }
 
 /**

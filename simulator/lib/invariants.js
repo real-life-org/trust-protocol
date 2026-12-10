@@ -547,14 +547,28 @@ function headsViolations(v, before, after) {
         if (r.chainedInto !== null && Object.hasOwn(before.relationships, r.id) && before.relationships[r.id].chainedInto === null)
             into.set(r.id, r.chainedInto);
     }
-    const chains = new Set(into.values());
-    // of each pair, the place that leaves: that of the relationship whose head no longer leads
+    // the relationship each one taken in ended in, through every union of this commit
+    const endOf = (id) => { let at = id; const seen = new Set(); while (into.has(at) && !seen.has(at)) {
+        seen.add(at);
+        at = into.get(at);
+    } return at; };
+    const chains = new Set([...into.keys()].map(endOf));
+    // of those that became one, the place that stays is that of the one whose
+    // head leads the result; every other place leaves
     const left = new Set();
-    for (const [husk, chain] of into)
-        left.add(before.relationships[husk].activeHead === after.relationships[chain]?.activeHead ? chain : husk);
+    const stays = new Map();
+    for (const end of chains) {
+        const led = after.relationships[end]?.activeHead;
+        const members = [end, ...[...into.keys()].filter((h) => endOf(h) === end)];
+        const keeper = members.find((m) => Object.hasOwn(before.relationships, m) && before.relationships[m].activeHead === led) ?? end;
+        for (const m of members)
+            if (m !== keeper)
+                left.add(m);
+        stays.set(keeper, end);
+    }
     const inAfter = new Set(after.entryOrder.heads);
     const inBefore = new Set(before.entryOrder.heads);
-    const kept = before.entryOrder.heads.filter((id) => !left.has(id)).map((id) => into.get(id) ?? id).filter((id) => inAfter.has(id));
+    const kept = before.entryOrder.heads.filter((id) => !left.has(id)).map((id) => stays.get(id) ?? id).filter((id) => inAfter.has(id));
     const a = after.entryOrder.heads;
     const added = a.slice(kept.length);
     if (jcs(a.slice(0, kept.length)) !== jcs(kept) || added.some((id) => inBefore.has(id) && !chains.has(id))) {
