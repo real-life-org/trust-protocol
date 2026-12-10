@@ -482,21 +482,22 @@ function positionViolations (v: Violation[], before: Readonly<HolderState>, afte
 }
 
 /** The relationships taken in by this commit (live before, a husk after),
- *  each with the relationship it ended in, through every union of the
- *  commit: one taken into a relationship that was itself taken in ended
- *  where that one did. Every check that reads what a union carried over
- *  asks here. */
-function takenIn (before: Readonly<HolderState>, after: Readonly<HolderState>): Map<string, string> {
+ *  each with the way it went: the relationship it was taken into, the one
+ *  that one was taken into in the same commit, and so on to the one it
+ *  ended in (the last). Every check that reads what a union carried over
+ *  asks here: what a relationship carried went along its way and nowhere
+ *  else. */
+function takenIn (before: Readonly<HolderState>, after: Readonly<HolderState>): Map<string, string[]> {
   const step = new Map<string, string>()
   for (const r of Object.values(after.relationships)) {
     if (r.chainedInto !== null && Object.hasOwn(before.relationships, r.id) && before.relationships[r.id].chainedInto === null) step.set(r.id, r.chainedInto)
   }
-  const out = new Map<string, string>()
+  const out = new Map<string, string[]>()
   for (const id of step.keys()) {
-    let at = id
-    const seen = new Set<string>()
-    while (step.has(at) && !seen.has(at)) { seen.add(at); at = step.get(at)! }
-    out.set(id, at)
+    const way: string[] = []
+    const seen = new Set([id])
+    for (let at = step.get(id); at !== undefined && !seen.has(at); at = step.get(at)) { seen.add(at); way.push(at) }
+    out.set(id, way)
   }
   return out
 }
@@ -509,8 +510,8 @@ function takenIn (before: Readonly<HolderState>, after: Readonly<HolderState>): 
  */
 function headsViolations (v: Violation[], before: Readonly<HolderState>, after: Readonly<HolderState>): void {
   const into = takenIn(before, after)
-  const endOf = (id: string): string => into.get(id) ?? id
-  const chains = new Set(into.values())
+  const endOf = (id: string): string => into.get(id)?.at(-1) ?? id
+  const chains = new Set([...into.keys()].map(endOf))
   // of those that became one, the place that stays is that of the one whose
   // head leads the result; every other place leaves
   const left = new Set<string>()
@@ -740,11 +741,10 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
   }
   for (const r of after.messages.blocked) {
     if (before.messages.blocked.includes(r) || (op.kind === 'act' && (op.command === 'message.block' || op.command === 'trust.merge')) || op.kind === 'resume') continue
-    // a union: the relationship that stays takes the block of one it took
-    // in, through every union of the commit, and so does one that took a
-    // blocked one in before it was taken in itself (6030)
-    const into = takenIn(before, after)
-    const absorbed = [...into].some(([h, end]) => end === (into.get(r) ?? r) && before.messages.blocked.includes(h))
+    // a union: a relationship takes the block of one it took in (6030); a
+    // blocked relationship hands its block to every relationship on its
+    // way through the unions of the commit, and to no other
+    const absorbed = [...takenIn(before, after)].some(([h, way]) => way.includes(r) && before.messages.blocked.includes(h))
     if (!absorbed) v.push({ invariant: 'messages', detail: `the block of ${r} set by ${op.kind}` })
   }
   // a held group stays; a member stays on the holder's roster unless the
