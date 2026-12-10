@@ -96,7 +96,7 @@ import { blockedRel, withBlocked, withoutRelationships } from '../message/holder
 import type { CommandDef, DutyHandler, EventDraft, IdentityRename, Refusal, Applied } from '../engine.js'
 import type { ClassOnDuty, Contact, Dec, Duty, HolderState, MergeDuty, Prompt, ReissueMappingDuty, Relationship, Setting, StarPair, TrustClass, Tuple } from '../state.js'
 import {
-  CLASSES, anchorSet, classOnToward, conflicts, entryOf, entryRelationships, feeding, findContact, joins, lags, liveRel, newestHeads, newestOf, supersededIn,
+  CLASSES, anchorSet, classOnToward, conflicts, entryOf, entryRelationships, feeding, findContact, husksOf, joins, lags, liveRel, newestHeads, newestOf, supersededIn,
 } from './state.js'
 import { viewDigest } from './star.js'
 import { dropOff, followClasses } from './duties.js'
@@ -531,10 +531,6 @@ export function chainAliases (state: Readonly<HolderState>, relId: string): stri
   }
   return unique(out).sort(cmp)
 }
-
-/** The husks chained into `relId`, transitively. */
-const husksOf = (state: Readonly<HolderState>, relId: string): string[] =>
-  Object.values(state.relationships).filter((r) => r.chainedInto === relId).flatMap((r) => [r.id, ...husksOf(state, r.id)])
 
 /**
  * The identity an entry takes when the relationship whose identity it was

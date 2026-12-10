@@ -595,6 +595,7 @@
   "groupsView",
   "heldAnchors",
   "heldOf",
+  "husksOf",
   "identityModule",
   "inboxView",
   "introductionModule",
@@ -642,6 +643,7 @@
   "sealedOn",
   "settleHead",
   "splitOff",
+  "standingRequest",
   "starView",
   "stateViolations",
   "substitutePrior",
@@ -652,6 +654,7 @@
   "trustModule",
   "trusted",
   "tupleByLabel",
+  "unite",
   "viewDigest",
   "withLabel",
   "withPairNonce"

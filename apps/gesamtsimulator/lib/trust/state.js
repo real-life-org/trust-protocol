@@ -88,6 +88,27 @@ export const liveRel = (r) => {
     const t = activeTuple(r);
     return r.chainedInto === null && t !== undefined && !t.deactivated;
 };
+/** The husks taken into `relId` (6a.4), those taken into them before
+ *  included: a relationship that had taken others in and is then taken in
+ *  itself keeps them chained into it, so its husks are read through.
+ *  Each once, `relId` itself never (a state that chains in a circle ends
+ *  the reading, it does not loop). */
+export function husksOf(state, relId) {
+    const out = [];
+    const seen = new Set([relId]);
+    const todo = [relId];
+    while (todo.length) {
+        const into = todo.pop();
+        for (const r of Object.values(state.relationships)) {
+            if (r.chainedInto !== into || seen.has(r.id))
+                continue;
+            seen.add(r.id);
+            out.push(r.id);
+            todo.push(r.id);
+        }
+    }
+    return out;
+}
 /**
  * The entry a relationship's verifications go to (2145): the one its
  * active tuple's entryId names, by id or alias, else the one its own

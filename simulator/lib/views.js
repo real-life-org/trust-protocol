@@ -70,7 +70,8 @@
 //   - deliveryStatus(x) lists the outbox items whose digest or threadId is
 //     x, by first submission, then digest; an unknown x lists none
 //   - relationships: the entry's own (relIds), in that order; chainedFrom
-//     the husks chained into each (chainedInto), by id; carrierNonce the
+//     the husks chained into each (chainedInto), those taken into them
+//     before included, by id; carrierNonce the
 //     canonical register entry under the relationship's id;
 //     counterpartDeliveryHints the deliveryHints of the counterparty card
 //     on the record of the relationship's first tuple, whose relId is the
@@ -85,7 +86,7 @@
 //   - a contact without a relationship breaks an invariant and throws
 import { freezeDeep } from './util-freeze.js';
 import { heldOf, triasOf, sharedConnectOriginOf, sharedConnectIndex } from './state.js';
-import { CLASSES, activeTuple, classOn, findContact, joinedMark, lags, trusted as isTrusted, tupleByLabel } from './trust/state.js';
+import { CLASSES, activeTuple, classOn, findContact, husksOf, joinedMark, lags, trusted as isTrusted, tupleByLabel } from './trust/state.js';
 import { sealedOn } from './trust/group-star.js';
 import { classOfDuty } from './trust/duties.js';
 import { messageChannel } from './message/holder.js';
@@ -161,7 +162,7 @@ const relationshipView = (state, r, rix, scix) => {
     const hints = firstHints(r, rix, scix);
     return {
         id: r.id, tuples: r.tuples.length,
-        chainedFrom: Object.values(state.relationships).filter((x) => x.chainedInto === r.id).map((x) => x.id).sort(cmp),
+        chainedFrom: husksOf(state, r.id).sort(cmp),
         ...(n ? { carrierNonce: { nonce: n.nonce, generation: n.generation } } : {}),
         ...(hints ? { counterpartDeliveryHints: hints } : {}),
     };

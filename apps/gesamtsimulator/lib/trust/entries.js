@@ -95,7 +95,7 @@
 // extends opens no merge, while the same relationships arriving the other
 // way round can (test/trust-ported.test.mjs, "the other direction").
 import { blockedRel, withBlocked, withoutRelationships } from '../message/holder.js';
-import { CLASSES, anchorSet, classOnToward, conflicts, entryOf, entryRelationships, feeding, findContact, joins, lags, liveRel, newestHeads, newestOf, supersededIn, } from './state.js';
+import { CLASSES, anchorSet, classOnToward, conflicts, entryOf, entryRelationships, feeding, findContact, husksOf, joins, lags, liveRel, newestHeads, newestOf, supersededIn, } from './state.js';
 import { viewDigest } from './star.js';
 import { dropOff, followClasses } from './duties.js';
 import { isKnownDuty } from '../codec.js';
@@ -549,8 +549,6 @@ export function chainAliases(state, relId) {
     }
     return unique(out).sort(cmp);
 }
-/** The husks chained into `relId`, transitively. */
-const husksOf = (state, relId) => Object.values(state.relationships).filter((r) => r.chainedInto === relId).flatMap((r) => [r.id, ...husksOf(state, r.id)]);
 /**
  * The identity an entry takes when the relationship whose identity it was
  * leaves (2100): its oldest remaining relationship's in entry-commit order

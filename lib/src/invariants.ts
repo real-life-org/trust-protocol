@@ -107,8 +107,9 @@
 //               it leaves only with the entry, merged into one at an
 //               earlier position or departed, and is never assigned again;
 //               nextPos never falls; entryOrder.heads only appends, a
-//               departed relationship leaving it and a chaining moving the
-//               chain into the appended relationship's place (2180)
+//               departed relationship leaving it and a relationship that
+//               took another in standing where the one whose head leads
+//               it stood (2180)
 //   bindings    a second binding for one anchor arises only where a
 //               chaining appended a tuple in this commit (6610, the union of
 //               4c); a relationship's held anchor head moves only along the
@@ -481,8 +482,9 @@ function positionViolations (v: Violation[], before: Readonly<HolderState>, afte
 
 /**
  * 2180: entryOrder.heads only appends, except that a departed relationship
- * leaves it and a chaining puts the chain in the appended relationship's
- * place (the chain's own place leaves).
+ * leaves it and a relationship that took another in stands where the one
+ * whose head leads it stood (a chain append: in the appended relationship's
+ * place); the other's place leaves.
  */
 function headsViolations (v: Violation[], before: Readonly<HolderState>, after: Readonly<HolderState>): void {
   const into = new Map<string, string>()
@@ -490,9 +492,12 @@ function headsViolations (v: Violation[], before: Readonly<HolderState>, after: 
     if (r.chainedInto !== null && Object.hasOwn(before.relationships, r.id) && before.relationships[r.id].chainedInto === null) into.set(r.id, r.chainedInto)
   }
   const chains = new Set(into.values())
+  // of each pair, the place that leaves: that of the relationship whose head no longer leads
+  const left = new Set<string>()
+  for (const [husk, chain] of into) left.add(before.relationships[husk].activeHead === after.relationships[chain]?.activeHead ? chain : husk)
   const inAfter = new Set(after.entryOrder.heads)
   const inBefore = new Set(before.entryOrder.heads)
-  const kept = before.entryOrder.heads.filter((id) => !chains.has(id)).map((id) => into.get(id) ?? id).filter((id) => inAfter.has(id))
+  const kept = before.entryOrder.heads.filter((id) => !left.has(id)).map((id) => into.get(id) ?? id).filter((id) => inAfter.has(id))
   const a = after.entryOrder.heads
   const added = a.slice(kept.length)
   if (jcs(a.slice(0, kept.length)) !== jcs(kept) || added.some((id) => inBefore.has(id) && !chains.has(id))) {
