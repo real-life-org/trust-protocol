@@ -137,6 +137,27 @@
 //     before it and counts as the answer
 //     The outbox's retries of an issued report run to their horizon like
 //     superseded star salts; the record side rejects a lower revision
+//   - a tuple keeps two things nothing reads yet (codec 9), for recognition
+//     as a rule over facts (trust/recognition.ts): `candidates`, the prior
+//     candidates by label as openTuple froze them, which no substitution
+//     touches; and `probeIn.kept`, the counterpart's highest completed
+//     probe with its blinded values and the time it completed, replaced by
+//     the next completed probe and left in place when the tuple is
+//     deactivated. Neither is sent, and neither changes what is matched,
+//     chosen or chained. What is kept is the last completed probe, not
+//     everything a probe ever named: the probe duty builds a retried probe
+//     from `priorCandidates` as the substitution left them (prepareProbe),
+//     so where a prior was replaced between two probes of one tuple, the
+//     later one blinds the head in its place and the receiver keeps that
+//     (test/recognition-legacy.test.mjs, "a retried probe"). The stored
+//     state now holds a completed probe's blinded values, which it dropped
+//     before: whoever reads two stored states of one tuple with two
+//     probes sees which values both carry (the candidates; the padding is
+//     fresh), without a key. A kept probe leaves with the first tick after
+//     KEPT_PROBE_MS since it completed (retainKept): the time the holder
+//     keeps an address key nobody used (Delivery §7, P90D). A probe is
+//     about 12 KB of blinded values per chunk as stored, and one arrives on every
+//     tuple opened
 //   - tick keeps the address key of a deactivated prior tuple while a live
 //     fresh tuple whose flow is open names it among its prior candidates
 //     (continuityKeys, the engine's keepKeys): mac1 needs it (6970)
@@ -271,6 +292,10 @@ import { TASK_NAMESPACE } from '../task-uri.js'
 /** The registered task types of 6a (Delivery §4.4, 6810). */
 export const CONTINUITY_PROBE_TYPE = TASK_NAMESPACE + 'continuity-probe/0.1'
 export const CONTINUITY_MAPPING_TYPE = TASK_NAMESPACE + 'continuity-mapping/0.1'
+
+/** How long a completed probe of the counterpart is kept on its tuple:
+ *  the key retention of Delivery §7 (P90D). */
+export const KEPT_PROBE_MS = 90 * 86_400_000
 
 /** The testing module's command (./testing). */
 export const NEW_TUPLE = 'continuity.newTuple'
@@ -407,6 +432,8 @@ export function openTuple (state: Readonly<HolderState>, i: NewTupleInput, rkid:
   const tuple = emptyTuple({
     ownPairLabel: i.ownPairLabel, counterpartAnchor: i.counterpartAnchor, counterpartKeyAgreement: i.counterpartKeyAgreement, rkid,
     entryId: i.contactId, priorCandidates,
+    // the set as it is opened, kept beside the one the substitution rewrites (follow-up 17)
+    candidates: priorCandidates.map((pc) => pc.ownPairLabel).sort(cmp),
   })
   const rel: Relationship = {
     id: i.relId, contactId: i.contactId, tuples: [tuple], activeHead: i.ownPairLabel, earliestAnchor: null, links: [], bindings: {},
@@ -850,7 +877,7 @@ type ProbePlan =
   | { kind: 'repeat' }
   | { kind: 'hold', label: string, assembly: NonNullable<Tuple['probeIn']['assembly']> }
   | { kind: 'discard', label: string, probe: Dec, reason: 'resource-limit' | 'rejected', ref: string }
-  | { kind: 'complete', label: string, probe: Dec, matches: string[], record: boolean, issues: Issue[] }
+  | { kind: 'complete', label: string, probe: Dec, blinded: string[], matches: string[], record: boolean, issues: Issue[] }
 
 const maxDec = (a: Dec, b: Dec): Dec => (BigInt(a) >= BigInt(b) ? a : b)
 
@@ -908,7 +935,7 @@ function probeTask (bound: bigint, limit: number): TaskHandler<ProbeChunk, Probe
         const i = await prepareIssue(ctx, label, m)
         if (i) issues.push(i)
       }
-      return { kind: 'complete', label, probe: body.probe, matches, record, issues }
+      return { kind: 'complete', label, probe: body.probe, blinded: union, matches, record, issues }
     },
     apply (state, prepared, _doc, arrival): Applied | TaskDiscarded {
       const p = prepared.value
@@ -918,8 +945,9 @@ function probeTask (bound: bigint, limit: number): TaskHandler<ProbeChunk, Probe
         // 5365, 5366: the assembly dropped, its probe the lower bound; the completed one stays
         return { discarded: true, reason: p.reason, ref: p.ref, state: withTuple(state, p.label, (t) => ({ ...t, probeIn: { ...t.probeIn, assembly: null, lowerBound: maxDec(t.probeIn.lowerBound, p.probe) } })) }
       }
-      // 6690: the highest completed probe, in the completing chunk's commit
-      let next = withTuple(state, p.label, (t) => ({ ...t, probeIn: { ...t.probeIn, hwm: p.probe, assembly: null } }))
+      // 6690: the highest completed probe, in the completing chunk's commit, and kept as it arrived:
+      // what it blinds is looked up today against the candidates of this moment and never again
+      const next = withTuple(state, p.label, (t) => ({ ...t, probeIn: { ...t.probeIn, hwm: p.probe, assembly: null, kept: { probe: p.probe, blinded: p.blinded, at: arrival.when } } }))
       if (!p.matches.length) return { state: next }                                 // 6260: honestly a new relationship
       const t = tupleByLabel(next, p.label)!.tuple
       if (p.record) {
@@ -1036,11 +1064,36 @@ function mappingTask (bound: bigint): TaskHandler<ContinuityMapping, MappingPlan
 const answered = (state: HolderState, label: string): HolderState =>
   dropDuty(withTuple(state, label, (y) => ({ ...y, continuityOut: { ...y.continuityOut, aligned: true } })), mappingDutyId(label))
 
+// ── what is kept, and until when ───────────────────────────────────────
+
+/** A kept probe leaves once `when` lies after the time it completed plus
+ *  KEPT_PROBE_MS; the highest completed sequence (`hwm`) stays. */
+export function retainKept (state: Readonly<HolderState>, when: Millis): HolderState {
+  const over = (t: Readonly<Tuple>): boolean => t.probeIn.kept !== null && t.probeIn.kept.at + KEPT_PROBE_MS < when
+  // one copy of the relationships however many let a probe go (a first tick after a long pause lets many)
+  let relationships: HolderState['relationships'] | null = null
+  for (const rel of Object.values(state.relationships)) {
+    if (!rel.tuples.some(over)) continue
+    relationships ??= { ...state.relationships }
+    relationships[rel.id] = { ...rel, tuples: rel.tuples.map((t) => (over(t) ? { ...t, probeIn: { ...t.probeIn, kept: null } } : t)) }
+  }
+  return relationships === null ? state as HolderState : { ...state, relationships }
+}
+
+/** When retainKept lets a probe go (the timer contract). */
+export function keptDeadlines (state: Readonly<HolderState>): Millis[] {
+  const out: Millis[] = []
+  for (const rel of Object.values(state.relationships)) for (const t of rel.tuples) if (t.probeIn.kept !== null) out.push(t.probeIn.kept.at + KEPT_PROBE_MS + 1)
+  return out
+}
+
 // ── the module's parts ─────────────────────────────────────────────────
 
 /** What trustModule registers for continuity. */
-export function continuityParts (bound: bigint, limit: number): Pick<HolderModule, 'tasks' | 'duties' | 'acks' | 'failures' | 'ownRetries' | 'keepKeys'> {
+export function continuityParts (bound: bigint, limit: number): Pick<HolderModule, 'tasks' | 'duties' | 'acks' | 'failures' | 'ownRetries' | 'keepKeys' | 'retain' | 'deadlines'> {
   return {
+    retain: retainKept,
+    deadlines: keptDeadlines,
     ownRetries: [CONTINUITY_PROBE_TYPE],
     keepKeys: continuityKeys,
     tasks: { [CONTINUITY_PROBE_TYPE]: probeTask(bound, limit), [CONTINUITY_MAPPING_TYPE]: mappingTask(bound) },

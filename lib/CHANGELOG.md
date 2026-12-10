@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.43.0
+
+Codec 9: a tuple keeps its candidates as opened and the counterpart's completed probe.
+
+- `Tuple.candidates`: the own pair labels of the tuple's prior candidates as they stood when it was
+  opened, a sorted set that never names the tuple itself. It is written once and never changed; the
+  candidate substitution rewrites `priorCandidates` and leaves it as it is.
+- `Tuple.probeIn.kept` (`KeptProbe`, or `null`): the counterpart's highest completed probe as it
+  arrived, its sequence (`probe`), the blinded values of all its chunks as a sorted set (`blinded`) and
+  when its last chunk was taken (`at`). The next completed probe replaces it; a deactivated tuple keeps
+  it. It leaves with the first `tick` more than 90 days after it completed (the key retention of Delivery §7);
+  `null` before a probe completed and after it left.
+- What is kept is the last completed probe, not everything a probe on the tuple ever named. The probe
+  duty builds a retried probe from `priorCandidates` as the candidate substitution left them: where a
+  prior was replaced between two probes of one tuple, the later probe blinds the head in its place, and
+  the receiver keeps the later one.
+- The stored state now holds the blinded values of a completed probe, which it dropped before. Whoever
+  reads two stored states of one tuple that hold two probes sees which values both carry (the
+  candidates; the padding is fresh), without a key.
+- Nothing reads either member yet, and nothing on the wire changes.
+- A completed probe adds its blinded values to the stored state: about 12 KB per chunk (256 values of
+  44 characters; 12,076 bytes for the kept probe of one chunk in `test/fixtures/state-v9.json`).
+- The stored state is codec 9. A codec-8 state is read through a migration that sets `kept: null` on
+  every tuple and gives it as `candidates` what is left of its candidates: the label of every entry of
+  its prior-candidate set, and of every held tuple whose counterpart anchor such an entry names in
+  `replaces`, without the tuple's own label. Where the substitution put a chain's head in the place of a
+  prior candidate, the head is named also where the tuple was opened before the head existed; a replaced
+  prior candidate no longer held is not named. A probe completed before codec 9 is not kept.
+- A state written by this version is not read by an earlier one (`codec-newer`).
+- `schemas/holder-state-v9.schema.json` and the type `HolderStateV9` are published with the package.
+
 ## 0.42.0
 
 A request to confirm an encounter is asked only while a confirmation would change something. Codec 8:

@@ -923,7 +923,21 @@ A holder's state is pure JSON under a codec version. The Store port takes
 the state as opaque JSON and gives it back; the library decodes it
 (`decodeState`), the adapter never migrates.
 
-- **Codec 8** is the format this library writes: codec 7, and an
+- **Codec 9** is the format this library writes: codec 8, and every
+  tuple carries `candidates` (the own pair labels of its prior candidates
+  as they stood when it was opened, a sorted set that never names the
+  tuple itself, written once) and `probeIn.kept` (the counterpart's
+  highest completed probe as it arrived: its sequence, the blinded values
+  of all its chunks as a sorted set, and when its last chunk was taken;
+  `null` before a probe completed; it leaves with the first `tick` more than 90
+  days after it completed). Nothing reads either yet, and nothing
+  on the wire changes. A kept probe adds about 12 KB to the stored state
+  per chunk (256 blinded values). Codec 8 is read through a migration
+  that gives each tuple the labels of its prior-candidate set, and of each
+  held tuple whose counterpart anchor an entry of that set says it
+  replaced, as `candidates` (without the tuple's own label), and
+  `kept: null`.
+- **Codec 8** (lib 0.42.0): codec 7, and an
   encounter record may carry `outAcked: true` (the counterpart
   acknowledged the document that carried the own credential: a verified
   delivery-ack, never an adapter's report). Codec 7 is read through a
@@ -976,17 +990,18 @@ the state as opaque JSON and gives it back; the library decodes it
   invitation, the invite and accept of buffered evidence); text a person
   wrote never refuses a state. The app discards such a state and starts
   afresh.
-- `schemas/holder-state-v8.schema.json` (and `-v3` to `-v7` for the
+- `schemas/holder-state-v9.schema.json` (and `-v3` to `-v8` for the
   codecs it reads) describes the codec as a non-normative JSON Schema
-  (published with the package). The types `HolderStateV8` to
+  (published with the package). The types `HolderStateV9` to
   `HolderStateV3` (`./internal`) are generated from them
-  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV8`
+  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV9`
   against the library's `HolderState`, and the tests hold each schema
   against the codec's validator on the fixtures and on mutations of them.
   Rules only the codec states: a record's id equals its key, an
   envelope's `rkid` equals its recipient's `keyAgreement`, a set of
-  strings is sorted, and a service of `logins` keeps the rules of
-  `login/state` (`serviceViolations`: the DID names the SCID it stands
+  strings is sorted, a tuple is no candidate of itself, and a service of
+  `logins` keeps the rules of `login/state` (`serviceViolations`: the DID
+  names the SCID it stands
   under, the head is the `versionId` of entry `versions`, the identifier's
   log has numbered entries with the members of a log entry, the key counter
   is no greater than the entries after the first).
