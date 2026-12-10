@@ -34,9 +34,9 @@ const seqOut = () => ({ lastSalt: '0', exhausted: false, hwm: '0', snapshot: nul
 const seqIn = () => ({ hwm: '0', lowerBound: '0', assembly: null, accepted: null });
 /** A tuple with every per-tuple scope empty (6250: nothing migrates into it). */
 export const emptyTuple = (spec) => ({
-    priorCandidates: [],
+    priorCandidates: [], candidates: [],
     starOut: seqOut(), starIn: seqIn(), groupStarOut: seqOut(), groupStarIn: seqIn(),
-    probeOut: { seq: '0', inflight: {}, done: false }, probeIn: { hwm: '0', lowerBound: '0', assembly: null },
+    probeOut: { seq: '0', inflight: {}, done: false }, probeIn: { hwm: '0', lowerBound: '0', assembly: null, kept: null },
     continuityOut: { rev: '0', body: null, proof: null, sent: [], align: false, chosen: null, reported: null, aligned: false, due: null },
     continuityIn: { rev: '0', body: null, recordPrior: null },
     mappingOut: { rev: '0', body: null, underAnchor: null },

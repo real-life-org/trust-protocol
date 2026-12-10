@@ -596,7 +596,8 @@ export function trustModule(opts = {}) {
         failures: Object.freeze({ ...cont.failures }),
         ownRetries: cont.ownRetries,
         keepKeys: cont.keepKeys,
-        // in-flight deliveries whose outbox items are all gone leave on tick
-        retain: (state) => retainInflight(state),
+        // in-flight deliveries whose outbox items are all gone leave on tick, and a kept probe after its time
+        retain: (state, when) => cont.retain(retainInflight(state), when),
+        deadlines: cont.deadlines,
     });
 }

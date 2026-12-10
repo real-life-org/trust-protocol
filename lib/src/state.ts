@@ -290,6 +290,13 @@ export interface Tuple {
   /** the active-head tuples of the holder's relationships when this
    *  tuple was created, frozen (2300) */
   priorCandidates: TupleRef[]
+  /** the own pair labels of the prior candidates as they stood when this
+   *  tuple was opened, a sorted set: written once and never changed after.
+   *  `priorCandidates` is rewritten by the candidate substitution (spec
+   *  follow-up 17), and what it named before cannot be read back from it.
+   *  For a tuple opened before codec 9 the migration reads the set from
+   *  what is left (codec.ts, MIGRATIONS[8]). Nothing reads it yet */
+  candidates: string[]
   starOut: StarOut
   starIn: StarIn
   /** the group star's own scope and domain (5730) */
@@ -298,7 +305,7 @@ export interface Tuple {
   /** 6a.2: the own probe sequence of this tuple direction (6680), the
    *  probes in flight and whether one completed (its delivery acked) */
   probeOut: ProbeOut
-  probeIn: { hwm: Dec, lowerBound: Dec, assembly: Assembly | null }
+  probeIn: { hwm: Dec, lowerBound: Dec, assembly: Assembly | null, kept: KeptProbe | null }
   /** 6a.4: own continuity-mapping issuance (6300) and the open work on it */
   continuityOut: ContinuityOut
   /** 6a.4: verified continuity mapping; recordPrior frozen by 6290 */
@@ -328,6 +335,14 @@ export type ContinuityDue =
   | { kind: 'choice', prior: string, alts: string[] }
   | { kind: 'report', prior: string }
   | { kind: 'align', prior: string }
+
+/** The counterpart's highest completed probe on a tuple, as it arrived
+ *  (6690): its sequence, the blinded values of all its chunks in their
+ *  ascending order, and when its last chunk was taken. Kept from codec 9
+ *  on, so that a tuple held later can still be looked up in it; null
+ *  before a probe completed and for a probe completed before codec 9.
+ *  Nothing reads it yet */
+export interface KeptProbe { probe: Dec, blinded: string[], at: Millis }
 
 /** A probe's sender state (6680, 6830). */
 export interface ProbeOut {

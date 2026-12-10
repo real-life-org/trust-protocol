@@ -102,6 +102,12 @@
 //   tuples      a tuple new in this commit carries fresh per-tuple state:
 //               every salt, revision and sequence at 0, no baseline,
 //               assembly, in-flight entry or verified artifact (6250)
+//               and its candidates as opened are the labels of its
+//               prior-candidate set; the candidates of a tuple held
+//               before never change, and its kept probe (the highest
+//               completed one, under `salts`) is neither dropped nor
+//               replaced by a lower one; it leaves with a tick after
+//               KEPT_PROBE_MS since it completed
 //   positions   a position once assigned stays with its entry (2120,
 //               2190; after a split with what remains of it, 2080, 2100):
 //               it leaves only with the entry, merged into one at an
@@ -186,7 +192,7 @@ import { triasOf } from './state.js'
 import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } from './state.js'
 import { ADMISSION_BOUND, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
 import { classOfDuty, classOnId, hasArtifact, onFor, owedOn } from './trust/duties.js'
-import { CONTINUITY_MAPPING_TYPE, CONTINUITY_PROBE_TYPE } from './trust/continuity.js'
+import { CONTINUITY_MAPPING_TYPE, CONTINUITY_PROBE_TYPE, KEPT_PROBE_MS } from './trust/continuity.js'
 import { viewDigest } from './trust/star.js'
 import { isKnownDuty } from './codec.js'
 import type { HolderEvent } from './events.js'
@@ -247,6 +253,8 @@ function tupleViolations (v: Violation[], state: Readonly<HolderState>, r: Reado
   seqInViolations(v, `${where} starIn`, t.starIn, true)
   seqInViolations(v, `${where} groupStarIn`, t.groupStarIn, true)
   seqInViolations(v, `${where} probeIn`, { ...t.probeIn, accepted: null }, false)
+  // the kept probe is the highest completed one (6690)
+  if (t.probeIn.kept !== null && t.probeIn.kept.probe !== t.probeIn.hwm) v.push({ invariant: 'salts', detail: `${where}: the kept probe ${t.probeIn.kept.probe} is not the highest completed one (${t.probeIn.hwm})` })
 }
 
 function dutyViolations (v: Violation[], state: Readonly<HolderState>, d: Readonly<Duty>): void {
@@ -440,7 +448,9 @@ function freshViolations (t: Readonly<Tuple>): string[] {
   if (!seqOutFresh(t.groupStarOut)) out.push('groupStarOut')
   if (!seqInFresh(t.starIn)) out.push('starIn')
   if (!seqInFresh(t.groupStarIn)) out.push('groupStarIn')
-  if (!seqInFresh(t.probeIn)) out.push('probeIn')
+  if (!seqInFresh(t.probeIn) || t.probeIn.kept !== null) out.push('probeIn')
+  // opened with its candidates as they stand: the labels of its prior-candidate set (2300)
+  if (JSON.stringify(t.candidates) !== JSON.stringify(t.priorCandidates.map((pc) => pc.ownPairLabel).sort(cmp))) out.push('candidates')
   if (t.probeOut.seq !== '0' || Object.keys(t.probeOut.inflight).length || t.probeOut.done) out.push('probeOut')
   if (t.mappingOut.rev !== '0' || t.mappingOut.body !== null) out.push('mappingOut')
   if (t.mappingIn.rev !== '0' || t.mappingIn.body !== null) out.push('mappingIn')
@@ -805,6 +815,13 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     seqInTransition(v, `${label} starIn`, b.starIn, a.starIn)
     seqInTransition(v, `${label} groupStarIn`, b.groupStarIn, a.groupStarIn)
     seqInTransition(v, `${label} probeIn`, b.probeIn, a.probeIn)
+    // what a tuple keeps for recognition is never taken back: the candidates stay as opened, a kept probe is
+    // replaced only by one that completed after it
+    if (JSON.stringify(a.candidates) !== JSON.stringify(b.candidates)) v.push({ invariant: 'tuples', detail: `${label}: the candidates as opened changed` })
+    if (b.probeIn.kept !== null && a.probeIn.kept !== null && big(a.probeIn.kept.probe) < big(b.probeIn.kept.probe)) v.push({ invariant: 'salts', detail: `${label}: the kept probe fell` })
+    // it leaves with a tick after its time (trust/continuity.ts retainKept), and by nothing else
+    if (b.probeIn.kept !== null && a.probeIn.kept === null && !(op.kind === 'tick' && b.probeIn.kept.at + KEPT_PROBE_MS < after.lastWhen)) v.push({ invariant: 'salts', detail: `${label}: the kept probe was dropped before its time` })
+    if (a.probeIn.kept !== null && b.probeIn.kept !== null && a.probeIn.kept.probe === b.probeIn.kept.probe && (a.probeIn.kept.at !== b.probeIn.kept.at || a.probeIn.kept.blinded.length !== b.probeIn.kept.blinded.length || a.probeIn.kept.blinded[0] !== b.probeIn.kept.blinded[0])) v.push({ invariant: 'salts', detail: `${label}: the kept probe ${a.probeIn.kept.probe} changed` })
     if (big(a.mappingOut.rev) < big(b.mappingOut.rev)) v.push({ invariant: 'salts', detail: `${label}: mapping revision fell` })
     if (big(a.continuityOut.rev) < big(b.continuityOut.rev)) v.push({ invariant: 'salts', detail: `${label}: continuity revision fell` })
     if (big(a.profileOut.rev) < big(b.profileOut.rev)) v.push({ invariant: 'salts', detail: `${label}: profile revision issued fell` })

@@ -40,7 +40,7 @@ import { serviceViolations } from './login/state.js'
 import type { HolderEventType } from './events.js'
 
 /** The codec this library writes. */
-export const CODEC = 8
+export const CODEC = 9
 
 /**
  * Migrations keyed by the codec they read: MIGRATIONS[n] maps a valid
@@ -50,6 +50,9 @@ export const CODEC = 8
  * by the founder alone, no Access envelope) and stands as a member's
  * group without a log: its roster stays as the fact it was, and it takes
  * part in no exchange. No rolled-out app held a group at codec 4.
+ * 8 → 9: every tuple gets `candidates`, read from its prior-candidate set
+ * (candidatesBefore9), and `probeIn.kept: null`: a probe completed before
+ * was matched and dropped, and no migration brings it back.
  */
 export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.freeze({
   3: (state: any) => ({ ...state, codec: 4 }),
@@ -67,7 +70,38 @@ export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.
   6: (state: any) => ({ ...state, codec: 7, logins: { services: {} } }),
   // codec 8 (lib 0.42.0): an encounter record may carry `outAcked`; the version alone
   7: (state: any) => ({ ...state, codec: 8 }),
+  // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
+  8: (state: any) => {
+    const held: any[] = Object.values(state.relationships as Record<string, any>).flatMap((r) => r.tuples)
+    return {
+      ...state,
+      codec: 9,
+      relationships: Object.fromEntries(Object.entries(state.relationships as Record<string, any>).map(([id, r]) => [id, {
+        ...r, tuples: r.tuples.map((t: any) => ({ ...t, candidates: candidatesBefore9(t, held), probeIn: { ...t.probeIn, kept: null } })),
+      }])),
+    }
+  },
 })
+
+/**
+ * The candidates of a tuple opened before codec 9, read from what is left
+ * of them: every tuple its prior-candidate set names today, and every held
+ * tuple whose counterpart anchor an entry of that set says it replaced
+ * (`replaces`, spec follow-up 17). A rule of this migration, not the set as
+ * it was opened: the substitution put a chain's head in the place of the
+ * prior it took, so the head is named here also where the tuple was opened
+ * before the head existed; and a replaced prior no longer held is not
+ * named. A tuple never names itself. Sorted, each once.
+ */
+function candidatesBefore9 (t: any, held: readonly any[]): string[] {
+  const out = new Set<string>()
+  for (const pc of t.priorCandidates) {
+    out.add(pc.ownPairLabel)
+    for (const anchor of pc.replaces ?? []) for (const h of held) if (h.counterpartAnchor === anchor) out.add(h.ownPairLabel)
+  }
+  out.delete(t.ownPairLabel)
+  return [...out].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+}
 
 /** A codec's structural validator: throws StateCodecError('shape') or returns. */
 export type StateValidator = (raw: unknown) => void
@@ -183,12 +217,32 @@ const logHead: V = (x, p) => {
   obj({ genesis: str, entryId: str, gen: positive, next: str, commit: str })(x, p)
 }
 
-const tuple = obj({
+/** a sorted set of strings */
+const sortedSet: V = (x, p) => {
+  set(str)(x, p)
+  const a = x as string[]
+  for (let i = 1; i < a.length; i++) if (!(a[i - 1] < a[i])) fail(`${p}[${i}]`, 'a sorted set expected')
+}
+
+/** a tuple of codec n: from codec 9 on with its candidates as opened, a
+ *  sorted set that does not name the tuple itself, and with the
+ *  counterpart's completed probe kept beside the assembly, its blinded
+ *  values a sorted set */
+const tupleOf = (n: number): V => {
+  const shape = tupleShape(n)
+  return (x, p) => {
+    shape(x, p)
+    const t = x as { ownPairLabel: string, candidates?: string[] }
+    if (t.candidates?.includes(t.ownPairLabel)) fail(`${p}.candidates`, 'a tuple is no candidate of itself')
+  }
+}
+const tupleShape = (n: number): V => obj({
   ownPairLabel: str, counterpartAnchor: str, counterpartKeyAgreement: str, rkid: str, entryId: str,
   priorCandidates: arr(obj({ ownPairLabel: str, counterpartAnchor: str }, { replaces: arr(str) })),
+  ...(n >= 9 ? { candidates: sortedSet } : {}),
   starOut, starIn, groupStarOut, groupStarIn,
   probeOut: obj({ seq: dec, inflight: rec(obj({ digests: arr(str), acked: arr(str) })), done: bool }),
-  probeIn: obj({ hwm: dec, lowerBound: dec, assembly: nullable(assembly) }),
+  probeIn: obj({ hwm: dec, lowerBound: dec, assembly: nullable(assembly), ...(n >= 9 ? { kept: nullable(obj({ probe: dec, blinded: sortedSet, at: millis })) } : {}) }),
   continuityOut: obj({ rev: dec, body: json, proof: json, sent: arr(str), align: bool, chosen: nullable(str), reported: nullable(str), aligned: bool, due: nullable(continuityDue) }),
   continuityIn: obj({ rev: dec, body: json, recordPrior: nullable(str) }),
   mappingOut: obj({ rev: dec, body: json, underAnchor: nullable(str) }),
@@ -198,8 +252,8 @@ const tuple = obj({
   deactivated: bool,
 })
 
-const relationship = obj({
-  id: str, contactId: str, tuples: arr(tuple), activeHead: str, earliestAnchor: nullable(str),
+const relationshipOf = (n: number): V => obj({
+  id: str, contactId: str, tuples: arr(tupleOf(n)), activeHead: str, earliestAnchor: nullable(str),
   links: arr(obj({ prev: str, next: str })), bindings: rec(set(str)), heldCounterpartHead: nullable(str),
   memory: rec(json), provenance: obj({ kind: lit('ceremony', 'introduced'), at: millis }, { via: str, viaPin: str }),
   chainedInto: nullable(str), firstVerified: nullable(dec),
@@ -412,13 +466,6 @@ const introAct = obj({
   pendingVoucher: nullable(anyObj), voucher: nullable(anyObj), vouched: bool, promptId: nullable(str),
 }, { peerName: str })
 
-/** a sorted set of strings */
-const sortedSet: V = (x, p) => {
-  set(str)(x, p)
-  const a = x as string[]
-  for (let i = 1; i < a.length; i++) if (!(a[i - 1] < a[i])) fail(`${p}[${i}]`, 'a sorted set expected')
-}
-
 /** an invitation received: attributed to a relationship (contactId and
  *  rkid together) or to none (Membership RLTP-MT-3100) */
 const receivedInvite: V = (x, p) => {
@@ -430,7 +477,7 @@ const receivedInvite: V = (x, p) => {
   if ((i.contactId === undefined) !== (i.rkid === undefined)) fail(`${p}.rkid`, 'present exactly with contactId')
 }
 
-/** the HolderState of codec n (3 to 8): codec 4 adds `held` on an
+/** the HolderState of codec n (3 to 9): codec 4 adds `held` on an
  *  accepted outbox step and on its delivery.status event; the later
  *  codecs' additions are marked where they apply */
 const codecShape = (n: number): V => obj({
@@ -446,7 +493,7 @@ const codecShape = (n: number): V => obj({
   }),
   addresses: obj({ keys: rec(obj({ label: str, lastShown: millis }, { retiredAt: millis })), tombstones: set(str) }),
   contacts: keyed(contact, 'id'),
-  relationships: keyed(relationship, 'id'),
+  relationships: keyed(relationshipOf(n), 'id'),
   entryOrder: obj({ nextPos: dec, heads: set(str) }),
   groups: keyed(n >= 5 ? group5 : group, 'id'),
   profile: obj({ body: json, revision: dec }),
@@ -518,6 +565,7 @@ const codec5 = codecShape(5)
 const codec6 = codecShape(6)
 const codec7 = codecShape(7)
 const codec8 = codecShape(8)
+const codec9 = codecShape(9)
 export const VALIDATORS: Readonly<Record<number, StateValidator>> = Object.freeze({
   3: (raw: unknown) => codec3(raw, '$'),
   4: (raw: unknown) => codec4(raw, '$'),
@@ -525,6 +573,7 @@ export const VALIDATORS: Readonly<Record<number, StateValidator>> = Object.freez
   6: (raw: unknown) => codec6(raw, '$'),
   7: (raw: unknown) => codec7(raw, '$'),
   8: (raw: unknown) => codec8(raw, '$'),
+  9: (raw: unknown) => codec9(raw, '$'),
 })
 
 // ── the codec ──────────────────────────────────────────────────────────

@@ -110,7 +110,7 @@ import { tupleByRkid } from '../receive.js'
 import type { Arrival, ReceivedDocument, TaskRefusal } from '../receive.js'
 import type { Applied, CommandDef, DutyHandler, EventDraft, HolderModule, OutboundDraft, PrepareCtx, Refusal } from '../engine.js'
 import type { KeyRelease } from '../ports.js'
-import type { ClassOnDuty, Contact, Dec, Duty, HolderState, ReissueMappingDuty, Relationship, Setting, TrustClass, Tuple } from '../state.js'
+import type { ClassOnDuty, Contact, Dec, Duty, HolderState, Millis, ReissueMappingDuty, Relationship, Setting, TrustClass, Tuple } from '../state.js'
 import { sharedConnectOriginOf } from '../state.js'
 import {
   ADMISSION_BOUND, CLASSES, activeTuple, classOnToward, entryOf, entryRelationships, findContact, joinedSince, lags, liveRel, needIfJoined, unionBindings,
@@ -617,8 +617,9 @@ export function trustModule (opts: TrustModuleOptions = {}): HolderModule {
     failures: Object.freeze({ ...cont.failures }),
     ownRetries: cont.ownRetries,
     keepKeys: cont.keepKeys,
-    // in-flight deliveries whose outbox items are all gone leave on tick
-    retain: (state: Readonly<HolderState>) => retainInflight(state),
+    // in-flight deliveries whose outbox items are all gone leave on tick, and a kept probe after its time
+    retain: (state: Readonly<HolderState>, when: Millis) => cont.retain!(retainInflight(state), when),
+    deadlines: cont.deadlines,
   })
 }
 
