@@ -117,7 +117,8 @@
 //   messages    the record of surfaced invitations and the register of
 //               declined ones only grow (RLTP-MT-3130, RLTP-MSG-6310); a
 //               block is set only by the block act, a merge, or a
-//               chaining that absorbs a blocked fresh relationship (6030),
+//               union that takes a blocked relationship in, through every
+//               union of the commit (6030),
 //               cleared only by the block act or with its relationship; a
 //               completion-record entry never changes and leaves only by
 //               tick (4340); an inbox entry arises only in a unique
@@ -480,6 +481,26 @@ function positionViolations (v: Violation[], before: Readonly<HolderState>, afte
   for (const p of held) if (!had.has(p) && big(p) < big(before.entryOrder.nextPos)) v.push({ invariant: 'positions', detail: `position ${p} assigned again (nextPos was ${before.entryOrder.nextPos})` })
 }
 
+/** The relationships taken in by this commit (live before, a husk after),
+ *  each with the relationship it ended in, through every union of the
+ *  commit: one taken into a relationship that was itself taken in ended
+ *  where that one did. Every check that reads what a union carried over
+ *  asks here. */
+function takenIn (before: Readonly<HolderState>, after: Readonly<HolderState>): Map<string, string> {
+  const step = new Map<string, string>()
+  for (const r of Object.values(after.relationships)) {
+    if (r.chainedInto !== null && Object.hasOwn(before.relationships, r.id) && before.relationships[r.id].chainedInto === null) step.set(r.id, r.chainedInto)
+  }
+  const out = new Map<string, string>()
+  for (const id of step.keys()) {
+    let at = id
+    const seen = new Set<string>()
+    while (step.has(at) && !seen.has(at)) { seen.add(at); at = step.get(at)! }
+    out.set(id, at)
+  }
+  return out
+}
+
 /**
  * 2180: entryOrder.heads only appends, except that a departed relationship
  * leaves it and a relationship that took another in stands where the one
@@ -487,13 +508,9 @@ function positionViolations (v: Violation[], before: Readonly<HolderState>, afte
  * place); the other's place leaves.
  */
 function headsViolations (v: Violation[], before: Readonly<HolderState>, after: Readonly<HolderState>): void {
-  const into = new Map<string, string>()
-  for (const r of Object.values(after.relationships)) {
-    if (r.chainedInto !== null && Object.hasOwn(before.relationships, r.id) && before.relationships[r.id].chainedInto === null) into.set(r.id, r.chainedInto)
-  }
-  // the relationship each one taken in ended in, through every union of this commit
-  const endOf = (id: string): string => { let at = id; const seen = new Set<string>(); while (into.has(at) && !seen.has(at)) { seen.add(at); at = into.get(at)! } return at }
-  const chains = new Set([...into.keys()].map(endOf))
+  const into = takenIn(before, after)
+  const endOf = (id: string): string => into.get(id) ?? id
+  const chains = new Set(into.values())
   // of those that became one, the place that stays is that of the one whose
   // head leads the result; every other place leaves
   const left = new Set<string>()
@@ -723,8 +740,11 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
   }
   for (const r of after.messages.blocked) {
     if (before.messages.blocked.includes(r) || (op.kind === 'act' && (op.command === 'message.block' || op.command === 'trust.merge')) || op.kind === 'resume') continue
-    // a chaining: the chain takes the block of the fresh relationship it absorbed (6030)
-    const absorbed = Object.values(after.relationships).some((h) => h.chainedInto === r && before.relationships[h.id]?.chainedInto === null && before.messages.blocked.includes(h.id))
+    // a union: the relationship that stays takes the block of one it took
+    // in, through every union of the commit, and so does one that took a
+    // blocked one in before it was taken in itself (6030)
+    const into = takenIn(before, after)
+    const absorbed = [...into].some(([h, end]) => end === (into.get(r) ?? r) && before.messages.blocked.includes(h))
     if (!absorbed) v.push({ invariant: 'messages', detail: `the block of ${r} set by ${op.kind}` })
   }
   // a held group stays; a member stays on the holder's roster unless the
