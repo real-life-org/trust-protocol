@@ -107,8 +107,9 @@
 //               it leaves only with the entry, merged into one at an
 //               earlier position or departed, and is never assigned again;
 //               nextPos never falls; entryOrder.heads only appends, a
-//               departed relationship leaving it and a chaining moving the
-//               chain into the appended relationship's place (2180)
+//               departed relationship leaving it and a relationship that
+//               took another in standing where the one whose head leads
+//               it stood (2180)
 //   bindings    a second binding for one anchor arises only where a
 //               chaining appended a tuple in this commit (6610, the union of
 //               4c); a relationship's held anchor head moves only along the
@@ -116,7 +117,8 @@
 //   messages    the record of surfaced invitations and the register of
 //               declined ones only grow (RLTP-MT-3130, RLTP-MSG-6310); a
 //               block is set only by the block act, a merge, or a
-//               chaining that absorbs a blocked fresh relationship (6030),
+//               union that takes a blocked relationship in, through every
+//               union of the commit (6030),
 //               cleared only by the block act or with its relationship; a
 //               completion-record entry never changes and leaves only by
 //               tick (4340); an inbox entry arises only in a unique
@@ -479,20 +481,51 @@ function positionViolations (v: Violation[], before: Readonly<HolderState>, afte
   for (const p of held) if (!had.has(p) && big(p) < big(before.entryOrder.nextPos)) v.push({ invariant: 'positions', detail: `position ${p} assigned again (nextPos was ${before.entryOrder.nextPos})` })
 }
 
+/** The relationships taken in by this commit (live before, a husk after),
+ *  each with the way it went: the relationship it was taken into, the one
+ *  that one was taken into in the same commit, and so on to the one it
+ *  ended in (the last). Every check that reads what a union carried over
+ *  asks here: what a relationship carried went along its way and nowhere
+ *  else. */
+function takenIn (before: Readonly<HolderState>, after: Readonly<HolderState>): Map<string, string[]> {
+  const step = new Map<string, string>()
+  for (const r of Object.values(after.relationships)) {
+    if (r.chainedInto !== null && Object.hasOwn(before.relationships, r.id) && before.relationships[r.id].chainedInto === null) step.set(r.id, r.chainedInto)
+  }
+  const out = new Map<string, string[]>()
+  for (const id of step.keys()) {
+    const way: string[] = []
+    const seen = new Set([id])
+    for (let at = step.get(id); at !== undefined && !seen.has(at); at = step.get(at)) { seen.add(at); way.push(at) }
+    out.set(id, way)
+  }
+  return out
+}
+
 /**
  * 2180: entryOrder.heads only appends, except that a departed relationship
- * leaves it and a chaining puts the chain in the appended relationship's
- * place (the chain's own place leaves).
+ * leaves it and a relationship that took another in stands where the one
+ * whose head leads it stood (a chain append: in the appended relationship's
+ * place); the other's place leaves.
  */
 function headsViolations (v: Violation[], before: Readonly<HolderState>, after: Readonly<HolderState>): void {
-  const into = new Map<string, string>()
-  for (const r of Object.values(after.relationships)) {
-    if (r.chainedInto !== null && Object.hasOwn(before.relationships, r.id) && before.relationships[r.id].chainedInto === null) into.set(r.id, r.chainedInto)
+  const into = takenIn(before, after)
+  const endOf = (id: string): string => into.get(id)?.at(-1) ?? id
+  const chains = new Set([...into.keys()].map(endOf))
+  // of those that became one, the place that stays is that of the one whose
+  // head leads the result; every other place leaves
+  const left = new Set<string>()
+  const stays = new Map<string, string>()
+  for (const end of chains) {
+    const led = after.relationships[end]?.activeHead
+    const members = [end, ...[...into.keys()].filter((h) => endOf(h) === end)]
+    const keeper = members.find((m) => Object.hasOwn(before.relationships, m) && before.relationships[m].activeHead === led) ?? end
+    for (const m of members) if (m !== keeper) left.add(m)
+    stays.set(keeper, end)
   }
-  const chains = new Set(into.values())
   const inAfter = new Set(after.entryOrder.heads)
   const inBefore = new Set(before.entryOrder.heads)
-  const kept = before.entryOrder.heads.filter((id) => !chains.has(id)).map((id) => into.get(id) ?? id).filter((id) => inAfter.has(id))
+  const kept = before.entryOrder.heads.filter((id) => !left.has(id)).map((id) => stays.get(id) ?? id).filter((id) => inAfter.has(id))
   const a = after.entryOrder.heads
   const added = a.slice(kept.length)
   if (jcs(a.slice(0, kept.length)) !== jcs(kept) || added.some((id) => inBefore.has(id) && !chains.has(id))) {
@@ -708,8 +741,10 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
   }
   for (const r of after.messages.blocked) {
     if (before.messages.blocked.includes(r) || (op.kind === 'act' && (op.command === 'message.block' || op.command === 'trust.merge')) || op.kind === 'resume') continue
-    // a chaining: the chain takes the block of the fresh relationship it absorbed (6030)
-    const absorbed = Object.values(after.relationships).some((h) => h.chainedInto === r && before.relationships[h.id]?.chainedInto === null && before.messages.blocked.includes(h.id))
+    // a union: a relationship takes the block of one it took in (6030); a
+    // blocked relationship hands its block to every relationship on its
+    // way through the unions of the commit, and to no other
+    const absorbed = [...takenIn(before, after)].some(([h, way]) => way.includes(r) && before.messages.blocked.includes(h))
     if (!absorbed) v.push({ invariant: 'messages', detail: `the block of ${r} set by ${op.kind}` })
   }
   // a held group stays; a member stays on the holder's roster unless the

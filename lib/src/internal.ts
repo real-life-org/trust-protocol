@@ -23,7 +23,8 @@
 //             ASSEMBLY_LIMIT and discardAssemblies (5360); the entries
 //             (trust/entries.ts: merge, split, departure, the identity
 //             rewrite) and continuity (trust/continuity.ts: openTuple,
-//             chainTuple, substitutePrior, the task types); the class
+//             chainTuple, substitutePrior, the task types; trust/unite.ts:
+//             unite, two relationships as one); the class
 //             duties (trust/duties.ts: onFor, the follow rule, the move at
 //             a chaining, the handlers)
 //   freeze    freezeDeep
@@ -50,11 +51,12 @@ export { trustModule, ANCHOR_MAPPING_TYPE, TRUST_COMMANDS, lineageSegment, recom
 export type { TrustModuleOptions, TrustSetInput, TrustSetClassInput, TrustSetGroupClassInput, TrustPauseInput } from './trust/mapping.js'
 export {
   ADMISSION_BOUND, CLASSES, classOn, classOnToward, trusted, lags, newestHeads, newestOf, entryRelationships, activeTuple, findContact,
-  entryOf, feeding, conflicts, joins, supersededIn, anchorSet, tupleByLabel, liveRel,
+  entryOf, feeding, conflicts, joins, supersededIn, anchorSet, tupleByLabel, liveRel, husksOf,
 } from './trust/state.js'
 export { STAR_TYPE, ASSEMBLY_LIMIT, starView, viewDigest, heldAnchors, discardAssemblies, rematchStars, retainInflight } from './trust/star.js'
 export { GROUP_STAR_TYPE, groupStarView, sealedOn } from './trust/group-star.js'
 export { CONTINUITY_PROBE_TYPE, CONTINUITY_MAPPING_TYPE, NEW_TUPLE, openTuple, chainTuple, substitutePrior } from './trust/continuity.js'
+export { unite } from './trust/unite.js'
 export type { NewTupleInput } from './trust/continuity.js'
 export {
   ENTRY_COMMANDS, mergeEntries, mergeDutiesAfter, mergeable, mergeSettings, rewriteIdentity, splitOff, depart, chainAliases, settleHead, admitPending,
@@ -71,7 +73,7 @@ export type { DeviceInput, DeviceKeyResult } from './identity-state.js'
 export { stateViolations, transitionViolations, commitViolations, dutyDrops } from './invariants.js'
 export type { CommitOp, Violation } from './invariants.js'
 export { createEngine } from './engine.js'
-export { encounterModule, ENCOUNTER_COMMANDS, resolve as resolveChallenge, idsOf as encounterIdsOf, confirmPromptId } from './encounter/ceremony.js'
+export { encounterModule, ENCOUNTER_COMMANDS, resolve as resolveChallenge, idsOf as encounterIdsOf, confirmPromptId, standingRequest } from './encounter/ceremony.js'
 export type { ShowInput, ScanInput, CaptureInput, CounterInput } from './encounter/ceremony.js'
 export { membershipModule, localAccess, MEMBERSHIP_COMMANDS, PRELUDE_REQUEST_TYPE, PRELUDE_REPLY_TYPE, WELCOME_TYPE } from './membership/holder.js'
 export type { FoundInput, InviteInput, VouchInput } from './membership/holder.js'

@@ -147,7 +147,10 @@
 //     unchained one had it substituted, follow-up 17, and refuses with
 //     6960); a chaining replayed is one append (6230): a record-side
 //     mapping on an already chained tuple chains nothing again
-//   - chaining keeps the chain's relationship id (the chain continues);
+//   - the chaining is the union of the two relationships (trust/unite.ts,
+//     which states it for two relationships of any size), called with the
+//     chain as the one that stays and the fresh tuple leading: it
+//     keeps the chain's relationship id (the chain continues);
 //     the fresh relationship stays as a husk without tuples, chainedInto
 //     the chain, its contactId a chain alias (2090). The chain takes the
 //     fresh relationship's place in entryOrder.heads (2180). Chain state
@@ -243,7 +246,6 @@
 // C's earliestAnchor on r-A-x is right by 2285 as written (nothing
 // earlier was issued on that relationship); it is the per-relationship
 // scope, not the value, that leaves A without the link.
-import { blockedRel, withBlocked } from '../message/holder.js';
 import { iso, jcs, fromB64u } from '../core.js';
 import { digestBytes, digestDoc } from '../crypto.js';
 import { withLabel, withPairNonce } from '../identity-state.js';
@@ -253,11 +255,9 @@ import { strictlyAscending } from '../star.js';
 import { tupleByRkid } from '../receive.js';
 import { triasOf } from '../state.js';
 import { emptyTuple } from '../state-builder.js';
-import { ADMISSION_BOUND, activeTuple, classOnToward, entryOf, findContact, liveRel, tupleByLabel, unionBindings } from './state.js';
-import { assembledBodies, assemblyStep, canComplete, chunkDocument, discardAssemblies, pairShared } from './star.js';
-import { mergeDutiesAfter, mergeInto, settleHead } from './entries.js';
-import { afterChain, classOnDuty, followClasses, moveDuties } from './duties.js';
-import { isKnownDuty } from '../codec.js';
+import { ADMISSION_BOUND, activeTuple, entryOf, liveRel, tupleByLabel } from './state.js';
+import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared } from './star.js';
+import { unite } from './unite.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
 /** The registered task types of 6a (Delivery §4.4, 6810). */
 export const CONTINUITY_PROBE_TYPE = TASK_NAMESPACE + 'continuity-probe/0.1';
@@ -407,47 +407,13 @@ export function openTuple(state, i, rkid, when) {
     };
 }
 // ── the chaining (6220–6250, 2145, 2280, 2285, 6610) ───────────────────
-/** The generation order of own community anchors along the register's
- *  lineage (2285): the index of the element leaving the anchor, or the
- *  lineage's length for its end; with no lineage, every anchor is one. */
-function generationOf(state, anchor) {
-    const lin = state.register.lineage;
-    if (!lin.length)
-        return 0;
-    const at = lin.findIndex((r) => r.body?.prev === anchor);
-    if (at >= 0)
-        return at;
-    return lin[lin.length - 1].body?.next === anchor ? lin.length : Number.MAX_SAFE_INTEGER;
-}
-const earlierAnchor = (state, a, b) => a === null ? b : b === null ? a : generationOf(state, b) < generationOf(state, a) ? b : a;
-/** The anchors the holder issued its anchor mapping under on these tuples and relationship. */
-const issuedUnder = (r) => [r.earliestAnchor, ...r.tuples.map((t) => t.mappingOut.underAnchor)].filter((a) => a !== null);
-const mapOf = (x) => (x !== null && typeof x === 'object' && !Array.isArray(x) ? x : {});
-/** Contact memory at a chaining (2280): the chain's wins key by key
- *  (introducedName, vouchedBy with its vouchedPin: what the earlier
- *  relationship established),
- *  except the class-V group-star pairs (5580), merged per group with the
- *  appended relationship's winning, since it is the active head whose
- *  stars are the newer (5770). */
-function chainMemory(r0, rn) {
-    const m = { ...rn, ...r0 };
-    if (Object.hasOwn(r0, 'groupMembers') || Object.hasOwn(rn, 'groupMembers'))
-        m.groupMembers = { ...mapOf(r0.groupMembers), ...mapOf(rn.groupMembers) };
-    return m;
-}
-/** The chain's provenance (8790, 8800): an introduced chain becomes
- *  `ceremony` when the appended relationship came by an enactment, at the
- *  chain's time and without the introducer (via and viaPin name the
- *  introduction; the voucher mark and the introduced name are memory and
- *  stay); never downward: a ceremony chain stays ceremony, an introduced
- *  one appended by an introduction keeps its own introducer. */
-const chainProvenance = (p0, pn) => p0.kind === 'introduced' && pn.kind === 'ceremony' ? { kind: 'ceremony', at: p0.at } : p0;
 /**
  * The chain append (6220): the fresh tuple `label` becomes the active head
  * of the chain whose active head `prior` is, atomically with that prior's
- * deactivation; chain state carries, tuple state does not (6250). Returns
- * `already` where this very append is done (6230), `taken` where the prior
- * is no longer chainable.
+ * deactivation; chain state carries, tuple state does not (6250): the
+ * union of the two relationships under the chain's id, the fresh tuple
+ * leading (trust/unite.ts). Returns `already` where this very append is
+ * done (6230), `taken` where the prior is no longer chainable.
  */
 export function chainTuple(state, label, prior, bound) {
     const fresh = tupleByLabel(state, label);
@@ -461,127 +427,9 @@ export function chainTuple(state, label, prior, bound) {
         return 'taken';
     if (!liveRel(pr.rel) || pr.rel.activeHead !== prior)
         return 'taken';
-    const R0 = pr.rel, Rn = fresh.rel;
-    const t = fresh.tuple;
-    const Eo = entryOf(state, R0), En = entryOf(state, Rn);
-    const links = [...R0.links];
-    for (const l of Rn.links)
-        if (!links.some((x) => x.prev === l.prev && x.next === l.next))
-            links.push(l);
-    const firstVerified = R0.firstVerified === null ? Rn.firstVerified : Rn.firstVerified === null ? R0.firstVerified
-        : BigInt(Rn.firstVerified) < BigInt(R0.firstVerified) ? Rn.firstVerified : R0.firstVerified;
-    const chain = {
-        ...R0,
-        tuples: [...R0.tuples.map((x) => (x.ownPairLabel === prior ? discardAssemblies({ ...x, deactivated: true }) : x)), t],
-        activeHead: label,
-        earliestAnchor: earlierAnchor(state, R0.earliestAnchor, Rn.earliestAnchor),
-        links,
-        bindings: unionBindings(R0.bindings, Rn.bindings),
-        heldCounterpartHead: Rn.heldCounterpartHead ?? R0.heldCounterpartHead,
-        memory: chainMemory(R0.memory, Rn.memory),
-        firstVerified,
-        provenance: chainProvenance(R0.provenance, Rn.provenance),
-    };
-    const husk = {
-        ...Rn, tuples: [], chainedInto: R0.id, links: [], bindings: {}, earliestAnchor: null, heldCounterpartHead: null, memory: {},
-    };
-    // the chain takes the fresh relationship's place in the creation order of active heads (2180)
-    const heads = state.entryOrder.heads.filter((id) => id !== R0.id).map((id) => (id === Rn.id ? R0.id : id));
-    // the fresh relationship's continuity duties move to the chain; the
-    // class and re-issue duties of both are relocated below, once the entry
-    // that takes the chain's verifications is known
-    const duties = {};
-    for (const [id, d] of Object.entries(state.duties)) {
-        const relId = d.relId;
-        if (relId !== Rn.id || d.kind === 'merge') {
-            duties[id] = d;
-            continue;
-        }
-        if (d.kind === 'continuity' && isKnownDuty(d))
-            duties[id] = { ...d, relId: R0.id };
-        else
-            duties[id] = d; // class duties move below (moveDuties); unknown kinds stay as they are
-    }
-    const rotations = {};
-    for (const [id, r] of Object.entries(state.rotations)) {
-        if (!Object.hasOwn(r.awaitHead, Rn.id)) {
-            rotations[id] = r;
-            continue;
-        }
-        // the 6596 decision of a running rotation moves to the chain like the
-        // re-issue duties (moveDuties): one re-issue owed, due at once where
-        // either was (null wins), else the chain's own wait
-        const { [Rn.id]: fresh, ...awaitHead } = r.awaitHead;
-        const own = Object.hasOwn(awaitHead, R0.id) ? awaitHead[R0.id] : undefined;
-        awaitHead[R0.id] = own === undefined ? fresh : own === null || fresh === null ? null : own;
-        rotations[id] = { ...r, awaitHead };
-    }
-    // the block is chain-level state (Message Tasks 6010, 6030): the chain
-    // keeps its own, and takes the fresh relationship's, whose id becomes a husk
-    const messages = blockedRel(state, Rn.id) && !blockedRel(state, R0.id)
-        ? { ...state.messages, blocked: withBlocked(state.messages.blocked, [R0.id], true) }
-        : state.messages;
-    let next = {
-        ...state, relationships: { ...state.relationships, [R0.id]: chain, [Rn.id]: husk }, duties, rotations,
-        entryOrder: { ...state.entryOrder, heads }, messages,
-    };
-    // the entries (2145, 2140)
-    const swap = (c) => ({ ...c, relIds: [...new Set(c.relIds.map((id) => (id === Rn.id ? R0.id : id)))] });
-    let entryId;
-    const out = [];
-    const renames = [];
-    if (!Eo || !En || Eo.id === En.id) {
-        const e = (Eo ?? En);
-        entryId = e.id;
-        next = { ...next, contacts: { ...next.contacts, [e.id]: swap(next.contacts[e.id]) } };
-    }
-    else if (Eo.pos !== null && En.pos !== null) {
-        // 2145: the chain stands behind both entries; the appended tuple's takes its verifications
-        entryId = En.id;
-        next = { ...next, contacts: { ...next.contacts, [En.id]: swap(next.contacts[En.id]) } };
-    }
-    else {
-        // one entry or none: the other contact folds into it as an alias (2160 settings)
-        const survivor = Eo.pos === null && En.pos !== null ? En : Eo;
-        const gone = survivor === Eo ? En : Eo;
-        next = { ...next, contacts: { ...next.contacts, [En.id]: swap(next.contacts[En.id]) } };
-        const m = mergeInto(next, next.contacts[survivor.id], survivor.id, [next.contacts[gone.id]], bound);
-        next = m.state;
-        out.push(...(m.duties ?? []));
-        renames.push(...(m.renames ?? []));
-        entryId = m.survivor;
-    }
-    next = withTuple(next, label, (x) => ({ ...x, entryId }));
-    // 6560: the entries behind the chain settle their anchor heads on what
-    // the chain holds now — the appended tuple's entry included, which (2145)
-    // takes its verifications and may hold none of its own yet
-    for (const id of new Set([entryId, Eo?.id, En?.id].filter((x) => x !== undefined))) {
-        const c = findContact(next, id);
-        if (!c)
-            continue;
-        const settled = settleHead(next, c, chain.heldCounterpartHead);
-        if (settled !== c)
-            next = { ...next, contacts: { ...next.contacts, [c.id]: settled } };
-    }
-    next = moveDuties(next, [R0.id, Rn.id], R0.id, entryId);
-    // 6980, 6985: the anchor mapping on the new head, from the chain's earliest anchor (2285)
-    const entry = next.contacts[entryId];
-    if (classOnToward(entry, 'anchorMapping')) {
-        const anchors = new Set([...issuedUnder(R0), ...issuedUnder(Rn)]);
-        const differ = issuedUnder(R0).length > 0 && issuedUnder(Rn).length > 0 && anchors.size > 1;
-        if (t.mappingOut.body === null || differ)
-            out.push(...classOnDuty(next, entryId, R0.id, 'anchorMapping', out));
-    }
-    // 6465: the profile on the new head (trust/duties.ts)
-    out.push(...afterChain(next, R0.id, out));
-    // 2145: a merge the two entries admit runs after this commit (2230)
-    const md = mergeDutiesAfter(state, next, R0.id, { net: false });
-    out.push(...md.duties);
-    // the follow rule over the whole chaining: the drop of a class off toward
-    // the entry now, a class on for the chain that was not before (2850)
-    const f = followClasses(state, md.state, out);
+    const u = unite(state, pr.rel.id, fresh.rel.id, label, bound);
     // spec follow-up 17 (2300): the new head takes the prior's place in every other unchained flow
-    return { state: substitutePrior(f.state, prior, label), events: [{ type: 'contact.chained', contactId: entryId, from: Rn.id, into: R0.id }], duties: f.duties, renames };
+    return { ...u, state: substitutePrior(u.state, prior, label) };
 }
 /**
  * Candidate substitution (spec follow-up 17, 2300): `prior` was just

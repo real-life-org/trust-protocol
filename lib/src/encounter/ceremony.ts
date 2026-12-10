@@ -112,7 +112,7 @@ import { carrierNonceHeld, withCarrierNonce, withPairNonce } from '../identity-s
 import { tupleByRkid } from '../receive.js'
 import type { Channel, TaskRefusal } from '../receive.js'
 import type { AckHandler, Applied, CommandDef, DecisionDef, EventDraft, HolderModule, OutboundDraft, PrepareCtx, Refusal, SweepHandler, TaskHandler } from '../engine.js'
-import type { EnactmentRecord, HeldCredential, HolderState, Millis, Prompt } from '../state.js'
+import type { EnactmentRecord, HeldCredential, HolderState, Millis, Prompt, Relationship, Tuple } from '../state.js'
 import { openTuple } from '../trust/continuity.js'
 import { entryOf, findContact, tupleByLabel } from '../trust/state.js'
 
@@ -472,16 +472,50 @@ async function counterDoc (ctx: PrepareCtx, r: Readonly<EnactmentRecord>, issuer
   return { digest: await digestDoc(doc, ctx.crypto.subtle), envelope: await sealWith(ctx, doc as unknown as Json, (r.card as Card).keyAgreement), threadId }
 }
 
-/** Whether a record's tuple still takes a new issuance: there, and not
- *  deactivated by a chain append (6240). */
-function takesIssuance (state: Readonly<HolderState>, r: Readonly<EnactmentRecord>): boolean {
+/** The tuple the counter-step of a record is issued on, or null where the
+ *  record takes none any more: its tuple is there and not deactivated by a
+ *  chain append (6240). The one place that says so: the choice among a
+ *  contact's records, the step itself and the sweep of the prompts ask
+ *  here, so a request that is shown can be accepted and one that cannot is
+ *  not shown. */
+function counterTuple (state: Readonly<HolderState>, r: Readonly<EnactmentRecord>): { rel: Relationship, tuple: Tuple } | null {
   const at = tupleByLabel(state, r.label)
-  return at !== null && at !== undefined && !at.tuple.deactivated
+  return at && !at.tuple.deactivated ? at : null
+}
+
+/**
+ * The one request of a relationship that stays open to a confirmation once
+ * its tuples are known to be one relationship, or null where none does.
+ * Not asked by anything yet: the chain append decides by the tuple
+ * (counterTuple), and this is the rule for relationships united as a set,
+ * where the tuple of the newest encounter need not lead.
+ *
+ * Decided over every encounter on the relationship's tuples, scanned or
+ * displayed, confirmed or not: the newest by the time of the own card
+ * (`tCh`: the own challenge's issuance; the booking time `at` depends on
+ * the order two bundles arrived in), of two at one time the greater own
+ * challenge value. That one is the request where it is a displayer's
+ * record whose own credential is not issued. Every other request of the
+ * relationship is displaced and stays so: confirming the newest brings no
+ * older one back, since the choice never looks at what is still open.
+ * Whether the request can still be issued (its window, its key) is the
+ * step's to check.
+ */
+export function standingRequest (state: Readonly<HolderState>, relId: string): EnactmentRecord | null {
+  const rel = Object.hasOwn(state.relationships, relId) ? state.relationships[relId] : undefined
+  if (!rel) return null
+  const labels = new Set(rel.tuples.map((t) => t.ownPairLabel))
+  let newest: EnactmentRecord | null = null
+  for (const r of Object.values(state.encounter.records)) {
+    if (!labels.has(r.label)) continue
+    if (newest === null || r.tCh > newest.tCh || (r.tCh === newest.tCh && r.own > newest.own)) newest = r
+  }
+  return newest !== null && newest.role === 'displayer' && newest.out === null ? newest : null
 }
 
 /** The displayer's record of a contact the counter-step issues on: among
  *  those whose own credential is not issued, one the step can still issue
- *  on. First by what `applyCounter` asks: a tuple that takes the issuance,
+ *  on. First by what `applyCounter` asks: a tuple that takes the issuance (counterTuple),
  *  then an issuance window still open at `when` (5530); among equals the
  *  newest, of two booked at one time the one on its relationship's active
  *  head, then the greater challenge (a fixed order). Where none can take
@@ -494,7 +528,7 @@ function counterRecord (state: Readonly<HolderState>, contactId: string, when: M
   if (!mine.length) return no('no-record')
   const open = mine.filter((r) => r.out === null)
   if (!open.length) return no('already-issued')
-  const takes = (r: Readonly<EnactmentRecord>): number => (takesIssuance(state, r) ? 1 : 0)
+  const takes = (r: Readonly<EnactmentRecord>): number => (counterTuple(state, r) ? 1 : 0)
   const inWindow = (r: Readonly<EnactmentRecord>): number => (issuanceOpen(Date.parse((r.card as Card).challenge.issuedAt), when) ? 1 : 0)
   const head = (r: Readonly<EnactmentRecord>): number => (tupleByLabel(state, r.label)?.rel.activeHead === r.label ? 1 : 0)
   return [...open].sort((a, b) => takes(b) - takes(a) || inWindow(b) - inWindow(a) || b.at - a.at || head(b) - head(a) || (a.own < b.own ? 1 : a.own > b.own ? -1 : 0))[0]
@@ -517,8 +551,8 @@ function applyCounter (state: Readonly<HolderState>, p: CounterPrep, when: Milli
   const r = state.encounter.records[p.own]
   if (!r || r.role !== 'displayer') return no('no-record')
   if (r.out !== null) return no('already-issued')
-  const at = tupleByLabel(state, r.label)
-  if (!at || at.tuple.deactivated) return no('tuple-deactivated')
+  const at = counterTuple(state, r)
+  if (!at) return no('tuple-deactivated')
   if (!issuanceOpen(Date.parse((r.card as Card).challenge.issuedAt), when)) return no('stale-issuance', 'RLTP-ENC-5530')
   if ((p.doc === null) !== (r.thread === null)) throw new Error('encounter.counter: prepared on another thread state')
   const place = placeOf(state, r)
@@ -776,7 +810,7 @@ function deadPrompts (state: Readonly<HolderState>): string[] {
   for (const p of Object.values(state.prompts)) {
     if (p.kind !== 'encounter-confirm') continue
     const r = state.encounter.records[p.id.slice('encounter:'.length)]
-    if (r && r.out === null && (!takesIssuance(state, r) || settledBothWays(state, r))) out.push(p.id)
+    if (r && r.out === null && (!counterTuple(state, r) || settledBothWays(state, r))) out.push(p.id)
   }
   return out.sort()
 }

@@ -436,15 +436,51 @@ async function counterDoc(ctx, r, issuer, credential, threadId) {
     };
     return { digest: await digestDoc(doc, ctx.crypto.subtle), envelope: await sealWith(ctx, doc, r.card.keyAgreement), threadId };
 }
-/** Whether a record's tuple still takes a new issuance: there, and not
- *  deactivated by a chain append (6240). */
-function takesIssuance(state, r) {
+/** The tuple the counter-step of a record is issued on, or null where the
+ *  record takes none any more: its tuple is there and not deactivated by a
+ *  chain append (6240). The one place that says so: the choice among a
+ *  contact's records, the step itself and the sweep of the prompts ask
+ *  here, so a request that is shown can be accepted and one that cannot is
+ *  not shown. */
+function counterTuple(state, r) {
     const at = tupleByLabel(state, r.label);
-    return at !== null && at !== undefined && !at.tuple.deactivated;
+    return at && !at.tuple.deactivated ? at : null;
+}
+/**
+ * The one request of a relationship that stays open to a confirmation once
+ * its tuples are known to be one relationship, or null where none does.
+ * Not asked by anything yet: the chain append decides by the tuple
+ * (counterTuple), and this is the rule for relationships united as a set,
+ * where the tuple of the newest encounter need not lead.
+ *
+ * Decided over every encounter on the relationship's tuples, scanned or
+ * displayed, confirmed or not: the newest by the time of the own card
+ * (`tCh`: the own challenge's issuance; the booking time `at` depends on
+ * the order two bundles arrived in), of two at one time the greater own
+ * challenge value. That one is the request where it is a displayer's
+ * record whose own credential is not issued. Every other request of the
+ * relationship is displaced and stays so: confirming the newest brings no
+ * older one back, since the choice never looks at what is still open.
+ * Whether the request can still be issued (its window, its key) is the
+ * step's to check.
+ */
+export function standingRequest(state, relId) {
+    const rel = Object.hasOwn(state.relationships, relId) ? state.relationships[relId] : undefined;
+    if (!rel)
+        return null;
+    const labels = new Set(rel.tuples.map((t) => t.ownPairLabel));
+    let newest = null;
+    for (const r of Object.values(state.encounter.records)) {
+        if (!labels.has(r.label))
+            continue;
+        if (newest === null || r.tCh > newest.tCh || (r.tCh === newest.tCh && r.own > newest.own))
+            newest = r;
+    }
+    return newest !== null && newest.role === 'displayer' && newest.out === null ? newest : null;
 }
 /** The displayer's record of a contact the counter-step issues on: among
  *  those whose own credential is not issued, one the step can still issue
- *  on. First by what `applyCounter` asks: a tuple that takes the issuance,
+ *  on. First by what `applyCounter` asks: a tuple that takes the issuance (counterTuple),
  *  then an issuance window still open at `when` (5530); among equals the
  *  newest, of two booked at one time the one on its relationship's active
  *  head, then the greater challenge (a fixed order). Where none can take
@@ -460,7 +496,7 @@ function counterRecord(state, contactId, when) {
     const open = mine.filter((r) => r.out === null);
     if (!open.length)
         return no('already-issued');
-    const takes = (r) => (takesIssuance(state, r) ? 1 : 0);
+    const takes = (r) => (counterTuple(state, r) ? 1 : 0);
     const inWindow = (r) => (issuanceOpen(Date.parse(r.card.challenge.issuedAt), when) ? 1 : 0);
     const head = (r) => (tupleByLabel(state, r.label)?.rel.activeHead === r.label ? 1 : 0);
     return [...open].sort((a, b) => takes(b) - takes(a) || inWindow(b) - inWindow(a) || b.at - a.at || head(b) - head(a) || (a.own < b.own ? 1 : a.own > b.own ? -1 : 0))[0];
@@ -484,8 +520,8 @@ function applyCounter(state, p, when, closePrompt) {
         return no('no-record');
     if (r.out !== null)
         return no('already-issued');
-    const at = tupleByLabel(state, r.label);
-    if (!at || at.tuple.deactivated)
+    const at = counterTuple(state, r);
+    if (!at)
         return no('tuple-deactivated');
     if (!issuanceOpen(Date.parse(r.card.challenge.issuedAt), when))
         return no('stale-issuance', 'RLTP-ENC-5530');
@@ -757,7 +793,7 @@ function deadPrompts(state) {
         if (p.kind !== 'encounter-confirm')
             continue;
         const r = state.encounter.records[p.id.slice('encounter:'.length)];
-        if (r && r.out === null && (!takesIssuance(state, r) || settledBothWays(state, r)))
+        if (r && r.out === null && (!counterTuple(state, r) || settledBothWays(state, r)))
             out.push(p.id);
     }
     return out.sort();
