@@ -72,7 +72,11 @@ export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.
   7: (state: any) => ({ ...state, codec: 8 }),
   // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
   8: (state: any) => {
-    const held: any[] = Object.values(state.relationships as Record<string, any>).flatMap((r) => r.tuples)
+    // the labels of the held tuples by counterpart anchor, built once
+    const held = new Map<string, string[]>()
+    for (const r of Object.values(state.relationships as Record<string, any>)) {
+      for (const t of r.tuples) held.set(t.counterpartAnchor, [...(held.get(t.counterpartAnchor) ?? []), t.ownPairLabel])
+    }
     return {
       ...state,
       codec: 9,
@@ -91,13 +95,16 @@ export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.
  * it was opened: the substitution put a chain's head in the place of the
  * prior it took, so the head is named here also where the tuple was opened
  * before the head existed; and a replaced prior no longer held is not
- * named. A tuple never names itself. Sorted, each once.
+ * named. The anchor is looked up among all held tuples, whose ever they
+ * are: a candidate admits a pair for verification and proves nothing, so
+ * a tuple named here by a coincidence of anchors is a pair no mapping
+ * verifies. A tuple never names itself. Sorted, each once.
  */
-function candidatesBefore9 (t: any, held: readonly any[]): string[] {
+function candidatesBefore9 (t: any, held: ReadonlyMap<string, readonly string[]>): string[] {
   const out = new Set<string>()
   for (const pc of t.priorCandidates) {
     out.add(pc.ownPairLabel)
-    for (const anchor of pc.replaces ?? []) for (const h of held) if (h.counterpartAnchor === anchor) out.add(h.ownPairLabel)
+    for (const anchor of pc.replaces ?? []) for (const label of held.get(anchor) ?? []) out.add(label)
   }
   out.delete(t.ownPairLabel)
   return [...out].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))

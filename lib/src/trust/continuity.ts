@@ -144,7 +144,16 @@
 //     probe with its blinded values and the time it completed, replaced by
 //     the next completed probe and left in place when the tuple is
 //     deactivated. Neither is sent, and neither changes what is matched,
-//     chosen or chained. A kept probe leaves with the first tick after
+//     chosen or chained. What is kept is the last completed probe, not
+//     everything a probe ever named: the probe duty builds a retried probe
+//     from `priorCandidates` as the substitution left them (prepareProbe),
+//     so where a prior was replaced between two probes of one tuple, the
+//     later one blinds the head in its place and the receiver keeps that
+//     (test/recognition-legacy.test.mjs, "a retried probe"). The stored
+//     state now holds a completed probe's blinded values, which it dropped
+//     before: whoever reads two stored states of one tuple with two
+//     probes sees which values both carry (the candidates; the padding is
+//     fresh), without a key. A kept probe leaves with the first tick after
 //     KEPT_PROBE_MS since it completed (retainKept): the time the holder
 //     keeps an address key nobody used (Delivery §7, P90D). A probe is
 //     about 12 KB of blinded values per chunk as stored, and one arrives on every
@@ -1060,13 +1069,15 @@ const answered = (state: HolderState, label: string): HolderState =>
 /** A kept probe leaves once `when` lies after the time it completed plus
  *  KEPT_PROBE_MS; the highest completed sequence (`hwm`) stays. */
 export function retainKept (state: Readonly<HolderState>, when: Millis): HolderState {
-  let next = state as HolderState
+  const over = (t: Readonly<Tuple>): boolean => t.probeIn.kept !== null && t.probeIn.kept.at + KEPT_PROBE_MS < when
+  // one copy of the relationships however many let a probe go (a first tick after a long pause lets many)
+  let relationships: HolderState['relationships'] | null = null
   for (const rel of Object.values(state.relationships)) {
-    if (!rel.tuples.some((t) => t.probeIn.kept !== null && t.probeIn.kept.at + KEPT_PROBE_MS < when)) continue
-    const tuples = rel.tuples.map((t) => (t.probeIn.kept !== null && t.probeIn.kept.at + KEPT_PROBE_MS < when ? { ...t, probeIn: { ...t.probeIn, kept: null } } : t))
-    next = { ...next, relationships: { ...next.relationships, [rel.id]: { ...rel, tuples } } }
+    if (!rel.tuples.some(over)) continue
+    relationships ??= { ...state.relationships }
+    relationships[rel.id] = { ...rel, tuples: rel.tuples.map((t) => (over(t) ? { ...t, probeIn: { ...t.probeIn, kept: null } } : t)) }
   }
-  return next
+  return relationships === null ? state as HolderState : { ...state, relationships }
 }
 
 /** When retainKept lets a probe go (the timer contract). */

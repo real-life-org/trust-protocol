@@ -12,6 +12,13 @@ Codec 9: a tuple keeps its candidates as opened and the counterpart's completed 
   when its last chunk was taken (`at`). The next completed probe replaces it; a deactivated tuple keeps
   it. It leaves with the first `tick` more than 90 days after it completed (the key retention of Delivery §7);
   `null` before a probe completed and after it left.
+- What is kept is the last completed probe, not everything a probe on the tuple ever named. The probe
+  duty builds a retried probe from `priorCandidates` as the candidate substitution left them: where a
+  prior was replaced between two probes of one tuple, the later probe blinds the head in its place, and
+  the receiver keeps the later one.
+- The stored state now holds the blinded values of a completed probe, which it dropped before. Whoever
+  reads two stored states of one tuple that hold two probes sees which values both carry (the
+  candidates; the padding is fresh), without a key.
 - Nothing reads either member yet, and nothing on the wire changes.
 - A completed probe adds its blinded values to the stored state: about 12 KB per chunk (256 values of
   44 characters; 12,076 bytes for the kept probe of one chunk in `test/fixtures/state-v9.json`).

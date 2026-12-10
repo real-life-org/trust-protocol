@@ -107,7 +107,10 @@
 //               before never change, and its kept probe (the highest
 //               completed one, under `salts`) is neither dropped nor
 //               replaced by a lower one; it leaves with a tick after
-//               KEPT_PROBE_MS since it completed
+//               KEPT_PROBE_MS since it completed. While the highest
+//               completed sequence stands, the kept probe is the one
+//               held before, value for value, or none: one that left
+//               does not come back
 //   positions   a position once assigned stays with its entry (2120,
 //               2190; after a split with what remains of it, 2080, 2100):
 //               it leaves only with the entry, merged into one at an
@@ -193,6 +196,7 @@ import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } f
 import { ADMISSION_BOUND, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
 import { classOfDuty, classOnId, hasArtifact, onFor, owedOn } from './trust/duties.js'
 import { CONTINUITY_MAPPING_TYPE, CONTINUITY_PROBE_TYPE, KEPT_PROBE_MS } from './trust/continuity.js'
+import { PROBE_CHUNK } from './continuity.js'
 import { viewDigest } from './trust/star.js'
 import { isKnownDuty } from './codec.js'
 import type { HolderEvent } from './events.js'
@@ -254,6 +258,7 @@ function tupleViolations (v: Violation[], state: Readonly<HolderState>, r: Reado
   seqInViolations(v, `${where} groupStarIn`, t.groupStarIn, true)
   seqInViolations(v, `${where} probeIn`, { ...t.probeIn, accepted: null }, false)
   // the kept probe is the highest completed one (6690)
+  if (t.probeIn.kept !== null && (t.probeIn.kept.blinded.length === 0 || t.probeIn.kept.blinded.length % PROBE_CHUNK !== 0)) v.push({ invariant: 'salts', detail: `${where}: the kept probe holds ${t.probeIn.kept.blinded.length} blinded values, not whole chunks of ${PROBE_CHUNK} (6670)` })
   if (t.probeIn.kept !== null && t.probeIn.kept.probe !== t.probeIn.hwm) v.push({ invariant: 'salts', detail: `${where}: the kept probe ${t.probeIn.kept.probe} is not the highest completed one (${t.probeIn.hwm})` })
 }
 
@@ -435,6 +440,11 @@ const tuplesByLabel = (state: Readonly<HolderState>): Map<string, Tuple> => {
   for (const r of Object.values(state.relationships)) for (const t of r.tuples) m.set(t.ownPairLabel, t)
   return m
 }
+
+/** Two kept probes are the same: sequence, time and every blinded value (compared one by one; no text of
+ *  the whole list is built per commit). */
+const sameKept = (x: Readonly<NonNullable<Tuple['probeIn']['kept']>>, y: Readonly<NonNullable<Tuple['probeIn']['kept']>>): boolean =>
+  x === y || (x.probe === y.probe && x.at === y.at && x.blinded.length === y.blinded.length && x.blinded.every((e, i) => e === y.blinded[i]))
 
 const dueOf = (d: Readonly<Duty>): number => (Number.isSafeInteger(d.dueAt) ? d.dueAt as number : 0)
 
@@ -821,7 +831,12 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     if (b.probeIn.kept !== null && a.probeIn.kept !== null && big(a.probeIn.kept.probe) < big(b.probeIn.kept.probe)) v.push({ invariant: 'salts', detail: `${label}: the kept probe fell` })
     // it leaves with a tick after its time (trust/continuity.ts retainKept), and by nothing else
     if (b.probeIn.kept !== null && a.probeIn.kept === null && !(op.kind === 'tick' && b.probeIn.kept.at + KEPT_PROBE_MS < after.lastWhen)) v.push({ invariant: 'salts', detail: `${label}: the kept probe was dropped before its time` })
-    if (a.probeIn.kept !== null && b.probeIn.kept !== null && a.probeIn.kept.probe === b.probeIn.kept.probe && (a.probeIn.kept.at !== b.probeIn.kept.at || a.probeIn.kept.blinded.length !== b.probeIn.kept.blinded.length || a.probeIn.kept.blinded[0] !== b.probeIn.kept.blinded[0])) v.push({ invariant: 'salts', detail: `${label}: the kept probe ${a.probeIn.kept.probe} changed` })
+    // and only a probe that completes in the commit is kept: while the highest completed sequence stands, the
+    // kept probe is the one held before, value for value, and one that left does not come back
+    if (a.probeIn.kept !== null && a.probeIn.hwm === b.probeIn.hwm) {
+      if (b.probeIn.kept === null) v.push({ invariant: 'salts', detail: `${label}: a probe is kept that did not complete in this commit` })
+      else if (!sameKept(a.probeIn.kept, b.probeIn.kept)) v.push({ invariant: 'salts', detail: `${label}: the kept probe ${a.probeIn.kept.probe} changed` })
+    }
     if (big(a.mappingOut.rev) < big(b.mappingOut.rev)) v.push({ invariant: 'salts', detail: `${label}: mapping revision fell` })
     if (big(a.continuityOut.rev) < big(b.continuityOut.rev)) v.push({ invariant: 'salts', detail: `${label}: continuity revision fell` })
     if (big(a.profileOut.rev) < big(b.profileOut.rev)) v.push({ invariant: 'salts', detail: `${label}: profile revision issued fell` })
