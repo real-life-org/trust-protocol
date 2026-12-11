@@ -614,7 +614,8 @@ the wallet side of a login and no flow yet (no state, no holder act, no transpor
 
 A new entry point, `@real-life/trust-protocol/did-log` (experimental): the log of a login identifier
 in the did:webvh 1.0 format, written and verified without witnesses, watchers or a web location.
-Nothing in the root export or in the existing modules changes.
+Nothing in the root export changes; in the existing modules eight refusals that named a rule for
+another case lose that reference or name the matching rule (last point).
 
 - `create`, `rotate`, `deactivate` write the log and sign each entry through a `Signer`
   (`{ publicKey, sign }`, raw Ed25519 over the hash data, `diSignWith`), never with a private key;
@@ -653,6 +654,20 @@ Nothing in the root export or in the existing modules changes.
 - The method's name is a parameter (`Profile`); the profiles `vh` (did:vh, an editor's draft at
   DIF), `scidVh` (did:scid:vh:1 with the did:vh log format, an assumption) and `webvh(host)` with
   `webvhSyntax` ship with it. Not built: witnesses, watchers, `portable`.
+- Membership: eight refusals keep their disposition and reason (or code) and no longer name a rule
+  for another case. Evidence relayed by an anchor not on the roster named RLTP-MT-3750 (a receiver
+  holding no state for the group; the text names no rule for an unknown relayer). Evidence at a
+  receiver holding no state for the group named RLTP-MT-3755 (a receiver that resolved the state
+  and is not authorized; 3750 asks for a pending disposition, not built); evidence naming another
+  group than the receiver's keeps 3755. An invitation the inviter builds that fails its own payload
+  schema named RLTP-MT-2220 (the Delivery plaintext limit). A welcome (`x-membership-welcome/0.1`)
+  whose proof fails named RLTP-MT-2130 (the accept's proof), and one whose group DID is not the
+  genesis's named RLTP-ACC-3070 (the genesis digest the invite pinned, which keeps it); no rule of
+  the text names this library's welcome form. The consent's own expiry check (`prompt-expired`,
+  for a stored prompt without an expiry) named RLTP-MT-3270 (the rule for the receiver of an
+  accept). These six carry no reference now. The size checks of the invitation and of the accept,
+  which the payload schemas keep from being reached, name RLTP-MT-2210 (the 16 384 byte budget
+  they check) where they named RLTP-MT-2220.
 
 ## 0.25.0
 

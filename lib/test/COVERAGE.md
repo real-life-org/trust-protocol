@@ -112,6 +112,7 @@ obsolete as a whole (encounter review 9, the anchor head after a split).
 
 The vouch negatives of the old `simulator/trust-test.mjs` (a vouch over a
 foreign accept digest, a non-member's vouch) are back in that suite and in
-membership-holder (3810, 3750, 3755, and the inviter's 3270). The
+membership-holder (3810, 3755, an evidence relayer off the roster refused
+without a rule reference, and the inviter's 3270). The
 rendezvous drop of the old `introduce-test.mjs` is obsolete: Trust §8
 relays the act through the mediator.
