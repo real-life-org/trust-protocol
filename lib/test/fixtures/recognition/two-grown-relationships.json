@@ -1,0 +1,597 @@
+{
+  "name": "two-grown-relationships",
+  "shows": "Four tuples, all open before anything is united. The two older ones are united and the two newer ones, on both sides: two relationships of two tuples each. Then one mapping that joins them is verified, first by one person. One relationship of all four on both sides, the head the tuple of the highest rank.",
+  "setup": {
+    "tuples": [
+      "t1",
+      "t2",
+      "t3",
+      "t4"
+    ],
+    "single": true
+  },
+  "steps": [
+    {
+      "open": "t1",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "open": "t1",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "open": "t2",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "open": "t2",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "open": "t3",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ],
+          [
+            "t3"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "open": "t3",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ],
+          [
+            "t3"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "open": "t4",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ],
+          [
+            "t3"
+          ],
+          [
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "open": "t4",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ],
+          [
+            "t3"
+          ],
+          [
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "fetchProbe": "t2",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ],
+          [
+            "t3"
+          ],
+          [
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "t1+t2"
+          ],
+          "b": []
+        }
+      }
+    },
+    {
+      "fetchProbe": "t2",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ],
+          [
+            "t3"
+          ],
+          [
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "t1+t2"
+          ],
+          "b": [
+            "t1+t2"
+          ]
+        }
+      }
+    },
+    {
+      "fetchProbe": "t4",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ],
+          [
+            "t3"
+          ],
+          [
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "t1+t2",
+            "t1+t4",
+            "t2+t4",
+            "t3+t4"
+          ],
+          "b": [
+            "t1+t2"
+          ]
+        }
+      }
+    },
+    {
+      "fetchProbe": "t4",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ],
+          [
+            "t3"
+          ],
+          [
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "t1+t2",
+            "t1+t4",
+            "t2+t4",
+            "t3+t4"
+          ],
+          "b": [
+            "t1+t2",
+            "t1+t4",
+            "t2+t4",
+            "t3+t4"
+          ]
+        }
+      }
+    },
+    {
+      "fetchMapping": "t1+t2",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1",
+            "t2"
+          ],
+          [
+            "t3"
+          ],
+          [
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "t1+t2",
+            "t1+t4",
+            "t2+t4",
+            "t3+t4"
+          ],
+          "b": [
+            "t1+t4",
+            "t2+t4",
+            "t3+t4"
+          ]
+        }
+      }
+    },
+    {
+      "fetchMapping": "t1+t2",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1",
+            "t2"
+          ],
+          [
+            "t3"
+          ],
+          [
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "t1+t4",
+            "t2+t4",
+            "t3+t4"
+          ],
+          "b": [
+            "t1+t4",
+            "t2+t4",
+            "t3+t4"
+          ]
+        }
+      }
+    },
+    {
+      "fetchMapping": "t3+t4",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1",
+            "t2"
+          ],
+          [
+            "t3",
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "t1+t4",
+            "t2+t4",
+            "t3+t4"
+          ],
+          "b": [
+            "t1+t4",
+            "t2+t4"
+          ]
+        }
+      }
+    },
+    {
+      "fetchMapping": "t3+t4",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1",
+            "t2"
+          ],
+          [
+            "t3",
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "t1+t4",
+            "t2+t4"
+          ],
+          "b": [
+            "t1+t4",
+            "t2+t4"
+          ]
+        }
+      }
+    },
+    {
+      "fetchMapping": "t1+t4",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1",
+            "t2",
+            "t3",
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "t1+t4",
+            "t2+t4"
+          ],
+          "b": [
+            "t2+t4"
+          ]
+        }
+      }
+    },
+    {
+      "fetchMapping": "t1+t4",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1",
+            "t2",
+            "t3",
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "fetchProbe": "t1",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1",
+            "t2",
+            "t3",
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "fetchProbe": "t3",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1",
+            "t2",
+            "t3",
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "fetchProbe": "t1",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1",
+            "t2",
+            "t3",
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "fetchProbe": "t3",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1",
+            "t2",
+            "t3",
+            "t4"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    }
+  ],
+  "expect": {
+    "relationships": {
+      "a1": [
+        [
+          "t1",
+          "t2",
+          "t3",
+          "t4"
+        ]
+      ],
+      "a2": [],
+      "b1": [
+        [
+          "t1",
+          "t2",
+          "t3",
+          "t4"
+        ]
+      ],
+      "b2": []
+    },
+    "candidates": {
+      "a": {
+        "t1": [],
+        "t2": [
+          "t1"
+        ],
+        "t3": [
+          "t1",
+          "t2"
+        ],
+        "t4": [
+          "t1",
+          "t2",
+          "t3"
+        ]
+      },
+      "b": {
+        "t1": [],
+        "t2": [
+          "t1"
+        ],
+        "t3": [
+          "t1",
+          "t2"
+        ],
+        "t4": [
+          "t1",
+          "t2",
+          "t3"
+        ]
+      }
+    },
+    "stillOwed": {
+      "a": [],
+      "b": []
+    }
+  }
+}
