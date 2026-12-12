@@ -42,6 +42,13 @@ const zero = (b) => b.every((x) => x === 0);
 const secretOk = (b) => b instanceof Uint8Array && b.length === 32 && !zero(b);
 /** An own copy of a secret, or null if it is not bytes (Bauregel 6: `new Uint8Array`, never `.slice()`). */
 const copySecret = (b) => (b instanceof Uint8Array ? new Uint8Array(b) : null);
+/** One snapshot of a list from outside, each element read exactly once; every
+ *  check runs on the snapshot, never on the list again (Bauregel 5, 6). */
+const snapshot = (x) => (Array.isArray(x) ? Array.from(x) : null);
+const strings = (x) => {
+    const s = snapshot(x);
+    return s !== null && s.every((v) => typeof v === 'string') ? s : null;
+};
 /**
  * The issuer's mapping over `body`: mac1 under the secret of the named
  * tuple, mac2 under that of the arrival tuple (6880). Its postcondition is
@@ -73,7 +80,7 @@ export async function hitEntry(sharedArrival, arrival, matchedCounterpart, blind
     // everything copied before the first await (Bauregel 6): the probe checked is the probe read
     const shared = copySecret(sharedArrival);
     const own = arrival.own, counterpart = arrival.counterpart;
-    const kept = new Set(Array.isArray(blinded) ? blinded.filter((x) => typeof x === 'string') : []);
+    const kept = new Set((snapshot(blinded) ?? []).filter((x) => typeof x === 'string'));
     if (!secretOk(shared) || typeof own !== 'string' || typeof counterpart !== 'string' || typeof matchedCounterpart !== 'string')
         return null;
     const k = await probeKeyOf(shared, counterpart, own, subtle);
@@ -112,17 +119,16 @@ function copyInput(input) {
             return null;
         tuples.set(id, { own, counterpart, shared: shared === null ? null : new Uint8Array(shared) });
     }
-    const ids = (x) => (Array.isArray(x) && x.every((s) => typeof s === 'string') ? [...x] : null);
-    const list = ids(input.list), mutual = ids(input.mutual), takenOver = ids(input.takenOver);
-    const heldIn = input.held;
-    if (!list || !mutual || !takenOver || !Array.isArray(heldIn))
+    const list = strings(input.list), mutual = strings(input.mutual), takenOver = strings(input.takenOver);
+    const heldIn = snapshot(input.held);
+    if (!list || !mutual || !takenOver || !heldIn)
         return null;
     const held = new Map();
     for (const h of heldIn) {
         if (h === null || typeof h !== 'object')
             return null;
-        const pair = h.pair, revision = h.revision, body = h.body;
-        if (!Array.isArray(pair) || pair.length !== 2)
+        const pair = snapshot(h.pair), revision = h.revision, body = h.body;
+        if (pair === null || pair.length !== 2)
             return null;
         const [a, b] = pair;
         if (typeof a !== 'string' || typeof b !== 'string' || typeof revision !== 'string' || !/^[1-9][0-9]{0,17}$/.test(revision) || typeof body !== 'string')

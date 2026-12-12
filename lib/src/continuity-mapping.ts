@@ -47,6 +47,13 @@ const zero = (b: Uint8Array): boolean => b.every((x) => x === 0)
 const secretOk = (b: unknown): b is Uint8Array => b instanceof Uint8Array && b.length === 32 && !zero(b)
 /** An own copy of a secret, or null if it is not bytes (Bauregel 6: `new Uint8Array`, never `.slice()`). */
 const copySecret = (b: unknown): Uint8Array | null => (b instanceof Uint8Array ? new Uint8Array(b) : null)
+/** One snapshot of a list from outside, each element read exactly once; every
+ *  check runs on the snapshot, never on the list again (Bauregel 5, 6). */
+const snapshot = (x: unknown): unknown[] | null => (Array.isArray(x) ? Array.from(x as unknown[]) : null)
+const strings = (x: unknown): string[] | null => {
+  const s = snapshot(x)
+  return s !== null && s.every((v) => typeof v === 'string') ? s as string[] : null
+}
 
 /**
  * The issuer's mapping over `body`: mac1 under the secret of the named
@@ -84,7 +91,7 @@ export async function hitEntry (
   // everything copied before the first await (Bauregel 6): the probe checked is the probe read
   const shared = copySecret(sharedArrival)
   const own = arrival.own, counterpart = arrival.counterpart
-  const kept = new Set(Array.isArray(blinded) ? blinded.filter((x) => typeof x === 'string') : [])
+  const kept = new Set((snapshot(blinded) ?? []).filter((x) => typeof x === 'string'))
   if (!secretOk(shared) || typeof own !== 'string' || typeof counterpart !== 'string' || typeof matchedCounterpart !== 'string') return null
   const k = await probeKeyOf(shared, counterpart, own, subtle)
   const e = await blindPrior(k, matchedCounterpart, subtle)
@@ -156,16 +163,15 @@ function copyInput (input: CheckInput): { m: Mapping2, arrival: string, tuples: 
     if (shared !== null && !(shared instanceof Uint8Array)) return null
     tuples.set(id, { own, counterpart, shared: shared === null ? null : new Uint8Array(shared) })
   }
-  const ids = (x: unknown): string[] | null => (Array.isArray(x) && x.every((s) => typeof s === 'string') ? [...x] : null)
-  const list = ids(input.list), mutual = ids(input.mutual), takenOver = ids(input.takenOver)
-  const heldIn: unknown = input.held
-  if (!list || !mutual || !takenOver || !Array.isArray(heldIn)) return null
+  const list = strings(input.list), mutual = strings(input.mutual), takenOver = strings(input.takenOver)
+  const heldIn = snapshot(input.held)
+  if (!list || !mutual || !takenOver || !heldIn) return null
   const held = new Map<string, { revision: string, body: string }>()
   for (const h of heldIn as HeldMapping[]) {
     if (h === null || typeof h !== 'object') return null
-    const pair: unknown = h.pair, revision: unknown = h.revision, body: unknown = h.body
-    if (!Array.isArray(pair) || pair.length !== 2) return null
-    const [a, b] = pair as unknown[]
+    const pair = snapshot(h.pair), revision: unknown = h.revision, body: unknown = h.body
+    if (pair === null || pair.length !== 2) return null
+    const [a, b] = pair
     if (typeof a !== 'string' || typeof b !== 'string' || typeof revision !== 'string' || !/^[1-9][0-9]{0,17}$/.test(revision) || typeof body !== 'string') return null
     // one standing per sender and unordered pair (6280): two entries for one pair contradict each other
     // unless they are the same, and a contradiction is refused, never decided by input order
