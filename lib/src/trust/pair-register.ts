@@ -1,0 +1,357 @@
+// The pair register: recognition over time, for one holder on one device
+// (Trust 6a, table 6845; the model: port-experimente
+// src/lab/wiedererkennung, RECOGNITION.md R1–R14). A pure transition:
+// nothing here stores, sends or holds a key.
+//
+// The rule is `recognition.ts`. Every question of the rule (which tuples
+// are one relationship, which is the head, what a kept probe hits, what is
+// still owed, what rests) is asked there and never answered a second time
+// here. The register adds what the rule has no word for: the time a pair's
+// term began, the counterpart's last verified mapping with its revision,
+// the bytes of the own mapping with the documents it went out in, and the
+// sign of life.
+//
+// The duty of a pair (table 6845: none, hit, sent, united, moot, and the
+// two that rest) is read from the facts, never kept beside them: a kept
+// duty would be a second truth next to what the rule says (`dutyOf`).
+//
+// One event, two calls. `plan` names the mappings the event makes the
+// holder take on; the holder issues them with its keys; `commit` runs the
+// same transition again and writes only if what was issued is exactly what
+// it takes on, pair, travelling tuple and naming (6817, 6845.1: no pair is
+// taken on without its bytes). Both are the one function `advance`.
+//
+// A hand-over is decided before it happens: `submit` is committed with the
+// document's reference in the transaction that gives the document to
+// Delivery, so a restart finds the attempt and asks Delivery what became
+// of it (6845.10). Its end is `delivered` or `failed`.
+//
+// Not here: departure, the union of two devices' registers, which keys to
+// keep (6245), and the start carried over from the earlier version's state
+// (`carriedOver` takes the facts; building them is the codec's).
+
+import { jcs } from '../core.js'
+import {
+  type Above, type Pair, type RecognitionFacts, type Rest,
+  afterFreshProbe, afterTime, back, canVerify, canWake, groups, heads, noFacts, noRest, outstanding, pairOf, reprobes, sent,
+  travelsOn, tuplesOf, withAcknowledged, withHits, withUnited, withUpgrade, woken,
+} from './recognition.js'
+
+/** What the register holds for a pair the person took its mapping on over. */
+export interface PairRecord {
+  /** when the pair's term began, set by what `by` says and by nothing else */
+  since: number
+  /** `hit`: taken on by a hit; `verified`: the counterpart's mapping first
+   *  verified; `carried`: taken on at the upgrade */
+  by: 'hit' | 'verified' | 'carried'
+  /** the counterpart's last verified mapping over the pair (6280) */
+  held: { revision: string, body: string } | null
+  /** when a counterpart mapping over the pair was last verified and acknowledged (6245 (ii)) */
+  answered: number | null
+  /** the own mapping: its bytes, the documents it went out in, the one
+   *  still with Delivery, and when it was last handed over */
+  out: { artifact: string, docs: string[], flight: string | null, tried: number | null }
+  /** why the classes sent on the head go out once more when the own mapping is acknowledged (6845.0) */
+  redeliver: 'none' | 'union' | 'head-change'
+  /** when a sign of life last permitted a sending, and one later attempt noted */
+  woke: number | null
+  wakeAt: number | null
+  /** when the pair last went to rest, while it rests (6245: a lapsed duty counts as ended from then) */
+  rested: number | null
+  /** when and why the duty ended for good, the first reason standing:
+   *  acknowledged, settled by a path of proven pairs, or a key gone */
+  closed: { at: number, why: 'acknowledged' | 'path' | 'key' } | null
+}
+
+export interface Register {
+  /** a start carried over from the earlier version that has not upgraded: only `upgraded` acts on it */
+  old: boolean
+  facts: RecognitionFacts
+  rest: Rest
+  /** one record per pair in `facts.owed`, and for no other */
+  pairs: Readonly<Record<Pair, PairRecord>>
+}
+
+export const noRegister = (): Register => ({ old: false, facts: noFacts(), rest: noRest(), pairs: {} })
+
+/** The register of a holder coming from the earlier version: its facts as
+ *  that version left them (`chained`, `chainHeads`, `gone`, the kept
+ *  probes), nothing owed yet. `upgraded` is its first event. */
+export const carriedOver = (facts: RecognitionFacts): Register => ({ old: true, facts: { ...facts, owed: {}, united: [], acknowledged: [] }, rest: noRest(), pairs: {} })
+
+/** What the holder gives with every call: the rank of the tuples, the term
+ *  of a pair (`key-retention`) and the least time between two hand-overs of
+ *  one mapping. */
+export interface Terms { above: Above, retention: number, gap: number }
+
+export type RegisterEvent =
+  /** a tuple opened; `namedBy`: the tuples whose kept probe names it */
+  | { kind: 'opened', tuple: string, namedBy: readonly string[] }
+  /** a complete probe of a new sequence arrived on `on`, naming these held tuples */
+  | { kind: 'probe', on: string, names: readonly string[] }
+  /** the probe kept on `on` is dropped */
+  | { kind: 'forgotten', on: string }
+  /** a counterpart mapping over `other` and `arrival` passed `checkMapping` in this delivery */
+  | { kind: 'mapping', other: string, arrival: string, revision: string, body: string }
+  /** the own mapping over `pair` is handed to Delivery as document `doc`: committed with the hand-over, before it is known taken */
+  | { kind: 'submit', pair: Pair, doc: string }
+  /** the delivery proof for document `doc` was verified */
+  | { kind: 'delivered', doc: string }
+  /** Delivery gave up on document `doc` */
+  | { kind: 'failed', doc: string }
+  /** a sign of life of the counterpart on tuple `on`, judged fresh by the reception */
+  | { kind: 'life', on: string }
+  /** the keys of a tuple are gone */
+  | { kind: 'gone', tuple: string }
+  /** the act that introduced `tuple` is past its end of acceptance and nothing of the counterpart was
+   *  verified under the tuple's keys (6845.8) */
+  | { kind: 'unaccepted', tuple: string }
+  /** the upgrade; `found`: pairs the earlier version had a hit on and did not chain, each with the tuple its probe came on */
+  | { kind: 'upgraded', found: Readonly<Record<Pair, string>> }
+  /** the clock moved */
+  | { kind: 'time' }
+
+/** A mapping the holder has to issue for the event: over `via` and `other`,
+ *  sent on `via`, naming `other` by the matched `entry` of the kept probe
+ *  on `via` or by its `prior` in clear (6840). */
+export interface Want { pair: Pair, via: string, other: string, names: 'entry' | 'prior' }
+
+/** A mapping issued for a `Want`: the want, and the bytes. */
+export interface Issued extends Want { artifact: string }
+
+export type Outcome =
+  /** what was issued is not what the event takes on: plan again */
+  | { ok: false }
+  | {
+    ok: true
+    register: Register
+    /** true exactly if the register changed */
+    effect: boolean
+    /** a `mapping` only: acknowledge it */
+    ack: boolean
+    /** pairs whose acknowledgement makes the classes sent on the head due once more, each with the reason */
+    redeliver: Array<{ pair: Pair, why: 'union' | 'head-change' }>
+    /** `upgraded` only: the heads whose probe goes out once more */
+    reprobe: string[]
+  }
+
+const REVISION = /^[1-9][0-9]{0,17}$/
+const str = (x: unknown): x is string => typeof x === 'string' && x.length > 0
+const strs = (x: unknown): string[] => (Array.isArray(x) ? [...new Set(x.filter(str))].sort() : [])
+const own = (o: object, k: string): boolean => Object.hasOwn(o, k)
+
+/** Whether the pair, were it woken, would be sent: it rests, and nothing but its rest keeps it back. */
+const wakes = (f: RecognitionFacts, r: Rest, p: Pair): boolean => canWake(r, p) && outstanding(f, f.tuples, woken(r, p)).includes(p)
+
+/** The one place that says whether the own mapping over `p` may be handed
+ *  over now: owed by the rule, no document of it with Delivery, the gap
+ *  since the last hand-over kept, and within its term or permitted by a
+ *  sign of life. `due` reads it for the holder, `submit` asks it again. */
+function dueNow (f: RecognitionFacts, r: Rest, pairs: Readonly<Record<Pair, PairRecord>>, p: Pair, now: number, t: Terms): boolean {
+  const rec = pairs[p]
+  if (!rec || !own(pairs, p) || rec.out.flight !== null) return false
+  if (rec.out.tried !== null && now < rec.out.tried + t.gap) return false
+  if (!r.awake.includes(p) && now >= rec.since + t.retention) return false
+  return outstanding(f, f.tuples, r).includes(p)
+}
+
+interface Step {
+  register: Register
+  taken: Want[]
+  fresh: Record<Pair, { by: PairRecord['by'], held: PairRecord['held'], redeliver: PairRecord['redeliver'] }>
+  ack: boolean
+  redeliver: Array<{ pair: Pair, why: 'union' | 'head-change' }>
+  reprobe: string[]
+}
+
+/** The transition. The pairs it takes on are in `taken`; their records are
+ *  written by `commit`, which has the bytes. */
+function advance (s: Register, e: RegisterEvent, now: number, t: Terms): Step {
+  let f = s.facts, r = s.rest
+  const pairs: Record<Pair, PairRecord> = JSON.parse(JSON.stringify(s.pairs))
+  const fresh: Step['fresh'] = {}
+  const out: Step = { register: s, taken: [], fresh, ack: false, redeliver: [], reprobe: [] }
+  if (e === null || typeof e !== 'object' || !Number.isFinite(now)) return out
+  let old = s.old
+  if (old && e.kind !== 'upgraded') return out
+
+  if (e.kind === 'opened') {
+    if (!str(e.tuple) || e.tuple.includes('+') || f.tuples.includes(e.tuple)) return out
+    const probes = { ...f.probes }
+    for (const k of strs(e.namedBy)) if (own(probes, k) && k !== e.tuple) probes[k] = strs([...probes[k]!, e.tuple])
+    f = { ...f, tuples: strs([...f.tuples, e.tuple]), candidates: { ...f.candidates, [e.tuple]: heads(f, t.above) }, probes }
+  } else if (e.kind === 'probe') {
+    if (!str(e.on) || !f.tuples.includes(e.on)) return out
+    const names = strs(e.names).filter((n) => n !== e.on)
+    // a lapsed pair the arriving probe itself hits is taken on anew, its term begins again (R14); what only
+    // an earlier probe on the tuple listed stays at rest
+    const after = afterFreshProbe({ ...f, probes: { ...f.probes, [e.on]: names } }, r, t.above, e.on)
+    for (const p of r.lapsed) if (!after.lapsed.includes(p) && pairs[p]) pairs[p] = { ...pairs[p]!, since: now, by: 'hit', wakeAt: null, rested: null }
+    r = after
+    f = { ...f, probes: { ...f.probes, [e.on]: strs([...(f.probes[e.on] ?? []), ...names]) } }
+  } else if (e.kind === 'forgotten') {
+    if (!str(e.on) || !own(f.probes, e.on)) return out
+    const probes = { ...f.probes }
+    delete probes[e.on]
+    f = { ...f, probes }
+  } else if (e.kind === 'mapping') {
+    if (!str(e.other) || !str(e.arrival) || e.other === e.arrival || !str(e.body) || !str(e.revision) || !REVISION.test(e.revision)) return out
+    const p = pairOf(e.other, e.arrival), rec = pairs[p], held = rec?.held ?? null
+    // the revision rule once more, against what is held now (6280): the check decided on what it was given
+    if (held) {
+      const cur = BigInt(held.revision), rev = BigInt(e.revision)
+      if (rev < cur || (rev === cur && held.body !== e.body)) return out
+    }
+    if (!canVerify(f, p)) return out
+    const proof = { revision: e.revision, body: e.body }
+    if (!f.united.includes(p)) {
+      // the first verification (6975.2, 6975.3): the pair united, its own term, a resting duty back
+      const before = { groups: groups(f).length, heads: jcs(heads(f, t.above)) }
+      f = withUnited(f, p, e.arrival)
+      r = back(r, p)
+      const why = f.acknowledged.includes(p) ? 'none' : groups(f).length !== before.groups ? 'union' : jcs(heads(f, t.above)) !== before.heads ? 'head-change' : 'none'
+      if (rec) pairs[p] = { ...rec, since: now, by: 'verified', held: proof, answered: now, redeliver: why, wakeAt: null, rested: null }
+      else fresh[p] = { by: 'verified', held: proof, redeliver: why }
+    } else {
+      // a repeat or a higher revision: acknowledged again; a resting duty gets one sending, its term stays
+      pairs[p] = { ...rec!, held: proof, answered: now }
+      if (wakes(f, r, p)) { r = woken(r, p); pairs[p] = { ...pairs[p]!, woke: now, wakeAt: null } }
+    }
+    out.ack = true
+  } else if (e.kind === 'submit') {
+    if (!str(e.pair) || !str(e.doc) || Object.values(pairs).some((x) => x.out.docs.includes(e.doc))) return out
+    if (!dueNow(f, r, pairs, e.pair, now, t)) return out
+    const rec = pairs[e.pair]!
+    pairs[e.pair] = { ...rec, out: { ...rec.out, docs: [...rec.out.docs, e.doc], flight: e.doc, tried: now } }
+    r = sent(r, e.pair)
+  } else if (e.kind === 'delivered') {
+    const p = str(e.doc) ? Object.keys(pairs).find((k) => pairs[k]!.out.docs.includes(e.doc)) : undefined
+    if (p === undefined) return out
+    let rec = pairs[p]!
+    if (rec.out.flight === e.doc) rec = { ...rec, out: { ...rec.out, flight: null } }
+    if (!f.acknowledged.includes(p)) {
+      f = withAcknowledged(f, p)
+      if (rec.redeliver !== 'none') out.redeliver.push({ pair: p, why: rec.redeliver })
+      rec = { ...rec, redeliver: 'none' }
+    }
+    pairs[p] = rec
+  } else if (e.kind === 'failed') {
+    const p = str(e.doc) ? Object.keys(pairs).find((k) => pairs[k]!.out.flight === e.doc) : undefined
+    if (p === undefined) return out
+    pairs[p] = { ...pairs[p]!, out: { ...pairs[p]!.out, flight: null } }
+  } else if (e.kind === 'life') {
+    if (!str(e.on) || !f.tuples.includes(e.on) || f.gone.includes(e.on)) return out
+    const mine = groups(f).find((g) => g.includes(e.on)) ?? []
+    for (const p of strs([...r.dormant, ...r.lapsed])) {
+      const rec = pairs[p]
+      if (!rec || !tuplesOf(p).some((x) => mine.includes(x)) || !wakes(f, r, p)) continue
+      if (rec.woke !== null && now < rec.woke + t.gap) pairs[p] = { ...rec, wakeAt: rec.wakeAt ?? rec.woke + t.gap }
+      else { r = woken(r, p); pairs[p] = { ...rec, woke: now, wakeAt: null } }
+    }
+  } else if (e.kind === 'gone') {
+    if (!str(e.tuple) || !f.tuples.includes(e.tuple) || f.gone.includes(e.tuple)) return out
+    f = { ...f, gone: strs([...f.gone, e.tuple]) }
+  } else if (e.kind === 'unaccepted') {
+    if (!str(e.tuple) || !f.tuples.includes(e.tuple)) return out
+    // what only ever had a hit ends like a term that passed: closed until a probe that arrives hits it or
+    // the counterpart's mapping over it is verified
+    const before = r
+    r = afterTime(f, r, f.tuples, (p) => tuplesOf(p).includes(e.tuple) && !f.united.includes(p) && !own(f.chained, p))
+    for (const p of r.lapsed) if (!before.lapsed.includes(p) && pairs[p]) pairs[p] = { ...pairs[p]!, rested: now }
+  } else if (e.kind === 'upgraded') {
+    if (!old) return out
+    old = false
+    const found: Record<Pair, string> = {}
+    if (e.found !== null && typeof e.found === 'object') for (const [p, via] of Object.entries(e.found)) if (str(via) && tuplesOf(p).includes(via)) found[p] = via
+    const before = f
+    f = withUpgrade(f, found)
+    for (const p of Object.keys(f.owed)) if (!own(before.owed, p)) fresh[p] = { by: 'carried', held: null, redeliver: 'none' }
+    out.reprobe = reprobes(f, t.above)
+  } else if (e.kind === 'time') {
+    // a later attempt a sign of life noted, its time come
+    for (const p of Object.keys(pairs)) {
+      const rec = pairs[p]!
+      if (rec.wakeAt === null || now < rec.wakeAt) continue
+      if (wakes(f, r, p)) { r = woken(r, p); pairs[p] = { ...rec, woke: now, wakeAt: null } } else pairs[p] = { ...rec, wakeAt: null }
+    }
+    // the term of a pair is over, or a permission was not used within one: it rests (again)
+    // (a woken pair is measured by its permission alone: its term is long over)
+    const before = r
+    r = afterTime(f, r, f.tuples, (p) => {
+      const rec = pairs[p]
+      if (!rec) return false
+      return before.awake.includes(p) ? now >= (rec.woke ?? rec.since) + t.retention : now >= rec.since + t.retention
+    })
+    for (const p of [...r.dormant, ...r.lapsed]) if (!before.dormant.includes(p) && !before.lapsed.includes(p) && pairs[p]) pairs[p] = { ...pairs[p]!, rested: now }
+  } else return out
+
+  // the kept probes read again (R5, R10); what they hit is taken on
+  const read = withHits(f, t.above)
+  for (const p of Object.keys(read.owed)) {
+    if (own(s.facts.owed, p)) continue
+    const via = travelsOn(read, p)!, [x, y] = tuplesOf(p)
+    fresh[p] ??= { by: 'hit', held: null, redeliver: 'none' }
+    out.taken.push({ pair: p, via, other: via === x ? y : x, names: fresh[p]!.by === 'verified' || own(read.chained, p) ? 'prior' : 'entry' })
+  }
+  out.register = { old, facts: read, rest: r, pairs }
+  return out
+}
+
+/** The mappings the event makes the holder take on, to be issued before `commit`. */
+export const plan = (s: Register, e: RegisterEvent, now: number, t: Terms): Want[] => advance(s, e, now, t).taken
+
+/** The register after the event. `issued`: every mapping `plan` named for
+ *  this event on this register, with its bytes, and no other. Never throws
+ *  on an event; an event that does not apply has no effect. */
+export function commit (s: Register, e: RegisterEvent, now: number, t: Terms, issued: readonly Issued[] = []): Outcome {
+  const step = advance(s, e, now, t)
+  const given = Array.isArray(issued) ? issued.filter((i) => i !== null && typeof i === 'object') : []
+  const want = (w: Want): string => jcs([w.pair, w.via, w.other, w.names])
+  if (!Array.isArray(issued) || given.length !== issued.length || given.some((i) => !str(i.artifact))) return { ok: false }
+  if (jcs(given.map(want).sort()) !== jcs(step.taken.map(want).sort())) return { ok: false }
+  const pairs: Record<Pair, PairRecord> = { ...step.register.pairs }
+  for (const w of step.taken) {
+    const a = step.fresh[w.pair]!, artifact = given.find((i) => i.pair === w.pair)!.artifact
+    pairs[w.pair] = { since: now, by: a.by, held: a.held, answered: a.held ? now : null, out: { artifact, docs: [], flight: null, tried: null }, redeliver: a.redeliver, woke: null, wakeAt: null, rested: null, closed: null }
+  }
+  // a duty that ended for good (acknowledged, a path, a key gone) says when and why, once: nothing brings
+  // it back, it rests no more and no later attempt stays noted. This is the one place a duty ends
+  const f = step.register.facts, open = outstanding(f, f.tuples, noRest())
+  let rest = step.register.rest
+  for (const p of Object.keys(pairs)) {
+    if (pairs[p]!.closed !== null || open.includes(p)) continue
+    const why = f.acknowledged.includes(p) ? 'acknowledged' : tuplesOf(p).some((x) => f.gone.includes(x)) ? 'key' : 'path'
+    pairs[p] = { ...pairs[p]!, closed: { at: now, why }, wakeAt: null, rested: null }
+    rest = back(rest, p)
+  }
+  const register: Register = { ...step.register, rest, pairs }
+  return { ok: true, register, effect: jcs(register) !== jcs(s), ack: step.ack, redeliver: step.redeliver, reprobe: step.reprobe }
+}
+
+/** The own mappings to hand over now, each with the tuple it travels on and its bytes. */
+export const due = (s: Register, now: number, t: Terms): Array<{ pair: Pair, via: string, artifact: string }> =>
+  Object.keys(s.pairs).sort().filter((p) => dueNow(s.facts, s.rest, s.pairs, p, now, t)).map((p) => ({ pair: p, via: travelsOn(s.facts, p)!, artifact: s.pairs[p]!.out.artifact }))
+
+/** The duty of a pair as table 6845 names it, read from the facts: `none`
+ *  (not taken on; also where a path settled the pair before it ever was),
+ *  `united` (acknowledged, or settled by a path), `moot` (a key went
+ *  first; an acknowledgement after it sets its fact and leaves the duty
+ *  moot), `dormant` and `lapsed` (resting, R14), `sent` (a document with
+ *  Delivery), `hit` (to be handed over). */
+export function dutyOf (s: Register, p: Pair): 'none' | 'hit' | 'sent' | 'united' | 'moot' | 'dormant' | 'lapsed' {
+  const rec = s.pairs[p]
+  if (!rec || !own(s.pairs, p)) return 'none'
+  if (rec.closed) return rec.closed.why === 'key' ? 'moot' : 'united'
+  if (rec.out.flight !== null) return 'sent'
+  if (!s.rest.awake.includes(p)) { if (s.rest.dormant.includes(p)) return 'dormant'; if (s.rest.lapsed.includes(p)) return 'lapsed' }
+  return 'hit'
+}
+
+/** What `checkMapping` is given of this register for a mapping arriving on
+ *  `arrival`: the counterpart's standing per pair (6280), and the tuples
+ *  paired with `arrival` whose mapping was ever taken on (R6). */
+export function checkInputOf (s: Register, arrival: string): { held: Array<{ pair: readonly [string, string], revision: string, body: string }>, takenOver: string[] } {
+  const held = Object.keys(s.pairs).sort().filter((p) => s.pairs[p]!.held !== null).map((p) => ({ pair: tuplesOf(p), ...s.pairs[p]!.held! }))
+  const takenOver = Object.keys(s.facts.owed).filter((p) => tuplesOf(p).includes(arrival)).map((p) => tuplesOf(p).find((x) => x !== arrival)!).sort()
+  return { held, takenOver }
+}

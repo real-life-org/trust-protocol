@@ -230,10 +230,14 @@ export function outstanding(f, all = f.tuples, r = noRest()) {
 /** R14: the time has passed. What is still owed rests: dormant where the
  *  pair is united or chained, lapsed where it only had a hit. A woken pair
  *  whose sending the time overtook rests again. A pair with a key gone is
- *  not put to rest: nothing would wake it. */
-export function afterTime(f, r, all = f.tuples) {
+ *  not put to rest: nothing would wake it. `over`: the pairs the time has
+ *  passed for (a holder that keeps a term per pair says which; all of them
+ *  where it does not). */
+export function afterTime(f, r, all = f.tuples, over = () => true) {
     let dormant = [...r.dormant], lapsed = [...r.lapsed], awake = [...r.awake];
     for (const p of outstanding(f, all, r)) {
+        if (!over(p))
+            continue;
         awake = without(awake, p);
         if (dormant.includes(p) || lapsed.includes(p))
             continue;
