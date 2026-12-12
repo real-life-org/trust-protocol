@@ -122,8 +122,11 @@ export type RegisterEvent =
  *  on `via` or by its `prior` in clear (6840). */
 export interface Want { pair: Pair, via: string, other: string, names: 'entry' | 'prior' }
 
-/** A mapping issued for a `Want`: the want, and the bytes. */
-export interface Issued extends Want { artifact: string }
+/** A mapping issued for a `Want`: the want, and the bytes. For a want
+ *  that names `entry`, null where the kept probe does not carry the entry
+ *  (`hitEntry` gives none): that hit is not taken on, and the rest of the
+ *  event stands. A mapping that names `prior` always has its bytes. */
+export interface Issued extends Want { artifact: string | null }
 
 export type Outcome =
   /** what was issued is not what the event takes on: plan again */
@@ -146,7 +149,7 @@ const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uD
 /** A name the register takes: a non-empty well-formed string that no plain object inherits (a tuple
  *  named `toString` would read a function where a list is kept). */
 const str = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && !LONE.test(x) && !(x in Object.prototype)
-const strs = (x: unknown): string[] => (Array.isArray(x) ? [...new Set(x.filter(str))].sort() : [])
+const strs = (x: unknown): string[] => (Array.isArray(x) ? [...new Set([...x].filter(str))].sort() : [])
 const own = (o: object, k: string): boolean => Object.hasOwn(o, k)
 
 /** Whether the pair, were it woken, would be sent: it rests, and nothing but its rest keeps it back. */
@@ -162,7 +165,10 @@ const until = (rec: PairRecord, awake: boolean, t: Terms): number => (awake ? re
  *  has come; a pair whose term is over, or whose permission was not used
  *  within one, rests (R14). Every event is applied to the register as the
  *  clock left it, and `due` reads it so: what an event does never depends
- *  on whether the holder told the register the time first. */
+ *  on whether or when the holder told the register the time before. What
+ *  it writes are the instants themselves (a permission begins at the time
+ *  noted, a pair rests from its deadline), so settling late is settling at
+ *  every instant between. */
 function settle (f: RecognitionFacts, rest: Rest, held: Readonly<Record<Pair, PairRecord>>, now: number, t: Terms): { rest: Rest, pairs: Record<Pair, PairRecord> } {
   let r = rest
   const pairs: Record<Pair, PairRecord> = { ...held }
@@ -170,14 +176,16 @@ function settle (f: RecognitionFacts, rest: Rest, held: Readonly<Record<Pair, Pa
     const rec = pairs[p]!
     if (rec.wakeAt === null || now < rec.wakeAt) continue
     // (a note stands only for a pair at rest that a sign of life could wake: whatever ends that drops the note)
+    // the permission begins when its time came, not when the register is first told: seen late, it is no longer
     r = woken(r, p)
-    pairs[p] = { ...rec, woke: now, wakeAt: null }
+    pairs[p] = { ...rec, woke: rec.wakeAt, wakeAt: null }
   }
   const before = r
   r = afterTime(f, r, f.tuples, (p) => own(pairs, p) && now >= until(pairs[p]!, before.awake.includes(p), t))
-  // at rest from now: what was not resting before, and what was awake and is not any more
+  // at rest since its deadline, not since the register was told: what was not resting before, and what was
+  // awake and is not any more
   const atRest = (x: Rest, p: Pair): boolean => (x.dormant.includes(p) || x.lapsed.includes(p)) && !x.awake.includes(p)
-  for (const p of [...r.dormant, ...r.lapsed]) if (atRest(r, p) && !atRest(before, p) && own(pairs, p)) pairs[p] = { ...pairs[p]!, rested: now }
+  for (const p of [...r.dormant, ...r.lapsed]) if (atRest(r, p) && !atRest(before, p) && own(pairs, p)) pairs[p] = { ...pairs[p]!, rested: until(pairs[p]!, before.awake.includes(p), t) }
   return { rest: r, pairs }
 }
 
@@ -193,6 +201,31 @@ function dueNow (f: RecognitionFacts, r: Rest, pairs: Readonly<Record<Pair, Pair
   return outstanding(f, f.tuples, r).includes(p)
 }
 
+/** The event as the register takes it: every field read once into plain
+ *  data and checked (what is checked is what is kept), or null for an event
+ *  it cannot read. An event that cannot be read is an event that does not
+ *  apply. */
+function readEvent (e: unknown): RegisterEvent | null {
+  try {
+    if (e === null || typeof e !== 'object') return null
+    const x = e as Record<string, unknown>, kind = x.kind
+    if (kind === 'time' || kind === 'upgraded') return { kind }
+    if (kind === 'opened') { const tuple = x.tuple, namedBy = strs(x.namedBy); return str(tuple) && !tuple.includes('+') ? { kind, tuple, namedBy } : null }
+    if (kind === 'probe') { const on = x.on, names = strs(x.names); return str(on) ? { kind, on, names } : null }
+    if (kind === 'forgotten' || kind === 'life') { const on = x.on; return str(on) ? { kind, on } : null }
+    if (kind === 'gone' || kind === 'unaccepted') { const tuple = x.tuple; return str(tuple) ? { kind, tuple } : null }
+    if (kind === 'delivered' || kind === 'failed') { const doc = x.doc; return str(doc) ? { kind, doc } : null }
+    if (kind === 'submit') { const pair = x.pair, doc = x.doc; return str(pair) && str(doc) ? { kind, pair, doc } : null }
+    if (kind === 'mapping') {
+      const other = x.other, arrival = x.arrival, revision = x.revision, body = x.body
+      return str(other) && str(arrival) && str(body) && str(revision) && REVISION.test(revision) ? { kind, other, arrival, revision, body } : null
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
 interface Step {
   register: Register
   taken: Want[]
@@ -204,7 +237,8 @@ interface Step {
 
 /** The transition. The pairs it takes on are in `taken`; their records are
  *  written by `commit`, which has the bytes. */
-function advance (s: Register, e: RegisterEvent, now: number, t: Terms): Step {
+function advance (s: Register, given: unknown, now: number, t: Terms): Step {
+  const e = readEvent(given)
   const fresh: Step['fresh'] = {}
   const out: Step = { register: s, taken: [], fresh, ack: false, redeliver: [], reprobe: [] }
   if (!Number.isFinite(now)) return out
@@ -214,29 +248,28 @@ function advance (s: Register, e: RegisterEvent, now: number, t: Terms): Step {
   const pairs = settled.pairs
   // an event that does not apply leaves the block: the time has passed all the same
   ev: {
-  if (e === null || typeof e !== 'object' || (old && e.kind !== 'upgraded')) break ev
+  if (e === null || (old && e.kind !== 'upgraded')) break ev
 
   if (e.kind === 'opened') {
-    if (!str(e.tuple) || e.tuple.includes('+') || f.tuples.includes(e.tuple)) break ev
+    if (f.tuples.includes(e.tuple)) break ev
     const probes = { ...f.probes }
-    for (const k of strs(e.namedBy)) if (own(probes, k) && k !== e.tuple) probes[k] = strs([...probes[k]!, e.tuple])
+    for (const k of e.namedBy) if (own(probes, k) && k !== e.tuple) probes[k] = strs([...probes[k]!, e.tuple])
     f = { ...f, tuples: strs([...f.tuples, e.tuple]), candidates: { ...f.candidates, [e.tuple]: heads(f, t.above) }, probes }
   } else if (e.kind === 'probe') {
-    if (!str(e.on) || !f.tuples.includes(e.on)) break ev
-    const names = strs(e.names).filter((n) => n !== e.on)
-    // a lapsed pair the arriving probe itself hits is taken on anew, its term begins again (R14); what only
-    // an earlier probe on the tuple listed stays at rest
-    const after = afterFreshProbe({ ...f, probes: { ...f.probes, [e.on]: names } }, r, t.above, e.on)
+    if (!f.tuples.includes(e.on)) break ev
+    // the probe kept on a tuple is the one that arrived last: what it lists replaces what the one before
+    // listed, so a hit is always a hit of the probe the holder has (and can take the `entry` from)
+    f = { ...f, probes: { ...f.probes, [e.on]: e.names.filter((n) => n !== e.on) } }
+    // a lapsed pair the arriving probe hits is taken on anew, its term begins again (R14)
+    const after = afterFreshProbe(f, r, t.above, e.on)
     for (const p of r.lapsed) if (!after.lapsed.includes(p) && pairs[p]) pairs[p] = { ...pairs[p]!, since: now, by: 'hit', wakeAt: null, rested: null }
     r = after
-    f = { ...f, probes: { ...f.probes, [e.on]: strs([...(own(f.probes, e.on) ? f.probes[e.on]! : []), ...names]) } }
   } else if (e.kind === 'forgotten') {
-    if (!str(e.on) || !own(f.probes, e.on)) break ev
+    if (!own(f.probes, e.on)) break ev
     const probes = { ...f.probes }
     delete probes[e.on]
     f = { ...f, probes }
   } else if (e.kind === 'mapping') {
-    if (!str(e.other) || !str(e.arrival) || e.other === e.arrival || !str(e.body) || !str(e.revision) || !REVISION.test(e.revision)) break ev
     const p = pairOf(e.other, e.arrival), rec = pairs[p], held = rec?.held ?? null
     // the revision rule once more, against what is held now (6280): the check decided on what it was given
     if (held) {
@@ -260,13 +293,13 @@ function advance (s: Register, e: RegisterEvent, now: number, t: Terms): Step {
     }
     out.ack = true
   } else if (e.kind === 'submit') {
-    if (!str(e.pair) || !str(e.doc) || Object.values(pairs).some((x) => x.out.docs.includes(e.doc))) break ev
+    if (Object.values(pairs).some((x) => x.out.docs.includes(e.doc))) break ev
     if (!dueNow(f, r, pairs, e.pair, now, t)) break ev
     const rec = pairs[e.pair]!
     pairs[e.pair] = { ...rec, out: { ...rec.out, docs: [...rec.out.docs, e.doc], flight: e.doc, tried: now } }
     r = sent(r, e.pair)
   } else if (e.kind === 'delivered') {
-    const p = str(e.doc) ? Object.keys(pairs).find((k) => pairs[k]!.out.docs.includes(e.doc)) : undefined
+    const p = Object.keys(pairs).find((k) => pairs[k]!.out.docs.includes(e.doc))
     if (p === undefined) break ev
     let rec = pairs[p]!
     if (rec.out.flight === e.doc) rec = { ...rec, out: { ...rec.out, flight: null } }
@@ -277,11 +310,11 @@ function advance (s: Register, e: RegisterEvent, now: number, t: Terms): Step {
     }
     pairs[p] = rec
   } else if (e.kind === 'failed') {
-    const p = str(e.doc) ? Object.keys(pairs).find((k) => pairs[k]!.out.flight === e.doc) : undefined
+    const p = Object.keys(pairs).find((k) => pairs[k]!.out.flight === e.doc)
     if (p === undefined) break ev
     pairs[p] = { ...pairs[p]!, out: { ...pairs[p]!.out, flight: null } }
   } else if (e.kind === 'life') {
-    if (!str(e.on) || !f.tuples.includes(e.on) || f.gone.includes(e.on)) break ev
+    if (!f.tuples.includes(e.on) || f.gone.includes(e.on)) break ev
     const mine = groups(f).find((g) => g.includes(e.on)) ?? []
     for (const p of strs([...r.dormant, ...r.lapsed])) {
       const rec = pairs[p]
@@ -290,10 +323,10 @@ function advance (s: Register, e: RegisterEvent, now: number, t: Terms): Step {
       else { r = woken(r, p); pairs[p] = { ...rec, woke: now, wakeAt: null } }
     }
   } else if (e.kind === 'gone') {
-    if (!str(e.tuple) || !f.tuples.includes(e.tuple) || f.gone.includes(e.tuple)) break ev
+    if (!f.tuples.includes(e.tuple) || f.gone.includes(e.tuple)) break ev
     f = { ...f, gone: strs([...f.gone, e.tuple]) }
   } else if (e.kind === 'unaccepted') {
-    if (!str(e.tuple) || !f.tuples.includes(e.tuple)) break ev
+    if (!f.tuples.includes(e.tuple)) break ev
     // what only ever had a hit ends like a term that passed: closed until a probe that arrives hits it or
     // the counterpart's mapping over it is verified
     const before = r
@@ -326,7 +359,7 @@ function advance (s: Register, e: RegisterEvent, now: number, t: Terms): Step {
 }
 
 /** The mappings the event makes the holder take on, to be issued before `commit`. */
-export const plan = (s: Register, e: RegisterEvent, now: number, t: Terms): Want[] => { try { return advance(s, e, now, t).taken } catch { return [] } }
+export const plan = (s: Register, e: RegisterEvent, now: number, t: Terms): Want[] => advance(s, e, now, t).taken
 
 /** What was issued, each field read once: what is checked is what is kept. Null where it is not a list
  *  of complete records. */
@@ -336,35 +369,35 @@ function snapshot (issued: unknown): Issued[] | null {
   for (const i of [...issued]) {
     if (i === null || typeof i !== 'object') return null
     const pair: unknown = i.pair, via: unknown = i.via, other: unknown = i.other, names: unknown = i.names, artifact: unknown = i.artifact
-    if (!str(pair) || !str(via) || !str(other) || (names !== 'entry' && names !== 'prior') || typeof artifact !== 'string' || artifact.length === 0 || LONE.test(artifact)) return null
+    if (!str(pair) || !str(via) || !str(other) || (names !== 'entry' && names !== 'prior')) return null
+    if (artifact === null) { if (names !== 'entry') return null } else if (typeof artifact !== 'string' || artifact.length === 0 || LONE.test(artifact)) return null
     out.push({ pair, via, other, names, artifact })
   }
   return out
 }
 
 /** The register after the event. `issued`: every mapping `plan` named for
- *  this event on this register, with its bytes, and no other. Never throws
+ *  this event on this register, with its bytes (or null, see `Issued`), and
+ *  no other; where they are not that, `{ ok: false }`. Never throws
  *  on an event; an event that does not apply does nothing but let the time
  *  pass. */
 export function commit (s: Register, e: RegisterEvent, now: number, t: Terms, issued: readonly Issued[] = []): Outcome {
-  let step: Step, given: Issued[] | null
-  try {
-    step = advance(s, e, now, t)
-    given = snapshot(issued)
-  } catch {
-    // nothing from outside makes the register throw: an event it cannot read has no effect
-    return { ok: true, register: s, effect: false, ack: false, redeliver: [], reprobe: [] }
-  }
+  const step = advance(s, e, now, t)
+  let given: Issued[] | null
+  try { given = snapshot(issued) } catch { given = null }
   const want = (w: Want): string => jcs([w.pair, w.via, w.other, w.names])
   if (given === null || jcs(given.map(want).sort()) !== jcs(step.taken.map(want).sort())) return { ok: false }
   const pairs: Record<Pair, PairRecord> = { ...step.register.pairs }
+  const owed = { ...step.register.facts.owed }
   for (const w of step.taken) {
     const a = step.fresh[w.pair]!, artifact = given.find((i) => i.pair === w.pair)!.artifact
+    // a hit whose entry cannot be issued is not taken on: it is a hit again at the next event
+    if (artifact === null) { delete owed[w.pair]; continue }
     pairs[w.pair] = { since: now, by: a.by, held: a.held, answered: a.held ? now : null, out: { artifact, docs: [], flight: null, tried: null }, redeliver: a.redeliver, woke: null, wakeAt: null, rested: null, closed: null }
   }
   // a duty that ended for good (acknowledged, a path, a key gone) says when and why, once: nothing brings
   // it back, it rests no more and no later attempt stays noted. This is the one place a duty ends
-  const f = step.register.facts, open = outstanding(f, f.tuples, noRest())
+  const f = { ...step.register.facts, owed }, open = outstanding(f, f.tuples, noRest())
   let rest = step.register.rest
   for (const p of Object.keys(pairs)) {
     if (pairs[p]!.closed !== null || open.includes(p)) continue
@@ -372,7 +405,7 @@ export function commit (s: Register, e: RegisterEvent, now: number, t: Terms, is
     pairs[p] = { ...pairs[p]!, closed: { at: now, why }, wakeAt: null, rested: null }
     rest = back(rest, p)
   }
-  const register: Register = { ...step.register, rest, pairs }
+  const register: Register = { ...step.register, facts: f, rest, pairs }
   return { ok: true, register, effect: jcs(register) !== jcs(s), ack: step.ack, redeliver: step.redeliver, reprobe: step.reprobe }
 }
 
