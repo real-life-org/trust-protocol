@@ -1,0 +1,214 @@
+// GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
+// Source of truth: lib/src/*.ts. CI enforces freshness (--check).
+// continuity-mapping@2 — the mapping of the set model (Trust 0.32 inventory
+// 6840, 6880, 6940–6970, 6280; F-2 (ii)): issued and checked as pure
+// functions over raw X25519 shared secrets. Nothing registers this yet:
+// the task continuity-mapping/0.2 stays unknown to the engine until the
+// holder takes it up in one change with Codec 10 (trust-protocol#271,
+// step 4c). Vectors: vectors/continuity-mapping-2.json.
+//
+//   body  = { type: "continuity-mapping@2", entry | prior, next, to, revision, issuedAt }
+//   entry = HMAC(k_p, a): the entry of the receiver's own probe on the
+//           arrival tuple that the sender matched; k_p of the receiver's
+//           sending direction (6720), a the receiver's own pair anchor of
+//           the named tuple (6730)
+//   prior = the sender's own pair anchor of the named tuple, in the clear
+//   mac1  = HMAC(HKDF(ECDH(named tuple), "rltp/visibility/mac/cont1"), JCS(body))
+//   mac2  = HMAC(HKDF(ECDH(arrival tuple), "rltp/visibility/mac/cont2"), JCS(body))
+//
+// `next` and `to` name the arrival tuple (the sender's and the receiver's
+// pair anchor), `entry` or `prior` the other tuple of the pair, whichever
+// is older or ranks higher. A mapping on a hit names by `entry`, an answer
+// to a verified counterpart mapping and the redelivery over a migrated
+// edge by `prior` (6840).
+import { jcs, makeValidator, calOK } from './core.js';
+import { SCHEMAS } from './schemas.js';
+import { macU } from './anchor.js';
+import { probeKeyOf, blindPrior, continuityMacKeys } from './continuity.js';
+const VAL = makeValidator(SCHEMAS);
+const SCHEMA = 'visibility-continuity-mapping-2.schema.json';
+export const CONTINUITY_MAPPING_2 = 'continuity-mapping@2';
+/** Step 1 of 6940: the closed @2 form with exactly one of `entry` and
+ *  `prior`, and a calendar-valid `issuedAt`. Never throws. */
+export function mapping2FormOk(m) {
+    try {
+        return VAL.validate(m, SCHEMAS[SCHEMA], SCHEMAS[SCHEMA]).length === 0 && calOK(m.body.issuedAt);
+    }
+    catch {
+        return false;
+    }
+}
+const zero = (b) => b.every((x) => x === 0);
+const secretOk = (b) => b instanceof Uint8Array && b.length === 32 && !zero(b);
+/**
+ * The issuer's mapping over `body`: mac1 under the secret of the named
+ * tuple, mac2 under that of the arrival tuple (6880). Its postcondition is
+ * the receiver's step 1; the rest of the receiver's decision (its candidate
+ * relation, its revision history) the issuer cannot know.
+ */
+export async function issueMapping(body, sharedNamed, sharedArrival, subtle) {
+    const b = JSON.parse(jcs(body));
+    const { k1, k2 } = await continuityMacKeys(new Uint8Array(sharedNamed), new Uint8Array(sharedArrival), subtle);
+    const msg = jcs(b);
+    const m = { body: b, proof: { mac1: await macU(k1, msg, subtle), mac2: await macU(k2, msg, subtle) } };
+    if (!mapping2FormOk(m))
+        throw new Error('issueMapping: the mapping does not pass step 1 of 6940');
+    return m;
+}
+/**
+ * The `entry` a mapping on a hit names (6840, 6880): the counterpart's probe
+ * on the arrival tuple blinded its own pair anchors under k_p of its sending
+ * direction; the entry for the matched tuple is HMAC(k_p, that tuple's
+ * counterpart anchor). Returned only if the kept probe carries it, so a hit
+ * the probe does not confirm yields no mapping (never a guess, never a
+ * `prior` in its place).
+ */
+export async function hitEntry(sharedArrival, arrival, matchedCounterpart, blinded, subtle) {
+    if (!secretOk(sharedArrival))
+        return null;
+    const k = await probeKeyOf(new Uint8Array(sharedArrival), arrival.counterpart, arrival.own, subtle);
+    const e = await blindPrior(k, matchedCounterpart, subtle);
+    return blinded.includes(e) ? e : null;
+}
+/** Every refusal of steps 1 to 6 is this one value (6945). */
+export const REFUSED = Object.freeze({ ok: false });
+/** The unordered pair of two local identities, the scope key of 6280. */
+export const pairKey = (a, b) => (a < b ? [a, b] : [b, a]);
+const scopeKey = (p) => JSON.stringify(p);
+/** The caller's input, copied before the first await (Bauregel 6); step 1
+ *  is checked on the copy, so what is checked is what is kept. */
+function copyInput(input) {
+    if (input === null || typeof input !== 'object')
+        return null;
+    const copy = JSON.parse(jcs(input.artifact));
+    if (!mapping2FormOk(copy))
+        return null;
+    const m = copy;
+    const arrival = input.arrival;
+    if (typeof arrival !== 'string')
+        return null;
+    const tuples = new Map();
+    const given = input.tuples;
+    if (given === null || typeof given !== 'object')
+        return null;
+    for (const [id, t] of Object.entries(given)) {
+        if (t === null || typeof t !== 'object')
+            return null;
+        // each field read once: what is checked is what is kept
+        const own = t.own, counterpart = t.counterpart, shared = t.shared;
+        if (typeof own !== 'string' || typeof counterpart !== 'string')
+            return null;
+        if (shared !== null && !(shared instanceof Uint8Array))
+            return null;
+        tuples.set(id, { own, counterpart, shared: shared === null ? null : new Uint8Array(shared) });
+    }
+    const ids = (x) => (Array.isArray(x) && x.every((s) => typeof s === 'string') ? [...x] : null);
+    const list = ids(input.list), mutual = ids(input.mutual), takenOver = ids(input.takenOver);
+    const heldIn = input.held;
+    if (!list || !mutual || !takenOver || !Array.isArray(heldIn))
+        return null;
+    const held = new Map();
+    for (const h of heldIn) {
+        if (h === null || typeof h !== 'object')
+            return null;
+        const pair = h.pair, revision = h.revision, body = h.body;
+        if (!Array.isArray(pair) || pair.length !== 2)
+            return null;
+        const [a, b] = pair;
+        if (typeof a !== 'string' || typeof b !== 'string' || typeof revision !== 'string' || !/^[1-9][0-9]{0,17}$/.test(revision) || typeof body !== 'string')
+            return null;
+        held.set(scopeKey(pairKey(a, b)), { revision, body });
+    }
+    return { m, arrival, tuples, list, mutual, takenOver, held };
+}
+/**
+ * The receiver's check of a continuity-mapping@2, steps 1 to 6 of 6940, in
+ * order. The calling reception has already checked the envelope, the exact
+ * task URI and the recipient and issuer binding of the delivery document;
+ * this check certifies none of that. It reads no state of its own: the
+ * candidate relation, the key material and the revision history are its
+ * input, and its result is the resolved pair with `new` or `repeat`, or the
+ * one refusal for every step (6945). Activeness of a tuple is not read: a
+ * deactivated tuple whose keys are kept is checked like a head (6200).
+ * Never throws.
+ */
+export async function checkMapping(input, subtle) {
+    let c;
+    try {
+        c = copyInput(input);
+    }
+    catch {
+        return REFUSED;
+    }
+    // step 1 (6940): the closed form, exactly one of entry and prior
+    if (c === null)
+        return REFUSED;
+    const { m, arrival } = c;
+    const at = c.tuples.get(arrival);
+    if (!at || !secretOk(at.shared))
+        return REFUSED;
+    const b = m.body;
+    // steps 2 and 3 (6950): the tuple it arrived on
+    if (b.to !== at.own || b.next !== at.counterpart)
+        return REFUSED;
+    try {
+        // step 4 (6960): exactly one other tuple
+        let other = null;
+        if ('entry' in b) {
+            const k = await probeKeyOf(at.shared, at.own, at.counterpart, subtle);
+            const found = new Set();
+            for (const id of new Set(c.list)) {
+                const t = c.tuples.get(id);
+                if (!t || id === arrival)
+                    continue;
+                if ((await blindPrior(k, t.own, subtle)) === b.entry)
+                    found.add(id);
+            }
+            if (found.size !== 1)
+                return REFUSED;
+            other = [...found][0];
+        }
+        else {
+            const found = new Set();
+            for (const id of new Set([...c.list, ...c.mutual, ...c.takenOver])) {
+                const t = c.tuples.get(id);
+                if (!t || id === arrival)
+                    continue;
+                if (t.counterpart === b.prior)
+                    found.add(id);
+            }
+            if (found.size !== 1)
+                return REFUSED;
+            other = [...found][0];
+        }
+        const named = c.tuples.get(other);
+        // step 5 (6970): both secrets non-zero; mac1 under the named tuple, mac2 under the arrival tuple
+        if (!secretOk(named.shared))
+            return REFUSED;
+        const { k1, k2 } = await continuityMacKeys(named.shared, at.shared, subtle);
+        const msg = jcs(b);
+        if ((await macU(k1, msg, subtle)) !== m.proof.mac1)
+            return REFUSED;
+        if ((await macU(k2, msg, subtle)) !== m.proof.mac2)
+            return REFUSED;
+        // step 6 (6970, 6270, 6280): the revision rule within the resolved pair's scope
+        const pair = pairKey(other, arrival);
+        const h = c.held.get(scopeKey(pair));
+        const rev = BigInt(b.revision);
+        let kind = 'new';
+        if (h) {
+            const cur = BigInt(h.revision);
+            if (rev < cur)
+                return REFUSED;
+            if (rev === cur) {
+                if (h.body !== msg)
+                    return REFUSED;
+                kind = 'repeat';
+            }
+        }
+        return { ok: true, pair, other, arrival, named: 'entry' in b ? 'entry' : 'prior', kind, revision: b.revision, body: msg };
+    }
+    catch {
+        return REFUSED;
+    }
+}

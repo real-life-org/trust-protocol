@@ -574,6 +574,29 @@ export type VisibilityAnchorRotation = {
   }
 }
 
+/** schemas/visibility-continuity-mapping-2.schema.json — RLTP continuity-mapping@2 (Trust 0.32 inventory 6880; exactly one of entry and prior) */
+export type VisibilityContinuityMapping2 = {
+  body: ({
+    type: "continuity-mapping@2"
+    entry: string
+    next: string
+    to: string
+    revision: string
+    issuedAt: string
+  }) | ({
+    type: "continuity-mapping@2"
+    prior: string
+    next: string
+    to: string
+    revision: string
+    issuedAt: string
+  })
+  proof: {
+    mac1: string
+    mac2: string
+  }
+}
+
 /** schemas/visibility-continuity-mapping.schema.json — RLTP continuity-mapping@1 (rltp-trust@0.31) */
 export type VisibilityContinuityMapping = {
   body: {
