@@ -23,6 +23,10 @@
 // it takes on, pair, travelling tuple and naming (6817, 6845.1: no pair is
 // taken on without its bytes). Both are the one function `advance`.
 //
+// Time acts at one place (`settle`): every event is applied to the register
+// as the clock has left it by the event's `now`, and `due` reads it so. A
+// `time` event is that and nothing more.
+//
 // A hand-over is decided before it happens: `submit` is committed with the
 // document's reference in the transaction that gives the document to
 // Delivery, so a restart finds the attempt and asks Delivery what became
@@ -49,206 +53,210 @@ const strs = (x) => (Array.isArray(x) ? [...new Set(x.filter(str))].sort() : [])
 const own = (o, k) => Object.hasOwn(o, k);
 /** Whether the pair, were it woken, would be sent: it rests, and nothing but its rest keeps it back. */
 const wakes = (f, r, p) => canWake(r, p) && outstanding(f, f.tuples, woken(r, p)).includes(p);
-/** The one place that says whether the own mapping over `p` may be handed
- *  over now: owed by the rule, no document of it with Delivery, the gap
- *  since the last hand-over kept, and within its term or permitted by a
- *  permission of a sign of life (`until`). `due` reads it for the holder,
- *  `submit` asks it again. */
+/** The one place that says when a pair's sending ends: a woken pair is
+ *  measured by its permission alone (its term is long over), any other by
+ *  its term. At that instant it is over. */
+const until = (rec, awake, t) => (awake ? rec.woke ?? rec.since : rec.since) + t.retention;
+/** What the clock alone has done by `now`, the one place time acts: a
+ *  later attempt a sign of life noted becomes a permission when its time
+ *  has come; a pair whose term is over, or whose permission was not used
+ *  within one, rests (R14). Every event is applied to the register as the
+ *  clock left it, and `due` reads it so: what an event does never depends
+ *  on whether the holder told the register the time first. */
+function settle(f, rest, held, now, t) {
+    let r = rest;
+    const pairs = { ...held };
+    for (const p of Object.keys(pairs)) {
+        const rec = pairs[p];
+        if (rec.wakeAt === null || now < rec.wakeAt)
+            continue;
+        // (a note stands only for a pair at rest that a sign of life could wake: whatever ends that drops the note)
+        r = woken(r, p);
+        pairs[p] = { ...rec, woke: now, wakeAt: null };
+    }
+    const before = r;
+    r = afterTime(f, r, f.tuples, (p) => own(pairs, p) && now >= until(pairs[p], before.awake.includes(p), t));
+    // at rest from now: what was not resting before, and what was awake and is not any more
+    const atRest = (x, p) => (x.dormant.includes(p) || x.lapsed.includes(p)) && !x.awake.includes(p);
+    for (const p of [...r.dormant, ...r.lapsed])
+        if (atRest(r, p) && !atRest(before, p) && own(pairs, p))
+            pairs[p] = { ...pairs[p], rested: now };
+    return { rest: r, pairs };
+}
+/** Whether the own mapping over `p` may be handed over, on a register the
+ *  clock has settled: owed by the rule (so not at rest unless woken), no
+ *  document of it with Delivery, the gap since the last hand-over kept.
+ *  `due` reads it for the holder, `submit` asks it again. */
 function dueNow(f, r, pairs, p, now, t) {
-    if (!Number.isFinite(now) || !own(pairs, p))
+    if (!own(pairs, p))
         return false;
     const rec = pairs[p];
     if (rec.out.flight !== null)
         return false;
     if (rec.out.tried !== null && now < rec.out.tried + t.gap)
         return false;
-    if (now >= until(rec, r.awake.includes(p), t))
-        return false;
     return outstanding(f, f.tuples, r).includes(p);
 }
-/** The one place that says when a pair's sending ends: a woken pair is
- *  measured by its permission alone (its term is long over), any other by
- *  its term. At that instant it is over: `due`, `submit` and `time` agree,
- *  whichever comes first. */
-const until = (rec, awake, t) => (awake ? rec.woke ?? rec.since : rec.since) + t.retention;
 /** The transition. The pairs it takes on are in `taken`; their records are
  *  written by `commit`, which has the bytes. */
 function advance(s, e, now, t) {
-    let f = s.facts, r = s.rest;
-    const pairs = JSON.parse(JSON.stringify(s.pairs));
     const fresh = {};
     const out = { register: s, taken: [], fresh, ack: false, redeliver: [], reprobe: [] };
-    if (e === null || typeof e !== 'object' || !Number.isFinite(now))
+    if (!Number.isFinite(now))
         return out;
-    let old = s.old;
-    if (old && e.kind !== 'upgraded')
-        return out;
-    if (e.kind === 'opened') {
-        if (!str(e.tuple) || e.tuple.includes('+') || f.tuples.includes(e.tuple))
-            return out;
-        const probes = { ...f.probes };
-        for (const k of strs(e.namedBy))
-            if (own(probes, k) && k !== e.tuple)
-                probes[k] = strs([...probes[k], e.tuple]);
-        f = { ...f, tuples: strs([...f.tuples, e.tuple]), candidates: { ...f.candidates, [e.tuple]: heads(f, t.above) }, probes };
-    }
-    else if (e.kind === 'probe') {
-        if (!str(e.on) || !f.tuples.includes(e.on))
-            return out;
-        const names = strs(e.names).filter((n) => n !== e.on);
-        // a lapsed pair the arriving probe itself hits is taken on anew, its term begins again (R14); what only
-        // an earlier probe on the tuple listed stays at rest
-        const after = afterFreshProbe({ ...f, probes: { ...f.probes, [e.on]: names } }, r, t.above, e.on);
-        for (const p of r.lapsed)
-            if (!after.lapsed.includes(p) && pairs[p])
-                pairs[p] = { ...pairs[p], since: now, by: 'hit', wakeAt: null, rested: null };
-        r = after;
-        f = { ...f, probes: { ...f.probes, [e.on]: strs([...(own(f.probes, e.on) ? f.probes[e.on] : []), ...names]) } };
-    }
-    else if (e.kind === 'forgotten') {
-        if (!str(e.on) || !own(f.probes, e.on))
-            return out;
-        const probes = { ...f.probes };
-        delete probes[e.on];
-        f = { ...f, probes };
-    }
-    else if (e.kind === 'mapping') {
-        if (!str(e.other) || !str(e.arrival) || e.other === e.arrival || !str(e.body) || !str(e.revision) || !REVISION.test(e.revision))
-            return out;
-        const p = pairOf(e.other, e.arrival), rec = pairs[p], held = rec?.held ?? null;
-        // the revision rule once more, against what is held now (6280): the check decided on what it was given
-        if (held) {
-            const cur = BigInt(held.revision), rev = BigInt(e.revision);
-            if (rev < cur || (rev === cur && held.body !== e.body))
-                return out;
+    // first what the clock has done by now, then the event
+    const settled = settle(s.facts, s.rest, JSON.parse(JSON.stringify(s.pairs)), now, t);
+    let f = s.facts, r = settled.rest, old = s.old;
+    const pairs = settled.pairs;
+    // an event that does not apply leaves the block: the time has passed all the same
+    ev: {
+        if (e === null || typeof e !== 'object' || (old && e.kind !== 'upgraded'))
+            break ev;
+        if (e.kind === 'opened') {
+            if (!str(e.tuple) || e.tuple.includes('+') || f.tuples.includes(e.tuple))
+                break ev;
+            const probes = { ...f.probes };
+            for (const k of strs(e.namedBy))
+                if (own(probes, k) && k !== e.tuple)
+                    probes[k] = strs([...probes[k], e.tuple]);
+            f = { ...f, tuples: strs([...f.tuples, e.tuple]), candidates: { ...f.candidates, [e.tuple]: heads(f, t.above) }, probes };
         }
-        if (!canVerify(f, p))
-            return out;
-        const proof = { revision: e.revision, body: e.body };
-        if (!f.united.includes(p)) {
-            // the first verification (6975.2, 6975.3): the pair united, its own term, a resting duty back
-            const before = { groups: groups(f).length, heads: jcs(heads(f, t.above)) };
-            f = withUnited(f, p, e.arrival);
-            r = back(r, p);
-            const why = f.acknowledged.includes(p) ? 'none' : groups(f).length !== before.groups ? 'union' : jcs(heads(f, t.above)) !== before.heads ? 'head-change' : 'none';
-            if (rec)
-                pairs[p] = { ...rec, since: now, by: 'verified', held: proof, answered: now, redeliver: why, wakeAt: null, rested: null };
-            else
-                fresh[p] = { by: 'verified', held: proof, redeliver: why };
+        else if (e.kind === 'probe') {
+            if (!str(e.on) || !f.tuples.includes(e.on))
+                break ev;
+            const names = strs(e.names).filter((n) => n !== e.on);
+            // a lapsed pair the arriving probe itself hits is taken on anew, its term begins again (R14); what only
+            // an earlier probe on the tuple listed stays at rest
+            const after = afterFreshProbe({ ...f, probes: { ...f.probes, [e.on]: names } }, r, t.above, e.on);
+            for (const p of r.lapsed)
+                if (!after.lapsed.includes(p) && pairs[p])
+                    pairs[p] = { ...pairs[p], since: now, by: 'hit', wakeAt: null, rested: null };
+            r = after;
+            f = { ...f, probes: { ...f.probes, [e.on]: strs([...(own(f.probes, e.on) ? f.probes[e.on] : []), ...names]) } };
         }
-        else {
-            // a repeat or a higher revision: acknowledged again; a resting duty gets one sending, its term stays
-            pairs[p] = { ...rec, held: proof, answered: now };
-            if (wakes(f, r, p)) {
-                r = woken(r, p);
-                pairs[p] = { ...pairs[p], woke: now, wakeAt: null };
+        else if (e.kind === 'forgotten') {
+            if (!str(e.on) || !own(f.probes, e.on))
+                break ev;
+            const probes = { ...f.probes };
+            delete probes[e.on];
+            f = { ...f, probes };
+        }
+        else if (e.kind === 'mapping') {
+            if (!str(e.other) || !str(e.arrival) || e.other === e.arrival || !str(e.body) || !str(e.revision) || !REVISION.test(e.revision))
+                break ev;
+            const p = pairOf(e.other, e.arrival), rec = pairs[p], held = rec?.held ?? null;
+            // the revision rule once more, against what is held now (6280): the check decided on what it was given
+            if (held) {
+                const cur = BigInt(held.revision), rev = BigInt(e.revision);
+                if (rev < cur || (rev === cur && held.body !== e.body))
+                    break ev;
             }
-        }
-        out.ack = true;
-    }
-    else if (e.kind === 'submit') {
-        if (!str(e.pair) || !str(e.doc) || Object.values(pairs).some((x) => x.out.docs.includes(e.doc)))
-            return out;
-        if (!dueNow(f, r, pairs, e.pair, now, t))
-            return out;
-        const rec = pairs[e.pair];
-        pairs[e.pair] = { ...rec, out: { ...rec.out, docs: [...rec.out.docs, e.doc], flight: e.doc, tried: now } };
-        r = sent(r, e.pair);
-    }
-    else if (e.kind === 'delivered') {
-        const p = str(e.doc) ? Object.keys(pairs).find((k) => pairs[k].out.docs.includes(e.doc)) : undefined;
-        if (p === undefined)
-            return out;
-        let rec = pairs[p];
-        if (rec.out.flight === e.doc)
-            rec = { ...rec, out: { ...rec.out, flight: null } };
-        if (!f.acknowledged.includes(p)) {
-            f = withAcknowledged(f, p);
-            if (rec.redeliver !== 'none')
-                out.redeliver.push({ pair: p, why: rec.redeliver });
-            rec = { ...rec, redeliver: 'none' };
-        }
-        pairs[p] = rec;
-    }
-    else if (e.kind === 'failed') {
-        const p = str(e.doc) ? Object.keys(pairs).find((k) => pairs[k].out.flight === e.doc) : undefined;
-        if (p === undefined)
-            return out;
-        pairs[p] = { ...pairs[p], out: { ...pairs[p].out, flight: null } };
-    }
-    else if (e.kind === 'life') {
-        if (!str(e.on) || !f.tuples.includes(e.on) || f.gone.includes(e.on))
-            return out;
-        const mine = groups(f).find((g) => g.includes(e.on)) ?? [];
-        for (const p of strs([...r.dormant, ...r.lapsed])) {
-            const rec = pairs[p];
-            if (!rec || !tuplesOf(p).some((x) => mine.includes(x)) || !wakes(f, r, p))
-                continue;
-            if (rec.woke !== null && now < rec.woke + t.gap)
-                pairs[p] = { ...rec, wakeAt: rec.wakeAt ?? rec.woke + t.gap };
+            if (!canVerify(f, p))
+                break ev;
+            const proof = { revision: e.revision, body: e.body };
+            if (!f.united.includes(p)) {
+                // the first verification (6975.2, 6975.3): the pair united, its own term, a resting duty back
+                const before = { groups: groups(f).length, heads: jcs(heads(f, t.above)) };
+                f = withUnited(f, p, e.arrival);
+                r = back(r, p);
+                const why = f.acknowledged.includes(p) ? 'none' : groups(f).length !== before.groups ? 'union' : jcs(heads(f, t.above)) !== before.heads ? 'head-change' : 'none';
+                if (rec)
+                    pairs[p] = { ...rec, since: now, by: 'verified', held: proof, answered: now, redeliver: why, wakeAt: null, rested: null };
+                else
+                    fresh[p] = { by: 'verified', held: proof, redeliver: why };
+            }
             else {
-                r = woken(r, p);
-                pairs[p] = { ...rec, woke: now, wakeAt: null };
+                // a repeat or a higher revision: acknowledged again; a resting duty gets one sending, its term stays
+                pairs[p] = { ...rec, held: proof, answered: now };
+                if (wakes(f, r, p)) {
+                    r = woken(r, p);
+                    pairs[p] = { ...pairs[p], woke: now, wakeAt: null };
+                }
+            }
+            out.ack = true;
+        }
+        else if (e.kind === 'submit') {
+            if (!str(e.pair) || !str(e.doc) || Object.values(pairs).some((x) => x.out.docs.includes(e.doc)))
+                break ev;
+            if (!dueNow(f, r, pairs, e.pair, now, t))
+                break ev;
+            const rec = pairs[e.pair];
+            pairs[e.pair] = { ...rec, out: { ...rec.out, docs: [...rec.out.docs, e.doc], flight: e.doc, tried: now } };
+            r = sent(r, e.pair);
+        }
+        else if (e.kind === 'delivered') {
+            const p = str(e.doc) ? Object.keys(pairs).find((k) => pairs[k].out.docs.includes(e.doc)) : undefined;
+            if (p === undefined)
+                break ev;
+            let rec = pairs[p];
+            if (rec.out.flight === e.doc)
+                rec = { ...rec, out: { ...rec.out, flight: null } };
+            if (!f.acknowledged.includes(p)) {
+                f = withAcknowledged(f, p);
+                if (rec.redeliver !== 'none')
+                    out.redeliver.push({ pair: p, why: rec.redeliver });
+                rec = { ...rec, redeliver: 'none' };
+            }
+            pairs[p] = rec;
+        }
+        else if (e.kind === 'failed') {
+            const p = str(e.doc) ? Object.keys(pairs).find((k) => pairs[k].out.flight === e.doc) : undefined;
+            if (p === undefined)
+                break ev;
+            pairs[p] = { ...pairs[p], out: { ...pairs[p].out, flight: null } };
+        }
+        else if (e.kind === 'life') {
+            if (!str(e.on) || !f.tuples.includes(e.on) || f.gone.includes(e.on))
+                break ev;
+            const mine = groups(f).find((g) => g.includes(e.on)) ?? [];
+            for (const p of strs([...r.dormant, ...r.lapsed])) {
+                const rec = pairs[p];
+                if (!rec || !tuplesOf(p).some((x) => mine.includes(x)) || !wakes(f, r, p))
+                    continue;
+                if (rec.woke !== null && now < rec.woke + t.gap)
+                    pairs[p] = { ...rec, wakeAt: rec.wakeAt ?? rec.woke + t.gap };
+                else {
+                    r = woken(r, p);
+                    pairs[p] = { ...rec, woke: now, wakeAt: null };
+                }
             }
         }
-    }
-    else if (e.kind === 'gone') {
-        if (!str(e.tuple) || !f.tuples.includes(e.tuple) || f.gone.includes(e.tuple))
-            return out;
-        f = { ...f, gone: strs([...f.gone, e.tuple]) };
-    }
-    else if (e.kind === 'unaccepted') {
-        if (!str(e.tuple) || !f.tuples.includes(e.tuple))
-            return out;
-        // what only ever had a hit ends like a term that passed: closed until a probe that arrives hits it or
-        // the counterpart's mapping over it is verified
-        const before = r;
-        r = afterTime(f, r, f.tuples, (p) => tuplesOf(p).includes(e.tuple) && !f.united.includes(p) && !own(f.chained, p));
-        for (const p of r.lapsed)
-            if (!before.lapsed.includes(p) && pairs[p])
-                pairs[p] = { ...pairs[p], rested: now };
-    }
-    else if (e.kind === 'upgraded') {
-        if (!old)
-            return out;
-        old = false;
-        // the mapping over every chained pair is taken on (R12). A hit the earlier version had and did not
-        // chain is not carried as such: where its probe is kept, the rule reads it below like any kept probe,
-        // and where it is not, no `entry` could be issued for it (6840) and a probe that arrives later hits by
-        // the rule. So every mapping an upgrade plans can be issued
-        const before = f;
-        f = withUpgrade(f);
-        for (const p of Object.keys(f.owed))
-            if (!own(before.owed, p))
-                fresh[p] = { by: 'carried', held: null, redeliver: 'none' };
-        out.reprobe = reprobes(f, t.above);
-    }
-    else if (e.kind === 'time') {
-        // a later attempt a sign of life noted, its time come
-        for (const p of Object.keys(pairs)) {
-            const rec = pairs[p];
-            if (rec.wakeAt === null || now < rec.wakeAt)
-                continue;
-            if (wakes(f, r, p)) {
-                r = woken(r, p);
-                pairs[p] = { ...rec, woke: now, wakeAt: null };
-            }
-            else
-                pairs[p] = { ...rec, wakeAt: null };
+        else if (e.kind === 'gone') {
+            if (!str(e.tuple) || !f.tuples.includes(e.tuple) || f.gone.includes(e.tuple))
+                break ev;
+            f = { ...f, gone: strs([...f.gone, e.tuple]) };
         }
-        // the term of a pair is over, or a permission was not used within one: it rests (again)
-        const before = r;
-        r = afterTime(f, r, f.tuples, (p) => own(pairs, p) && now >= until(pairs[p], before.awake.includes(p), t));
-        // at rest from now: what was not resting before, and what was awake and is not any more
-        const atRest = (x, p) => (x.dormant.includes(p) || x.lapsed.includes(p)) && !x.awake.includes(p);
-        for (const p of [...r.dormant, ...r.lapsed])
-            if (atRest(r, p) && !atRest(before, p) && own(pairs, p))
-                pairs[p] = { ...pairs[p], rested: now };
+        else if (e.kind === 'unaccepted') {
+            if (!str(e.tuple) || !f.tuples.includes(e.tuple))
+                break ev;
+            // what only ever had a hit ends like a term that passed: closed until a probe that arrives hits it or
+            // the counterpart's mapping over it is verified
+            const before = r;
+            r = afterTime(f, r, f.tuples, (p) => tuplesOf(p).includes(e.tuple) && !f.united.includes(p) && !own(f.chained, p));
+            for (const p of r.lapsed)
+                if (!before.lapsed.includes(p) && pairs[p])
+                    pairs[p] = { ...pairs[p], rested: now };
+        }
+        else if (e.kind === 'upgraded') {
+            if (!old)
+                break ev;
+            old = false;
+            // the mapping over every chained pair is taken on (R12). A hit the earlier version had and did not
+            // chain is not carried as such: where its probe is kept, the rule reads it below like any kept probe,
+            // and where it is not, no `entry` could be issued for it (6840) and a probe that arrives later hits by
+            // the rule. So every mapping an upgrade plans can be issued
+            const before = f;
+            f = withUpgrade(f);
+            for (const p of Object.keys(f.owed))
+                if (!own(before.owed, p))
+                    fresh[p] = { by: 'carried', held: null, redeliver: 'none' };
+            out.reprobe = reprobes(f, t.above);
+        }
+        else if (e.kind !== 'time')
+            break ev;
     }
-    else
-        return out;
     // the kept probes read again (R5, R10); what they hit is taken on
-    const read = withHits(f, t.above);
+    const read = old ? f : withHits(f, t.above);
     for (const p of Object.keys(read.owed).sort()) {
         if (own(s.facts.owed, p))
             continue;
@@ -284,7 +292,8 @@ function snapshot(issued) {
 }
 /** The register after the event. `issued`: every mapping `plan` named for
  *  this event on this register, with its bytes, and no other. Never throws
- *  on an event; an event that does not apply has no effect. */
+ *  on an event; an event that does not apply does nothing but let the time
+ *  pass. */
 export function commit(s, e, now, t, issued = []) {
     let step, given;
     try {
@@ -317,8 +326,14 @@ export function commit(s, e, now, t, issued = []) {
     const register = { ...step.register, rest, pairs };
     return { ok: true, register, effect: jcs(register) !== jcs(s), ack: step.ack, redeliver: step.redeliver, reprobe: step.reprobe };
 }
-/** The own mappings to hand over now, each with the tuple it travels on and its bytes. */
-export const due = (s, now, t) => Object.keys(s.pairs).sort().filter((p) => dueNow(s.facts, s.rest, s.pairs, p, now, t)).map((p) => ({ pair: p, via: travelsOn(s.facts, p), artifact: s.pairs[p].out.artifact }));
+/** The own mappings to hand over now, each with the tuple it travels on
+ *  and its bytes: read on the register as the clock has left it by `now`. */
+export function due(s, now, t) {
+    if (!Number.isFinite(now))
+        return [];
+    const { rest, pairs } = settle(s.facts, s.rest, s.pairs, now, t);
+    return Object.keys(pairs).sort().filter((p) => dueNow(s.facts, rest, pairs, p, now, t)).map((p) => ({ pair: p, via: travelsOn(s.facts, p), artifact: pairs[p].out.artifact }));
+}
 /** The duty of a pair as table 6845 names it, read from the facts: `none`
  *  (not taken on; also where a path settled the pair before it ever was),
  *  `united` (acknowledged, or settled by a path), `moot` (a key went
