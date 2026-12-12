@@ -36,7 +36,9 @@
 //   COUNT=...                   how many documents step 1 deposits (default 60).
 //   PHASE=leave|return          step 4 in two runs of this script, with STATE=<file> between them: `leave`
 //                               deposits and writes the throwaway identities of the leg to the file (mode
-//                               600); `return` reads and deletes it. Without PHASE: steps 1 to 3.
+//                               600); `return` reads it, writes into it what each opening was handed
+//                               and concluded, and deletes it after the third opening. A return that
+//                               breaks off keeps the file and is run again. Without PHASE: steps 1 to 3.
 //   QUIET_MS=...                how long nothing has to arrive before a device stops waiting (default 4000).
 
 import { MediatorCarrierAdapter } from "../lib/dist/adapters/vti-mediator.js";
@@ -112,10 +114,12 @@ function outcomeOf (from, id) {
   return `${st?.state ?? "no status"}${st?.reason ? ` (${st.reason})` : ""}${st?.report ? ` [${st.report}]` : ""}`;
 }
 /** Collects until nothing new came for QUIET_MS. `conclude`: whether each collection is concluded.
- *  Returns the documents in the order they were handed, and the collections. */
+ *  Returns the documents in the order they were handed, and the collections. "Nothing came" is said only of a
+ *  session that stood: where no document came and the wire never said that its session is open with nothing
+ *  pending, the mediator was not reached, and that is no measurement. */
 async function drain (d, conclude) {
   const got = [], collections = [];
-  let last = now();
+  let last = now(), stood = false;
   while (now() - last < QUIET_MS) {
     const c = d.adapter.collect(now());
     if (c.items.length) {
@@ -124,8 +128,10 @@ async function drain (d, conclude) {
       if (conclude) { d.adapter.conclude(c, now()); await d.adapter.settle(); }
       last = now();
     }
+    stood ||= d.wire.queueEmpty();
     await sleep(200);
   }
+  if (!got.length && !stood) throw new Error(`${d.name}: the session did not stand while the probe waited: the mediator was not reached`);
   return { got, collections };
 }
 /** what the mediator told this end, by code */
@@ -133,12 +139,17 @@ const told = (d) => [...new Set(d.lines.flatMap((l) => l.match(/\b[ew]\.[a-z0-9_
 
 const ends = [];
 let root, n1, n2, d1, d2, S, R;
-if (process.env.PHASE) {
-  const { readFileSync, writeFileSync, rmSync } = await import("node:fs");
-  const STATE = process.env.STATE;
+if (process.env.PHASE !== undefined) {
+  const { existsSync, readFileSync, writeFileSync, rmSync } = await import("node:fs");
+  const PHASE = process.env.PHASE, STATE = process.env.STATE;
+  // everything that can be wrong about the call is said before anything is opened, written or deleted
+  if (PHASE !== "leave" && PHASE !== "return") { console.error(`live-device-leg-probe: PHASE is "leave" or "return", not "${PHASE}"`); process.exit(2); }
   if (!STATE) { console.error("live-device-leg-probe: PHASE needs STATE=<file>"); process.exit(2); }
+  if (PHASE === "leave" && existsSync(STATE)) { console.error(`live-device-leg-probe: ${STATE} exists: an earlier run left it. Run PHASE=return, or remove it.`); process.exit(2); }
+  if (PHASE === "return" && !existsSync(STATE)) { console.error(`live-device-leg-probe: no ${STATE}: run PHASE=leave first`); process.exit(2); }
+  const save = (st) => writeFileSync(STATE, JSON.stringify(st), { mode: 0o600 });
   try {
-    if (process.env.PHASE === "leave") {
+    if (PHASE === "leave") {
       [root, n1, n2] = [rand(32), rand(32), rand(32)];
       [d1, d2] = await Promise.all([didOf(root, n1), didOf(root, n2)]);
       S = await end("sender", root, n1, d2); ends.push(S);
@@ -158,41 +169,39 @@ if (process.env.PHASE) {
       await sleep(2000); await S.adapter.settle();
       say(`  → to a receiver that opened once and is off: the entry ${outcome[0] ?? "accepted"}, the bytes ${outcome[1] ?? "accepted"}; the mediator told the sender: ${told(S).join(", ") || "nothing"}`);
       close(S);
-      writeFileSync(STATE, JSON.stringify({ root: key(root), n1: key(n1), n2: key(n2), entry: key(entry), bytes: key(bytes), at: now() }), { mode: 0o600 });
+      save({ root: key(root), n1: key(n1), n2: key(n2), entry: key(entry), bytes: key(bytes), at: now(), openings: [] });
       say("  the sender is gone. Restart the mediator now if that is to be measured, then run PHASE=return.");
     } else {
-      const st = JSON.parse(readFileSync(STATE, "utf8")); rmSync(STATE);
+      // the file stays until all three openings are through: a return that breaks off (the mediator not yet
+      // there) is run again, and what its openings were handed and concluded is in the file by then
+      const st = JSON.parse(readFileSync(STATE, "utf8"));
       const un = (k) => new Uint8Array(Buffer.from(k, "base64"));
       [root, n1, n2] = [un(st.root), un(st.n1), un(st.n2)];
       [d1, d2] = await Promise.all([didOf(root, n1), didOf(root, n2)]);
-      const count = (g) => `entry ${g.got.filter((k) => k === st.entry).length}, bytes ${g.got.filter((k) => k === st.bytes).length}`;
+      const line = (o) => `${o.concluded ? "concluded" : "not concluded"}: entry ${o.entry}, bytes ${o.bytes}`;
+      if (st.openings.length) say(`  an earlier return broke off after ${st.openings.length} opening(s): ${st.openings.map(line).join(" | ")}`);
       say(`  the receiver opens ${Math.round((now() - st.at) / 1000)} s after the deposit`);
-      const handed = [];
-      for (const conclude of [false, true, true]) {
+      // three openings in all, the first without concluding; an earlier return's openings count
+      while (st.openings.length < 3) {
+        const conclude = st.openings.length > 0;
         R = await end("receiver", root, n2, d1); ends.push(R);
-        handed.push(`${conclude ? "concluded" : "not concluded"}: ${count(await drain(R, conclude))}`);
+        const g = await drain(R, conclude);
         close(R);
+        st.openings.push({ concluded: conclude, entry: g.got.filter((k) => k === st.entry).length, bytes: g.got.filter((k) => k === st.bytes).length });
+        save(st);
       }
-      say(`  → handed at three openings in a row (times each was handed): ${handed.join(" | ")}`);
+      say(`  → handed at three openings in a row (times each was handed): ${st.openings.map(line).join(" | ")}`);
+      rmSync(STATE);
     }
   } catch (e) {
     console.error(`✗ setup broke: ${String(e?.stack ?? e).split("\n").slice(0, 4).join(" | ")}`);
+    if (PHASE === "return") console.error(`  ${STATE} is kept: run PHASE=return again`);
     for (const d of ends) close(d);
     process.exit(1);
   }
   for (const d of ends) close(d);
   say("\nLIVE-DEVICE-LEG-PROBE DONE — a measurement, not a verdict");
   process.exit(0);
-}
-/** A leg of its own for every step, so that nothing one step left at the mediator reaches the next. */
-async function leg () {
-  for (const d of ends) close(d);
-  [root, n1, n2] = [rand(32), rand(32), rand(32)];
-  [d1, d2] = await Promise.all([didOf(root, n1), didOf(root, n2)]);
-  if (d1 === d2) throw new Error("the two ends derived the same connection DID");
-  S = await end("sender", root, n1, d2);
-  R = await end("receiver", root, n2, d1);
-  ends.push(S, R);
 }
 try {
   await leg();
@@ -215,7 +224,8 @@ try {
   const kinds = [...new Set(outcome.filter(Boolean))];
   if (kinds.length > 1) note(1, `the refusals: ${kinds.join(" | ")}`);
   const said = told(S);
-  if (said.length) note(1, `the mediator told the sender: ${said.join(", ")}`);
+  // (the code is read from the session's log: the probe does not know which deposit it answers)
+  if (said.length) note(1, `the mediator told the sender's session: ${said.join(", ")}`);
   // the receiver comes back, takes what it is handed, concludes it and goes; again, until a return brings nothing
   const back = { got: [], collections: [] }, perReturn = [];
   for (let r = 0; r < 12; r++) {

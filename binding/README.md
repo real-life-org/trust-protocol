@@ -168,9 +168,12 @@ devices that share a DID change places faster.
     mediator answers `e.p.message.tsp.no_endpoint`, and the device is not
     handed it when it opens later. A device has to have opened its
     address once before its sister deposits for it.
-  - For a device that opened once and is off, the mediator kept 49 of 60
-    documents deposited one after the other and answered
-    `e.p.limits.queue.peer` from the fiftieth on. **The sender's adapter
+  - For a device that opened once and is off, 60 documents were deposited
+    one after the other; on its return the device was handed the first 49
+    and none of the other 11. The sender's session was told
+    `e.p.limits.queue.peer`; the probe reads that code from the session's
+    log and cannot say which deposit it answers, so "refused from the
+    fiftieth on" is concluded from what arrived. **The sender's adapter
     holds all 60 as `accepted`**, also two seconds later: the refusal is
     logged and reaches no submission.
   - On its return the device is handed 8 documents per opening of its
