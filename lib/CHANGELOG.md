@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The recognition rule (`trust/recognition.ts`, not used by the holder yet) follows the model through R14 (trust-protocol#271,
+  step 4b-2a): a start carried over from chaining (`chained`, `chainHeads`, `gone` in `RecognitionFacts`; `groups`,
+  `withUpgrade`, `reprobes`), the acknowledgement as a fact of its own (`withAcknowledged`; the head counts a pair with
+  either fact, a path and a proven head need both), and what rests after the time passed (`Rest`, `afterTime`, `woken`,
+  `sent`, `back`, `afterFreshProbe`; `outstanding` leaves resting pairs out). Checked against all 25 traces of the model.
+
 - `continuity-mapping@2` as pure functions, not registered (trust-protocol#271, step 4b-1): the schema
   `visibility-continuity-mapping-2.schema.json` (exactly one of `entry` and `prior`), and in
   `dist/continuity-mapping.js` `issueMapping`, `hitEntry` (the `entry` of a hit, only if the kept probe

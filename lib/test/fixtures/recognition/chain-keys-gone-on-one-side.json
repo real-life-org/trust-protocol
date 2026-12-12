@@ -1,0 +1,451 @@
+{
+  "name": "chain-keys-gone-on-one-side",
+  "shows": "Both chained p, x and y; one person has since dropped the keys of p and x. Both opened z and had a hit on y under the earlier version, not yet chained. After the upgrade the pair of y and z is united on both sides. The person without the keys owes nothing over its two old pairs and cannot verify the counterpart's mappings over them; those rest when the time passes. One relationship of all four on both sides, and its head is y, the highest of the two tuples a fact stands for, though p and x rank higher.",
+  "setup": {
+    "tuples": [
+      "p",
+      "x",
+      "y",
+      "z"
+    ],
+    "rank": [
+      "z",
+      "y",
+      "x",
+      "p"
+    ],
+    "single": true,
+    "ackApart": true,
+    "begin": {
+      "a": {
+        "chains": [
+          [
+            "p",
+            "x",
+            "y"
+          ],
+          [
+            "z"
+          ]
+        ],
+        "candidates": {
+          "p": [],
+          "x": [
+            "p"
+          ],
+          "y": [
+            "x"
+          ],
+          "z": [
+            "y"
+          ]
+        },
+        "kept": [
+          "z"
+        ],
+        "found": {
+          "y+z": "z"
+        },
+        "gone": [
+          "p",
+          "x"
+        ]
+      },
+      "b": {
+        "chains": [
+          [
+            "p",
+            "x",
+            "y"
+          ],
+          [
+            "z"
+          ]
+        ],
+        "candidates": {
+          "p": [],
+          "x": [
+            "p"
+          ],
+          "y": [
+            "x"
+          ],
+          "z": [
+            "y"
+          ]
+        },
+        "kept": [
+          "z"
+        ],
+        "found": {
+          "y+z": "z"
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "upgrade": "a",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x",
+            "y"
+          ],
+          [
+            "z"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "y+z"
+          ],
+          "b": []
+        },
+        "heads": [
+          "y",
+          "z"
+        ]
+      }
+    },
+    {
+      "upgrade": "b",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x",
+            "y"
+          ],
+          [
+            "z"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "y+z"
+          ],
+          "b": [
+            "p+x",
+            "x+y",
+            "y+z"
+          ]
+        },
+        "heads": [
+          "y",
+          "z"
+        ]
+      }
+    },
+    {
+      "fetchMapping": "p+x",
+      "on": "a1",
+      "effect": false,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x",
+            "y"
+          ],
+          [
+            "z"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "y+z"
+          ],
+          "b": [
+            "p+x",
+            "x+y",
+            "y+z"
+          ]
+        },
+        "heads": [
+          "y",
+          "z"
+        ]
+      }
+    },
+    {
+      "fetchMapping": "x+y",
+      "on": "a1",
+      "effect": false,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x",
+            "y"
+          ],
+          [
+            "z"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "y+z"
+          ],
+          "b": [
+            "p+x",
+            "x+y",
+            "y+z"
+          ]
+        },
+        "heads": [
+          "y",
+          "z"
+        ]
+      }
+    },
+    {
+      "fetchMapping": "y+z",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x",
+            "y",
+            "z"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "y+z"
+          ],
+          "b": [
+            "p+x",
+            "x+y",
+            "y+z"
+          ]
+        },
+        "heads": [
+          "y"
+        ]
+      }
+    },
+    {
+      "fetchMapping": "y+z",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x",
+            "y",
+            "z"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "y+z"
+          ],
+          "b": [
+            "p+x",
+            "x+y",
+            "y+z"
+          ]
+        },
+        "heads": [
+          "y"
+        ]
+      }
+    },
+    {
+      "fetchAck": "y+z",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x",
+            "y",
+            "z"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": [
+            "p+x",
+            "x+y",
+            "y+z"
+          ]
+        },
+        "heads": [
+          "y"
+        ]
+      }
+    },
+    {
+      "fetchAck": "y+z",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x",
+            "y",
+            "z"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": [
+            "p+x",
+            "x+y"
+          ]
+        },
+        "heads": [
+          "y"
+        ]
+      }
+    },
+    {
+      "tick": "b",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x",
+            "y",
+            "z"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        },
+        "heads": [
+          "y"
+        ]
+      }
+    },
+    {
+      "fetchProbe": "y",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x",
+            "y",
+            "z"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        },
+        "heads": [
+          "y"
+        ]
+      }
+    },
+    {
+      "fetchProbe": "y",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x",
+            "y",
+            "z"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        },
+        "heads": [
+          "y"
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "relationships": {
+      "a1": [
+        [
+          "p",
+          "x",
+          "y",
+          "z"
+        ]
+      ],
+      "a2": [],
+      "b1": [
+        [
+          "p",
+          "x",
+          "y",
+          "z"
+        ]
+      ],
+      "b2": []
+    },
+    "candidates": {
+      "a": {
+        "p": [],
+        "x": [
+          "p"
+        ],
+        "y": [
+          "x"
+        ],
+        "z": [
+          "y"
+        ]
+      },
+      "b": {
+        "p": [],
+        "x": [
+          "p"
+        ],
+        "y": [
+          "x"
+        ],
+        "z": [
+          "y"
+        ]
+      }
+    },
+    "stillOwed": {
+      "a": [],
+      "b": []
+    },
+    "heads": {
+      "a": [
+        "y"
+      ],
+      "b": [
+        "y"
+      ]
+    },
+    "closed": {
+      "a": {
+        "dormant": [],
+        "lapsed": []
+      },
+      "b": {
+        "dormant": [
+          "p+x",
+          "x+y"
+        ],
+        "lapsed": []
+      }
+    }
+  }
+}

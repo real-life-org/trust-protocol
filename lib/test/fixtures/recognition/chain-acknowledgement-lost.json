@@ -1,0 +1,265 @@
+{
+  "name": "chain-acknowledgement-lost",
+  "shows": "Both people chained x onto p under the earlier version; p ranks higher. After both upgrade, each sends its mapping over the chained pair and each verifies the other's. One acknowledgement arrives, the other is lost, and the time passes. Both hold p as the head: to have verified the counterpart's mapping is enough for the head. The mapping of the person whose acknowledgement was lost rests.",
+  "setup": {
+    "tuples": [
+      "p",
+      "x"
+    ],
+    "rank": [
+      "x",
+      "p"
+    ],
+    "single": true,
+    "ackApart": true,
+    "begin": {
+      "a": {
+        "chains": [
+          [
+            "p",
+            "x"
+          ]
+        ],
+        "candidates": {
+          "p": [],
+          "x": [
+            "p"
+          ]
+        },
+        "kept": [
+          "x"
+        ]
+      },
+      "b": {
+        "chains": [
+          [
+            "p",
+            "x"
+          ]
+        ],
+        "candidates": {
+          "p": [],
+          "x": [
+            "p"
+          ]
+        },
+        "kept": [
+          "x"
+        ]
+      }
+    }
+  },
+  "steps": [
+    {
+      "upgrade": "a",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "p+x"
+          ],
+          "b": []
+        },
+        "heads": [
+          "x"
+        ]
+      }
+    },
+    {
+      "upgrade": "b",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "p+x"
+          ],
+          "b": [
+            "p+x"
+          ]
+        },
+        "heads": [
+          "x"
+        ]
+      }
+    },
+    {
+      "fetchMapping": "p+x",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "p+x"
+          ],
+          "b": [
+            "p+x"
+          ]
+        },
+        "heads": [
+          "p"
+        ]
+      }
+    },
+    {
+      "fetchMapping": "p+x",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "p+x"
+          ],
+          "b": [
+            "p+x"
+          ]
+        },
+        "heads": [
+          "p"
+        ]
+      }
+    },
+    {
+      "fetchAck": "p+x",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": [
+            "p+x"
+          ]
+        },
+        "heads": [
+          "p"
+        ]
+      }
+    },
+    {
+      "dropAck": "p+x",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": [
+            "p+x"
+          ]
+        },
+        "heads": [
+          "p"
+        ]
+      }
+    },
+    {
+      "tick": "b",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        },
+        "heads": [
+          "p"
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "relationships": {
+      "a1": [
+        [
+          "p",
+          "x"
+        ]
+      ],
+      "a2": [],
+      "b1": [
+        [
+          "p",
+          "x"
+        ]
+      ],
+      "b2": []
+    },
+    "candidates": {
+      "a": {
+        "p": [],
+        "x": [
+          "p"
+        ]
+      },
+      "b": {
+        "p": [],
+        "x": [
+          "p"
+        ]
+      }
+    },
+    "stillOwed": {
+      "a": [],
+      "b": []
+    },
+    "heads": {
+      "a": [
+        "p"
+      ],
+      "b": [
+        "p"
+      ]
+    },
+    "closed": {
+      "a": {
+        "dormant": [],
+        "lapsed": []
+      },
+      "b": {
+        "dormant": [
+          "p+x"
+        ],
+        "lapsed": []
+      }
+    }
+  }
+}

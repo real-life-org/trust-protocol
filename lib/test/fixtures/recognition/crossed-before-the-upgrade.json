@@ -1,0 +1,262 @@
+{
+  "name": "crossed-before-the-upgrade",
+  "shows": "Under the earlier version the two people opened two tuples in opposite order; it did not admit the pair, and no probe is kept. Each upgrade sends the probe of the tuple that was opened with a candidate once more. Read by the rule, it hits: one relationship. Without the new probe nothing happens and it stays two relationships on both sides.",
+  "setup": {
+    "tuples": [
+      "x",
+      "y"
+    ],
+    "single": true,
+    "begin": {
+      "a": {
+        "chains": [
+          [
+            "x"
+          ],
+          [
+            "y"
+          ]
+        ],
+        "candidates": {
+          "x": [],
+          "y": [
+            "x"
+          ]
+        }
+      },
+      "b": {
+        "chains": [
+          [
+            "x"
+          ],
+          [
+            "y"
+          ]
+        ],
+        "candidates": {
+          "x": [
+            "y"
+          ],
+          "y": []
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "upgrade": "a",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "x"
+          ],
+          [
+            "y"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        },
+        "heads": [
+          "x",
+          "y"
+        ]
+      }
+    },
+    {
+      "upgrade": "b",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "x"
+          ],
+          [
+            "y"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        },
+        "heads": [
+          "x",
+          "y"
+        ]
+      }
+    },
+    {
+      "fetchProbe": "x",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "x"
+          ],
+          [
+            "y"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "x+y"
+          ],
+          "b": []
+        },
+        "heads": [
+          "x",
+          "y"
+        ]
+      }
+    },
+    {
+      "fetchProbe": "y",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "x"
+          ],
+          [
+            "y"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "x+y"
+          ],
+          "b": [
+            "x+y"
+          ]
+        },
+        "heads": [
+          "x",
+          "y"
+        ]
+      }
+    },
+    {
+      "fetchMapping": "x+y",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "x",
+            "y"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "x+y"
+          ],
+          "b": []
+        },
+        "heads": [
+          "y"
+        ]
+      }
+    },
+    {
+      "fetchMapping": "x+y",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "x",
+            "y"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        },
+        "heads": [
+          "y"
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "relationships": {
+      "a1": [
+        [
+          "x",
+          "y"
+        ]
+      ],
+      "a2": [],
+      "b1": [
+        [
+          "x",
+          "y"
+        ]
+      ],
+      "b2": []
+    },
+    "candidates": {
+      "a": {
+        "x": [],
+        "y": [
+          "x"
+        ]
+      },
+      "b": {
+        "x": [
+          "y"
+        ],
+        "y": []
+      }
+    },
+    "stillOwed": {
+      "a": [],
+      "b": []
+    },
+    "heads": {
+      "a": [
+        "y"
+      ],
+      "b": [
+        "y"
+      ]
+    },
+    "closed": {
+      "a": {
+        "dormant": [],
+        "lapsed": []
+      },
+      "b": {
+        "dormant": [],
+        "lapsed": []
+      }
+    }
+  },
+  "control": {
+    "without": "noReprobe",
+    "relationships": {
+      "a1": [
+        [
+          "x"
+        ],
+        [
+          "y"
+        ]
+      ],
+      "a2": [],
+      "b1": [
+        [
+          "x"
+        ],
+        [
+          "y"
+        ]
+      ],
+      "b2": []
+    }
+  }
+}
