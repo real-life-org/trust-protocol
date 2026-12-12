@@ -167,7 +167,7 @@ if (process.env.PHASE !== undefined) {
       const early = stand(100);
       const first = await deposit(S, early);
       await sleep(2000); await S.adapter.settle();
-      say(`  → to a receiver that never opened a session: ${first ?? "accepted"}; the mediator told the sender: ${told(S).join(", ") || "nothing"}`);
+      say(`  → to a receiver that never opened a session: ${first ?? "held as accepted by the sender's adapter"}; the mediator told the sender's session: ${told(S).join(", ") || "nothing"}`);
       // the receiver opens once, is handed whatever is there, and goes
       R = await end("receiver", root, n2, d1); ends.push(R);
       const seen = await drain(R, true);
@@ -177,7 +177,7 @@ if (process.env.PHASE !== undefined) {
       const bytes = stand(20000), entry = stand(300);
       const outcome = [await deposit(S, entry), await deposit(S, bytes)];
       await sleep(2000); await S.adapter.settle();
-      say(`  → to a receiver that opened once and is off: the entry ${outcome[0] ?? "accepted"}, the bytes ${outcome[1] ?? "accepted"}; the mediator told the sender: ${told(S).join(", ") || "nothing"}`);
+      say(`  → to a receiver that opened once and is off: by the sender's adapter the entry is ${outcome[0] ?? "held as accepted"}, the bytes ${outcome[1] ?? "held as accepted"}; the mediator told the sender's session: ${told(S).join(", ") || "nothing"}`);
       close(S);
       save({ root: key(root), n1: key(n1), n2: key(n2), entry: key(entry), bytes: key(bytes), at: now(), openings: [] });
       say("  the sender is gone. Restart the mediator now if that is to be measured, then run PHASE=return.");
@@ -290,9 +290,11 @@ try {
   if (refusedHanded.length) note(1, `handed although the sender was told of a refusal: ${refusedHanded.length} (numbers ${refusedHanded.slice(0, 12).map((i) => i + 1).join(", ")}${refusedHanded.length > 12 ? ", …" : ""})`);
   const firsts = handed.filter((v, i) => v !== undefined && handed.indexOf(v) === i);
   note(1, `order of first handing: ${firsts.every((v, i) => i === 0 || v > firsts[i - 1]) ? "the order of deposit" : `not the order of deposit (first at place ${firsts.findIndex((v, i) => i > 0 && v < firsts[i - 1]) + 1}: number ${firsts[firsts.findIndex((v, i) => i > 0 && v < firsts[i - 1])] + 1} after number ${firsts[firsts.findIndex((v, i) => i > 0 && v < firsts[i - 1]) - 1] + 1})`}`);
-  const after = await deposit(S, stand(40));
-  note(1, `a further deposit after the receiver concluded: ${after ?? "accepted"}`);
-  await drain(R, true);
+  // (what the sender's adapter says of a deposit is not what became of it, as this step shows: the receiver is asked)
+  const further = stand(40);
+  const after = await deposit(S, further);
+  const reached = (await drain(R, true)).got.includes(key(further));
+  note(1, `a further deposit after the receiver concluded: ${after ?? "held as accepted by the sender's adapter"}, and ${reached ? "handed to the receiver" : "not handed to the receiver"}`);
 
   say("\n2. the receiver collects one document and ends before it concludes");
   await leg();
@@ -313,18 +315,21 @@ try {
   await leg();
   const carries = async (doc) => {
     const dep = await deposit(S, doc);
-    const got = dep === null ? await drain(R, true) : { got: [] };
-    return { dep, handed: got.got.includes(key(doc)) };
+    // the receiver is asked whatever the sender's adapter said
+    return { dep, handed: (await drain(R, true)).got.includes(key(doc)) };
   };
   for (const doc of [standUpTo(BOUND), standAbove(BOUND)]) {
     const r = await carries(doc);
-    note(3, `${doc.length} bytes: ${r.dep ?? "accepted"}; ${r.handed ? "handed to the receiver unchanged" : "not handed to the receiver"}`);
+    note(3, `${doc.length} bytes: ${r.dep ?? "held as accepted by the sender's adapter"}; ${r.handed ? "handed to the receiver unchanged" : "not handed to the receiver"}`);
     const why = R.lines.filter((l) => l.includes("not delivered")).map((l) => l.replace(/did:\S+/g, "…").replace(/^\[[^\]]*\]\s*/, ""));
     if (!r.handed && why.length) note(3, `the receiver's adapter said: ${why[why.length - 1]}`);
   }
-  // the largest stand-in that is handed over: between one that is and one that is not, halved until they are 3 bytes of ciphertext apart
+  // the largest stand-in that is handed over: both ends of the search are sent first; only between one that was
+  // handed over and one that was not is anything halved, until they are 3 bytes of ciphertext apart
   let lo = 30000, hi = Math.floor(BOUND * 3 / 4);
-  if (!(await carries(stand(lo))).handed) note(3, `a stand-in with ${lo} bytes of ciphertext is not handed over either`);
+  const [atLo, atHi] = [(await carries(stand(lo))).handed, (await carries(stand(hi))).handed];
+  if (!atLo) note(3, `the smallest stand-in tried, ${stand(lo).length} bytes, is not handed over: no bound found`);
+  else if (atHi) note(3, `the largest stand-in tried, ${stand(hi).length} bytes, is handed over: the bound lies above what the probe sends`);
   else {
     while (hi - lo > 3) { const mid = (lo + hi) >> 1; if ((await carries(stand(mid))).handed) lo = mid; else hi = mid; }
     note(3, `the largest stand-in handed over: ${stand(lo).length} bytes (the next tried, ${stand(hi).length} bytes, was not)`);
