@@ -1,0 +1,2424 @@
+{
+  "description": "continuity-mapping@2 (Trust 0.32 inventory 6840, 6880, 6940–6970, 6280, 6945; F-2 (ii)): body { type, entry | prior, next, to, revision, issuedAt }, proof { mac1, mac2 }. HKDF-SHA-256 with empty salt, 32 bytes; HMAC-SHA-256 in the \"u\" + base64url form. k_p = HKDF(X25519(arrival tuple), \"rltp/visibility/blind/probe/\" || probe sender anchor || \"/\" || probe recipient anchor); entry = HMAC(k_p of the receiver's sending direction, the receiver's own pair anchor of the named tuple); mac1 = HMAC(HKDF(X25519(named tuple), \"rltp/visibility/mac/cont1\"), JCS(body)); mac2 = HMAC(HKDF(X25519(arrival tuple), \"rltp/visibility/mac/cont2\"), JCS(body)). Each case is the receiver's check: input names tuples by id, each held by the receiver as { own: its anchor, counterpart: the sender's anchor, shared }; `fixture` changes that view (keysGone, zero, alias; tuplesAlso adds tuples outside every list). Every refusal is one value (6945); `step` names the step that refuses it. Unregistered: the task continuity-mapping/0.2 is not taken up by the library yet. Regenerate: node scripts/gen-continuity-mapping-2-vector.mjs (deterministic).",
+  "source": "BIP-39 test mnemonic of vectors/identity-derivation.json; each tuple side is a distinct pair context from the listed relationship nonce",
+  "now": "2026-11-01T12:00:00Z",
+  "tuples": {
+    "sigma1": {
+      "A": {
+        "relationshipNonce": "b09bbfb6338d11c0597c2f06bd4b407e4ce78ca792a416833a05cb9a400118ca",
+        "label": "pair/uEiCrdBv_tWZ3fu4HiAtYKMCfdiPpepKBrU9Vy0zVgL-ETg",
+        "anchor": "did:key:z6Mkie5vFQ3b3qXvVmXADz6JG4w2Lke7bVHtZgJavQ1RneYh"
+      },
+      "C": {
+        "relationshipNonce": "86e5fbaf42ac273d533ead50224f28b5ae9f571543434b34a1019a6504951a4d",
+        "label": "pair/uEiCMgF1Zgf3Qx4oZF54nHk-Hbn9zZVcNlegjqANinRuiMA",
+        "anchor": "did:key:z6Mksz6tyVgFawkZRYF9XyiPzRofuUpyZ1NmEei7PCf2zKkY"
+      },
+      "shared": "19e730568f3f069ec4275d5dcd710c47064c4e4be117e3cd9981ff34fe1af51a",
+      "recordAnchor": "did:key:z6Mkie5vFQ3b3qXvVmXADz6JG4w2Lke7bVHtZgJavQ1RneYh"
+    },
+    "tau1": {
+      "A": {
+        "relationshipNonce": "415e4326522d9d018afed7c8d4173b5864e5aa79e47616f09fac84cd33ef3d8c",
+        "label": "pair/uEiAEdNaH-dzGivVbFUuHSoHtICwD2MWlnxQ4x0Fvoa6-zA",
+        "anchor": "did:key:z6Mkv9Ho5W1FiZKAJyEqUZBYWZq8MgB2EoZFtbqEHte11eny"
+      },
+      "C": {
+        "relationshipNonce": "399dfe6b2d24e129722df4c093f003cac21029ae2fb274b43d6d24adf448529f",
+        "label": "pair/uEiCUZ-a_Eqc_m0Tw2bbwchrxhw8DG2jaiSKTrzuef-xBww",
+        "anchor": "did:key:z6MkmRU8GJnYuYEACYJcuRxoKsNqu7UHmSBa3wqs78P29q2U"
+      },
+      "shared": "ee1729d41a2e6446f6949d20e0fc16dcb97398db21a1870c7e7c6d87229ecf2c",
+      "recordAnchor": "did:key:z6MkmRU8GJnYuYEACYJcuRxoKsNqu7UHmSBa3wqs78P29q2U"
+    },
+    "sigma2": {
+      "A": {
+        "relationshipNonce": "c575eb6fc798ef88e0574569235c28e6cdc0eedcdd53a4bacd71165c6b2b16dc",
+        "label": "pair/uEiBMUxGpHLphMLHc8ixOFNTrgkXsb4ZHMkZLLRHbygGy8Q",
+        "anchor": "did:key:z6MkohPEP1xU3C79na6kwomK8jmeHQDsGzkzpuM94bkJ57em"
+      },
+      "C": {
+        "relationshipNonce": "950200a0ba74b0a89fa6f11b2b83da99a68e35ccc77415f467597d37266300d8",
+        "label": "pair/uEiAcLjMpFja3Fq9-Zuq7GYAPHQYv0WEM5RkEQJ0G0a6e_g",
+        "anchor": "did:key:z6Mku9Ati3uPWbJUbECE1XznjVPH4DZtw357jUZita6T7TWK"
+      },
+      "shared": "db5eb620f85a86d50d3959ef2567b5b0de92b4f9e304b86d2ac124e4b58c0c12",
+      "recordAnchor": "did:key:z6MkohPEP1xU3C79na6kwomK8jmeHQDsGzkzpuM94bkJ57em"
+    },
+    "tau2": {
+      "A": {
+        "relationshipNonce": "63b269698354def3d37dd1e1bbb9594ff6fce6ad4a38f385fb6087957b6805f7",
+        "label": "pair/uEiDp0rZWRZhhXp4yYKjbhoRjYbdiLu3v6OxaZjwOuOJfvw",
+        "anchor": "did:key:z6MkicxhL9cUpopTPZGAYGTfNLJ65jdTheDUefNg7PmhUF5P"
+      },
+      "C": {
+        "relationshipNonce": "cce6b15740c0c001095f7b08911ca9380e98dccc7295831d12e939b5ef424d31",
+        "label": "pair/uEiC3Ia_Sz8N7nUp_MjvQhgMHeUf6roQvmykEbv8Xm79Bog",
+        "anchor": "did:key:z6MkokCSYR83NucNboevNS1jNJL65tuw1L19vGgWRC2ZPdoi"
+      },
+      "shared": "da19f4823dffd6cd09f6d56fbc35803c4c9cbb1396c00a6be105c353cccf841b",
+      "recordAnchor": "did:key:z6MkicxhL9cUpopTPZGAYGTfNLJ65jdTheDUefNg7PmhUF5P"
+    },
+    "P0": {
+      "A": {
+        "relationshipNonce": "de5961bf32f65913aa039bb833e5dc284f89c9fed8098964d7ea88d8a983acb7",
+        "label": "pair/uEiComOu0lCaAPDrJbR8CGwE9KnuXnRQmLNKQgkUUDc11Fw",
+        "anchor": "did:key:z6MkmbgTuTwXCS9YsmkZaout6BWQHAHs8XHMT9f5eYDDRttp"
+      },
+      "C": {
+        "relationshipNonce": "35bcd29888110a5e2230eece22ceaca45ccf7b90788deb061a73f264ddaee2dc",
+        "label": "pair/uEiA83Sa2uwobYynRIcQaoF_lV5pmGfct3L20S7BUz6jdeA",
+        "anchor": "did:key:z6MkqDnZ6nqUo1mSaMGhvHefGJBySfQvC8LnjAGoNuQyNs7r"
+      },
+      "shared": "1fe9f5f2135485f4322447430340fd12550e9e7446e00515aa3c633489c1c57b",
+      "recordAnchor": "did:key:z6MkmbgTuTwXCS9YsmkZaout6BWQHAHs8XHMT9f5eYDDRttp"
+    },
+    "P1": {
+      "A": {
+        "relationshipNonce": "e9707f061b7738778875cb042b0bc847f3c5de40526ed2b4199ffe83bc14acd5",
+        "label": "pair/uEiAYOBb7YNc0rPNSsg0GAiKc00sGaOekaFU0k-PoVlsoDQ",
+        "anchor": "did:key:z6MkqQwgmCKHQnN5rmBpvSSsmvUipp6ofpdbVCJqh75dsNmx"
+      },
+      "C": {
+        "relationshipNonce": "6efde9de64281b6b0c6c999e8259948acae6503a0cbf5f721bd3ed933c16262b",
+        "label": "pair/uEiDbPyPbs7ZYVDDf7LGUyAoy4C81dCtpz7jSM9Xflu14HQ",
+        "anchor": "did:key:z6MkwFAhgvU6886UyMcu73YdpK6Crr7T9z1JrDyvZU8Fq2rg"
+      },
+      "shared": "d35f03de20d9d53aa17bea03a7b8b1d61f6a659a83a6c58f427790a1f194b20e",
+      "recordAnchor": "did:key:z6MkqQwgmCKHQnN5rmBpvSSsmvUipp6ofpdbVCJqh75dsNmx"
+    },
+    "tau": {
+      "A": {
+        "relationshipNonce": "c9df00c503de76569c6159142d7d1cbeeb6a690df62df576aa55ab0d591c93e1",
+        "label": "pair/uEiA7q39wZeSJf7r_SuOugARHtpkuyscfqt_-NubU3iStKg",
+        "anchor": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch"
+      },
+      "C": {
+        "relationshipNonce": "a5a84e22b826363f4bd7e1fa5e741838de64eb579a33f503eeaab05169bdc884",
+        "label": "pair/uEiDIhpQn0Nm0q15Jz07-mLUbktPA9_0Wme0pjcO8p9EqBw",
+        "anchor": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT"
+      },
+      "shared": "d09c5a0ccaebf0e12bff064ae5d1746d15458910a74bcae69db02289d2c00676",
+      "recordAnchor": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT"
+    },
+    "tauR": {
+      "A": {
+        "relationshipNonce": "2fb41fed6e8b27159a92a950b689d4f5c2412695e41b4d942556bfd09a6b03c4",
+        "label": "pair/uEiBetC3nG34YFBMt1NzmmWGdY3f8Tx6McyzF7SW0kTfy4A",
+        "anchor": "did:key:z6MksfDVXggW191wb2cz5Gj21SZL8A748Vt958SdK4CbcUWk"
+      },
+      "C": {
+        "relationshipNonce": "7a9935fc03944f410b3d937285cf9b6626107e3bfed89771c51277261e1c97cb",
+        "label": "pair/uEiDPgQXCye08Nfn296cpXlKVSUwRAz0ARddQQb1OFDRFbg",
+        "anchor": "did:key:z6MkkFyTMXCmfHpwim7Z6rnQhSszLPh4ZasyV3xfZiztZ3f7"
+      },
+      "shared": "d9315ffefc4d209a37ebdcea13f6e4ebe66e00973f7dc1c94fe4294817e8dd63",
+      "recordAnchor": "did:key:z6MkkFyTMXCmfHpwim7Z6rnQhSszLPh4ZasyV3xfZiztZ3f7"
+    },
+    "alpha1": {
+      "A": {
+        "relationshipNonce": "cd2d90fb18e3d51bd5c1f0de7db04186f1e7525443833fa297169c8363e0ad8c",
+        "label": "pair/uEiAwVNWbixAAVWaJOi4F_TCioLqoGeV_VWnZXMBs3ETEHA",
+        "anchor": "did:key:z6MkgEvFXh4rPg4Kyu6HejGdXHuRgRG6oWcjA9E34pd8ivik"
+      },
+      "C": {
+        "relationshipNonce": "61fc5a27a96417e3e17919b53ef58bbb6136cf1906abc1d7d7d2adb6a6547f64",
+        "label": "pair/uEiCofjLI__JBgvW85l0J9fp16jIXig43j_mAhD4DgblR-w",
+        "anchor": "did:key:z6MkpgTfc43pYtS7T8iENJaj8qXvygzmS5bboA1tJTALqM4C"
+      },
+      "shared": "822f186fc6cbbe0eee312195068e76767329e02166b4163788bd488c14643751",
+      "recordAnchor": "did:key:z6MkgEvFXh4rPg4Kyu6HejGdXHuRgRG6oWcjA9E34pd8ivik"
+    },
+    "alpha2": {
+      "A": {
+        "relationshipNonce": "3a396e0cbd8024b9be804b0f3f7d4876877c4e8419650fabd39c77863fc89910",
+        "label": "pair/uEiD-t6rhvQtrUCjNdgEcTGpXSPxst0sF-0pUf587xaHbnw",
+        "anchor": "did:key:z6MknumCiUqP43RcEHKXsZtkZN9ee4WVgTctunXdv2kMANGy"
+      },
+      "C": {
+        "relationshipNonce": "ff043cfcb9a9aa717193db7e29b9518b1f8ae20866a6ac77276045bb0973f9a7",
+        "label": "pair/uEiBa504Yso9zajDF4jQ1g2n0bo0hrLwx9zCDaXxr-WmLhg",
+        "anchor": "did:key:z6Mkjg4KU5hmLTYCU89PEL3S9JzgBXGQFf7pLuSvnbtJELXQ"
+      },
+      "shared": "c1bff2433eb0897a3e86f81ac773554466adc3f936a2bde4334321879f1cec64",
+      "recordAnchor": "did:key:z6Mkjg4KU5hmLTYCU89PEL3S9JzgBXGQFf7pLuSvnbtJELXQ"
+    },
+    "beta": {
+      "A": {
+        "relationshipNonce": "85804751af5dd03564c6c59a3ffa4b7ff753cf35adfcd7fd74490b4e381d1fd9",
+        "label": "pair/uEiBEa9rxcLFTxktoR1J6p2R9XwABP65_Dz_Lsj5QCOPKlw",
+        "anchor": "did:key:z6Mkr3uvKDWc5jSe7WpgZQUQF2gGYih8cip4uUe1EMkAkHUc"
+      },
+      "C": {
+        "relationshipNonce": "8dfcf906fbe1194b009a5a2d8c6c1b8c2b841b4328a51da982051e89b965b519",
+        "label": "pair/uEiCJ7zPnihWJaSc03Gi6z2ERvOygNUU2rbAX8ciXu1GB0w",
+        "anchor": "did:key:z6Mkq5opSbQ8RVDc42TjHE8MkAWaCNTJF3P7kLsxGhaK4oEg"
+      },
+      "shared": "18b70a187ac480c24393c13dc23b4297808e05f9bf24ab6d842a8a7a6f454253",
+      "recordAnchor": "did:key:z6Mkq5opSbQ8RVDc42TjHE8MkAWaCNTJF3P7kLsxGhaK4oEg"
+    },
+    "rho": {
+      "A": {
+        "relationshipNonce": "15ca9d8976ed7106691ffff76b3f3270dad229cec2b1f00ad400623dbffd5a69",
+        "label": "pair/uEiDLbIFQwmhvgaG47hSUrj3kQn0Uggtekbe73mK1tLXAwA",
+        "anchor": "did:key:z6Mku57NJu1mEz365cCwaRM7MdhjwuiA1LsknRkB8trpv6w8"
+      },
+      "C": {
+        "relationshipNonce": "feb4732c3c34c8265deaf6075d5c984171108d5d5d5e5a7a8955873350e27ea3",
+        "label": "pair/uEiAPWOGAlzS2BcojKCLgdsFhwkbEZTE6XyUIWYv6h7-JOg",
+        "anchor": "did:key:z6Mkpb9yhCq3VG8YMKpXC9MuypTT8hFPFruNCqtPKDPjPQAk"
+      },
+      "shared": "63451867cb1002599afa67bf8efe88a3f00a90e084142b8276bba10f7d6e5b45",
+      "recordAnchor": "did:key:z6Mkpb9yhCq3VG8YMKpXC9MuypTT8hFPFruNCqtPKDPjPQAk"
+    }
+  },
+  "cases": [
+    {
+      "name": "E-1(c) set 1: C's mapping on the hit, on τ, entry naming σ; A resolves it in its own list of τ",
+      "rules": [
+        "6840",
+        "6960",
+        "6970"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "sigma1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau1"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uC94DSROIJQF6KdRHsgasbU5K4AYqBcTdKyDcwGa8Us4",
+          "next": "did:key:z6MkmRU8GJnYuYEACYJcuRxoKsNqu7UHmSBa3wqs78P29q2U",
+          "to": "did:key:z6Mkv9Ho5W1FiZKAJyEqUZBYWZq8MgB2EoZFtbqEHte11eny",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uzMq1zfjElDGTyigsVN5Cslo9p7utxQm53JD0qjnNI8I",
+          "mac2": "uixYyDphqRvC19VMisgCzLM1GeCguJT4lUFtPJkmgkRk"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "other": "sigma1",
+        "named": "entry",
+        "kind": "new"
+      },
+      "issued": {
+        "sender": "C",
+        "arrival": "tau1",
+        "named": "sigma1",
+        "form": "entry",
+        "jcs": "{\"entry\":\"uC94DSROIJQF6KdRHsgasbU5K4AYqBcTdKyDcwGa8Us4\",\"issuedAt\":\"2026-11-01T12:00:00Z\",\"next\":\"did:key:z6MkmRU8GJnYuYEACYJcuRxoKsNqu7UHmSBa3wqs78P29q2U\",\"revision\":\"1\",\"to\":\"did:key:z6Mkv9Ho5W1FiZKAJyEqUZBYWZq8MgB2EoZFtbqEHte11eny\",\"type\":\"continuity-mapping@2\"}",
+        "mac1Key": "0cce32d966bd747e44b8eaf4b880419d304485ffa67c070b6cae0a443b003a45",
+        "mac2Key": "4d66dcd9c263e63d4e5e9ea814b8d60bfd5b74f2eb765f14868a0109caee2145",
+        "kp": "b86be81b3e31b064993a7750e85dd2bb69dc3e2c7c2b009887342ea068ed282c"
+      },
+      "note": "set (1): record anchor of σ smaller"
+    },
+    {
+      "name": "E-1(c) set 1: A's answer on τ, prior naming σ; C resolves it only as a mutual candidate (6802)",
+      "rules": [
+        "6802",
+        "6960"
+      ],
+      "receiver": "C",
+      "input": {
+        "list": [],
+        "mutual": [
+          "sigma1"
+        ],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau1"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "prior": "did:key:z6Mkie5vFQ3b3qXvVmXADz6JG4w2Lke7bVHtZgJavQ1RneYh",
+          "next": "did:key:z6Mkv9Ho5W1FiZKAJyEqUZBYWZq8MgB2EoZFtbqEHte11eny",
+          "to": "did:key:z6MkmRU8GJnYuYEACYJcuRxoKsNqu7UHmSBa3wqs78P29q2U",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uY7lbHi5derFvHEY3VitictLjFXpkfSp79U-ud_qAPdg",
+          "mac2": "uWj1VuOv2jbtt5q-m8SS29VbsOz6CJVUwJTJ9wC35sm8"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "other": "sigma1",
+        "named": "prior",
+        "kind": "new"
+      },
+      "issued": {
+        "sender": "A",
+        "arrival": "tau1",
+        "named": "sigma1",
+        "form": "prior",
+        "jcs": "{\"issuedAt\":\"2026-11-01T12:00:00Z\",\"next\":\"did:key:z6Mkv9Ho5W1FiZKAJyEqUZBYWZq8MgB2EoZFtbqEHte11eny\",\"prior\":\"did:key:z6Mkie5vFQ3b3qXvVmXADz6JG4w2Lke7bVHtZgJavQ1RneYh\",\"revision\":\"1\",\"to\":\"did:key:z6MkmRU8GJnYuYEACYJcuRxoKsNqu7UHmSBa3wqs78P29q2U\",\"type\":\"continuity-mapping@2\"}",
+        "mac1Key": "0cce32d966bd747e44b8eaf4b880419d304485ffa67c070b6cae0a443b003a45",
+        "mac2Key": "4d66dcd9c263e63d4e5e9ea814b8d60bfd5b74f2eb765f14868a0109caee2145"
+      },
+      "note": "set (1): record anchor of σ smaller"
+    },
+    {
+      "name": "E-1(f) set 1: the same answer where σ is neither in C's list of τ nor a mutual candidate",
+      "rules": [
+        "6960",
+        "6945"
+      ],
+      "receiver": "C",
+      "input": {
+        "list": [],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau1"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "prior": "did:key:z6Mkie5vFQ3b3qXvVmXADz6JG4w2Lke7bVHtZgJavQ1RneYh",
+          "next": "did:key:z6Mkv9Ho5W1FiZKAJyEqUZBYWZq8MgB2EoZFtbqEHte11eny",
+          "to": "did:key:z6MkmRU8GJnYuYEACYJcuRxoKsNqu7UHmSBa3wqs78P29q2U",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uY7lbHi5derFvHEY3VitictLjFXpkfSp79U-ud_qAPdg",
+          "mac2": "uWj1VuOv2jbtt5q-m8SS29VbsOz6CJVUwJTJ9wC35sm8"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 4
+      }
+    },
+    {
+      "name": "E-4(n) set 1: an entry naming a tuple that is only a mutual candidate of the arrival tuple",
+      "rules": [
+        "6960",
+        "6945"
+      ],
+      "receiver": "C",
+      "input": {
+        "list": [],
+        "mutual": [
+          "sigma1"
+        ],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau1"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uHmPCQ-sZBqF50ixeiCzlOtScpL8ha_fPbxvlgUULjqI",
+          "next": "did:key:z6Mkv9Ho5W1FiZKAJyEqUZBYWZq8MgB2EoZFtbqEHte11eny",
+          "to": "did:key:z6MkmRU8GJnYuYEACYJcuRxoKsNqu7UHmSBa3wqs78P29q2U",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "us32X1HcGCSshqIYkrU2PBfUHMWTgTerPsrnTQC5O1Ac",
+          "mac2": "uVDNpFU0x8Y8a4a5MwbLMaAxrVA5nmgAeDC-Lo9Ccqz8"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 4
+      }
+    },
+    {
+      "name": "E-1(c) set 2: C's mapping on the hit, on τ, entry naming σ; A resolves it in its own list of τ",
+      "rules": [
+        "6840",
+        "6960",
+        "6970"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "sigma2"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau2"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uvGcKoxPeVe36zACaSA9-pbWhccASeLvGXrFMVJVNqWg",
+          "next": "did:key:z6MkokCSYR83NucNboevNS1jNJL65tuw1L19vGgWRC2ZPdoi",
+          "to": "did:key:z6MkicxhL9cUpopTPZGAYGTfNLJ65jdTheDUefNg7PmhUF5P",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "ulW2W5jqA11Lopde5X_BdcJA5iAeezz6QaOZLrWYtMbk",
+          "mac2": "uVegV0rvvyC2NOxv6Wg85zQz274cXa5gygos1QuMfRc4"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "other": "sigma2",
+        "named": "entry",
+        "kind": "new"
+      },
+      "issued": {
+        "sender": "C",
+        "arrival": "tau2",
+        "named": "sigma2",
+        "form": "entry",
+        "jcs": "{\"entry\":\"uvGcKoxPeVe36zACaSA9-pbWhccASeLvGXrFMVJVNqWg\",\"issuedAt\":\"2026-11-01T12:00:00Z\",\"next\":\"did:key:z6MkokCSYR83NucNboevNS1jNJL65tuw1L19vGgWRC2ZPdoi\",\"revision\":\"1\",\"to\":\"did:key:z6MkicxhL9cUpopTPZGAYGTfNLJ65jdTheDUefNg7PmhUF5P\",\"type\":\"continuity-mapping@2\"}",
+        "mac1Key": "114956f2af0dd522807d4f7212ac7f0b9020ff5dccb29c568e3bf5ef46792e9b",
+        "mac2Key": "33a59374b2b8ff78ec16638b194b7177d924b0134fda4d02a8f6b77ab820a894",
+        "kp": "79041e82631cb4f472c8ce685b77cfac8f7d7de0edef71c6ef01f121b7f296b9"
+      },
+      "note": "set (2): record anchor of τ smaller"
+    },
+    {
+      "name": "E-1(c) set 2: A's answer on τ, prior naming σ; C resolves it only as a mutual candidate (6802)",
+      "rules": [
+        "6802",
+        "6960"
+      ],
+      "receiver": "C",
+      "input": {
+        "list": [],
+        "mutual": [
+          "sigma2"
+        ],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau2"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "prior": "did:key:z6MkohPEP1xU3C79na6kwomK8jmeHQDsGzkzpuM94bkJ57em",
+          "next": "did:key:z6MkicxhL9cUpopTPZGAYGTfNLJ65jdTheDUefNg7PmhUF5P",
+          "to": "did:key:z6MkokCSYR83NucNboevNS1jNJL65tuw1L19vGgWRC2ZPdoi",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uFwdQA-8Fmii8MfD36FlH3Hmxap6RPYBI-VRASX3bwdc",
+          "mac2": "uNBAcchBy0pygfU4eklORxvakF8Cn0eOzYLXJ7Imfd1c"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "other": "sigma2",
+        "named": "prior",
+        "kind": "new"
+      },
+      "issued": {
+        "sender": "A",
+        "arrival": "tau2",
+        "named": "sigma2",
+        "form": "prior",
+        "jcs": "{\"issuedAt\":\"2026-11-01T12:00:00Z\",\"next\":\"did:key:z6MkicxhL9cUpopTPZGAYGTfNLJ65jdTheDUefNg7PmhUF5P\",\"prior\":\"did:key:z6MkohPEP1xU3C79na6kwomK8jmeHQDsGzkzpuM94bkJ57em\",\"revision\":\"1\",\"to\":\"did:key:z6MkokCSYR83NucNboevNS1jNJL65tuw1L19vGgWRC2ZPdoi\",\"type\":\"continuity-mapping@2\"}",
+        "mac1Key": "114956f2af0dd522807d4f7212ac7f0b9020ff5dccb29c568e3bf5ef46792e9b",
+        "mac2Key": "33a59374b2b8ff78ec16638b194b7177d924b0134fda4d02a8f6b77ab820a894"
+      },
+      "note": "set (2): record anchor of τ smaller"
+    },
+    {
+      "name": "E-1(f) set 2: the same answer where σ is neither in C's list of τ nor a mutual candidate",
+      "rules": [
+        "6960",
+        "6945"
+      ],
+      "receiver": "C",
+      "input": {
+        "list": [],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau2"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "prior": "did:key:z6MkohPEP1xU3C79na6kwomK8jmeHQDsGzkzpuM94bkJ57em",
+          "next": "did:key:z6MkicxhL9cUpopTPZGAYGTfNLJ65jdTheDUefNg7PmhUF5P",
+          "to": "did:key:z6MkokCSYR83NucNboevNS1jNJL65tuw1L19vGgWRC2ZPdoi",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uFwdQA-8Fmii8MfD36FlH3Hmxap6RPYBI-VRASX3bwdc",
+          "mac2": "uNBAcchBy0pygfU4eklORxvakF8Cn0eOzYLXJ7Imfd1c"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 4
+      }
+    },
+    {
+      "name": "E-4(n) set 2: an entry naming a tuple that is only a mutual candidate of the arrival tuple",
+      "rules": [
+        "6960",
+        "6945"
+      ],
+      "receiver": "C",
+      "input": {
+        "list": [],
+        "mutual": [
+          "sigma2"
+        ],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau2"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uQXvIy4VwyYz8Pi8A52e3xToJ5s-fSgRWOB3wM1u90cg",
+          "next": "did:key:z6MkicxhL9cUpopTPZGAYGTfNLJ65jdTheDUefNg7PmhUF5P",
+          "to": "did:key:z6MkokCSYR83NucNboevNS1jNJL65tuw1L19vGgWRC2ZPdoi",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "u2_n3AxOMwrvAG0CbXYMgUj54H9K0BFQtMrbbwbNjDY4",
+          "mac2": "uuwsOSTkolkvN5e75LMo2fSNarjNjohOZ6ELnbWZQr8w"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 4
+      }
+    },
+    {
+      "name": "E-2 set 1: A's mapping on its hit, on τ, entry naming P1",
+      "rules": [
+        "6840",
+        "6880",
+        "6970"
+      ],
+      "receiver": "C",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "u114ASE0aUrUoxSW0cCQDQIljhgHBabwe9g8leL7sbas",
+          "next": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "to": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "u4TfutXbEVmEdDsInPZIb__muhqK_OSM3N77qoclyHCI",
+          "mac2": "uKvNXSSX3n4k_Wcxz0hvbTNrEuNv4ah_8v7Ly4Yq_OYo"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "other": "P1",
+        "named": "entry",
+        "kind": "new"
+      },
+      "issued": {
+        "sender": "A",
+        "arrival": "tau",
+        "named": "P1",
+        "form": "entry",
+        "jcs": "{\"entry\":\"u114ASE0aUrUoxSW0cCQDQIljhgHBabwe9g8leL7sbas\",\"issuedAt\":\"2026-11-01T12:00:00Z\",\"next\":\"did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch\",\"revision\":\"1\",\"to\":\"did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT\",\"type\":\"continuity-mapping@2\"}",
+        "mac1Key": "3dd7e98369d57047d0a51fd280f27e23dd2f741b3a3bf977133c5650d82ddf76",
+        "mac2Key": "853629ed42ea191de39906f7fc863f96947c4e3a84d6aa5eb4e9a4ca6ebc04cf",
+        "kp": "969973cfb37150df7d34ae4c2cf4c2964f109ea40e0c58b4e9c8d246f3d82bc4"
+      },
+      "note": "set (1): record anchor of P1 smaller; mac1 stays under P1 and mac2 under τ in either order"
+    },
+    {
+      "name": "E-2 set 1: C's mapping on its hit, on τ, entry naming P1",
+      "rules": [
+        "6840",
+        "6880",
+        "6970"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uUAZe_cCM1mgeJXEQQ-DTVhyxuWks3AiFkvWZ-7ntFAg",
+          "mac2": "uNvHMKamhtPNjGWD38W1APN2YvvP4lcLaufZuf5pG_hM"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "other": "P1",
+        "named": "entry",
+        "kind": "new"
+      },
+      "issued": {
+        "sender": "C",
+        "arrival": "tau",
+        "named": "P1",
+        "form": "entry",
+        "jcs": "{\"entry\":\"uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA\",\"issuedAt\":\"2026-11-01T12:00:00Z\",\"next\":\"did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT\",\"revision\":\"1\",\"to\":\"did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch\",\"type\":\"continuity-mapping@2\"}",
+        "mac1Key": "3dd7e98369d57047d0a51fd280f27e23dd2f741b3a3bf977133c5650d82ddf76",
+        "mac2Key": "853629ed42ea191de39906f7fc863f96947c4e3a84d6aa5eb4e9a4ca6ebc04cf",
+        "kp": "8fdc9cc043aa15f7721df52218b072d7eea8d0669b3fa5e44e2b9b299e44c448"
+      },
+      "note": "set (1): record anchor of P1 smaller; mac1 stays under P1 and mac2 under τ in either order"
+    },
+    {
+      "name": "E-3(b) set 1: C's answer on τ, prior naming P1 from the list",
+      "rules": [
+        "6840",
+        "6960"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "prior": "did:key:z6MkwFAhgvU6886UyMcu73YdpK6Crr7T9z1JrDyvZU8Fq2rg",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uqQWI_Hf5to7gx7qR2sPBRAXkHGg5y9NrDp_PXKeX2pg",
+          "mac2": "umxJbm0s0QYifOcail_Je2XZZYwukzFh04CuTuxLH3Jo"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "other": "P1",
+        "named": "prior",
+        "kind": "new"
+      },
+      "issued": {
+        "sender": "C",
+        "arrival": "tau",
+        "named": "P1",
+        "form": "prior",
+        "jcs": "{\"issuedAt\":\"2026-11-01T12:00:00Z\",\"next\":\"did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT\",\"prior\":\"did:key:z6MkwFAhgvU6886UyMcu73YdpK6Crr7T9z1JrDyvZU8Fq2rg\",\"revision\":\"1\",\"to\":\"did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch\",\"type\":\"continuity-mapping@2\"}",
+        "mac1Key": "3dd7e98369d57047d0a51fd280f27e23dd2f741b3a3bf977133c5650d82ddf76",
+        "mac2Key": "853629ed42ea191de39906f7fc863f96947c4e3a84d6aa5eb4e9a4ca6ebc04cf"
+      },
+      "note": "set (1): record anchor of P1 smaller; mac1 stays under P1 and mac2 under τ in either order"
+    },
+    {
+      "name": "E-2 set 2: A's mapping on its hit, on τ, entry naming P1",
+      "rules": [
+        "6840",
+        "6880",
+        "6970"
+      ],
+      "receiver": "C",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tauR"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "upiK4qFoZNZPwWG3dT-0ZAro8Yix5lnShutEe7Ea4jGk",
+          "next": "did:key:z6MksfDVXggW191wb2cz5Gj21SZL8A748Vt958SdK4CbcUWk",
+          "to": "did:key:z6MkkFyTMXCmfHpwim7Z6rnQhSszLPh4ZasyV3xfZiztZ3f7",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "ucQQOkTuPhG1_71T73LMrl8FaoFhOCQDmDFQXFe-Z1ZM",
+          "mac2": "u9povORQWqgKsACqbvwZXJBs78R1pZrYfnHDO9OtcfX0"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "other": "P1",
+        "named": "entry",
+        "kind": "new"
+      },
+      "issued": {
+        "sender": "A",
+        "arrival": "tauR",
+        "named": "P1",
+        "form": "entry",
+        "jcs": "{\"entry\":\"upiK4qFoZNZPwWG3dT-0ZAro8Yix5lnShutEe7Ea4jGk\",\"issuedAt\":\"2026-11-01T12:00:00Z\",\"next\":\"did:key:z6MksfDVXggW191wb2cz5Gj21SZL8A748Vt958SdK4CbcUWk\",\"revision\":\"1\",\"to\":\"did:key:z6MkkFyTMXCmfHpwim7Z6rnQhSszLPh4ZasyV3xfZiztZ3f7\",\"type\":\"continuity-mapping@2\"}",
+        "mac1Key": "3dd7e98369d57047d0a51fd280f27e23dd2f741b3a3bf977133c5650d82ddf76",
+        "mac2Key": "78e10afd0fe5417eb265b918f3ec4c6cbc3f403151b066e0438d46a42c8c1ecb",
+        "kp": "33aaa945b985c0a4e6c006e2761ad2178712800492d3d6bd9bfa86b3ca957803"
+      },
+      "note": "set (2): record anchor of τ smaller; mac1 stays under P1 and mac2 under τ in either order"
+    },
+    {
+      "name": "E-2 set 2: C's mapping on its hit, on τ, entry naming P1",
+      "rules": [
+        "6840",
+        "6880",
+        "6970"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tauR"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uRhNKZjnwDnJuuch4EqsE5ccrVymFTkqPWTZh0B5khcM",
+          "next": "did:key:z6MkkFyTMXCmfHpwim7Z6rnQhSszLPh4ZasyV3xfZiztZ3f7",
+          "to": "did:key:z6MksfDVXggW191wb2cz5Gj21SZL8A748Vt958SdK4CbcUWk",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uw9tJ3qAducZMTGkZbX9Ztjr3ETDxfLg05OeEAF8HPDc",
+          "mac2": "uTyYFt9nvZP2nkCnswgx0CpnMcpvUi3Fwu1gkoz8Zu24"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "other": "P1",
+        "named": "entry",
+        "kind": "new"
+      },
+      "issued": {
+        "sender": "C",
+        "arrival": "tauR",
+        "named": "P1",
+        "form": "entry",
+        "jcs": "{\"entry\":\"uRhNKZjnwDnJuuch4EqsE5ccrVymFTkqPWTZh0B5khcM\",\"issuedAt\":\"2026-11-01T12:00:00Z\",\"next\":\"did:key:z6MkkFyTMXCmfHpwim7Z6rnQhSszLPh4ZasyV3xfZiztZ3f7\",\"revision\":\"1\",\"to\":\"did:key:z6MksfDVXggW191wb2cz5Gj21SZL8A748Vt958SdK4CbcUWk\",\"type\":\"continuity-mapping@2\"}",
+        "mac1Key": "3dd7e98369d57047d0a51fd280f27e23dd2f741b3a3bf977133c5650d82ddf76",
+        "mac2Key": "78e10afd0fe5417eb265b918f3ec4c6cbc3f403151b066e0438d46a42c8c1ecb",
+        "kp": "087a1259633d0ecc8d153331417449df7da14d903e26ee5028e215dec467ab2f"
+      },
+      "note": "set (2): record anchor of τ smaller; mac1 stays under P1 and mac2 under τ in either order"
+    },
+    {
+      "name": "E-3(b) set 2: C's answer on τ, prior naming P1 from the list",
+      "rules": [
+        "6840",
+        "6960"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tauR"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "prior": "did:key:z6MkwFAhgvU6886UyMcu73YdpK6Crr7T9z1JrDyvZU8Fq2rg",
+          "next": "did:key:z6MkkFyTMXCmfHpwim7Z6rnQhSszLPh4ZasyV3xfZiztZ3f7",
+          "to": "did:key:z6MksfDVXggW191wb2cz5Gj21SZL8A748Vt958SdK4CbcUWk",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "u3tqu_6aGLaBSf2x3x0BrLWMGWs0ToDX73rRzrYJsM6c",
+          "mac2": "urmWK3MQr15wLFCcwDPZGjCQHGmaOotU8gR5A8qB-7vE"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "other": "P1",
+        "named": "prior",
+        "kind": "new"
+      },
+      "issued": {
+        "sender": "C",
+        "arrival": "tauR",
+        "named": "P1",
+        "form": "prior",
+        "jcs": "{\"issuedAt\":\"2026-11-01T12:00:00Z\",\"next\":\"did:key:z6MkkFyTMXCmfHpwim7Z6rnQhSszLPh4ZasyV3xfZiztZ3f7\",\"prior\":\"did:key:z6MkwFAhgvU6886UyMcu73YdpK6Crr7T9z1JrDyvZU8Fq2rg\",\"revision\":\"1\",\"to\":\"did:key:z6MksfDVXggW191wb2cz5Gj21SZL8A748Vt958SdK4CbcUWk\",\"type\":\"continuity-mapping@2\"}",
+        "mac1Key": "3dd7e98369d57047d0a51fd280f27e23dd2f741b3a3bf977133c5650d82ddf76",
+        "mac2Key": "78e10afd0fe5417eb265b918f3ec4c6cbc3f403151b066e0438d46a42c8c1ecb"
+      },
+      "note": "set (2): record anchor of τ smaller; mac1 stays under P1 and mac2 under τ in either order"
+    },
+    {
+      "name": "E-4(a): to is not A's anchor of τ (MACs over the changed body)",
+      "rules": [
+        "6950"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6MkqQwgmCKHQnN5rmBpvSSsmvUipp6ofpdbVCJqh75dsNmx",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "u0kBJRfISrHoWYEM5MSwD67z-6DI48gKngSmqmX-ZnNg",
+          "mac2": "uh93KY5pZPFc5b2A1EM-KQJgshpdVMiXnoU0EiQqHth4"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 2
+      }
+    },
+    {
+      "name": "E-4: next is not C's anchor of τ",
+      "rules": [
+        "6950"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MkwFAhgvU6886UyMcu73YdpK6Crr7T9z1JrDyvZU8Fq2rg",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "u1wka_V9Yt_PqE7pvS5iWxLISkQVMTQtrjWRzGzEHvJI",
+          "mac2": "u0jKSMdRuY_rKbyGpSq7cES3C50iavYUaPVkQGXNrSy0"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 3
+      }
+    },
+    {
+      "name": "E-4: reflected, next and to swapped",
+      "rules": [
+        "6950"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "to": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "u9sSW6rooKv3uK6IB_tRhgoTw_2QbGq2HVHM8g_iXqDM",
+          "mac2": "uEs1z4M15HBWfNv236Pqt-_jTNtMq-9J2Rv62qS9VneY"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 2
+      }
+    },
+    {
+      "name": "E-4: arrived on another tuple than the one it names in next and to",
+      "rules": [
+        "6950"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tauR"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "prior": "did:key:z6MkwFAhgvU6886UyMcu73YdpK6Crr7T9z1JrDyvZU8Fq2rg",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uqQWI_Hf5to7gx7qR2sPBRAXkHGg5y9NrDp_PXKeX2pg",
+          "mac2": "umxJbm0s0QYifOcail_Je2XZZYwukzFh04CuTuxLH3Jo"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 2
+      }
+    },
+    {
+      "name": "E-4(b): prior outside the candidate relation (P0, keyed)",
+      "rules": [
+        "6960"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau",
+        "tuplesAlso": [
+          "P0"
+        ]
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "prior": "did:key:z6MkqDnZ6nqUo1mSaMGhvHefGJBySfQvC8LnjAGoNuQyNs7r",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uMFHWUPvdLVq25_ksIfnbtyAieCcArLslmEWrv7TO_Qg",
+          "mac2": "uMQVevZorR3MmBYfatEDHrT_7cXFmA_YK6EgWJ4caPhE"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 4
+      }
+    },
+    {
+      "name": "E-4(n): entry for an anchor outside A's frozen list of τ (P0)",
+      "rules": [
+        "6960"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau",
+        "tuplesAlso": [
+          "P0"
+        ]
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uUsThb2UMkiRGktLvYpH3DPfLf4sTxvxesb4bYbY3NGU",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uY77MEkPSXgjjoazP7bAJfTEl_oqJOeP5DhcRpWCBh90",
+          "mac2": "uFfMrMYTB0EPT6BH6454SadimMTLCx7Sgg-3VjdhH-cE"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 4
+      }
+    },
+    {
+      "name": "E-4(c): prior is the arrival tuple itself (listed too, so only the self-exclusion refuses it)",
+      "rules": [
+        "6960"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1",
+          "tau"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "prior": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uj_CFjBeIK_MgxknfJoJnyo1FNwaKp0ACRHhgOXOgF8U",
+          "mac2": "uC5olusrvCW78D7XyP6zAmE89N65byzNnZVhMS9SNzL4"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 4
+      }
+    },
+    {
+      "name": "E-4(n): entry is a padding value",
+      "rules": [
+        "6960",
+        "6945"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uUUizk9HeXvShl5I56rxxVUsO95jHr_O2hCjBkklnTF8",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uVwj6NwoQKSUjhMACEvrHSjnTKtu77OqebWv1d2a9RgY",
+          "mac2": "u7c2fvOL8i2ld9nFz2qewmvd2tgCWPi3hcPNZDAfrbbo"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 4
+      }
+    },
+    {
+      "name": "E-4(n): entry is the entry under k_p of the other direction (C's own probe)",
+      "rules": [
+        "6960",
+        "6945"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uKiTXgF4efx4FX1NPkLhvh5csf1W6UBum8ZPMmDDgZyg",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uTXZthpPiBjl8wezSk_3iIhoImXASiuJd89ZgPVdedJg",
+          "mac2": "uTB8Z2RkhH3aZQE123R7I_BkPba7udxVWvXBmL6bccXk"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 4
+      }
+    },
+    {
+      "name": "E-4(n): entry is the entry under another carrier's k_p",
+      "rules": [
+        "6960",
+        "6945"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uRhNKZjnwDnJuuch4EqsE5ccrVymFTkqPWTZh0B5khcM",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uHo5vP6wIx59zmGwGs8A_a6cBQXXBwrarTDs-y4oF8Uc",
+          "mac2": "ungtLKhSEsX-VYvRtGPZtnDSGxmS77p5me0GtDux5rRw"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 4
+      }
+    },
+    {
+      "name": "E-4(n): entry is the counterpart anchor blinded instead of the own",
+      "rules": [
+        "6960",
+        "6945"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uFgfr52zggRxZFHvaO0nirsIYs9aUgsy0Kq3rbq9haKk",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "u6RogIHfZm-F0I_nHwPThV6CxS5z0GD_V1vUItF_OfNk",
+          "mac2": "uiF170ObaMqulB1tW5VpVo4x6o6CqoIXgvidv6DUjt_E"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 4
+      }
+    },
+    {
+      "name": "E-4(d): mac1 under the arrival tuple's key",
+      "rules": [
+        "6970"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "ulfupZnCcREzETbk_ScWY0wbBHAE9-ue-_VfqETpdHtc",
+          "mac2": "uNvHMKamhtPNjGWD38W1APN2YvvP4lcLaufZuf5pG_hM"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 5
+      }
+    },
+    {
+      "name": "E-4(e): mac2 wrong (under the named tuple)",
+      "rules": [
+        "6970"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uUAZe_cCM1mgeJXEQQ-DTVhyxuWks3AiFkvWZ-7ntFAg",
+          "mac2": "uZXBQ2m0BxsRhD620M9StvupQ7SgieR_ub1ZP7bhFyXs"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 5
+      }
+    },
+    {
+      "name": "E-4: mac1 and mac2 swapped",
+      "rules": [
+        "6970"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uNvHMKamhtPNjGWD38W1APN2YvvP4lcLaufZuf5pG_hM",
+          "mac2": "uUAZe_cCM1mgeJXEQQ-DTVhyxuWks3AiFkvWZ-7ntFAg"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 5
+      }
+    },
+    {
+      "name": "E-4(f): the named tuple's ECDH output is all-zero",
+      "rules": [
+        "6970"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau",
+        "fixture": {
+          "zero": [
+            "P1"
+          ]
+        }
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uUAZe_cCM1mgeJXEQQ-DTVhyxuWks3AiFkvWZ-7ntFAg",
+          "mac2": "uNvHMKamhtPNjGWD38W1APN2YvvP4lcLaufZuf5pG_hM"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 5
+      }
+    },
+    {
+      "name": "E-4(f): the arrival tuple's ECDH output is all-zero",
+      "rules": [
+        "6970"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau",
+        "fixture": {
+          "zero": [
+            "tau"
+          ]
+        }
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uUAZe_cCM1mgeJXEQQ-DTVhyxuWks3AiFkvWZ-7ntFAg",
+          "mac2": "uNvHMKamhtPNjGWD38W1APN2YvvP4lcLaufZuf5pG_hM"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 5
+      }
+    },
+    {
+      "name": "E-4: the named tuple's keys are gone (6245 ended)",
+      "rules": [
+        "6970",
+        "6245"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau",
+        "fixture": {
+          "keysGone": [
+            "P1"
+          ]
+        }
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uUAZe_cCM1mgeJXEQQ-DTVhyxuWks3AiFkvWZ-7ntFAg",
+          "mac2": "uNvHMKamhtPNjGWD38W1APN2YvvP4lcLaufZuf5pG_hM"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 5
+      }
+    },
+    {
+      "name": "E-4(o): entry swapped for prior, old MACs kept",
+      "rules": [
+        "6880"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z",
+          "prior": "did:key:z6MkwFAhgvU6886UyMcu73YdpK6Crr7T9z1JrDyvZU8Fq2rg"
+        },
+        "proof": {
+          "mac1": "uUAZe_cCM1mgeJXEQQ-DTVhyxuWks3AiFkvWZ-7ntFAg",
+          "mac2": "uNvHMKamhtPNjGWD38W1APN2YvvP4lcLaufZuf5pG_hM"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 5
+      }
+    },
+    {
+      "name": "E-4(q): two tuples of A's list carry the anchor the entry blinds",
+      "rules": [
+        "6960"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1",
+          "P1x"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau",
+        "fixture": {
+          "alias": [
+            {
+              "id": "P1x",
+              "of": "P1",
+              "keep": "own"
+            }
+          ]
+        }
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uUAZe_cCM1mgeJXEQQ-DTVhyxuWks3AiFkvWZ-7ntFAg",
+          "mac2": "uNvHMKamhtPNjGWD38W1APN2YvvP4lcLaufZuf5pG_hM"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 4
+      }
+    },
+    {
+      "name": "E-4: a prior that two tuples of the relation carry",
+      "rules": [
+        "6960"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [
+          "P1x"
+        ],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau",
+        "fixture": {
+          "alias": [
+            {
+              "id": "P1x",
+              "of": "P1",
+              "keep": "counterpart"
+            }
+          ]
+        }
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "prior": "did:key:z6MkwFAhgvU6886UyMcu73YdpK6Crr7T9z1JrDyvZU8Fq2rg",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uqQWI_Hf5to7gx7qR2sPBRAXkHGg5y9NrDp_PXKeX2pg",
+          "mac2": "umxJbm0s0QYifOcail_Je2XZZYwukzFh04CuTuxLH3Jo"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 4
+      }
+    },
+    {
+      "name": "E-4(g): a lower revision in the pair scope",
+      "rules": [
+        "6270",
+        "6280"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [
+          {
+            "pair": [
+              "P1",
+              "tau"
+            ],
+            "revision": "2",
+            "body": "{\"entry\":\"uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA\",\"issuedAt\":\"2026-11-01T12:00:00Z\",\"next\":\"did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT\",\"revision\":\"2\",\"to\":\"did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch\",\"type\":\"continuity-mapping@2\"}"
+          }
+        ],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uUAZe_cCM1mgeJXEQQ-DTVhyxuWks3AiFkvWZ-7ntFAg",
+          "mac2": "uNvHMKamhtPNjGWD38W1APN2YvvP4lcLaufZuf5pG_hM"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 6
+      }
+    },
+    {
+      "name": "E-4(h): the same revision, another body",
+      "rules": [
+        "6270"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [
+          {
+            "pair": [
+              "P1",
+              "tau"
+            ],
+            "revision": "1",
+            "body": "{\"entry\":\"uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA\",\"issuedAt\":\"2026-11-01T12:00:01Z\",\"next\":\"did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT\",\"revision\":\"1\",\"to\":\"did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch\",\"type\":\"continuity-mapping@2\"}"
+          }
+        ],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uUAZe_cCM1mgeJXEQQ-DTVhyxuWks3AiFkvWZ-7ntFAg",
+          "mac2": "uNvHMKamhtPNjGWD38W1APN2YvvP4lcLaufZuf5pG_hM"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 6
+      }
+    },
+    {
+      "name": "E-4(k): the same revision and body in a new document: a repeat",
+      "rules": [
+        "6970",
+        "6975.3"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [
+          {
+            "pair": [
+              "P1",
+              "tau"
+            ],
+            "revision": "1",
+            "body": "{\"entry\":\"uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA\",\"issuedAt\":\"2026-11-01T12:00:00Z\",\"next\":\"did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT\",\"revision\":\"1\",\"to\":\"did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch\",\"type\":\"continuity-mapping@2\"}"
+          }
+        ],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uUAZe_cCM1mgeJXEQQ-DTVhyxuWks3AiFkvWZ-7ntFAg",
+          "mac2": "uNvHMKamhtPNjGWD38W1APN2YvvP4lcLaufZuf5pG_hM"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "other": "P1",
+        "named": "entry",
+        "kind": "repeat"
+      }
+    },
+    {
+      "name": "E-4: a higher revision",
+      "rules": [
+        "6270"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [
+          {
+            "pair": [
+              "P1",
+              "tau"
+            ],
+            "revision": "1",
+            "body": "{\"entry\":\"uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA\",\"issuedAt\":\"2026-11-01T12:00:00Z\",\"next\":\"did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT\",\"revision\":\"1\",\"to\":\"did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch\",\"type\":\"continuity-mapping@2\"}"
+          }
+        ],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "2",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "u221XqLs6ckCWSpTRH-peBsigxyUfQ41yMbXP-kQcOS0",
+          "mac2": "ucS-V0O1bzw7qCJWIyw4C42KZwdBKwXHNZZ2kRZGseG0"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "other": "P1",
+        "named": "entry",
+        "kind": "new"
+      }
+    },
+    {
+      "name": "E-4: a revision held for another pair does not bound this one (6280)",
+      "rules": [
+        "6280"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [
+          {
+            "pair": [
+              "P0",
+              "tau"
+            ],
+            "revision": "9",
+            "body": "{}"
+          }
+        ],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uUAZe_cCM1mgeJXEQQ-DTVhyxuWks3AiFkvWZ-7ntFAg",
+          "mac2": "uNvHMKamhtPNjGWD38W1APN2YvvP4lcLaufZuf5pG_hM"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "other": "P1",
+        "named": "entry",
+        "kind": "new"
+      }
+    },
+    {
+      "name": "E-4 step 1: both entry and prior (E-4(o))",
+      "rules": [
+        "6940",
+        "6880"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z",
+          "prior": "did:key:z6MkwFAhgvU6886UyMcu73YdpK6Crr7T9z1JrDyvZU8Fq2rg"
+        },
+        "proof": {
+          "mac1": "u4ywBWrXPI_X0jMHySTJem85SJe5xVfAW9JeTwtq7pRI",
+          "mac2": "u1Sd_ORG7CZbE9I7_dkeBsUIn9uUjmdvOYuwk8_NQqFM"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 1
+      }
+    },
+    {
+      "name": "E-4 step 1: neither entry nor prior (E-4(o))",
+      "rules": [
+        "6940",
+        "6880"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uSuZ5jOgQV1rWGuz8wsBcW0-FojKp-dDTH876Cn6e5v8",
+          "mac2": "u3UZ6887aZX2x2bH2hgyuve3HC8Kco-BvTA8PNVuL2iQ"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 1
+      }
+    },
+    {
+      "name": "E-4 step 1: type continuity-mapping@1",
+      "rules": [
+        "6940",
+        "6880"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@1",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uiX12kXHpP590SykMtXQy3zCZ79m9h2h81FP3ei-CQKU",
+          "mac2": "ulsQpOfJVRQmE7ePHx_NfBGYelnQmLRag_lMYZZK4Uew"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 1
+      }
+    },
+    {
+      "name": "E-4 step 1: an extra member in the body",
+      "rules": [
+        "6940",
+        "6880"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z",
+          "via": "did:key:z6MkwFAhgvU6886UyMcu73YdpK6Crr7T9z1JrDyvZU8Fq2rg"
+        },
+        "proof": {
+          "mac1": "uDkv04RJFjbVII3Q2YOrxyzjdoW88jFZqBpPK2vRZCoU",
+          "mac2": "u-JzaR_wE8_fbBk1nn7s_RtH9evNPeOnhX_-QmJXGQdI"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 1
+      }
+    },
+    {
+      "name": "E-4 step 1: an extra member in the proof",
+      "rules": [
+        "6940",
+        "6880"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uUAZe_cCM1mgeJXEQQ-DTVhyxuWks3AiFkvWZ-7ntFAg",
+          "mac2": "uNvHMKamhtPNjGWD38W1APN2YvvP4lcLaufZuf5pG_hM",
+          "mac3": "uUAZe_cCM1mgeJXEQQ-DTVhyxuWks3AiFkvWZ-7ntFAg"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 1
+      }
+    },
+    {
+      "name": "E-4 step 1: revision \"0\"",
+      "rules": [
+        "6940",
+        "6880"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "0",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uQWkGB2FkBFrlryNZqiCI2ZvhZSVVhxPHHPSB1Nzkoi8",
+          "mac2": "ulvOzTUSDtWazyAucaNoxcUBBZsAm3UDcEb2JQCM_Puk"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 1
+      }
+    },
+    {
+      "name": "E-4 step 1: revision with a leading zero",
+      "rules": [
+        "6940",
+        "6880"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "01",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uAOrw1zdt6Uj8UxlYVQEFVFElwAi-lbh8zOPRh1xfwuE",
+          "mac2": "uBc2dMTljszE0-Segg0iQ63hPznB829vLD6cGO_X7-a0"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 1
+      }
+    },
+    {
+      "name": "E-4 step 1: issuedAt on 29 February of a common year (calendar check)",
+      "rules": [
+        "6940",
+        "6880"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uPXo4l44n-DSCB7DptTlw3SqgzmO3JDlNoYeRVe4cDNA",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2027-02-29T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uvcvKySZ3gvILl1smrZN-C3WhP465TYUMKJ8VMxwBZ4A",
+          "mac2": "uCoedTAM4xnZIJZ4151Fnl-8JP-oeTxsucw0voI4qx4o"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 1
+      }
+    },
+    {
+      "name": "E-4 step 1: an entry of 31 bytes",
+      "rules": [
+        "6940",
+        "6880"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "uBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "ufNpbC09NSY8E0JDIGSqyHYkXxxRE2m9WMQCnRGHrJig",
+          "mac2": "u82sQ4uAfYDvdVuvvPKUsK71VtTXUEB0EOKBLTxVi1eg"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 1
+      }
+    },
+    {
+      "name": "E-4 step 1: an entry in base64 with padding",
+      "rules": [
+        "6940",
+        "6880"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uJSdmYKHLXhhacbTybwWt9v1iNcU06VykFzPx_iklW_8",
+          "mac2": "uma5Hk9AYlpvDMWCBNl7JWhYt3M3vj03W_W0dTf9lDnY"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 1
+      }
+    },
+    {
+      "name": "E-4 step 1: a prior that is not a did:key",
+      "rules": [
+        "6940",
+        "6880"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z",
+          "prior": "did:web:example.org"
+        },
+        "proof": {
+          "mac1": "uY6LarPrVqf8XHagDCNr-KWqZ6TTn9MMunECbZQAZA98",
+          "mac2": "ueIyBvZQNYxHszhqMgMZJwFXZviKxEck_gRsox006B4w"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 1
+      }
+    },
+    {
+      "name": "E-5(a): two pairs on β, each revision 1, in both orders: both new",
+      "rules": [
+        "6280",
+        "6970"
+      ],
+      "receiver": "A",
+      "sequence": true,
+      "input": {
+        "arrival": "beta",
+        "list": [
+          "alpha1",
+          "alpha2"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": []
+      },
+      "orders": [
+        [
+          {
+            "body": {
+              "type": "continuity-mapping@2",
+              "entry": "uZfreeaJsUmFAcIxIIxn-dntF_fT-d0zgsBUVyB6ymYU",
+              "next": "did:key:z6Mkq5opSbQ8RVDc42TjHE8MkAWaCNTJF3P7kLsxGhaK4oEg",
+              "to": "did:key:z6Mkr3uvKDWc5jSe7WpgZQUQF2gGYih8cip4uUe1EMkAkHUc",
+              "revision": "1",
+              "issuedAt": "2026-11-01T12:00:00Z"
+            },
+            "proof": {
+              "mac1": "u5_JdnO5NAh3PoPZIA1qmySeW6D3nRk606VY004kdnps",
+              "mac2": "uha6hml17EIq0_9XNBBCVLJnTOpswlZ7-adz4PjeyK6k"
+            }
+          },
+          {
+            "body": {
+              "type": "continuity-mapping@2",
+              "entry": "uyso7ZX5sV5OEjVELwGGW-9tgU4P_us1-AsqbnSV2ojQ",
+              "next": "did:key:z6Mkq5opSbQ8RVDc42TjHE8MkAWaCNTJF3P7kLsxGhaK4oEg",
+              "to": "did:key:z6Mkr3uvKDWc5jSe7WpgZQUQF2gGYih8cip4uUe1EMkAkHUc",
+              "revision": "1",
+              "issuedAt": "2026-11-01T12:00:00Z"
+            },
+            "proof": {
+              "mac1": "u5CKhGZ1EkliMNNMYNBDrysfgh_1_wY1LipZzLUGrY60",
+              "mac2": "uUMWWz_5T1K-eIrYmknxLVzDnQVUwKDXpdyvc1YVYGG8"
+            }
+          }
+        ],
+        [
+          {
+            "body": {
+              "type": "continuity-mapping@2",
+              "entry": "uyso7ZX5sV5OEjVELwGGW-9tgU4P_us1-AsqbnSV2ojQ",
+              "next": "did:key:z6Mkq5opSbQ8RVDc42TjHE8MkAWaCNTJF3P7kLsxGhaK4oEg",
+              "to": "did:key:z6Mkr3uvKDWc5jSe7WpgZQUQF2gGYih8cip4uUe1EMkAkHUc",
+              "revision": "1",
+              "issuedAt": "2026-11-01T12:00:00Z"
+            },
+            "proof": {
+              "mac1": "u5CKhGZ1EkliMNNMYNBDrysfgh_1_wY1LipZzLUGrY60",
+              "mac2": "uUMWWz_5T1K-eIrYmknxLVzDnQVUwKDXpdyvc1YVYGG8"
+            }
+          },
+          {
+            "body": {
+              "type": "continuity-mapping@2",
+              "entry": "uZfreeaJsUmFAcIxIIxn-dntF_fT-d0zgsBUVyB6ymYU",
+              "next": "did:key:z6Mkq5opSbQ8RVDc42TjHE8MkAWaCNTJF3P7kLsxGhaK4oEg",
+              "to": "did:key:z6Mkr3uvKDWc5jSe7WpgZQUQF2gGYih8cip4uUe1EMkAkHUc",
+              "revision": "1",
+              "issuedAt": "2026-11-01T12:00:00Z"
+            },
+            "proof": {
+              "mac1": "u5_JdnO5NAh3PoPZIA1qmySeW6D3nRk606VY004kdnps",
+              "mac2": "uha6hml17EIq0_9XNBBCVLJnTOpswlZ7-adz4PjeyK6k"
+            }
+          }
+        ]
+      ],
+      "expect": [
+        {
+          "ok": true,
+          "other": "alpha1",
+          "named": "entry",
+          "kind": "new"
+        },
+        {
+          "ok": true,
+          "other": "alpha2",
+          "named": "entry",
+          "kind": "new"
+        }
+      ]
+    },
+    {
+      "name": "E-5(b): entry and prior over {β, α1}, revision 1, other body: the second refused, in both orders",
+      "rules": [
+        "6280",
+        "6270"
+      ],
+      "receiver": "A",
+      "sequence": true,
+      "input": {
+        "arrival": "beta",
+        "list": [
+          "alpha1",
+          "alpha2"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": []
+      },
+      "orders": [
+        [
+          {
+            "body": {
+              "type": "continuity-mapping@2",
+              "entry": "uZfreeaJsUmFAcIxIIxn-dntF_fT-d0zgsBUVyB6ymYU",
+              "next": "did:key:z6Mkq5opSbQ8RVDc42TjHE8MkAWaCNTJF3P7kLsxGhaK4oEg",
+              "to": "did:key:z6Mkr3uvKDWc5jSe7WpgZQUQF2gGYih8cip4uUe1EMkAkHUc",
+              "revision": "1",
+              "issuedAt": "2026-11-01T12:00:00Z"
+            },
+            "proof": {
+              "mac1": "u5_JdnO5NAh3PoPZIA1qmySeW6D3nRk606VY004kdnps",
+              "mac2": "uha6hml17EIq0_9XNBBCVLJnTOpswlZ7-adz4PjeyK6k"
+            }
+          },
+          {
+            "body": {
+              "type": "continuity-mapping@2",
+              "prior": "did:key:z6MkpgTfc43pYtS7T8iENJaj8qXvygzmS5bboA1tJTALqM4C",
+              "next": "did:key:z6Mkq5opSbQ8RVDc42TjHE8MkAWaCNTJF3P7kLsxGhaK4oEg",
+              "to": "did:key:z6Mkr3uvKDWc5jSe7WpgZQUQF2gGYih8cip4uUe1EMkAkHUc",
+              "revision": "1",
+              "issuedAt": "2026-11-01T12:00:00Z"
+            },
+            "proof": {
+              "mac1": "usMVKAvzXO6w_7kVhz9Ntt6DLq2dCg1Yt_UkUhmKGLCM",
+              "mac2": "uDBlpEVmz_ew6W6OqTtYheyubJN5Ic1jL5cVOBJx-b0M"
+            }
+          }
+        ],
+        [
+          {
+            "body": {
+              "type": "continuity-mapping@2",
+              "prior": "did:key:z6MkpgTfc43pYtS7T8iENJaj8qXvygzmS5bboA1tJTALqM4C",
+              "next": "did:key:z6Mkq5opSbQ8RVDc42TjHE8MkAWaCNTJF3P7kLsxGhaK4oEg",
+              "to": "did:key:z6Mkr3uvKDWc5jSe7WpgZQUQF2gGYih8cip4uUe1EMkAkHUc",
+              "revision": "1",
+              "issuedAt": "2026-11-01T12:00:00Z"
+            },
+            "proof": {
+              "mac1": "usMVKAvzXO6w_7kVhz9Ntt6DLq2dCg1Yt_UkUhmKGLCM",
+              "mac2": "uDBlpEVmz_ew6W6OqTtYheyubJN5Ic1jL5cVOBJx-b0M"
+            }
+          },
+          {
+            "body": {
+              "type": "continuity-mapping@2",
+              "entry": "uZfreeaJsUmFAcIxIIxn-dntF_fT-d0zgsBUVyB6ymYU",
+              "next": "did:key:z6Mkq5opSbQ8RVDc42TjHE8MkAWaCNTJF3P7kLsxGhaK4oEg",
+              "to": "did:key:z6Mkr3uvKDWc5jSe7WpgZQUQF2gGYih8cip4uUe1EMkAkHUc",
+              "revision": "1",
+              "issuedAt": "2026-11-01T12:00:00Z"
+            },
+            "proof": {
+              "mac1": "u5_JdnO5NAh3PoPZIA1qmySeW6D3nRk606VY004kdnps",
+              "mac2": "uha6hml17EIq0_9XNBBCVLJnTOpswlZ7-adz4PjeyK6k"
+            }
+          }
+        ]
+      ],
+      "expect": "first-new-second-refused"
+    },
+    {
+      "name": "R6: an answer naming ρ, a pair whose duty was taken up before, outside the candidate relation",
+      "rules": [
+        "R6",
+        "6960"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [
+          "rho"
+        ],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "prior": "did:key:z6Mkpb9yhCq3VG8YMKpXC9MuypTT8hFPFruNCqtPKDPjPQAk",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uE65HXW76rrWe0iyk-81LTKNNcWGbDPUHm-qLg2t7GEg",
+          "mac2": "uLp3VBLLPVdBZf9_om1L1yviebe9TsEAAYW9df-sIOy0"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "other": "rho",
+        "named": "prior",
+        "kind": "new"
+      }
+    },
+    {
+      "name": "R6: the same without the record of the duty taken up",
+      "rules": [
+        "R6",
+        "6960"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [],
+        "held": [],
+        "arrival": "tau",
+        "tuplesAlso": [
+          "rho"
+        ]
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "prior": "did:key:z6Mkpb9yhCq3VG8YMKpXC9MuypTT8hFPFruNCqtPKDPjPQAk",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uE65HXW76rrWe0iyk-81LTKNNcWGbDPUHm-qLg2t7GEg",
+          "mac2": "uLp3VBLLPVdBZf9_om1L1yviebe9TsEAAYW9df-sIOy0"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 4
+      }
+    },
+    {
+      "name": "R6: an entry never resolves over a taken-up pair",
+      "rules": [
+        "R6",
+        "6960"
+      ],
+      "receiver": "A",
+      "input": {
+        "list": [
+          "P1"
+        ],
+        "mutual": [],
+        "takenOver": [
+          "rho"
+        ],
+        "held": [],
+        "arrival": "tau"
+      },
+      "artifact": {
+        "body": {
+          "type": "continuity-mapping@2",
+          "entry": "unsPR0gaB4jAiNWbZLRdPyhC21lFsDYfskfxUsEKobtY",
+          "next": "did:key:z6MktmxPeELoixot1ZU3bjXjPxTm7Wh3RddbRAjaeFDXRnBT",
+          "to": "did:key:z6Mkvwhrzq1FPm5aB8RiBr73SVHAaNdXtbSTESy7dQKXR1Ch",
+          "revision": "1",
+          "issuedAt": "2026-11-01T12:00:00Z"
+        },
+        "proof": {
+          "mac1": "uXd3s72ivtP7Kd5FUwO1I-y-XbCuKt69EIoG1Da1rYGA",
+          "mac2": "u3MeIC2Mpd-MdggaFGUGMR6hQ9kYMp7CUKaIMwnEUhnU"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "step": 4
+      }
+    }
+  ]
+}

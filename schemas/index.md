@@ -31,6 +31,7 @@ Normative JSON Schemas for every wire artifact. Each spec names the schema it bi
 - [`visibility-anchor-mapping.schema.json`](visibility-anchor-mapping.schema.json)
 - [`visibility-anchor-rotation.schema.json`](visibility-anchor-rotation.schema.json)
 - [`visibility-continuity-mapping.schema.json`](visibility-continuity-mapping.schema.json)
+- [`visibility-continuity-mapping-2.schema.json`](visibility-continuity-mapping-2.schema.json)
 - [`visibility-continuity-probe.schema.json`](visibility-continuity-probe.schema.json)
 - [`visibility-group-pair.schema.json`](visibility-group-pair.schema.json)
 - [`visibility-group-star.schema.json`](visibility-group-star.schema.json)

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- `continuity-mapping@2` as pure functions, not registered (trust-protocol#271, step 4b-1): the schema
+  `visibility-continuity-mapping-2.schema.json` (exactly one of `entry` and `prior`), and in
+  `dist/continuity-mapping.js` `issueMapping`, `hitEntry` (the `entry` of a hit, only if the kept probe
+  carries it), `mapping2FormOk` and `checkMapping` (steps 1 to 6 of the receiver's check over a given
+  candidate list, mutual candidates, pairs taken up before and held revisions; one refusal value for every
+  step, the resolved pair with `new` or `repeat` on success). The holder still takes only
+  `continuity-mapping/0.1`; vectors in `vectors/continuity-mapping-2.json`.
+
 ## 0.43.0
 
 Codec 9: a tuple keeps its candidates as opened and the counterpart's completed probe.
