@@ -150,6 +150,9 @@ const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uD
  *  named `toString` would read a function where a list is kept). */
 const str = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && !LONE.test(x) && !(x in Object.prototype)
 const strs = (x: unknown): string[] => (Array.isArray(x) ? [...new Set([...x].filter(str))].sort() : [])
+/** A list an event must carry: an array of names and nothing else, or null. A list that is missing or
+ *  holds anything but a name is not an empty list: only `[]` says that nothing is listed. */
+const names = (x: unknown): string[] | null => { if (!Array.isArray(x)) return null; const xs = [...x]; return xs.every(str) ? strs(xs) : null }
 const own = (o: object, k: string): boolean => Object.hasOwn(o, k)
 
 /** Whether the pair, were it woken, would be sent: it rests, and nothing but its rest keeps it back. */
@@ -210,8 +213,8 @@ function readEvent (e: unknown): RegisterEvent | null {
     if (e === null || typeof e !== 'object') return null
     const x = e as Record<string, unknown>, kind = x.kind
     if (kind === 'time' || kind === 'upgraded') return { kind }
-    if (kind === 'opened') { const tuple = x.tuple, namedBy = strs(x.namedBy); return str(tuple) && !tuple.includes('+') ? { kind, tuple, namedBy } : null }
-    if (kind === 'probe') { const on = x.on, names = strs(x.names); return str(on) ? { kind, on, names } : null }
+    if (kind === 'opened') { const tuple = x.tuple, namedBy = names(x.namedBy); return str(tuple) && !tuple.includes('+') && namedBy ? { kind, tuple, namedBy } : null }
+    if (kind === 'probe') { const on = x.on, listed = names(x.names); return str(on) && listed ? { kind, on, names: listed } : null }
     if (kind === 'forgotten' || kind === 'life') { const on = x.on; return str(on) ? { kind, on } : null }
     if (kind === 'gone' || kind === 'unaccepted') { const tuple = x.tuple; return str(tuple) ? { kind, tuple } : null }
     if (kind === 'delivered' || kind === 'failed') { const doc = x.doc; return str(doc) ? { kind, doc } : null }
