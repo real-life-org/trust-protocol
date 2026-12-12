@@ -40,6 +40,8 @@ export function mapping2FormOk(m) {
 }
 const zero = (b) => b.every((x) => x === 0);
 const secretOk = (b) => b instanceof Uint8Array && b.length === 32 && !zero(b);
+/** An own copy of a secret, or null if it is not bytes (Bauregel 6: `new Uint8Array`, never `.slice()`). */
+const copySecret = (b) => (b instanceof Uint8Array ? new Uint8Array(b) : null);
 /**
  * The issuer's mapping over `body`: mac1 under the secret of the named
  * tuple, mac2 under that of the arrival tuple (6880). Its postcondition is
@@ -48,7 +50,11 @@ const secretOk = (b) => b instanceof Uint8Array && b.length === 32 && !zero(b);
  */
 export async function issueMapping(body, sharedNamed, sharedArrival, subtle) {
     const b = JSON.parse(jcs(body));
-    const { k1, k2 } = await continuityMacKeys(new Uint8Array(sharedNamed), new Uint8Array(sharedArrival), subtle);
+    const named = copySecret(sharedNamed), arrival = copySecret(sharedArrival);
+    // the receiver refuses any other secret at step 5 (6970): the issuer takes none it could not verify under
+    if (!secretOk(named) || !secretOk(arrival))
+        throw new RangeError('issueMapping: each pair secret is 32 bytes, not all zero (6970)');
+    const { k1, k2 } = await continuityMacKeys(named, arrival, subtle);
     const msg = jcs(b);
     const m = { body: b, proof: { mac1: await macU(k1, msg, subtle), mac2: await macU(k2, msg, subtle) } };
     if (!mapping2FormOk(m))
@@ -64,11 +70,15 @@ export async function issueMapping(body, sharedNamed, sharedArrival, subtle) {
  * `prior` in its place).
  */
 export async function hitEntry(sharedArrival, arrival, matchedCounterpart, blinded, subtle) {
-    if (!secretOk(sharedArrival))
+    // everything copied before the first await (Bauregel 6): the probe checked is the probe read
+    const shared = copySecret(sharedArrival);
+    const own = arrival.own, counterpart = arrival.counterpart;
+    const kept = new Set(Array.isArray(blinded) ? blinded.filter((x) => typeof x === 'string') : []);
+    if (!secretOk(shared) || typeof own !== 'string' || typeof counterpart !== 'string' || typeof matchedCounterpart !== 'string')
         return null;
-    const k = await probeKeyOf(new Uint8Array(sharedArrival), arrival.counterpart, arrival.own, subtle);
+    const k = await probeKeyOf(shared, counterpart, own, subtle);
     const e = await blindPrior(k, matchedCounterpart, subtle);
-    return blinded.includes(e) ? e : null;
+    return kept.has(e) ? e : null;
 }
 /** Every refusal of steps 1 to 6 is this one value (6945). */
 export const REFUSED = Object.freeze({ ok: false });
@@ -117,7 +127,12 @@ function copyInput(input) {
         const [a, b] = pair;
         if (typeof a !== 'string' || typeof b !== 'string' || typeof revision !== 'string' || !/^[1-9][0-9]{0,17}$/.test(revision) || typeof body !== 'string')
             return null;
-        held.set(scopeKey(pairKey(a, b)), { revision, body });
+        // one standing per sender and unordered pair (6280): two entries for one pair contradict each other
+        // unless they are the same, and a contradiction is refused, never decided by input order
+        const key = scopeKey(pairKey(a, b)), prev = held.get(key);
+        if (prev && (prev.revision !== revision || prev.body !== body))
+            return null;
+        held.set(key, { revision, body });
     }
     return { m, arrival, tuples, list, mutual, takenOver, held };
 }
