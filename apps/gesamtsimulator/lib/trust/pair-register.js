@@ -36,10 +36,15 @@ import { afterFreshProbe, afterTime, back, canVerify, canWake, groups, heads, no
 export const noRegister = () => ({ old: false, facts: noFacts(), rest: noRest(), pairs: {} });
 /** The register of a holder coming from the earlier version: its facts as
  *  that version left them (`chained`, `chainHeads`, `gone`, the kept
- *  probes), nothing owed yet. `upgraded` is its first event. */
+ *  probes), nothing owed yet. `upgraded` is its first event. A hit that
+ *  version had on a pair it did not chain is in these facts as the probe
+ *  it kept, or not at all. */
 export const carriedOver = (facts) => ({ old: true, facts: { ...facts, owed: {}, united: [], acknowledged: [] }, rest: noRest(), pairs: {} });
 const REVISION = /^[1-9][0-9]{0,17}$/;
-const str = (x) => typeof x === 'string' && x.length > 0;
+const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+/** A name the register takes: a non-empty well-formed string that no plain object inherits (a tuple
+ *  named `toString` would read a function where a list is kept). */
+const str = (x) => typeof x === 'string' && x.length > 0 && !LONE.test(x) && !(x in Object.prototype);
 const strs = (x) => (Array.isArray(x) ? [...new Set(x.filter(str))].sort() : []);
 const own = (o, k) => Object.hasOwn(o, k);
 /** Whether the pair, were it woken, would be sent: it rests, and nothing but its rest keeps it back. */
@@ -47,17 +52,25 @@ const wakes = (f, r, p) => canWake(r, p) && outstanding(f, f.tuples, woken(r, p)
 /** The one place that says whether the own mapping over `p` may be handed
  *  over now: owed by the rule, no document of it with Delivery, the gap
  *  since the last hand-over kept, and within its term or permitted by a
- *  sign of life. `due` reads it for the holder, `submit` asks it again. */
+ *  permission of a sign of life (`until`). `due` reads it for the holder,
+ *  `submit` asks it again. */
 function dueNow(f, r, pairs, p, now, t) {
+    if (!Number.isFinite(now) || !own(pairs, p))
+        return false;
     const rec = pairs[p];
-    if (!rec || !own(pairs, p) || rec.out.flight !== null)
+    if (rec.out.flight !== null)
         return false;
     if (rec.out.tried !== null && now < rec.out.tried + t.gap)
         return false;
-    if (!r.awake.includes(p) && now >= rec.since + t.retention)
+    if (now >= until(rec, r.awake.includes(p), t))
         return false;
     return outstanding(f, f.tuples, r).includes(p);
 }
+/** The one place that says when a pair's sending ends: a woken pair is
+ *  measured by its permission alone (its term is long over), any other by
+ *  its term. At that instant it is over: `due`, `submit` and `time` agree,
+ *  whichever comes first. */
+const until = (rec, awake, t) => (awake ? rec.woke ?? rec.since : rec.since) + t.retention;
 /** The transition. The pairs it takes on are in `taken`; their records are
  *  written by `commit`, which has the bytes. */
 function advance(s, e, now, t) {
@@ -90,7 +103,7 @@ function advance(s, e, now, t) {
             if (!after.lapsed.includes(p) && pairs[p])
                 pairs[p] = { ...pairs[p], since: now, by: 'hit', wakeAt: null, rested: null };
         r = after;
-        f = { ...f, probes: { ...f.probes, [e.on]: strs([...(f.probes[e.on] ?? []), ...names]) } };
+        f = { ...f, probes: { ...f.probes, [e.on]: strs([...(own(f.probes, e.on) ? f.probes[e.on] : []), ...names]) } };
     }
     else if (e.kind === 'forgotten') {
         if (!str(e.on) || !own(f.probes, e.on))
@@ -199,13 +212,12 @@ function advance(s, e, now, t) {
         if (!old)
             return out;
         old = false;
-        const found = {};
-        if (e.found !== null && typeof e.found === 'object')
-            for (const [p, via] of Object.entries(e.found))
-                if (str(via) && tuplesOf(p).includes(via))
-                    found[p] = via;
+        // the mapping over every chained pair is taken on (R12). A hit the earlier version had and did not
+        // chain is not carried as such: where its probe is kept, the rule reads it below like any kept probe,
+        // and where it is not, no `entry` could be issued for it (6840) and a probe that arrives later hits by
+        // the rule. So every mapping an upgrade plans can be issued
         const before = f;
-        f = withUpgrade(f, found);
+        f = withUpgrade(f);
         for (const p of Object.keys(f.owed))
             if (!own(before.owed, p))
                 fresh[p] = { by: 'carried', held: null, redeliver: 'none' };
@@ -225,23 +237,19 @@ function advance(s, e, now, t) {
                 pairs[p] = { ...rec, wakeAt: null };
         }
         // the term of a pair is over, or a permission was not used within one: it rests (again)
-        // (a woken pair is measured by its permission alone: its term is long over)
         const before = r;
-        r = afterTime(f, r, f.tuples, (p) => {
-            const rec = pairs[p];
-            if (!rec)
-                return false;
-            return before.awake.includes(p) ? now >= (rec.woke ?? rec.since) + t.retention : now >= rec.since + t.retention;
-        });
+        r = afterTime(f, r, f.tuples, (p) => own(pairs, p) && now >= until(pairs[p], before.awake.includes(p), t));
+        // at rest from now: what was not resting before, and what was awake and is not any more
+        const atRest = (x, p) => (x.dormant.includes(p) || x.lapsed.includes(p)) && !x.awake.includes(p);
         for (const p of [...r.dormant, ...r.lapsed])
-            if (!before.dormant.includes(p) && !before.lapsed.includes(p) && pairs[p])
+            if (atRest(r, p) && !atRest(before, p) && own(pairs, p))
                 pairs[p] = { ...pairs[p], rested: now };
     }
     else
         return out;
     // the kept probes read again (R5, R10); what they hit is taken on
     const read = withHits(f, t.above);
-    for (const p of Object.keys(read.owed)) {
+    for (const p of Object.keys(read.owed).sort()) {
         if (own(s.facts.owed, p))
             continue;
         const via = travelsOn(read, p), [x, y] = tuplesOf(p);
@@ -252,17 +260,43 @@ function advance(s, e, now, t) {
     return out;
 }
 /** The mappings the event makes the holder take on, to be issued before `commit`. */
-export const plan = (s, e, now, t) => advance(s, e, now, t).taken;
+export const plan = (s, e, now, t) => { try {
+    return advance(s, e, now, t).taken;
+}
+catch {
+    return [];
+} };
+/** What was issued, each field read once: what is checked is what is kept. Null where it is not a list
+ *  of complete records. */
+function snapshot(issued) {
+    if (!Array.isArray(issued))
+        return null;
+    const out = [];
+    for (const i of [...issued]) {
+        if (i === null || typeof i !== 'object')
+            return null;
+        const pair = i.pair, via = i.via, other = i.other, names = i.names, artifact = i.artifact;
+        if (!str(pair) || !str(via) || !str(other) || (names !== 'entry' && names !== 'prior') || typeof artifact !== 'string' || artifact.length === 0 || LONE.test(artifact))
+            return null;
+        out.push({ pair, via, other, names, artifact });
+    }
+    return out;
+}
 /** The register after the event. `issued`: every mapping `plan` named for
  *  this event on this register, with its bytes, and no other. Never throws
  *  on an event; an event that does not apply has no effect. */
 export function commit(s, e, now, t, issued = []) {
-    const step = advance(s, e, now, t);
-    const given = Array.isArray(issued) ? issued.filter((i) => i !== null && typeof i === 'object') : [];
+    let step, given;
+    try {
+        step = advance(s, e, now, t);
+        given = snapshot(issued);
+    }
+    catch {
+        // nothing from outside makes the register throw: an event it cannot read has no effect
+        return { ok: true, register: s, effect: false, ack: false, redeliver: [], reprobe: [] };
+    }
     const want = (w) => jcs([w.pair, w.via, w.other, w.names]);
-    if (!Array.isArray(issued) || given.length !== issued.length || given.some((i) => !str(i.artifact)))
-        return { ok: false };
-    if (jcs(given.map(want).sort()) !== jcs(step.taken.map(want).sort()))
+    if (given === null || jcs(given.map(want).sort()) !== jcs(step.taken.map(want).sort()))
         return { ok: false };
     const pairs = { ...step.register.pairs };
     for (const w of step.taken) {
