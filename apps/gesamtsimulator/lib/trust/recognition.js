@@ -213,20 +213,24 @@ export const canWake = (r, pair) => (r.dormant.includes(pair) || r.lapsed.includ
 export const woken = (r, pair) => (canWake(r, pair) ? { ...r, awake: sorted([...r.awake, pair]) } : r);
 /** R14: the one sending a sign of life permitted is done, whatever comes of it. */
 export const sent = (r, pair) => (r.awake.includes(pair) ? { ...r, awake: without(r.awake, pair) } : r);
-/** R8, R14: the pairs whose mapping is still owed: taken on, not
- *  acknowledged, not resting unwoken, and not settled by a path of proven
- *  pairs between its two tuples (the counterpart holds them in one
- *  relationship already). `all`: every tuple of the two people, held here
- *  or not; it must name every tuple a proven pair ends on, or a path through
- *  one left out is not seen. */
+/** R8, R12, R14: the pairs whose mapping is still to be sent: taken on, not
+ *  acknowledged, not resting unwoken, the keys of both its tuples and of
+ *  the tuple it travels on there, and not settled by a path of proven pairs
+ *  between its two tuples (the counterpart holds them in one relationship
+ *  already). `owed` says a mapping was taken on and keeps saying so; a key
+ *  that went since takes the pair out here, woken or not. `all`: every
+ *  tuple of the two people, held here or not; it must name every tuple a
+ *  proven pair ends on, or a path through one left out is not seen. */
 export function outstanding(f, all = f.tuples, r = noRest()) {
     const proven = f.united.filter((p) => f.acknowledged.includes(p));
     const joined = relationships(all, proven);
-    return sorted(Object.keys(f.owed)).filter((p) => !f.acknowledged.includes(p) && !resting(r, p) && !joined.some((g) => tuplesOf(p).every((t) => g.includes(t))));
+    const keyed = (p) => [...tuplesOf(p), travelsOn(f, p)].every((t) => !f.gone.includes(t));
+    return sorted(Object.keys(f.owed)).filter((p) => !f.acknowledged.includes(p) && !resting(r, p) && keyed(p) && !joined.some((g) => tuplesOf(p).every((t) => g.includes(t))));
 }
 /** R14: the time has passed. What is still owed rests: dormant where the
  *  pair is united or chained, lapsed where it only had a hit. A woken pair
- *  whose sending the time overtook rests again. */
+ *  whose sending the time overtook rests again. A pair with a key gone is
+ *  not put to rest: nothing would wake it. */
 export function afterTime(f, r, all = f.tuples) {
     let dormant = [...r.dormant], lapsed = [...r.lapsed], awake = [...r.awake];
     for (const p of outstanding(f, all, r)) {
