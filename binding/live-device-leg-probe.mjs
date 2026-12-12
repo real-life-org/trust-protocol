@@ -203,6 +203,16 @@ if (process.env.PHASE !== undefined) {
   say("\nLIVE-DEVICE-LEG-PROBE DONE — a measurement, not a verdict");
   process.exit(0);
 }
+/** A leg of its own for every step, so that nothing one step left at the mediator reaches the next. */
+async function leg () {
+  for (const d of ends) close(d);
+  [root, n1, n2] = [rand(32), rand(32), rand(32)];
+  [d1, d2] = await Promise.all([didOf(root, n1), didOf(root, n2)]);
+  if (d1 === d2) throw new Error("the two ends derived the same connection DID");
+  S = await end("sender", root, n1, d2);
+  R = await end("receiver", root, n2, d1);
+  ends.push(S, R);
+}
 try {
   await leg();
   say("  ✓ two sessions open, two connection DIDs: the leg between the devices");
