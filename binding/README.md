@@ -183,13 +183,18 @@ devices that share a DID change places faster.
     ask for the rest. Within one opening the order is not always the
     order of deposit.
   - A document collected and not concluded is handed again at the next
-    opening, with nothing kept on the device; after the conclusion it is
-    not handed again (watched for 4 s).
+    opening, with nothing kept on the device; after a conclusion whose
+    acknowledgement went out it is not handed again (watched for 4 s). A
+    conclusion is local: where the mediator went away before the
+    acknowledgement was out, the document was handed again at the next
+    opening. The probe reads from the adapter's ack state whether the
+    acknowledgements went out and says so with every such statement.
   - Both ends gone in between (`PHASE=leave`, then `PHASE=return`): the
     sender deposits an entry and, apart from it, 20 000 bytes, and ends;
     the device opens later, is handed both, ends before it concludes, is
     handed both again, concludes, and is handed neither at a third
-    opening. The same with the mediator restarted in between, and with
+    opening. A return that breaks off is run again from its state file;
+    one that broke off inside an opening that concludes gives no result. The same with the mediator restarted in between, and with
     the mediator and its Redis restarted (`docker compose restart`).
   - Size: a stand-in for a sealed envelope of 87 557 bytes is handed over
     unchanged; one of 87 561 bytes, and one of 90 112, the mediator

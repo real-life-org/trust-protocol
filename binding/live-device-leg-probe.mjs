@@ -38,7 +38,9 @@
 //                               deposits and writes the throwaway identities of the leg to the file (mode
 //                               600); `return` reads it, writes into it what each opening was handed
 //                               and concluded, and deletes it after the third opening. A return that
-//                               breaks off keeps the file and is run again. Without PHASE: steps 1 to 3.
+//                               breaks off keeps the file and is run again; where it broke off inside an
+//                               opening that concludes, the run is incomplete and gives no result.
+//                               Without PHASE: steps 1 to 3.
 //   QUIET_MS=...                how long nothing has to arrive before a device stops waiting (default 4000).
 
 import { MediatorCarrierAdapter } from "../lib/dist/adapters/vti-mediator.js";
@@ -113,27 +115,35 @@ function outcomeOf (from, id) {
   if (st?.state === "accepted") return null;
   return `${st?.state ?? "no status"}${st?.reason ? ` (${st.reason})` : ""}${st?.report ? ` [${st.report}]` : ""}`;
 }
+/** The mediator was not reached: nothing was handed and nothing concluded. */
+class NotReached extends Error {}
 /** Collects until nothing new came for QUIET_MS. `conclude`: whether each collection is concluded.
  *  Returns the documents in the order they were handed, and the collections. "Nothing came" is said only of a
  *  session that stood: where no document came and the wire never said that its session is open with nothing
  *  pending, the mediator was not reached, and that is no measurement. */
 async function drain (d, conclude) {
-  const got = [], collections = [];
+  const got = [], collections = [], ids = [];
   let last = now(), stood = false;
   while (now() - last < QUIET_MS) {
     const c = d.adapter.collect(now());
     if (c.items.length) {
       for (const i of c.items) got.push(key(i.bytes));
       collections.push(c);
-      if (conclude) { d.adapter.conclude(c, now()); await d.adapter.settle(); }
+      if (conclude) { ids.push(...c.items.map((i) => i.queueId)); d.adapter.conclude(c, now()); await d.adapter.settle(); }
       last = now();
     }
     stood ||= d.wire.queueEmpty();
     await sleep(200);
   }
-  if (!got.length && !stood) throw new Error(`${d.name}: the session did not stand while the probe waited: the mediator was not reached`);
-  return { got, collections };
+  if (!got.length && !stood) throw new NotReached(`${d.name}: the session did not stand while the probe waited: the mediator was not reached`);
+  // A conclusion is local: its acknowledgement goes to the mediator afterwards, and one that fails stays
+  // pending without `conclude` or `settle` saying so. How many did not go out is read from the ack state.
+  await d.adapter.settle();
+  const unacked = d.adapter.ackState().pending.filter((id) => ids.includes(id)).length;
+  return { got, collections, unacked };
 }
+/** what a later "not handed again" rests on */
+const acks = (g) => (g.unacked ? `${g.unacked} acknowledgement(s) did not go out, so the mediator may still hold what they are for` : "every acknowledgement went out");
 /** what the mediator told this end, by code */
 const told = (d) => [...new Set(d.lines.flatMap((l) => l.match(/\b[ew]\.[a-z0-9_.-]+/g) ?? []))];
 
@@ -178,16 +188,34 @@ if (process.env.PHASE !== undefined) {
       const un = (k) => new Uint8Array(Buffer.from(k, "base64"));
       [root, n1, n2] = [un(st.root), un(st.n1), un(st.n2)];
       [d1, d2] = await Promise.all([didOf(root, n1), didOf(root, n2)]);
-      const line = (o) => `${o.concluded ? "concluded" : "not concluded"}: entry ${o.entry}, bytes ${o.bytes}`;
+      const line = (o) => `${!o.concluded ? "not concluded" : o.unacked ? `concluded locally, ${o.unacked} acknowledgement(s) did not go out` : "concluded, acknowledged"}: entry ${o.entry}, bytes ${o.bytes}`;
       if (st.openings.length) say(`  an earlier return broke off after ${st.openings.length} opening(s): ${st.openings.map(line).join(" | ")}`);
       say(`  the receiver opens ${Math.round((now() - st.at) / 1000)} s after the deposit`);
+      // An opening that began and whose end is not in the file: the process ended in it. One that does not
+      // conclude is simply run again. One that concludes may have concluded: what the next opening is handed
+      // would then say nothing, so the run is given up as incomplete and nothing is reported of it.
+      if (st.began !== undefined && st.began.concluded) {
+        rmSync(STATE);
+        console.error(`✗ incomplete: opening ${st.began.index + 1} of an earlier return began, and whether it concluded is not known. No result. ${STATE} is removed: run PHASE=leave again.`);
+        for (const d of ends) close(d);
+        process.exit(1);
+      }
       // three openings in all, the first without concluding; an earlier return's openings count
       while (st.openings.length < 3) {
         const conclude = st.openings.length > 0;
+        // written before the session opens: from here on a conclusion may happen
+        st.began = { index: st.openings.length, concluded: conclude };
+        save(st);
         R = await end("receiver", root, n2, d1); ends.push(R);
-        const g = await drain(R, conclude);
+        let g;
+        try { g = await drain(R, conclude); } catch (e) {
+          // not reached: nothing was handed, nothing concluded, the opening did not happen
+          if (e instanceof NotReached) { delete st.began; save(st); }
+          throw e;
+        }
         close(R);
-        st.openings.push({ concluded: conclude, entry: g.got.filter((k) => k === st.entry).length, bytes: g.got.filter((k) => k === st.bytes).length });
+        st.openings.push({ concluded: conclude, unacked: g.unacked, entry: g.got.filter((k) => k === st.entry).length, bytes: g.got.filter((k) => k === st.bytes).length });
+        delete st.began;
         save(st);
       }
       say(`  → handed at three openings in a row (times each was handed): ${st.openings.map(line).join(" | ")}`);
@@ -238,15 +266,18 @@ try {
   if (said.length) note(1, `the mediator told the sender's session: ${said.join(", ")}`);
   // the receiver comes back, takes what it is handed, concludes it and goes; again, until a return brings nothing
   const back = { got: [], collections: [] }, perReturn = [];
+  let unackedInAll = 0;
   for (let r = 0; r < 12; r++) {
     R = await end("receiver", root, n2, d1); ends.push(R);
     const b = await drain(R, true);
     close(R);
     perReturn.push(b.got.length);
+    unackedInAll += b.unacked;
     back.got.push(...b.got); back.collections.push(...b.collections);
     if (!b.got.length) break;
   }
   note(1, `handed per return of the receiver: ${perReturn.join(", ")}`);
+  if (unackedInAll) note(1, `${unackedInAll} acknowledgement(s) of the receiver did not go out: a document handed twice may be one of those`);
   R = await end("receiver", root, n2, d1); ends.push(R);
   const index = new Map(docs.map((doc, i) => [key(doc), i]));
   const handed = back.got.map((k) => index.get(k));
@@ -272,7 +303,7 @@ try {
   close(R);
   R = await end("receiver", root, n2, d1); ends.push(R);
   const second = await drain(R, true);
-  note(2, `collected ${before.got.filter((k) => k === key(one)).length} time(s) before the end; after running again, with nothing kept: handed ${second.got.filter((k) => k === key(one)).length} time(s), and concluded`);
+  note(2, `collected ${before.got.filter((k) => k === key(one)).length} time(s) before the end; after running again, with nothing kept: handed ${second.got.filter((k) => k === key(one)).length} time(s), and concluded (${acks(second)})`);
   close(R);
   R = await end("receiver", root, n2, d1); ends.push(R);
   const third = await drain(R, true);
