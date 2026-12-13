@@ -46,12 +46,13 @@ export const noRegister = () => ({ old: false, facts: noFacts(), rest: noRest(),
  *  version had on a pair it did not chain is in these facts as the probe
  *  it kept, or not at all. */
 export const carriedOver = (facts) => ({ old: true, facts: { ...facts, owed: {}, united: [], acknowledged: [] }, rest: noRest(), pairs: {} });
-/** The terms read once: a rank, and two spans that are finite and not negative; null otherwise (then no
- *  call does anything). */
+/** The terms read once: a rank, a term that is finite and longer than nothing, a gap that is finite and
+ *  not negative; null otherwise (then no call does anything). A term of no length is no term: a pair taken
+ *  on under it would be owed and past its deadline in the same instant. */
 function readTerms(t) {
     try {
         const above = t.above, retention = t.retention, gap = t.gap;
-        return typeof above === 'function' && Number.isFinite(retention) && retention >= 0 && Number.isFinite(gap) && gap >= 0 ? { above, retention, gap } : null;
+        return typeof above === 'function' && Number.isFinite(retention) && retention > 0 && Number.isFinite(gap) && gap >= 0 ? { above, retention, gap } : null;
     }
     catch {
         return null;
