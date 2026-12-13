@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The start of the pair register for a holder that comes from the earlier version (`trust/recognition-start.ts`, not
+  used by the holder yet; trust-protocol#271, step 4b-2c): `carriedFacts` reads a state of codec 9 in the words of the
+  rule (the tuples, their candidates, each append of a chain as a chained pair, the chain heads, the tuples whose key is
+  retired), `keptToName` lists the kept probes the holder has to name with its keys, and `keptNames`
+  (`continuity-mapping.ts`) names them: the held tuples a kept probe lists, exactly where `hitEntry` has an entry. From
+  the nine states two holders of the earlier version are left with, two registers come to rest with the same
+  relationships and the same head on both sides, the state of trust-protocol#271 (`one-sided`) included.
+
 - The pair register (`trust/pair-register.ts`, not used by the holder yet; trust-protocol#271, step 4b-2b): recognition
   over time for one holder as a pure transition over the rule of `trust/recognition.ts`. Per pair the start of its term,
   the counterpart's last verified mapping with its revision, the bytes of the own mapping with the documents it went out
