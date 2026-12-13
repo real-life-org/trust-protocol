@@ -286,10 +286,13 @@ export function outstanding (f: RecognitionFacts, all: readonly string[] = f.tup
 /** R14: the time has passed. What is still owed rests: dormant where the
  *  pair is united or chained, lapsed where it only had a hit. A woken pair
  *  whose sending the time overtook rests again. A pair with a key gone is
- *  not put to rest: nothing would wake it. */
-export function afterTime (f: RecognitionFacts, r: Rest, all: readonly string[] = f.tuples): Rest {
+ *  not put to rest: nothing would wake it. `over`: the pairs the time has
+ *  passed for (a holder that keeps a term per pair says which; all of them
+ *  where it does not). */
+export function afterTime (f: RecognitionFacts, r: Rest, all: readonly string[] = f.tuples, over: (p: Pair) => boolean = () => true): Rest {
   let dormant = [...r.dormant], lapsed = [...r.lapsed], awake = [...r.awake]
   for (const p of outstanding(f, all, r)) {
+    if (!over(p)) continue
     awake = without(awake, p)
     if (dormant.includes(p) || lapsed.includes(p)) continue
     if (f.united.includes(p) || Object.hasOwn(f.chained, p)) dormant = sorted([...dormant, p])

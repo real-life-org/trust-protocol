@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The pair register (`trust/pair-register.ts`, not used by the holder yet; trust-protocol#271, step 4b-2b): recognition
+  over time for one holder as a pure transition over the rule of `trust/recognition.ts`. Per pair the start of its term,
+  the counterpart's last verified mapping with its revision, the bytes of the own mapping with the documents it went out
+  in, the sign of life with its gap, and when and why the duty ended. `plan` names the mappings an event takes on,
+  `commit` writes only with exactly those issued; `due` says what may be handed over now; `dutyOf` reads the duty of
+  table 6845 from the facts. Run against the fourteen traces of the model with one device per person.
+  `afterTime` of the rule takes the pairs the time has passed for.
+
 - The recognition rule (`trust/recognition.ts`, not used by the holder yet) follows the model through R14 (trust-protocol#271,
   step 4b-2a): a start carried over from chaining (`chained`, `chainHeads`, `gone` in `RecognitionFacts`; `groups`,
   `withUpgrade`, `reprobes`), the acknowledgement as a fact of its own (`withAcknowledged`; the head counts a pair with
