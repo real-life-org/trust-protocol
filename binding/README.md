@@ -158,6 +158,49 @@ devices that share a DID change places faster.
   its own; both devices deposit at the same time and the peer gets both;
   a leg between the two devices carries a document each way; the mediator
   reports no duplicate websocket.
+- `live-device-leg-probe.mjs` — what the leg between two devices keeps
+  while one of them is off. On 13 December 2026 against the local test
+  mediator (below; its settings keep a document for 7 days,
+  `LIMIT_MESSAGE_EXPIRY_SECONDS`, and let one sender queue 50 for one
+  recipient, `LIMIT_QUEUED_SEND_MESSAGES_PER_PEER`), two runs, the same
+  each time, and the two-run step three times:
+  - A document for a device that never opened a session is not kept: the
+    mediator answers `e.p.message.tsp.no_endpoint`, and the device is not
+    handed it when it opens later. A device has to have opened its
+    address once before its sister deposits for it.
+  - For a device that opened once and is off, 60 documents were deposited
+    one after the other; on its return the device was handed the first 49
+    and none of the other 11. The sender's session was told
+    `e.p.limits.queue.peer`; the probe reads that code from the session's
+    log and cannot say which deposit it answers, so "refused from the
+    fiftieth on" is concluded from what arrived. **The sender's adapter
+    holds all 60 as `accepted`**, also two seconds later: the refusal is
+    logged and reaches no submission.
+  - On its return the device is handed 8 documents per opening of its
+    session, not more: after it concluded them nothing further came
+    within 4 s, and the next opening brought the next 8 (8, 8, 8, 8, 8,
+    8, 1). This binding collects what live delivery pushes and does not
+    ask for the rest. Within one opening the order is not always the
+    order of deposit.
+  - A document collected and not concluded is handed again at the next
+    opening, with nothing kept on the device; after a conclusion whose
+    acknowledgement went out it is not handed again (watched for 4 s). A
+    conclusion is local: where the mediator went away before the
+    acknowledgement was out, the document was handed again at the next
+    opening. The probe reads from the adapter's ack state whether the
+    acknowledgements went out and says so with every such statement.
+  - Both ends gone in between (`PHASE=leave`, then `PHASE=return`): the
+    sender deposits an entry and, apart from it, 20 000 bytes, and ends;
+    the device opens later, is handed both, ends before it concludes, is
+    handed both again, concludes, and is handed neither at a third
+    opening. A return that breaks off is run again from its state file;
+    one that broke off inside an opening that concludes gives no result. The same with the mediator restarted in between, and with
+    the mediator and its Redis restarted (`docker compose restart`).
+  - Size: a stand-in for a sealed envelope of 87 557 bytes is handed over
+    unchanged; one of 87 561 bytes, and one of 90 112, the mediator
+    accepts and the receiving adapter drops as over its `payload-bound`
+    (acknowledged, so it is not handed again). The sender's adapter holds
+    them as `accepted`.
 - `live-delivery-probe.mjs` — the full delivery contract live: a
   lib-sealed document, the staged `receive()`, a signed `delivery-ack/0.1`
   back, the trias closing `accepted → delivered`.
