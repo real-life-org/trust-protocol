@@ -402,7 +402,9 @@ function advance (s: Register, given: unknown, now: number, terms: Terms): Step 
     const now = heads(f, t.above)
     for (const via of Object.keys(f.probes).sort()) {
       for (const p of hitsOn(f, t.above, via, now)) {
-        if (own(f.owed, p)) continue
+        // not what is taken on already, and not what a path of proven pairs has settled before it ever was
+        // (6845.6 from `none`): no mapping would be sent over it, so none is asked for and none is recorded
+        if (own(f.owed, p) || !outstanding({ ...f, owed: { ...f.owed, [p]: [via] } }, f.tuples, noRest()).includes(p)) continue
         const [x, y] = tuplesOf(p)
         fresh[p] ??= { by: 'hit', held: null, redeliver: 'none' }
         out.taken.push({ pair: p, via, other: via === x ? y : x, names: 'entry' })
@@ -479,7 +481,8 @@ export function due (s: Register, now: number, terms: Terms): Array<{ pair: Pair
 }
 
 /** The duty of a pair as table 6845 names it, read from the facts: `none`
- *  (not taken on; also where a path settled the pair before it ever was),
+ *  (not taken on; a pair a path settled before any hit on it is never taken
+ *  on by a hit and stays `none`),
  *  `united` (acknowledged, or settled by a path), `moot` (a key went
  *  first; an acknowledgement after it sets its fact and leaves the duty
  *  moot), `dormant` and `lapsed` (resting, R14), `sent` (a document with
