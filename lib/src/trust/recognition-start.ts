@@ -67,9 +67,13 @@ export function carriedFacts (state: HolderState, names: Readonly<Record<string,
   if (names === null || typeof names !== 'object' || JSON.stringify(Object.keys(names).sort()) !== JSON.stringify(wanted)) return null
   const probes: Record<string, string[]> = {}
   for (const t of wanted) {
-    const listed = names[t]
-    if (!Array.isArray(listed) || listed.some((n) => !tuples.includes(n) || n === t)) return null
-    probes[t] = sorted(listed)
+    const given: unknown = names[t]
+    if (!Array.isArray(given)) return null
+    // read once, place by place (an empty place of the list is read as one, not passed over): what is checked
+    // is what is kept
+    const listed: unknown[] = Array.from({ length: given.length }, (_, i) => (given as unknown[])[i])
+    if (listed.some((n) => !tuples.includes(n as string) || n === t)) return null
+    probes[t] = sorted(listed as string[])
   }
   return { ...noFacts(), tuples: sorted(tuples), candidates, probes, chained, chainHeads: sorted(chainHeads), gone: sorted(gone) }
 }

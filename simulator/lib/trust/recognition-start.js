@@ -70,8 +70,13 @@ export function carriedFacts(state, names = {}) {
         return null;
     const probes = {};
     for (const t of wanted) {
-        const listed = names[t];
-        if (!Array.isArray(listed) || listed.some((n) => !tuples.includes(n) || n === t))
+        const given = names[t];
+        if (!Array.isArray(given))
+            return null;
+        // read once, place by place (an empty place of the list is read as one, not passed over): what is checked
+        // is what is kept
+        const listed = Array.from({ length: given.length }, (_, i) => given[i]);
+        if (listed.some((n) => !tuples.includes(n) || n === t))
             return null;
         probes[t] = sorted(listed);
     }
