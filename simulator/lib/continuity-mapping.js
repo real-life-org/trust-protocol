@@ -87,6 +87,31 @@ export async function hitEntry(sharedArrival, arrival, matchedCounterpart, blind
     const e = await blindPrior(k, matchedCounterpart, subtle);
     return kept.has(e) ? e : null;
 }
+/**
+ * The held tuples a kept probe names: those whose counterpart anchor the
+ * probe on the arrival tuple blinds. The same test as `hitEntry`, for every
+ * tuple at once: a tuple is named exactly where `hitEntry` gives its entry.
+ * `held`: the other tuples the holder holds, each by its local identity and
+ * the counterpart's anchor of it. Never throws; without a usable secret it
+ * names nothing.
+ */
+export async function keptNames(sharedArrival, arrival, held, blinded, subtle) {
+    // everything copied before the first await (Bauregel 6)
+    const list = [];
+    for (const h of snapshot(held) ?? []) {
+        if (h === null || typeof h !== 'object')
+            continue;
+        const id = h.id, counterpart = h.counterpart;
+        if (typeof id === 'string' && typeof counterpart === 'string')
+            list.push({ id, counterpart });
+    }
+    const probe = [...(snapshot(blinded) ?? [])], shared = copySecret(sharedArrival), at = { own: arrival.own, counterpart: arrival.counterpart };
+    const out = [];
+    for (const h of list)
+        if ((await hitEntry(shared, at, h.counterpart, probe, subtle)) !== null)
+            out.push(h.id);
+    return [...new Set(out)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
 /** Every refusal of steps 1 to 6 is this one value (6945). */
 export const REFUSED = Object.freeze({ ok: false });
 /** The unordered pair of two local identities, the scope key of 6280. */

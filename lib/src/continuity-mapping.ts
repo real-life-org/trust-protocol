@@ -98,6 +98,34 @@ export async function hitEntry (
   return kept.has(e) ? e : null
 }
 
+/**
+ * The held tuples a kept probe names: those whose counterpart anchor the
+ * probe on the arrival tuple blinds. The same test as `hitEntry`, for every
+ * tuple at once: a tuple is named exactly where `hitEntry` gives its entry.
+ * `held`: the other tuples the holder holds, each by its local identity and
+ * the counterpart's anchor of it. Never throws; without a usable secret it
+ * names nothing.
+ */
+export async function keptNames (
+  sharedArrival: Uint8Array,
+  arrival: { own: string, counterpart: string },
+  held: ReadonlyArray<{ id: string, counterpart: string }>,
+  blinded: readonly string[],
+  subtle?: SubtleCrypto,
+): Promise<string[]> {
+  // everything copied before the first await (Bauregel 6)
+  const list: Array<{ id: string, counterpart: string }> = []
+  for (const h of snapshot(held) ?? []) {
+    if (h === null || typeof h !== 'object') continue
+    const id: unknown = (h as { id: unknown }).id, counterpart: unknown = (h as { counterpart: unknown }).counterpart
+    if (typeof id === 'string' && typeof counterpart === 'string') list.push({ id, counterpart })
+  }
+  const probe = [...(snapshot(blinded) ?? [])], shared = copySecret(sharedArrival), at = { own: arrival.own, counterpart: arrival.counterpart }
+  const out: string[] = []
+  for (const h of list) if ((await hitEntry(shared as Uint8Array, at, h.counterpart, probe as string[], subtle)) !== null) out.push(h.id)
+  return [...new Set(out)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+}
+
 // ── the receiver's check (6940 steps 1 to 6) ───────────────────────────
 
 /** An own tuple as the check sees it: its stable local identity, both pair
