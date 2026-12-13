@@ -39,8 +39,8 @@
 import { jcs } from '../core.js'
 import {
   type Above, type Pair, type RecognitionFacts, type Rest,
-  afterFreshProbe, afterTime, back, canVerify, canWake, groups, heads, noFacts, noRest, outstanding, pairOf, reprobes, sent,
-  travelsOn, tuplesOf, withAcknowledged, withHits, withUnited, withUpgrade, woken,
+  afterFreshProbe, afterTime, back, canVerify, canWake, groups, heads, hitsOn, noFacts, noRest, outstanding, pairOf, reprobes, sent,
+  travelsOn, tuplesOf, withAcknowledged, withUnited, withUpgrade, woken,
 } from './recognition.js'
 
 /** What the register holds for a pair the person took its mapping on over. */
@@ -89,8 +89,23 @@ export const carriedOver = (facts: RecognitionFacts): Register => ({ old: true, 
 
 /** What the holder gives with every call: the rank of the tuples, the term
  *  of a pair (`key-retention`) and the least time between two hand-overs of
- *  one mapping. */
+ *  one mapping. The holder owes the register what it cannot check: the same
+ *  terms for the life of a register (a term that changes between two calls
+ *  moves deadlines already passed), a rank that is a pure function, a clock
+ *  that never goes back (`now` of a call is not below that of the call
+ *  before), and a register it got from `commit` or read back unchanged. */
 export interface Terms { above: Above, retention: number, gap: number }
+
+/** The terms read once: a rank, and two spans that are finite and not negative; null otherwise (then no
+ *  call does anything). */
+function readTerms (t: Terms): Terms | null {
+  try {
+    const above = t.above, retention = t.retention, gap = t.gap
+    return typeof above === 'function' && Number.isFinite(retention) && retention >= 0 && Number.isFinite(gap) && gap >= 0 ? { above, retention, gap } : null
+  } catch {
+    return null
+  }
+}
 
 export type RegisterEvent =
   /** a tuple opened; `namedBy`: the tuples whose kept probe names it */
@@ -126,8 +141,11 @@ export interface Want { pair: Pair, via: string, other: string, names: 'entry' |
 
 /** A mapping issued for a `Want`: the want, and the bytes. For a want
  *  that names `entry`, null where the kept probe does not carry the entry
- *  (`hitEntry` gives none): that hit is not taken on, and the rest of the
- *  event stands. A mapping that names `prior` always has its bytes. */
+ *  (`hitEntry` gives none): the hit is not taken on in that direction, and
+ *  the rest of the event stands. Where the probes on both tuples of a pair
+ *  hit it, `plan` names both directions and the pair is taken on in the
+ *  first (by the name of the travelling tuple) that has bytes. A mapping
+ *  that names `prior` always has its bytes. */
 export interface Issued extends Want { artifact: string | null }
 
 export type Outcome =
@@ -217,7 +235,10 @@ function dueNow (f: RecognitionFacts, r: Rest, pairs: Readonly<Record<Pair, Pair
 function readEvent (e: unknown): RegisterEvent | null {
   try {
     if (e === null || typeof e !== 'object') return null
-    const x = e as Record<string, unknown>, kind = x.kind
+    // its own fields only: what an event inherits is not what it says
+    const x: Record<string, unknown> = {}
+    for (const k of ['kind', 'tuple', 'namedBy', 'on', 'names', 'doc', 'pair', 'other', 'arrival', 'revision', 'body']) if (own(e, k)) x[k] = (e as Record<string, unknown>)[k]
+    const kind = x.kind
     if (kind === 'time' || kind === 'upgraded') return { kind }
     if (kind === 'opened') { const tuple = x.tuple, namedBy = names(x.namedBy); return str(tuple) && !tuple.includes('+') && namedBy ? { kind, tuple, namedBy } : null }
     if (kind === 'probe') { const on = x.on, listed = names(x.names); return str(on) && listed ? { kind, on, names: listed } : null }
@@ -246,11 +267,11 @@ interface Step {
 
 /** The transition. The pairs it takes on are in `taken`; their records are
  *  written by `commit`, which has the bytes. */
-function advance (s: Register, given: unknown, now: number, t: Terms): Step {
-  const e = readEvent(given)
+function advance (s: Register, given: unknown, now: number, terms: Terms): Step {
+  const e = readEvent(given), t = readTerms(terms)
   const fresh: Step['fresh'] = {}
   const out: Step = { register: s, taken: [], fresh, ack: false, redeliver: [], reprobe: [] }
-  if (!Number.isFinite(now)) return out
+  if (!Number.isFinite(now) || t === null) return out
   // first what the clock has done by now, then the event
   const settled = settle(s.facts, s.rest, JSON.parse(JSON.stringify(s.pairs)), now, t)
   let f = s.facts, r = settled.rest, old = s.old
@@ -367,15 +388,29 @@ function advance (s: Register, given: unknown, now: number, t: Terms): Step {
   // arrives (R5, R10); what they hit is taken on. The clock alone, and an event that does not apply or
   // changes nothing, read nothing: a hit that was left out for want of its bytes waits for the next such
   // event, and no term begins with a tick
-  const reads = applied && (e!.kind === 'probe' || e!.kind === 'upgraded' || jcs(f) !== jcs(s.facts))
-  const read = !old && reads ? withHits(f, t.above) : f
-  for (const p of Object.keys(read.owed).sort()) {
+  const reads = !old && applied && (e!.kind === 'probe' || e!.kind === 'upgraded' || jcs(f) !== jcs(s.facts))
+  // a mapping the event itself took on (verified, or over a chained pair): it names `prior`
+  for (const p of Object.keys(f.owed).sort()) {
     if (own(s.facts.owed, p)) continue
-    const via = travelsOn(read, p)!, [x, y] = tuplesOf(p)
-    fresh[p] ??= { by: 'hit', held: null, redeliver: 'none' }
-    out.taken.push({ pair: p, via, other: via === x ? y : x, names: fresh[p]!.by === 'verified' || own(read.chained, p) ? 'prior' : 'entry' })
+    const via = travelsOn(f, p)!, [x, y] = tuplesOf(p)
+    out.taken.push({ pair: p, via, other: via === x ? y : x, names: 'prior' })
   }
-  out.register = { old, facts: read, rest: r, pairs }
+  // every hit (R4, R10) on a pair not taken on, in every direction a kept probe gives it: the mapping names
+  // the `entry` of the probe on the tuple it travels on, and which probe carries one only the issuer knows.
+  // `commit` takes the pair on in the first direction that was issued
+  if (reads) {
+    const now = heads(f, t.above)
+    for (const via of Object.keys(f.probes).sort()) {
+      for (const p of hitsOn(f, t.above, via, now)) {
+        if (own(f.owed, p)) continue
+        const [x, y] = tuplesOf(p)
+        fresh[p] ??= { by: 'hit', held: null, redeliver: 'none' }
+        out.taken.push({ pair: p, via, other: via === x ? y : x, names: 'entry' })
+      }
+    }
+  }
+  out.taken.sort((a, b) => (a.pair + ' ' + a.via < b.pair + ' ' + b.via ? -1 : 1))
+  out.register = { old, facts: f, rest: r, pairs }
   return out
 }
 
@@ -389,8 +424,8 @@ function snapshot (issued: unknown): Issued[] | null {
   const out: Issued[] = []
   for (const i of items(issued)) {
     if (i === null || typeof i !== 'object') return null
-    const x = i as Record<string, unknown>
-    const pair = x.pair, via = x.via, other = x.other, names = x.names, artifact = x.artifact
+    const x = i as Record<string, unknown>, get = (k: string): unknown => (own(x, k) ? x[k] : undefined)
+    const pair = get('pair'), via = get('via'), other = get('other'), names = get('names'), artifact = get('artifact')
     if (!str(pair) || !str(via) || !str(other) || (names !== 'entry' && names !== 'prior')) return null
     if (artifact === null) { if (names !== 'entry') return null } else if (typeof artifact !== 'string' || artifact.length === 0 || LONE.test(artifact)) return null
     out.push({ pair, via, other, names, artifact })
@@ -410,11 +445,14 @@ export function commit (s: Register, e: RegisterEvent, now: number, t: Terms, is
   const want = (w: Want): string => jcs([w.pair, w.via, w.other, w.names])
   if (given === null || jcs(given.map(want).sort()) !== jcs(step.taken.map(want).sort())) return { ok: false }
   const pairs: Record<Pair, PairRecord> = { ...step.register.pairs }
-  const owed = { ...step.register.facts.owed }
+  const owed: Record<Pair, readonly string[]> = { ...step.register.facts.owed }
   for (const w of step.taken) {
-    const a = step.fresh[w.pair]!, artifact = given.find((i) => i.pair === w.pair)!.artifact
-    // a hit whose entry cannot be issued is not taken on: it is a hit again at the next event
-    if (artifact === null) { delete owed[w.pair]; continue }
+    if (own(pairs, w.pair)) continue
+    const a = step.fresh[w.pair]!, artifact = given.find((i) => i.pair === w.pair && i.via === w.via)!.artifact
+    // a hit whose entry cannot be issued in this direction is not taken on in it; with none issued it is a
+    // hit again at the next reading
+    if (artifact === null) continue
+    owed[w.pair] = [w.via]
     pairs[w.pair] = { since: now, by: a.by, held: a.held, answered: a.held ? now : null, out: { artifact, docs: [], flight: null, tried: null }, redeliver: a.redeliver, woke: null, wakeAt: null, rested: null, closed: null }
   }
   // a duty that ended for good (acknowledged, a path, a key gone) says when and why, once: nothing brings
@@ -433,8 +471,9 @@ export function commit (s: Register, e: RegisterEvent, now: number, t: Terms, is
 
 /** The own mappings to hand over now, each with the tuple it travels on
  *  and its bytes: read on the register as the clock has left it by `now`. */
-export function due (s: Register, now: number, t: Terms): Array<{ pair: Pair, via: string, artifact: string }> {
-  if (!Number.isFinite(now)) return []
+export function due (s: Register, now: number, terms: Terms): Array<{ pair: Pair, via: string, artifact: string }> {
+  const t = readTerms(terms)
+  if (!Number.isFinite(now) || t === null) return []
   const { rest, pairs } = settle(s.facts, s.rest, s.pairs, now, t)
   return Object.keys(pairs).sort().filter((p) => dueNow(s.facts, rest, pairs, p, now, t)).map((p) => ({ pair: p, via: travelsOn(s.facts, p)!, artifact: pairs[p]!.out.artifact }))
 }

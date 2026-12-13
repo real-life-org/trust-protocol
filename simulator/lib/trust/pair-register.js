@@ -38,7 +38,7 @@
 // keep (6245), and the start carried over from the earlier version's state
 // (`carriedOver` takes the facts; building them is the codec's).
 import { jcs } from '../core.js';
-import { afterFreshProbe, afterTime, back, canVerify, canWake, groups, heads, noFacts, noRest, outstanding, pairOf, reprobes, sent, travelsOn, tuplesOf, withAcknowledged, withHits, withUnited, withUpgrade, woken, } from './recognition.js';
+import { afterFreshProbe, afterTime, back, canVerify, canWake, groups, heads, hitsOn, noFacts, noRest, outstanding, pairOf, reprobes, sent, travelsOn, tuplesOf, withAcknowledged, withUnited, withUpgrade, woken, } from './recognition.js';
 export const noRegister = () => ({ old: false, facts: noFacts(), rest: noRest(), pairs: {} });
 /** The register of a holder coming from the earlier version: its facts as
  *  that version left them (`chained`, `chainHeads`, `gone`, the kept
@@ -46,6 +46,17 @@ export const noRegister = () => ({ old: false, facts: noFacts(), rest: noRest(),
  *  version had on a pair it did not chain is in these facts as the probe
  *  it kept, or not at all. */
 export const carriedOver = (facts) => ({ old: true, facts: { ...facts, owed: {}, united: [], acknowledged: [] }, rest: noRest(), pairs: {} });
+/** The terms read once: a rank, and two spans that are finite and not negative; null otherwise (then no
+ *  call does anything). */
+function readTerms(t) {
+    try {
+        const above = t.above, retention = t.retention, gap = t.gap;
+        return typeof above === 'function' && Number.isFinite(retention) && retention >= 0 && Number.isFinite(gap) && gap >= 0 ? { above, retention, gap } : null;
+    }
+    catch {
+        return null;
+    }
+}
 const REVISION = /^[1-9][0-9]{0,17}$/;
 const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 /** A name the register takes: a non-empty well-formed string that no plain object inherits (a tuple
@@ -119,7 +130,12 @@ function readEvent(e) {
     try {
         if (e === null || typeof e !== 'object')
             return null;
-        const x = e, kind = x.kind;
+        // its own fields only: what an event inherits is not what it says
+        const x = {};
+        for (const k of ['kind', 'tuple', 'namedBy', 'on', 'names', 'doc', 'pair', 'other', 'arrival', 'revision', 'body'])
+            if (own(e, k))
+                x[k] = e[k];
+        const kind = x.kind;
         if (kind === 'time' || kind === 'upgraded')
             return { kind };
         if (kind === 'opened') {
@@ -158,11 +174,11 @@ function readEvent(e) {
 }
 /** The transition. The pairs it takes on are in `taken`; their records are
  *  written by `commit`, which has the bytes. */
-function advance(s, given, now, t) {
-    const e = readEvent(given);
+function advance(s, given, now, terms) {
+    const e = readEvent(given), t = readTerms(terms);
     const fresh = {};
     const out = { register: s, taken: [], fresh, ack: false, redeliver: [], reprobe: [] };
-    if (!Number.isFinite(now))
+    if (!Number.isFinite(now) || t === null)
         return out;
     // first what the clock has done by now, then the event
     const settled = settle(s.facts, s.rest, JSON.parse(JSON.stringify(s.pairs)), now, t);
@@ -324,16 +340,31 @@ function advance(s, given, now, t) {
     // arrives (R5, R10); what they hit is taken on. The clock alone, and an event that does not apply or
     // changes nothing, read nothing: a hit that was left out for want of its bytes waits for the next such
     // event, and no term begins with a tick
-    const reads = applied && (e.kind === 'probe' || e.kind === 'upgraded' || jcs(f) !== jcs(s.facts));
-    const read = !old && reads ? withHits(f, t.above) : f;
-    for (const p of Object.keys(read.owed).sort()) {
+    const reads = !old && applied && (e.kind === 'probe' || e.kind === 'upgraded' || jcs(f) !== jcs(s.facts));
+    // a mapping the event itself took on (verified, or over a chained pair): it names `prior`
+    for (const p of Object.keys(f.owed).sort()) {
         if (own(s.facts.owed, p))
             continue;
-        const via = travelsOn(read, p), [x, y] = tuplesOf(p);
-        fresh[p] ??= { by: 'hit', held: null, redeliver: 'none' };
-        out.taken.push({ pair: p, via, other: via === x ? y : x, names: fresh[p].by === 'verified' || own(read.chained, p) ? 'prior' : 'entry' });
+        const via = travelsOn(f, p), [x, y] = tuplesOf(p);
+        out.taken.push({ pair: p, via, other: via === x ? y : x, names: 'prior' });
     }
-    out.register = { old, facts: read, rest: r, pairs };
+    // every hit (R4, R10) on a pair not taken on, in every direction a kept probe gives it: the mapping names
+    // the `entry` of the probe on the tuple it travels on, and which probe carries one only the issuer knows.
+    // `commit` takes the pair on in the first direction that was issued
+    if (reads) {
+        const now = heads(f, t.above);
+        for (const via of Object.keys(f.probes).sort()) {
+            for (const p of hitsOn(f, t.above, via, now)) {
+                if (own(f.owed, p))
+                    continue;
+                const [x, y] = tuplesOf(p);
+                fresh[p] ??= { by: 'hit', held: null, redeliver: 'none' };
+                out.taken.push({ pair: p, via, other: via === x ? y : x, names: 'entry' });
+            }
+        }
+    }
+    out.taken.sort((a, b) => (a.pair + ' ' + a.via < b.pair + ' ' + b.via ? -1 : 1));
+    out.register = { old, facts: f, rest: r, pairs };
     return out;
 }
 /** The mappings the event makes the holder take on, to be issued before `commit`. */
@@ -347,8 +378,8 @@ function snapshot(issued) {
     for (const i of items(issued)) {
         if (i === null || typeof i !== 'object')
             return null;
-        const x = i;
-        const pair = x.pair, via = x.via, other = x.other, names = x.names, artifact = x.artifact;
+        const x = i, get = (k) => (own(x, k) ? x[k] : undefined);
+        const pair = get('pair'), via = get('via'), other = get('other'), names = get('names'), artifact = get('artifact');
         if (!str(pair) || !str(via) || !str(other) || (names !== 'entry' && names !== 'prior'))
             return null;
         if (artifact === null) {
@@ -381,12 +412,14 @@ export function commit(s, e, now, t, issued = []) {
     const pairs = { ...step.register.pairs };
     const owed = { ...step.register.facts.owed };
     for (const w of step.taken) {
-        const a = step.fresh[w.pair], artifact = given.find((i) => i.pair === w.pair).artifact;
-        // a hit whose entry cannot be issued is not taken on: it is a hit again at the next event
-        if (artifact === null) {
-            delete owed[w.pair];
+        if (own(pairs, w.pair))
             continue;
-        }
+        const a = step.fresh[w.pair], artifact = given.find((i) => i.pair === w.pair && i.via === w.via).artifact;
+        // a hit whose entry cannot be issued in this direction is not taken on in it; with none issued it is a
+        // hit again at the next reading
+        if (artifact === null)
+            continue;
+        owed[w.pair] = [w.via];
         pairs[w.pair] = { since: now, by: a.by, held: a.held, answered: a.held ? now : null, out: { artifact, docs: [], flight: null, tried: null }, redeliver: a.redeliver, woke: null, wakeAt: null, rested: null, closed: null };
     }
     // a duty that ended for good (acknowledged, a path, a key gone) says when and why, once: nothing brings
@@ -405,8 +438,9 @@ export function commit(s, e, now, t, issued = []) {
 }
 /** The own mappings to hand over now, each with the tuple it travels on
  *  and its bytes: read on the register as the clock has left it by `now`. */
-export function due(s, now, t) {
-    if (!Number.isFinite(now))
+export function due(s, now, terms) {
+    const t = readTerms(terms);
+    if (!Number.isFinite(now) || t === null)
         return [];
     const { rest, pairs } = settle(s.facts, s.rest, s.pairs, now, t);
     return Object.keys(pairs).sort().filter((p) => dueNow(s.facts, rest, pairs, p, now, t)).map((p) => ({ pair: p, via: travelsOn(s.facts, p), artifact: pairs[p].out.artifact }));
