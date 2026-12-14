@@ -604,6 +604,7 @@
   "isKnownDuty",
   "joins",
   "lags",
+  "lead",
   "lineageSegment",
   "liveRel",
   "localAccess",
