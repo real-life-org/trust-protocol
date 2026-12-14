@@ -462,7 +462,7 @@ export function stateViolations(state) {
 }
 /** 6560 for an entry all of whose relationships feed it. A relationship
  *  that stands behind another entry too (2145) whose own newest head that
- *  other entry holds is not read: the entry a relationship feeds follows
+ *  other entry holds, or holds a verified successor of, is not read: the entry a relationship feeds follows
  *  its leading tuple (2146), and a head that moves without a verification
  *  (trust/unite.ts lead) leaves every entry the anchor head verified for
  *  it, so the head such a relationship holds was verified for the other
@@ -476,9 +476,15 @@ function headViolations(v, state, c) {
     const rels = feeding(state, c);
     if (all.length !== rels.length || all.length !== c.relIds.length)
         return;
+    // the other entry holds the relationship's head, or one that follows it along the links its relationships hold (6540)
     const heldBeside = (r) => {
         const own = newestHeads([r]);
-        return own.length > 0 && Object.values(state.contacts).some((o) => o.id !== c.id && o.relIds.includes(r.id) && o.anchorHead !== null && own.includes(o.anchorHead));
+        return own.length > 0 && Object.values(state.contacts).some((o) => {
+            if (o.id === c.id || !o.relIds.includes(r.id) || o.anchorHead === null)
+                return false;
+            const links = entryRelationships(state, o).flatMap((x) => x.links);
+            return own.every((h) => h === o.anchorHead || !newestOf([h, o.anchorHead], links).includes(h));
+        });
     };
     const read = rels.filter((r) => !heldBeside(r));
     const newest = newestHeads(read);
