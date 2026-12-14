@@ -194,7 +194,7 @@
 import { MESSAGE_LIFETIME_MS } from './message.js';
 import { jcs } from './core.js';
 import { triasOf } from './state.js';
-import { ADMISSION_BOUND, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js';
+import { ADMISSION_BOUND, anchorSet, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js';
 import { classOfDuty, classOnId, hasArtifact, onFor, owedOn } from './trust/duties.js';
 import { CONTINUITY_MAPPING_TYPE, CONTINUITY_PROBE_TYPE, KEPT_PROBE_MS } from './trust/continuity.js';
 import { PROBE_CHUNK } from './continuity.js';
@@ -468,7 +468,8 @@ export function stateViolations(state) {
  *  it, so the head such a relationship holds was verified for the other
  *  entry and says nothing about this one, which keeps what it had. The
  *  entry is then held to its other relationships: where they hold a head,
- *  it holds one. Only the relationship that carries the head itself is
+ *  it holds one, and of the heads they know (held or linked) it holds none
+ *  that another of them follows. Only the relationship that carries the head itself is
  *  set aside: that the other entry holds the same head through some other
  *  relationship excuses nothing. */
 function headViolations(v, state, c) {
@@ -488,9 +489,13 @@ function headViolations(v, state, c) {
     };
     const read = rels.filter((r) => !heldBeside(r));
     const newest = newestHeads(read);
+    // with a relationship set aside, the entry may hold a head the relationships read know nothing of (the one
+    // verified for it on the relationship set aside); of the heads they do know, it holds a newest one, and it
+    // holds one where they hold any
+    const known = new Set(read.flatMap((r) => [...anchorSet(r)]));
     const broken = read.length === rels.length
         ? (!newest.length ? c.anchorHead !== null : (c.anchorHead === null || !newest.includes(c.anchorHead)))
-        : newest.length > 0 && c.anchorHead === null;
+        : c.anchorHead === null ? newest.length > 0 : known.has(c.anchorHead) && !newest.includes(c.anchorHead);
     if (broken) {
         v.push({ invariant: 'head', detail: `${c.id}: anchor head ${c.anchorHead} is not among the newest heads ${jcs(newest)} of its relationships` });
     }
