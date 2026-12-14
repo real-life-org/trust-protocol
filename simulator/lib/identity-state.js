@@ -51,6 +51,36 @@ export function canonicalCarrierNonce(r, relId) {
     }
     return best;
 }
+/** The carrier-nonce entry a relationship of several tuples registers
+ *  anew under (Trust 6a, row 6987.15 (b) of the 0.32 inventory). Not used
+ *  by the holder yet (trust-protocol#271).
+ *
+ *  Every tuple has an origin domain: the id of the relationship it opened
+ *  as. The entries of a relationship that was taken into another stay under
+ *  that id, so the entries of one domain are those `canonicalCarrierNonce`
+ *  compares, and generations of two domains never meet. The entry is the
+ *  canonical one of the domain of `head`; where that domain holds none, of
+ *  the domain of the highest-ranking tuple whose domain holds one;
+ *  undefined where no domain of the relationship holds one, or `head` is
+ *  not among `tuples`. `tuples`: the tuples of the relationship by name,
+ *  each with its domain, in any order; `above`: the rank of two of them
+ *  (the order of their record anchors, trust/recognition.ts). */
+export function unitedCarrierNonce(r, head, tuples, above) {
+    const leading = tuples.find((t) => t.name === head);
+    if (!leading)
+        return undefined;
+    const own = canonicalCarrierNonce(r, leading.domain);
+    if (own)
+        return own;
+    let best;
+    for (const t of tuples) {
+        if (!canonicalCarrierNonce(r, t.domain))
+            continue;
+        if (!best || above(t.name, best.name))
+            best = t;
+    }
+    return best ? canonicalCarrierNonce(r, best.domain) : undefined;
+}
 const bytewiseLess = (a, b) => {
     for (let i = 0; i < Math.min(a.length, b.length); i++)
         if (a[i] !== b[i])

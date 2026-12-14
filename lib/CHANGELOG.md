@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Which keys recognition holds, and the carrier entry of a relationship of several tuples (not used by the holder yet;
+  trust-protocol#271, step 4b-2d). `holds` and `keysKept` (`trust/recognition-keys.ts`) read the pair register: a tuple
+  keeps its keys while a mapping over it and one of its candidates can still be verified and no path of proven pairs
+  joins the two, while its own mapping over a united or chained pair is owed or dormant, for the term of a bare hit and
+  one more, and for one term after a duty over it ended or the counterpart's mapping was last verified; a pair with a
+  key gone holds nothing. The table does not depend on whether or when the register was told the time. The pair
+  register no longer keeps when a pair went to rest (`rested`): nothing read it. `unitedCarrierNonce`
+  (`identity-state.ts`) picks the carrier-nonce entry for new registrations: that of the head's origin domain, else of
+  the highest-ranking tuple whose domain holds one; generations of two domains are never compared.
+
 - The start of the pair register for a holder that comes from the earlier version (`trust/recognition-start.ts`, not
   used by the holder yet; trust-protocol#271, step 4b-2c): `carriedFacts` reads a state of codec 9 in the words of the
   rule (the tuples, their candidates, each append of a chain as a chained pair, the chain heads, the tuples whose key is
