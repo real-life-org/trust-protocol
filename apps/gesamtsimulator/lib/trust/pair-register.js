@@ -35,8 +35,9 @@
 // of it (6845.10). Its end is `delivered` or `failed`.
 //
 // Not here: departure, the union of two devices' registers, which keys to
-// keep (6245), and the start carried over from the earlier version's state
-// (`carriedOver` takes the facts; building them is the codec's).
+// keep (6245: trust/recognition-keys.ts reads this register for it), and
+// the start carried over from the earlier version's state (`carriedOver`
+// takes the facts; building them is trust/recognition-start.ts).
 import { jcs } from '../core.js';
 import { afterFreshProbe, afterTime, back, canVerify, canWake, groups, heads, hitsOn, noFacts, noRest, outstanding, pairOf, reprobes, sent, travelsOn, tuplesOf, withAcknowledged, withUnited, withUpgrade, woken, } from './recognition.js';
 export const noRegister = () => ({ old: false, facts: noFacts(), rest: noRest(), pairs: {} });
@@ -71,8 +72,6 @@ const strs = (x) => [...new Set(x)].sort();
 const names = (x) => { if (!Array.isArray(x))
     return null; const xs = items(x); return xs.every(str) ? strs(xs) : null; };
 const own = (o, k) => Object.hasOwn(o, k);
-/** Whether the pair is at rest: it rests and no sign of life has it awake. */
-const atRest = (x, p) => (x.dormant.includes(p) || x.lapsed.includes(p)) && !x.awake.includes(p);
 /** Whether the pair, were it woken, would be sent: it rests, and nothing but its rest keeps it back. */
 const wakes = (f, r, p) => canWake(r, p) && outstanding(f, f.tuples, woken(r, p)).includes(p);
 /** The one place that says when a pair's sending ends: a woken pair is
@@ -85,9 +84,8 @@ const until = (rec, awake, t) => (awake ? rec.woke ?? rec.since : rec.since) + t
  *  within one, rests (R14). Every event is applied to the register as the
  *  clock left it, and `due` reads it so: what an event does never depends
  *  on whether or when the holder told the register the time before. What
- *  it writes are the instants themselves (a permission begins at the time
- *  noted, a pair rests from its deadline), so settling late is settling at
- *  every instant between. */
+ *  it writes is the instant itself (a permission begins at the time noted),
+ *  so settling late is settling at every instant between. */
 function settle(f, rest, held, now, t) {
     let r = rest;
     const pairs = { ...held };
@@ -102,11 +100,6 @@ function settle(f, rest, held, now, t) {
     }
     const before = r;
     r = afterTime(f, r, f.tuples, (p) => own(pairs, p) && now >= until(pairs[p], before.awake.includes(p), t));
-    // at rest since its deadline, not since the register was told: what was not resting before, and what was
-    // awake and is not any more
-    for (const p of [...r.dormant, ...r.lapsed])
-        if (atRest(r, p) && !atRest(before, p) && own(pairs, p))
-            pairs[p] = { ...pairs[p], rested: until(pairs[p], before.awake.includes(p), t) };
     return { rest: r, pairs };
 }
 /** Whether the own mapping over `p` may be handed over, on a register the
@@ -328,15 +321,6 @@ function advance(s, given, now, terms) {
             break ev;
         applied = true;
     }
-    // since when a pair is at rest, the one place an event says so: from now where the event put it to rest
-    // (a permission used, an acceptance over), not at all where it rests no more
-    for (const p of Object.keys(pairs)) {
-        const rec = pairs[p], resting = r.dormant.includes(p) || r.lapsed.includes(p);
-        if (!resting && rec.rested !== null)
-            pairs[p] = { ...rec, rested: null };
-        else if (atRest(r, p) && !atRest(settled.rest, p))
-            pairs[p] = { ...rec, rested: now };
-    }
     // the kept probes are read again where the event changed the facts, at the upgrade, and when a probe
     // arrives (R5, R10); what they hit is taken on. The clock alone, and an event that does not apply or
     // changes nothing, read nothing: a hit that was left out for want of its bytes waits for the next such
@@ -423,7 +407,7 @@ export function commit(s, e, now, t, issued = []) {
         if (artifact === null)
             continue;
         owed[w.pair] = [w.via];
-        pairs[w.pair] = { since: now, by: a.by, held: a.held, answered: a.held ? now : null, out: { artifact, docs: [], flight: null, tried: null }, redeliver: a.redeliver, woke: null, wakeAt: null, rested: null, closed: null };
+        pairs[w.pair] = { since: now, by: a.by, held: a.held, answered: a.held ? now : null, out: { artifact, docs: [], flight: null, tried: null }, redeliver: a.redeliver, woke: null, wakeAt: null, closed: null };
     }
     // a duty that ended for good (acknowledged, a path, a key gone) says when and why, once: nothing brings
     // it back, it rests no more and no later attempt stays noted. This is the one place a duty ends
@@ -433,7 +417,7 @@ export function commit(s, e, now, t, issued = []) {
         if (pairs[p].closed !== null || open.includes(p))
             continue;
         const why = f.acknowledged.includes(p) ? 'acknowledged' : tuplesOf(p).some((x) => f.gone.includes(x)) ? 'key' : 'path';
-        pairs[p] = { ...pairs[p], closed: { at: now, why }, wakeAt: null, rested: null };
+        pairs[p] = { ...pairs[p], closed: { at: now, why }, wakeAt: null };
         rest = back(rest, p);
     }
     const register = { ...step.register, facts: f, rest, pairs };
