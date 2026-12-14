@@ -281,17 +281,24 @@ function owedOnHead(before, state, relId, entryId, owesMapping, out) {
  * What follows the head: the entry that takes the relationship's
  * verifications is the one the leading tuple names (2146, trust/state.ts
  * entryOf), so where the relationship stands behind two entries it may be
- * the other one now; both settle their anchor heads (6560), and the class
- * duties owed on the relationship move under it. Owed after, as after a
- * union: the anchor mapping on the head where its class is on and nothing
- * went out on it, or what went out there was issued under another
- * community anchor than on the tuple that led (6980, 6985); the profile
- * (6465); a merge the entries now admit (2230); the follow rule (2850).
- * Announces nothing: no contact was added, joined or verified.
+ * the other one now, and the class duties owed on the relationship move
+ * under it. Owed after: the anchor mapping on the head where its class is
+ * on and nothing went out on it, or what went out there was issued under
+ * another community anchor than on the tuple that led (6980, 6985); the
+ * profile (6465); a merge the entries admit as they stand (2230); the
+ * follow rule (2850).
+ *
+ * What a head that moves does not do: it verifies nothing. No entry's
+ * anchor head changes (a union settles the entries on what the united
+ * relationship holds, 6560, because a verified mapping joined them; here
+ * nothing was verified), so two entries with different anchor heads stay
+ * two until a mapping links them. It announces nothing: no contact was added, joined or verified
+ * (a subscriber sees the commit).
  *
  * Not here, the caller's: the probe on a head that never completed one
- * (its duty ended when the tuple was deactivated, trust/continuity.ts),
- * and which request of the relationship can still be confirmed. A tuple
+ * (its duty ended when the tuple was deactivated, trust/continuity.ts):
+ * the caller opens that duty in the commit that moves the head, or a
+ * restart between the two loses it. And which request of the relationship can still be confirmed. A tuple
  * that leads again is not deactivated, so the encounter record on it would
  * take a confirmation again by the tuple alone; for relationships whose
  * head moves this way the rule is `standingRequest` of
@@ -308,7 +315,6 @@ export function lead(state, relId, head) {
     if (R.activeHead === head)
         return { state: state, events: [], duties: [], renames: [] };
     const led = activeTuple(R);
-    const Eo = entryOf(state, R);
     const moved = {
         ...R,
         tuples: R.tuples.map((x) => (x.ownPairLabel === led.ownPairLabel ? discardAssemblies({ ...x, deactivated: true }) : x.ownPairLabel === head ? { ...x, deactivated: false } : x)),
@@ -319,7 +325,7 @@ export function lead(state, relId, head) {
     // a relationship no entry stands for (its contact gone from the state): the head moves, nothing is owed toward anyone
     if (!En)
         return { state: next, events: [], duties: [], renames: [] };
-    next = moveDutiesTo(next, [Eo?.id], [relId], relId, En.id, moved.heldCounterpartHead);
+    next = moveDuties(next, [relId], relId, En.id);
     const under = [led.mappingOut.underAnchor, t.mappingOut.underAnchor];
     const differ = under[0] !== null && under[1] !== null && under[0] !== under[1];
     const f = owedOnHead(state, next, relId, En.id, t.mappingOut.body === null || differ, []);

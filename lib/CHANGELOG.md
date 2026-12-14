@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Another tuple of a relationship leads it (`lead` in `trust/unite.ts`, not used by the holder yet; trust-protocol#271,
+  step 4b-3a-1): the head of a live relationship moves to another of its tuples, also to one that led before, and the
+  tuple that led is deactivated. The relationship keeps its id, its place, its husks and the order of its tuples; the
+  entry the leading tuple names takes its verifications and the class duties owed on it; no entry's anchor head changes.
+  Two things a tuple that can lead again needs hold for every holder from now on: an open assembly dropped at a
+  deactivation leaves what it was collecting as the tuple's lower bound (a later chunk of that delivery completes
+  nothing), and the completion record of messages stays for its lifetime on a deactivated tuple (a tick used to drop it
+  with the deactivation; RLTP-MSG-4340 lets it go earlier and asks for nothing).
+
 - Which keys recognition holds, and the carrier entry of a relationship of several tuples (not used by the holder yet;
   trust-protocol#271, step 4b-2d). `holds` and `keysKept` (`trust/recognition-keys.ts`) read the pair register: a tuple
   keeps its keys while a mapping over it and one of its candidates can still be verified and no path of proven pairs
