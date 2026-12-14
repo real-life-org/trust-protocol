@@ -460,13 +460,22 @@ export function stateViolations(state) {
     }
     return v;
 }
-/** 6560 for an entry all of whose relationships feed it. */
+/** 6560 for an entry all of whose relationships feed it. Where one of
+ *  them stands behind another entry too (2145), the newest head may be
+ *  held there instead: the entry a relationship feeds follows its leading
+ *  tuple (2146), and a head that moves without a verification
+ *  (trust/unite.ts lead) leaves every entry the anchor head verified for
+ *  it. A newest head no entry behind these relationships holds is a
+ *  violation as before. */
 function headViolations(v, state, c) {
     const all = entryRelationships(state, c);
     const rels = feeding(state, c);
     if (all.length !== rels.length || all.length !== c.relIds.length)
         return;
     const newest = newestHeads(rels);
+    const heldBeside = newest.length > 0 && Object.values(state.contacts).some((o) => o.id !== c.id && o.anchorHead !== null && newest.includes(o.anchorHead) && rels.some((r) => o.relIds.includes(r.id)));
+    if (heldBeside)
+        return;
     if (!newest.length ? c.anchorHead !== null : (c.anchorHead === null || !newest.includes(c.anchorHead))) {
         v.push({ invariant: 'head', detail: `${c.id}: anchor head ${c.anchorHead} is not among the newest heads ${jcs(newest)} of its relationships` });
     }
