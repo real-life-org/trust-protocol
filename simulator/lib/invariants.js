@@ -460,23 +460,32 @@ export function stateViolations(state) {
     }
     return v;
 }
-/** 6560 for an entry all of whose relationships feed it. Where one of
- *  them stands behind another entry too (2145), the newest head may be
- *  held there instead: the entry a relationship feeds follows its leading
- *  tuple (2146), and a head that moves without a verification
+/** 6560 for an entry all of whose relationships feed it. A relationship
+ *  that stands behind another entry too (2145) whose own newest head that
+ *  other entry holds is not read: the entry a relationship feeds follows
+ *  its leading tuple (2146), and a head that moves without a verification
  *  (trust/unite.ts lead) leaves every entry the anchor head verified for
- *  it. A newest head no entry behind these relationships holds is a
- *  violation as before. */
+ *  it, so the head such a relationship holds was verified for the other
+ *  entry and says nothing about this one, which keeps what it had. The
+ *  entry is then held to its other relationships: where they hold a head,
+ *  it holds one. Only the relationship that carries the head itself is
+ *  set aside: that the other entry holds the same head through some other
+ *  relationship excuses nothing. */
 function headViolations(v, state, c) {
     const all = entryRelationships(state, c);
     const rels = feeding(state, c);
     if (all.length !== rels.length || all.length !== c.relIds.length)
         return;
-    const newest = newestHeads(rels);
-    const heldBeside = newest.length > 0 && Object.values(state.contacts).some((o) => o.id !== c.id && o.anchorHead !== null && newest.includes(o.anchorHead) && rels.some((r) => o.relIds.includes(r.id)));
-    if (heldBeside)
-        return;
-    if (!newest.length ? c.anchorHead !== null : (c.anchorHead === null || !newest.includes(c.anchorHead))) {
+    const heldBeside = (r) => {
+        const own = newestHeads([r]);
+        return own.length > 0 && Object.values(state.contacts).some((o) => o.id !== c.id && o.relIds.includes(r.id) && o.anchorHead !== null && own.includes(o.anchorHead));
+    };
+    const read = rels.filter((r) => !heldBeside(r));
+    const newest = newestHeads(read);
+    const broken = read.length === rels.length
+        ? (!newest.length ? c.anchorHead !== null : (c.anchorHead === null || !newest.includes(c.anchorHead)))
+        : newest.length > 0 && c.anchorHead === null;
+    if (broken) {
         v.push({ invariant: 'head', detail: `${c.id}: anchor head ${c.anchorHead} is not among the newest heads ${jcs(newest)} of its relationships` });
     }
 }
