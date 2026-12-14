@@ -461,41 +461,40 @@ export function stateViolations(state) {
     return v;
 }
 /** 6560 for an entry all of whose relationships feed it. A relationship
- *  that stands behind another entry too (2145) whose own newest head that
- *  other entry holds, or holds a verified successor of, is not read: the entry a relationship feeds follows
- *  its leading tuple (2146), and a head that moves without a verification
- *  (trust/unite.ts lead) leaves every entry the anchor head verified for
- *  it, so the head such a relationship holds was verified for the other
- *  entry and says nothing about this one, which keeps what it had. The
- *  entry is then held to its other relationships: where they hold a head,
- *  it holds one, and of the heads they know (held or linked) it holds none
- *  that another of them follows. Only the relationship that carries the head itself is
- *  set aside: that the other entry holds the same head through some other
- *  relationship excuses nothing. */
+ *  that stands behind another entry too (2145) and holds a head, where
+ *  that other entry holds an anchor head, is not read: the entry a
+ *  relationship feeds follows its leading tuple (2146), and a head that
+ *  moves without a verification (trust/unite.ts lead) leaves every entry
+ *  the anchor head verified for it. For which of the entries behind it a
+ *  relationship's head was verified no single state says: the other entry
+ *  may hold that head, one that follows it, or one that neither follows
+ *  nor precedes it and came from a relationship of its own. That a head
+ *  move changes no entry's anchor head is a statement about two states
+ *  (test/trust-unite.test.mjs compares them). A shared relationship that
+ *  holds no head sets nothing aside. The entry is then held to its other
+ *  relationships: where they hold a head, it holds one, and of the heads
+ *  they know (held or linked) it holds a newest of those held or the
+ *  newest of all. */
 function headViolations(v, state, c) {
     const all = entryRelationships(state, c);
     const rels = feeding(state, c);
     if (all.length !== rels.length || all.length !== c.relIds.length)
         return;
-    // the other entry holds the relationship's head, or one that follows it along the links its relationships hold (6540)
-    const heldBeside = (r) => {
-        const own = newestHeads([r]);
-        return own.length > 0 && Object.values(state.contacts).some((o) => {
-            if (o.id === c.id || !o.relIds.includes(r.id) || o.anchorHead === null)
-                return false;
-            const links = entryRelationships(state, o).flatMap((x) => x.links);
-            return own.every((h) => h === o.anchorHead || !newestOf([h, o.anchorHead], links).includes(h));
-        });
-    };
+    const heldBeside = (r) => r.heldCounterpartHead !== null && Object.values(state.contacts).some((o) => o.id !== c.id && o.relIds.includes(r.id) && o.anchorHead !== null);
     const read = rels.filter((r) => !heldBeside(r));
     const newest = newestHeads(read);
     // with a relationship set aside, the entry may hold a head the relationships read know nothing of (the one
     // verified for it on the relationship set aside); of the heads they do know, it holds a newest one, and it
     // holds one where they hold any
-    const known = new Set(read.flatMap((r) => [...anchorSet(r)]));
+    // (a newest one of the heads they hold, as without anything set aside, or the newest of all they know: a
+    // relationship united from two holds the head of the side that leads it and the links of both, so the entry
+    // may stand on the head held or on one the relationship only knows by a link)
+    const known = [...new Set(read.flatMap((r) => [...anchorSet(r)]))];
     const broken = read.length === rels.length
         ? (!newest.length ? c.anchorHead !== null : (c.anchorHead === null || !newest.includes(c.anchorHead)))
-        : c.anchorHead === null ? newest.length > 0 : known.has(c.anchorHead) && !newest.includes(c.anchorHead);
+        : c.anchorHead === null
+            ? newest.length > 0
+            : known.includes(c.anchorHead) && !newest.includes(c.anchorHead) && !newestOf(known, read.flatMap((r) => r.links)).includes(c.anchorHead);
     if (broken) {
         v.push({ invariant: 'head', detail: `${c.id}: anchor head ${c.anchorHead} is not among the newest heads ${jcs(newest)} of its relationships` });
     }
