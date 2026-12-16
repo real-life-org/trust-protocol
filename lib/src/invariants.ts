@@ -902,7 +902,7 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     const was = Object.hasOwn(before.outbox, digest) ? before.outbox[digest] : undefined
     if (!was) {
       if (it.history.length !== 1 || it.history[0].status !== 'submitted') v.push({ invariant: 'outbox', detail: `${digest}: a new item starts submitted` })
-      if (it.adopted === true && (it.attempt !== 1 || it.nextAttemptAt !== undefined)) v.push({ invariant: 'outbox', detail: `${digest}: an adopted item starts with a retry` })
+      if (it.adopted === true && (it.attempt !== 1 || it.nextAttemptAt !== undefined)) v.push({ invariant: 'outbox', detail: `${digest}: an adopted item starts with one attempt and no retry` })
       continue
     }
     // an adopted item stays one, and is never handed out here: no second

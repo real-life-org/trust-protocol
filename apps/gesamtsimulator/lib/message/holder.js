@@ -230,7 +230,10 @@ const envelopeOk = (e) => e !== null && typeof e === 'object' && !Array.isArray(
  *  envelope (it is sealed to the counterpart) and takes digest, thread and
  *  lifetime on the caller's word: the caller answers for where they come
  *  from. Taking the same document again changes nothing; a document this
- *  holder sent itself is refused. Not human. */
+ *  holder sent itself is refused. The holder forgets a terminal item after
+ *  its retention, as it does its own: a document adopted again after that
+ *  is filed anew, so the caller keeps its own record of what it had the
+ *  holder adopt and does not ask twice. Not human. */
 const adoptDef = {
     human: false,
     apply(state, _p, input, when) {
@@ -251,7 +254,7 @@ const adoptDef = {
             if (held.adopted !== true)
                 return no('own-document');
             // the same document again: nothing changes; another under its digest is not taken
-            const same = held.type === MESSAGE_TYPE && held.threadId === i.threadId && held.recipient.rkid === i.rkid && held.recipient.keyAgreement === i.envelope.rkid
+            const same = held.type === MESSAGE_TYPE && held.threadId === i.threadId && held.recipient.rkid === i.rkid && held.recipient.keyAgreement === i.envelope.rkid && held.expiresAt === i.expiresAt
                 && held.envelope.epk === i.envelope.epk && held.envelope.nonce === i.envelope.nonce && held.envelope.ciphertext === i.envelope.ciphertext;
             return same ? { state: state } : no('message-invalid');
         }

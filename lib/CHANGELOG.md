@@ -15,7 +15,8 @@ Codec 10: an outbox item may be adopted from another device of the same person.
   without a major version. It files a message another device of the person sent (`AdoptInput`: the contact, the
   digest, the thread, the own receive key id of the channel, the envelope as handed out and the sender lifetime)
   as an adopted item; the holder cannot open the envelope and takes digest, thread and lifetime on the caller's
-  word. The same document again changes nothing. New refusals: `unknown-channel` (the receive key id is not a
+  word. The same document again changes nothing, and another under its digest is refused. The holder forgets a
+  terminal item after its retention; the caller keeps its own record and does not ask twice. New refusals: `unknown-channel` (the receive key id is not a
   channel this holder holds for the contact, or the envelope is not sealed to its counterpart key),
   `own-document` (this holder sent the document itself), `document-expired` (the sender lifetime has passed).
 - The stored state is codec 10. A codec-9 state is read through a migration that changes the version alone.
