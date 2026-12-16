@@ -13,6 +13,15 @@
 // versions and the codec are independent; a migration never re-issues
 // stored documents, outbound or acks.
 //
+// Codec 10 is the format of 0.44.0: codec 9 plus the feature `adopted`
+// of an outbox item (a document another device of the same person sealed
+// and handed out, held here to judge the counterpart's acknowledgement and
+// never handed out: one attempt, no retry time, one submitted step, no
+// accepted or awaiting-transport step). MIGRATIONS[9] only sets the
+// version. Its fixtures are lib/test/fixtures/state-v10*.json
+// (test/fixtures/gen-state-v10.mjs); those of codec 9 are kept as written
+// and decode through the migration.
+//
 // Codec 5 is the format of 0.13.0: codec 4 plus the group's authority log
 // at stage 1 (access/log.ts), its phase and its open sync requests, and
 // the events of joining and leaving.
@@ -37,9 +46,10 @@
 // lib/test/fixtures/state-v3-lib-0.8.json).
 import { jcs } from './core.js';
 import { TASK_NAMESPACE } from './task-uri.js';
+import { adoptedStands } from './state.js';
 import { serviceViolations } from './login/state.js';
 /** The codec this library writes. */
-export const CODEC = 9;
+export const CODEC = 10;
 /**
  * Migrations keyed by the codec they read: MIGRATIONS[n] maps a valid
  * codec-n state to a codec-(n+1) state. Pure, never async, never keys.
@@ -51,6 +61,7 @@ export const CODEC = 9;
  * 8 → 9: every tuple gets `candidates`, read from its prior-candidate set
  * (candidatesBefore9), and `probeIn.kept: null`: a probe completed before
  * was matched and dropped, and no migration brings it back.
+ * 9 → 10 is the version alone: codec 10 only adds an optional field.
  */
 export const MIGRATIONS = Object.freeze({
     3: (state) => ({ ...state, codec: 4 }),
@@ -68,6 +79,8 @@ export const MIGRATIONS = Object.freeze({
     6: (state) => ({ ...state, codec: 7, logins: { services: {} } }),
     // codec 8 (lib 0.42.0): an encounter record may carry `outAcked`; the version alone
     7: (state) => ({ ...state, codec: 8 }),
+    // codec 10 (lib 0.44.0): an outbox item may be `adopted` (sealed and sent by another device of the person); the version alone
+    9: (state) => ({ ...state, codec: 10 }),
     // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
     8: (state) => {
         // the labels of the held tuples by counterpart anchor, built once
@@ -300,12 +313,21 @@ const outboxStepOf = (n) => (x, p) => {
 const outboxItemOf = (n) => {
     const shape = obj({
         type: str, threadId: str, recipient, envelope, attempt: positive, history: arr(outboxStepOf(n)),
-    }, { nextAttemptAt: millis, expiresAt: millis });
+    }, { nextAttemptAt: millis, expiresAt: millis, ...(n >= 10 ? { adopted: lit(true) } : {}) });
     return (x, p) => {
         shape(x, p);
         const o = x;
         if (o.envelope.rkid !== o.recipient.keyAgreement)
             fail(`${p}.envelope.rkid`, 'must equal recipient.keyAgreement');
+        // codec 10: an adopted item was never handed out here (state.ts adoptedStands)
+        if (o.adopted === true) {
+            if (o.attempt !== 1)
+                fail(`${p}.attempt`, 'an adopted item has one attempt');
+            if (o.nextAttemptAt !== undefined)
+                fail(`${p}.nextAttemptAt`, 'an adopted item has no retry');
+            if (!adoptedStands(x))
+                fail(`${p}.history`, 'an adopted item is submitted once, then delivered, or given up by the holder and delivered late; no transport reports of it');
+        }
     };
 };
 const DUE = { dueAt: millis };
@@ -580,6 +602,18 @@ const codec6 = codecShape(6);
 const codec7 = codecShape(7);
 const codec8 = codecShape(8);
 const codec9 = codecShape(9);
+const codec10 = codecShape(10);
+/** codec 10: no act names an adopted item among the documents it issued.
+ *  An act's documents are handed out again when the act is repeated; an
+ *  adopted one was issued by no act of this holder. */
+function adoptedNotJournaled(raw, path) {
+    const s = raw;
+    for (const [id, a] of Object.entries(s.acts)) {
+        for (const d of a.outboundDigests)
+            if (Object.hasOwn(s.outbox, d) && s.outbox[d].adopted === true)
+                fail(`${path}.acts.${id}.outboundDigests`, 'an act names an adopted item as a document it issued');
+    }
+}
 export const VALIDATORS = Object.freeze({
     3: (raw) => codec3(raw, '$'),
     4: (raw) => codec4(raw, '$'),
@@ -588,6 +622,7 @@ export const VALIDATORS = Object.freeze({
     7: (raw) => codec7(raw, '$'),
     8: (raw) => codec8(raw, '$'),
     9: (raw) => codec9(raw, '$'),
+    10: (raw) => { codec10(raw, '$'); adoptedNotJournaled(raw, '$'); },
 });
 // ── the codec ──────────────────────────────────────────────────────────
 /** Canonical JSON text of a JSON-pure value, or not-json. */

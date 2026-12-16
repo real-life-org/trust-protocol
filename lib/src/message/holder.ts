@@ -98,13 +98,14 @@ import type { Arrival, ReceivedDocument, TaskRefusal } from '../receive.js'
 import { calOK, iso } from '../core.js'
 import { digestDoc, xRawOfMk } from '../crypto.js'
 import { seal } from '../delivery.js'
+import type { Envelope } from '../delivery.js'
 import {
   INBOX_BOUND, MESSAGE_FUTURE_MS, MESSAGE_LIFETIME_MS, MESSAGE_RATE, MESSAGE_SENDER_LIFETIME_MS, MESSAGE_TYPE,
   messageKeyOf, messageMac, messageShapeOk,
 } from '../message.js'
 import type { MessageBody, MessagePayload } from '../message.js'
 
-export const MESSAGE_COMMANDS = Object.freeze({ send: 'message.send', block: 'message.block', take: 'message.take' } as const)
+export const MESSAGE_COMMANDS = Object.freeze({ send: 'message.send', block: 'message.block', take: 'message.take', adopt: 'message.adopt' } as const)
 
 /** The rate window of Message Tasks 4.2: any 24 hours. */
 export const RATE_WINDOW = 86_400_000
@@ -317,6 +318,75 @@ const takeDef: CommandDef<TakeInput, null> = {
   },
 }
 
+/** A message another device of the same person sealed and handed out
+ *  (experimental, own devices): what this holder needs to judge the
+ *  counterpart's acknowledgement of it. */
+export interface AdoptInput {
+  contactId: string
+  /** the document's digest, as the sending holder's `message.sent` gave it */
+  digest: string
+  threadId: string
+  /** the own receive key id of the channel it was sent on */
+  rkid: string
+  /** the envelope as it was handed out: sealed to the counterpart's key */
+  envelope: Envelope
+  /** the document's sender lifetime, as the sending holder set it */
+  expiresAt: Millis
+}
+
+const DIGEST = /^u[A-Za-z0-9_-]{20,128}$/
+const envelopeOk = (e: unknown): e is Envelope => e !== null && typeof e === 'object' && !Array.isArray(e)
+  && Object.keys(e).sort().join(',') === 'ciphertext,epk,nonce,rkid'
+  && (['ciphertext', 'epk', 'nonce', 'rkid'] as const).every((k) => typeof (e as Record<string, unknown>)[k] === 'string' && ((e as Record<string, string>)[k]).length > 0)
+
+/** Adopts a message a sister device sent (experimental): the document is
+ *  filed as an adopted outbox item (state.ts), so that the counterpart's
+ *  acknowledgement is judged here as it is on the device that sent it, and
+ *  nothing is ever handed out for it. The channel must be one this holder
+ *  holds for the contact: the tuple with that receive key id, whose
+ *  counterpart key the envelope is sealed to. The holder cannot open the
+ *  envelope (it is sealed to the counterpart) and takes digest, thread and
+ *  lifetime on the caller's word: the caller answers for where they come
+ *  from. Taking the same document again changes nothing; a document this
+ *  holder sent itself is refused. The holder forgets a terminal item after
+ *  its retention, as it does its own: a document adopted again after that
+ *  is filed anew, so the caller keeps its own record of what it had the
+ *  holder adopt and does not ask twice. Not human. */
+const adoptDef: CommandDef<AdoptInput, null> = {
+  human: false,
+  apply (state, _p, input, when) {
+    const i = input as Partial<AdoptInput> | null | undefined
+    if (typeof i?.contactId !== 'string' || typeof i.digest !== 'string' || typeof i.threadId !== 'string' || typeof i.rkid !== 'string' || !Number.isSafeInteger(i.expiresAt)) return no('message-invalid')
+    if (!DIGEST.test(i.digest) || !UUID4.test(i.threadId) || !envelopeOk(i.envelope)) return no('message-invalid')
+    const c = findContact(state, i.contactId)
+    if (!c) return no('unknown-contact')
+    // the channel: a tuple of one of the contact's relationships, by its own
+    // receive key id, and a tuple of this entry: a relationship may stand
+    // behind two entries, and the message was sent to the one its tuple names
+    const at = tupleByRkid(state, i.rkid)
+    if (!at || !c.relIds.includes(at.rel.id) || ![c.id, ...c.aliases].includes(at.tuple.entryId) || at.tuple.counterpartKeyAgreement !== i.envelope.rkid) return no('unknown-channel')
+    if (Object.hasOwn(state.outbox, i.digest)) {
+      const held = state.outbox[i.digest]
+      if (held.adopted !== true) return no('own-document')
+      // the same document again: nothing changes; another under its digest is not taken
+      const same = held.type === MESSAGE_TYPE && held.recipient.contactId === c.id && held.threadId === i.threadId && held.recipient.rkid === i.rkid && held.recipient.keyAgreement === i.envelope.rkid && held.expiresAt === i.expiresAt
+        && held.envelope.epk === i.envelope.epk && held.envelope.nonce === i.envelope.nonce && held.envelope.ciphertext === i.envelope.ciphertext
+      return same ? { state: state as HolderState } : no('message-invalid')
+    }
+    if ((i.expiresAt as Millis) <= when) return no('document-expired')
+    // the entry the tuple names, whichever tuple leads the relationship now
+    const contactId = c.id
+    return {
+      state: state as HolderState,
+      adopted: [{
+        digest: i.digest, type: MESSAGE_TYPE, threadId: i.threadId, expiresAt: i.expiresAt as Millis,
+        envelope: { rkid: i.envelope.rkid, epk: i.envelope.epk, nonce: i.envelope.nonce, ciphertext: i.envelope.ciphertext },
+        recipient: { contactId, rkid: i.rkid, keyAgreement: i.envelope.rkid },
+      }],
+    }
+  },
+}
+
 /** The tuple a counterpart's document was accepted on is ready (5.1). */
 function markReady (state: Readonly<HolderState>, doc: ReceivedDocument, arr: Arrival): HolderState {
   const at = tupleByRkid(state, arr.rkid)
@@ -381,7 +451,7 @@ const blockDef: CommandDef<BlockInput, null> = {
 export function messageModule (): HolderModule {
   return Object.freeze({
     name: 'message',
-    commands: Object.freeze({ [MESSAGE_COMMANDS.send]: sendDef, [MESSAGE_COMMANDS.block]: blockDef, [MESSAGE_COMMANDS.take]: takeDef }),
+    commands: Object.freeze({ [MESSAGE_COMMANDS.send]: sendDef, [MESSAGE_COMMANDS.block]: blockDef, [MESSAGE_COMMANDS.take]: takeDef, [MESSAGE_COMMANDS.adopt]: adoptDef }),
     tasks: Object.freeze({ [MESSAGE_TYPE]: messageTask }),
     accepted: markReady,
     retain: retainMessages,

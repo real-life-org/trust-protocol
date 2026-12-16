@@ -191,7 +191,7 @@
 //     and an open assembly lies above both
 import { MESSAGE_LIFETIME_MS } from './message.js'
 import { jcs } from './core.js'
-import { triasOf } from './state.js'
+import { adoptedStands, triasOf } from './state.js'
 import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } from './state.js'
 import { ADMISSION_BOUND, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
 import { classOfDuty, classOnId, hasArtifact, onFor, owedOn } from './trust/duties.js'
@@ -902,11 +902,21 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     const was = Object.hasOwn(before.outbox, digest) ? before.outbox[digest] : undefined
     if (!was) {
       if (it.history.length !== 1 || it.history[0].status !== 'submitted') v.push({ invariant: 'outbox', detail: `${digest}: a new item starts submitted` })
+      if (it.adopted === true && !adoptedStands(it)) v.push({ invariant: 'outbox', detail: `${digest}: an adopted item starts with one attempt and no retry` })
       continue
     }
+    // an adopted item stays one, and is never handed out here: no second
+    // submission, no retry time, nothing the own transport reports
+    if ((it.adopted === true) !== (was.adopted === true)) v.push({ invariant: 'outbox', detail: `${digest}: adopted changed` })
+    if (it.adopted === true && !adoptedStands(it)) v.push({ invariant: 'outbox', detail: `${digest}: an adopted item was handed out or reported` })
     const n = (x: typeof it): number => x.history.filter((s) => s.status === 'accepted').length
     if (n(it) > n(was) && op.kind !== 'report') v.push({ invariant: 'outbox', detail: `${digest}: accepted without a report (${op.kind})` })
     if (triasOf(was) === 'delivered' && triasOf(it) !== 'delivered') v.push({ invariant: 'outbox', detail: `${digest}: stepped back from delivered` })
+  }
+  // no act names an adopted item among the documents it issued: a repeated
+  // act hands its documents out again
+  for (const a of Object.values(after.acts)) {
+    for (const d of a.outboundDigests) if (Object.hasOwn(after.outbox, d) && after.outbox[d].adopted === true) v.push({ invariant: 'outbox', detail: `${d}: the act ${a.actId} names an adopted item as its own` })
   }
   // the effect cache (Delivery 4.2)
   const added = Object.keys(after.effects).filter((d) => !Object.hasOwn(before.effects, d))

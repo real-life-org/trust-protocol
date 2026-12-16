@@ -1,6 +1,29 @@
 # Changelog
 
-## Unreleased
+## 0.44.0
+
+Codec 10: an outbox item may be adopted from another device of the same person.
+
+- `OutboxItem.adopted` (`true`, or absent): the document was sealed and handed out by another device of the
+  same person. This holder holds it to judge the counterpart's acknowledgement and never hands it out: `resume`
+  does not re-emit it, `pendingTransport` and the answerable set do not name it, and a report of it is refused
+  (`unknown-digest`). It is given up as any item is (the horizon counts from when it was adopted), and a valid
+  acknowledgement makes it delivered, late after that. Set when the item is filed and never changed; an adopted
+  item has one attempt and no retry time, and its history is `submitted`, then `delivered`, or the holder's own
+  give-up and after that `delivered` late. No act names it among the documents it issued (a repeated act hands
+  its documents out again); the codec refuses a state that says otherwise.
+- `Holder.adoptSentMessage(sent, { when })` (`message.adopt`, not human), experimental: it may change or go
+  without a major version. It files a message another device of the person sent (`AdoptInput`: the contact, the
+  digest, the thread, the own receive key id of the channel, the envelope as handed out and the sender lifetime)
+  as an adopted item; the holder cannot open the envelope and takes digest, thread and lifetime on the caller's
+  word. The same document again changes nothing, and another under its digest is refused. The holder forgets a
+  terminal item after its retention; the caller keeps its own record and does not ask twice. New refusals: `unknown-channel` (the receive key id is not a
+  tuple of this contact's entry, or the envelope is not sealed to its counterpart key; the contact kept is the
+  entry the tuple names, whichever tuple leads the relationship),
+  `own-document` (this holder sent the document itself), `document-expired` (the sender lifetime has passed).
+- The stored state is codec 10. A codec-9 state is read through a migration that changes the version alone.
+  A state written by this version is not read by an earlier one (`codec-newer`).
+- `schemas/holder-state-v10.schema.json` and the type `HolderStateV10` are published with the package.
 
 - Another tuple of a relationship leads it (`lead` in `trust/unite.ts`, not used by the holder yet; trust-protocol#271,
   step 4b-3a-1): the head of a live relationship moves to another of its tuples, also to one that led before, and the

@@ -38,6 +38,14 @@ made under it stay with it. The identity model is planned to change, with
 a main device, linked devices and generated keys
 ([direction note](https://github.com/real-life-org/trust-protocol/blob/main/spec/direction/identity.md)). <!-- now:direction-identity:long -->The library's holder has neither linked devices, generated personal keys nor guardians, and the person's own identity has no identifier with a log. Experimental: a holder built with `login` keeps one identifier with a log for each service the person logs into, under keys derived from the root ([D8](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md)), and no act changes the key of such an identifier.<!-- /now:direction-identity -->
 
+One experimental act concerns a second device, and no application should
+build on it yet: `adoptSentMessage` lets a holder keep a message that another
+holder over the same root seed sealed and sent. The holder then judges the
+counterpart's acknowledgement of that message itself and hands nothing out
+for it; `pendingTransport` never names it. The holder cannot open the
+envelope and takes the message's digest, thread and lifetime on the caller's
+word. The library still exchanges nothing between the two holders.
+
 ```ts
 import { createHolder, seedKeys } from '@real-life/trust-protocol'
 import { InMemoryStore } from '@real-life/trust-protocol/testing'

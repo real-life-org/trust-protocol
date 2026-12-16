@@ -235,7 +235,13 @@ anyway. The mark holds no history: where what was joined in has left
 again, it is the mark from before and the act runs. Not
 human: `receive`, `report`, `resume`, `tick`, `recover`, `takeMessages`,
 `syncGroups` (ask the group's members for the log when the app comes back
-online).
+online), and, experimental, `adoptSentMessage` (`message.adopt`: a message
+another device of the same person sealed and handed out is filed as an
+adopted outbox item, so that this holder judges the counterpart's
+acknowledgement of it in `deliveryStatus` and never hands anything out for
+it; the caller answers for the digest, the thread and the lifetime;
+refusals `message-invalid`, `unknown-contact`, `unknown-channel`,
+`own-document`, `document-expired`).
 Reads: `contacts`, `contact`, `groups`, `pendingJoins`, `groupProvenance`,
 `profile`,
 `prompts`, `inbox`, `deliveryStatus`, `deviceKey`, `replay`, `snapshot`,
@@ -923,7 +929,16 @@ A holder's state is pure JSON under a codec version. The Store port takes
 the state as opaque JSON and gives it back; the library decodes it
 (`decodeState`), the adapter never migrates.
 
-- **Codec 9** is the format this library writes: codec 8, and every
+- **Codec 10** is the format this library writes: codec 9, and an
+  outbox item may carry `adopted: true` (another device of the same
+  person sealed and handed out the document; this holder judges the
+  counterpart's acknowledgement of it and never hands it out). An adopted
+  item has one attempt and no retry time; its history is `submitted`,
+  then `delivered`, or the holder's own give-up and after that `delivered`
+  late: no transport reports of it. No act names it among the documents it
+  issued. Codec 9 is read through a
+  migration that changes the version alone.
+- **Codec 9** (lib 0.43.0): codec 8, and every
   tuple carries `candidates` (the own pair labels of its prior candidates
   as they stood when it was opened, a sorted set that never names the
   tuple itself, written once) and `probeIn.kept` (the counterpart's
@@ -990,16 +1005,17 @@ the state as opaque JSON and gives it back; the library decodes it
   invitation, the invite and accept of buffered evidence); text a person
   wrote never refuses a state. The app discards such a state and starts
   afresh.
-- `schemas/holder-state-v9.schema.json` (and `-v3` to `-v8` for the
+- `schemas/holder-state-v10.schema.json` (and `-v3` to `-v9` for the
   codecs it reads) describes the codec as a non-normative JSON Schema
-  (published with the package). The types `HolderStateV9` to
+  (published with the package). The types `HolderStateV10` to
   `HolderStateV3` (`./internal`) are generated from them
-  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV9`
+  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV10`
   against the library's `HolderState`, and the tests hold each schema
   against the codec's validator on the fixtures and on mutations of them.
   Rules only the codec states: a record's id equals its key, an
   envelope's `rkid` equals its recipient's `keyAgreement`, a set of
-  strings is sorted, a tuple is no candidate of itself, and a service of
+  strings is sorted, a tuple is no candidate of itself, an adopted outbox
+  item has one of its four histories and is named by no act, and a service of
   `logins` keeps the rules of `login/state` (`serviceViolations`: the DID
   names the SCID it stands
   under, the head is the `versionId` of entry `versions`, the identifier's

@@ -671,6 +671,15 @@ export interface OutboxItem {
   /** the sender lifetime its type declares (Delivery RLTP-DEL-7020):
    *  from then on failed(task-expired), never handed out again (6110, 6115) */
   expiresAt?: Millis
+  /** the document was sealed and handed out by another device of the same
+   *  person; this holder holds it to judge the counterpart's
+   *  acknowledgement and never hands it out: resume does not re-emit it,
+   *  pendingTransport and the answerable set do not name it, a report of it
+   *  is refused. It is given up as any item is (the horizon counts from
+   *  when it was adopted, so no earlier than the sending device gives it
+   *  up), and a valid acknowledgement makes it delivered, late after that.
+   *  Set when the item is filed and never changed. */
+  adopted?: true
 }
 
 // ── Duties ─────────────────────────────────────────────────────────────
@@ -924,6 +933,24 @@ export function triasOf (item: Readonly<OutboxItem>): OutboxStatus {
  *  validated terminal refusal. */
 export function heldOf (item: Readonly<OutboxItem>): boolean {
   return triasOf(item) === 'accepted' && item.history.some((s) => s.status === 'accepted' && s.held === true)
+}
+
+/** Whether an adopted item (OutboxItem.adopted) stands as one can: it was
+ *  never handed out here, so its history is one of four, `submitted`,
+ *  `submitted, delivered`, `submitted, failed` or `submitted, failed,
+ *  delivered` (late), with one attempt and no retry time, and it fails only
+ *  by the holder's own give-up (the horizon or its sender lifetime): no
+ *  transport reported of it. The one rule for the codec and the invariants. */
+export function adoptedStands (item: Readonly<OutboxItem>): boolean {
+  if (item.attempt !== 1 || item.nextAttemptAt !== undefined) return false
+  const h = item.history
+  const first = h[0]
+  if (first?.status !== 'submitted' || first.attempt !== 1) return false
+  const gaveUp = (s: OutboxStep | undefined): boolean => s?.status === 'failed' && (s.reason === 'expired-by-adapter-policy' || s.reason === 'task-expired')
+  const delivered = (s: OutboxStep | undefined, late: boolean): boolean => s?.status === 'delivered' && s.late === late
+  if (h.length === 1) return true
+  if (h.length === 2) return delivered(h[1], false) || gaveUp(h[1])
+  return h.length === 3 && gaveUp(h[1]) && delivered(h[2], true)
 }
 
 /** A fresh holder's state. */
