@@ -933,8 +933,10 @@ the state as opaque JSON and gives it back; the library decodes it
   outbox item may carry `adopted: true` (another device of the same
   person sealed and handed out the document; this holder judges the
   counterpart's acknowledgement of it and never hands it out). An adopted
-  item has one attempt, no retry time, exactly one `submitted` step and
-  no `accepted` or `awaiting-transport` step. Codec 9 is read through a
+  item has one attempt and no retry time; its history is `submitted`,
+  then `delivered`, or the holder's own give-up and after that `delivered`
+  late: no transport reports of it. No act names it among the documents it
+  issued. Codec 9 is read through a
   migration that changes the version alone.
 - **Codec 9** (lib 0.43.0): codec 8, and every
   tuple carries `candidates` (the own pair labels of its prior candidates
@@ -1013,7 +1015,7 @@ the state as opaque JSON and gives it back; the library decodes it
   Rules only the codec states: a record's id equals its key, an
   envelope's `rkid` equals its recipient's `keyAgreement`, a set of
   strings is sorted, a tuple is no candidate of itself, an adopted outbox
-  item holds exactly one `submitted` step, and a service of
+  item has one of its four histories and is named by no act, and a service of
   `logins` keeps the rules of `login/state` (`serviceViolations`: the DID
   names the SCID it stands
   under, the head is the `versionId` of entry `versions`, the identifier's

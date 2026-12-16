@@ -935,6 +935,24 @@ export function heldOf (item: Readonly<OutboxItem>): boolean {
   return triasOf(item) === 'accepted' && item.history.some((s) => s.status === 'accepted' && s.held === true)
 }
 
+/** Whether an adopted item (OutboxItem.adopted) stands as one can: it was
+ *  never handed out here, so its history is one of four, `submitted`,
+ *  `submitted, delivered`, `submitted, failed` or `submitted, failed,
+ *  delivered` (late), with one attempt and no retry time, and it fails only
+ *  by the holder's own give-up (the horizon or its sender lifetime): no
+ *  transport reported of it. The one rule for the codec and the invariants. */
+export function adoptedStands (item: Readonly<OutboxItem>): boolean {
+  if (item.attempt !== 1 || item.nextAttemptAt !== undefined) return false
+  const h = item.history
+  const first = h[0]
+  if (first?.status !== 'submitted' || first.attempt !== 1) return false
+  const gaveUp = (s: OutboxStep | undefined): boolean => s?.status === 'failed' && (s.reason === 'expired-by-adapter-policy' || s.reason === 'task-expired')
+  const delivered = (s: OutboxStep | undefined, late: boolean): boolean => s?.status === 'delivered' && s.late === late
+  if (h.length === 1) return true
+  if (h.length === 2) return delivered(h[1], false) || gaveUp(h[1])
+  return h.length === 3 && gaveUp(h[1]) && delivered(h[2], true)
+}
+
 /** A fresh holder's state. */
 export function emptyState (codec: number): HolderState {
   return {

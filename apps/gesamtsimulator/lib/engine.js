@@ -854,6 +854,9 @@ class HolderEngine {
                 const expired = [];
                 for (const d of rec.outboundDigests) {
                     const it = this.#itemOf(state, d);
+                    // (an adopted item is no act's document: the codec and the invariants refuse a state that says so)
+                    if (it.adopted === true)
+                        continue;
                     const t = triasOf(it);
                     if (t === 'delivered' || t === 'failed')
                         continue;
@@ -1163,6 +1166,9 @@ class HolderEngine {
     }
     #outboundOf(state, digest) {
         const it = this.#itemOf(state, digest);
+        // the one place a journaled document is handed out again: never an adopted one
+        if (it.adopted === true)
+            throw new Error(`engine: ${digest} is adopted and is never handed out`);
         return structuredClone({ digest, envelope: it.envelope, type: it.type, threadId: it.threadId, recipient: it.recipient, attempt: it.attempt });
     }
     // ── built-ins ────────────────────────────────────────────────────────

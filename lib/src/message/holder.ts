@@ -360,19 +360,22 @@ const adoptDef: CommandDef<AdoptInput, null> = {
     if (!DIGEST.test(i.digest) || !UUID4.test(i.threadId) || !envelopeOk(i.envelope)) return no('message-invalid')
     const c = findContact(state, i.contactId)
     if (!c) return no('unknown-contact')
-    // the channel: a tuple of one of the contact's relationships, by its own receive key id
+    // the channel: a tuple of one of the contact's relationships, by its own
+    // receive key id, and a tuple of this entry: a relationship may stand
+    // behind two entries, and the message was sent to the one its tuple names
     const at = tupleByRkid(state, i.rkid)
-    if (!at || !c.relIds.includes(at.rel.id) || at.tuple.counterpartKeyAgreement !== i.envelope.rkid) return no('unknown-channel')
+    if (!at || !c.relIds.includes(at.rel.id) || ![c.id, ...c.aliases].includes(at.tuple.entryId) || at.tuple.counterpartKeyAgreement !== i.envelope.rkid) return no('unknown-channel')
     if (Object.hasOwn(state.outbox, i.digest)) {
       const held = state.outbox[i.digest]
       if (held.adopted !== true) return no('own-document')
       // the same document again: nothing changes; another under its digest is not taken
-      const same = held.type === MESSAGE_TYPE && held.threadId === i.threadId && held.recipient.rkid === i.rkid && held.recipient.keyAgreement === i.envelope.rkid && held.expiresAt === i.expiresAt
+      const same = held.type === MESSAGE_TYPE && held.recipient.contactId === c.id && held.threadId === i.threadId && held.recipient.rkid === i.rkid && held.recipient.keyAgreement === i.envelope.rkid && held.expiresAt === i.expiresAt
         && held.envelope.epk === i.envelope.epk && held.envelope.nonce === i.envelope.nonce && held.envelope.ciphertext === i.envelope.ciphertext
       return same ? { state: state as HolderState } : no('message-invalid')
     }
     if ((i.expiresAt as Millis) <= when) return no('document-expired')
-    const contactId = entryOf(state, at.rel)?.id ?? at.rel.contactId
+    // the entry the tuple names, whichever tuple leads the relationship now
+    const contactId = c.id
     return {
       state: state as HolderState,
       adopted: [{

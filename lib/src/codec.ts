@@ -44,7 +44,8 @@
 // lib/test/fixtures/state-v3-lib-0.8.json).
 import { jcs } from './core.js'
 import { TASK_NAMESPACE } from './task-uri.js'
-import type { Duty, HolderState, KnownDuty, LoginService } from './state.js'
+import type { Duty, HolderState, KnownDuty, LoginService, OutboxItem } from './state.js'
+import { adoptedStands } from './state.js'
 import { serviceViolations } from './login/state.js'
 import type { HolderEventType } from './events.js'
 
@@ -316,12 +317,11 @@ const outboxItemOf = (n: number): V => {
     shape(x, p)
     const o = x as { recipient: { keyAgreement: string }, envelope: { rkid: string }, adopted?: true, attempt: number, nextAttemptAt?: number, history: Array<{ status: string }> }
     if (o.envelope.rkid !== o.recipient.keyAgreement) fail(`${p}.envelope.rkid`, 'must equal recipient.keyAgreement')
-    // codec 10: an adopted item was never handed out here: one attempt, no
-    // retry time, and no step that only this holder's own transport makes
+    // codec 10: an adopted item was never handed out here (state.ts adoptedStands)
     if (o.adopted === true) {
       if (o.attempt !== 1) fail(`${p}.attempt`, 'an adopted item has one attempt')
       if (o.nextAttemptAt !== undefined) fail(`${p}.nextAttemptAt`, 'an adopted item has no retry')
-      if (o.history.filter((s) => s.status === 'submitted').length !== 1 || o.history.some((s) => s.status === 'accepted' || s.status === 'awaiting-transport')) fail(`${p}.history`, 'an adopted item is never submitted again, accepted or held by the adapter')
+      if (!adoptedStands(x as OutboxItem)) fail(`${p}.history`, 'an adopted item is submitted once, then delivered, or given up by the holder and delivered late; no transport reports of it')
     }
   }
 }
@@ -593,6 +593,15 @@ const codec7 = codecShape(7)
 const codec8 = codecShape(8)
 const codec9 = codecShape(9)
 const codec10 = codecShape(10)
+/** codec 10: no act names an adopted item among the documents it issued.
+ *  An act's documents are handed out again when the act is repeated; an
+ *  adopted one was issued by no act of this holder. */
+function adoptedNotJournaled (raw: unknown, path: string): void {
+  const s = raw as { outbox: Record<string, { adopted?: true }>, acts: Record<string, { outboundDigests: string[] }> }
+  for (const [id, a] of Object.entries(s.acts)) {
+    for (const d of a.outboundDigests) if (Object.hasOwn(s.outbox, d) && s.outbox[d].adopted === true) fail(`${path}.acts.${id}.outboundDigests`, 'an act names an adopted item as a document it issued')
+  }
+}
 export const VALIDATORS: Readonly<Record<number, StateValidator>> = Object.freeze({
   3: (raw: unknown) => codec3(raw, '$'),
   4: (raw: unknown) => codec4(raw, '$'),
@@ -601,7 +610,7 @@ export const VALIDATORS: Readonly<Record<number, StateValidator>> = Object.freez
   7: (raw: unknown) => codec7(raw, '$'),
   8: (raw: unknown) => codec8(raw, '$'),
   9: (raw: unknown) => codec9(raw, '$'),
-  10: (raw: unknown) => codec10(raw, '$'),
+  10: (raw: unknown) => { codec10(raw, '$'); adoptedNotJournaled(raw, '$') },
 })
 
 // ── the codec ──────────────────────────────────────────────────────────
