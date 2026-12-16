@@ -30,22 +30,35 @@ export type AdoptOutcome =
 /** What the holder is asked for. */
 interface Adopter { adoptSentMessage: (sent: { contactId: string, digest: string, threadId: string, rkid: string, envelope: Envelope, expiresAt: Millis }, opts: { when: Millis }) => Promise<ActResult> }
 
+const isEnvelope = (e: unknown): e is Envelope => e !== null && typeof e === 'object' && !Array.isArray(e)
+  && (['rkid', 'epk', 'nonce', 'ciphertext'] as const).every((k) => typeof (e as Record<string, unknown>)[k] === 'string')
+
 /** Judges the records and has the holder adopt every sent record with an
  *  effect whose envelope is among `envelopes` (looked up by its hash, never
  *  by position or by what it says of itself). Returns the judgement and
- *  what became of each such record. */
-export async function adoptJudged (holder: Adopter, root: OwnRoot, records: readonly unknown[], envelopes: readonly Envelope[], when: Millis, subtle: SubtleCrypto = globalThis.crypto.subtle): Promise<{ judged: Judged, outcomes: AdoptOutcome[] }> {
-  const judged = await judge(root, records, subtle)
+ *  what became of each such record.
+ *
+ *  The caller answers for two things. The root is the holder's own
+ *  (`ownRootOf` of its state): a root from anywhere else makes its founder
+ *  the authority. And the records are the whole stock it holds: nothing is
+ *  remembered here between calls, so a contradiction is seen only among
+ *  what is handed in together. */
+export async function adoptJudged (holder: Adopter, root: OwnRoot, records: readonly unknown[], envelopes: readonly unknown[], when: Millis, subtle: SubtleCrypto = globalThis.crypto.subtle): Promise<{ judged: Judged, outcomes: AdoptOutcome[] }> {
+  // copies of everything before anything waits: the envelope that is hashed is the one that is handed on
+  const copies: Envelope[] = envelopes.filter(isEnvelope).map((e) => ({ rkid: e.rkid, epk: e.epk, nonce: e.nonce, ciphertext: e.ciphertext }))
+  const fixedRoot: OwnRoot = { group: String(root.group), founder: String(root.founder) }
+  const stock = [...records]
+  const judged = await judge(fixedRoot, stock, subtle)
   const byHash = new Map<string, Envelope>()
-  for (const e of envelopes) {
-    try { byHash.set(await envelopeHash(e, subtle), { rkid: e.rkid, epk: e.epk, nonce: e.nonce, ciphertext: e.ciphertext }) } catch { /* not an envelope: it is under no hash */ }
+  for (const e of copies) {
+    try { byHash.set(await envelopeHash(e, subtle), e) } catch { /* not writable canonically: it is under no hash */ }
   }
   const outcomes: AdoptOutcome[] = []
   for (const s of judged.sent) {
     const envelope = byHash.get(s.body.envelope)
     if (envelope === undefined) { outcomes.push({ id: s.id, outcome: 'envelope-missing' }); continue }
     if (envelope.rkid !== s.body.keyAgreement) { outcomes.push({ id: s.id, outcome: 'envelope-mismatch' }); continue }
-    const r = await holder.adoptSentMessage({ contactId: s.body.contactId, digest: s.body.digest, threadId: s.body.threadId, rkid: s.body.rkid, envelope, expiresAt: s.body.expiresAt }, { when })
+    const r = await holder.adoptSentMessage({ contactId: s.body.contactId, digest: s.body.digest, threadId: s.body.threadId, rkid: s.body.rkid, envelope: { ...envelope }, expiresAt: s.body.expiresAt }, { when })
     outcomes.push(r.ok ? { id: s.id, outcome: 'adopted' } : { id: s.id, outcome: 'refused', code: r.code })
   }
   return { judged, outcomes }

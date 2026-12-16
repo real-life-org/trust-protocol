@@ -8,14 +8,17 @@
   key, its key for agreement, an id, the pairing attempt). `message.sent`: a device says it sealed and handed out a
   message (act, contact, the document's digest, thread and channel, the hash of the envelope, its lifetime), signed
   by the device's key, its one parent the admission of that key. A record's id is the digest of the canonical bytes
-  that are signed. `judge(root, records)` is a pure function of the set: the same records in any order give each
-  the same verdict (`valid`; `held` for a missing parent or another version of the profile; `conflict` where two
-  admissions name one device id or key, or two sent records one act of a device or one document, and then neither
-  has an effect; `invalid` with its reason). `adoptJudged` has a holder adopt (`adoptSentMessage`) every sent
+  that are signed. `read` is the one way in (closed form, canonical bytes, at most
+  `OWN_RECORD_BOUND` bytes with the signature; never throws). `judge(root, records)` is a pure function of the
+  set: the same records in any order give each the same verdict (`valid`; `held` for a missing parent or another
+  version of the profile; `conflict` where two admissions name one device id or key, or two sent records one act
+  of a device or one document, and then neither has an effect; `invalid` with its reason), and a rendering whose
+  signature does not hold takes nothing from one that stands. Nothing is remembered between calls. `adoptJudged` has a holder adopt (`adoptSentMessage`) every sent
   record with an effect whose envelope is at hand under the hash the record names. With one seed on every device
   a signature here binds a record's fields and attributes it to a device; it proves no exclusive possession.
-  Stated limit: a contradicting record that arrives after the first had its effect adopts nothing more, and what
-  the holder adopted stays.
+  Stated limits: a contradicting record that comes after the first had its effect adopts nothing more, and what
+  the holder adopted stays, also as delivered; records handed in apart are judged apart; the caller answers for
+  the root being the holder's own.
 
 ## 0.44.0
 

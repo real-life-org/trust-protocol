@@ -463,25 +463,36 @@ records an application carries from one device to the other.
   the device's key (`deviceKey(name, context)`); its one parent is the
   admission of that key.
 - `recordId` is the digest of the canonical bytes that are signed
-  (`signingInput`: every member but `sig`); `signRecord` signs through a
-  capability, `formOf` reads the closed form and never throws.
+  (`signingInput`: every member but `sig`). `read` is the one way in: a
+  copy in the closed form with its canonical bytes, or `malformed` (also
+  what cannot be written canonically), `oversize` (more than
+  `OWN_RECORD_BOUND` bytes in its canonical form with the signature) or
+  `unsupported` (another version of the profile; the caller keeps what it
+  was handed). It never throws. `signRecord` signs through a capability
+  and returns only what `read` takes.
 - `judge(root, records)` is a pure function of the set: the same records
   in any order give each the same verdict. `valid`; `held` (its parent is
   not in the set, or it is of another version of the profile);
   `conflict` (two admissions of one device id or key, two sent records of
-  one device for one act, or two for one document: neither has an
-  effect); `invalid` with its reason (`malformed`, `other-group`,
-  `signature`, `not-the-founder`, `unbound-writer`).
+  one device for one act, or two for one document whichever admitted
+  devices signed them: neither has an effect); `invalid` with its reason
+  (`malformed`, `oversize`, `other-group`, `signature`,
+  `not-the-founder`, `unbound-writer`). A rendering whose signature does
+  not hold takes nothing from one of the same id that stands. Nothing is
+  remembered between calls: the whole stock goes in every time.
 - `adoptJudged(holder, root, records, envelopes, when)` judges and has
   the holder adopt (`adoptSentMessage`) every sent record with an effect
   whose envelope is at hand under the hash the record names; without the
-  envelope nothing is adopted.
+  envelope nothing is adopted. The caller answers for the root (it is the
+  holder's own, `ownRootOf` of its state) and for handing in everything
+  it holds.
 
 With one seed on every device, every device can derive every device key
 and the founder's: a signature here attributes a record to a device and
-binds its fields to each other, and proves no exclusive possession. A
-contradicting record that arrives after the first had its effect adopts
-nothing more; what the holder adopted before stays.
+binds its fields to each other, and proves no exclusive possession. Two
+stated limits: a contradicting record that comes after the first had its
+effect adopts nothing more, and what the holder adopted before stays,
+also as delivered; and records handed in apart are judged apart.
 
 ## The login's building blocks (experimental)
 

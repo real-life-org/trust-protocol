@@ -28,9 +28,21 @@
 // built: the founder's own device needs none to read these records.
 //
 // `judge` is a pure function of the set it is given: the order of arrival
-// decides nothing. Where two records contradict each other (two admissions
-// of one device id or key, two sent records of one device for one act, two
-// for one document) neither has an effect, and both stay as they are.
+// decides nothing, and what does not stand by itself (a rendering with a
+// signature that does not hold) takes nothing from one that does. Where two
+// records contradict each other neither has an effect, and both stay as
+// they are: two admissions of one device id or of one key; two sent records
+// of one device for one act; and, a rule of this profile's own, two sent
+// records for one document, whichever admitted devices signed them and
+// whether or not an envelope is at hand (with one seed on every device a
+// second claim to a document is a fault somewhere, and nothing here can say
+// where). Within this version two records of one act with the same content
+// are one record (the id covers every member); telling "the same sending
+// said twice" from a contradiction across versions is the next version's.
+//
+// What is judged is the set handed in, and nothing is remembered: a caller
+// that hands in less than it holds gets the judgement of less. The whole
+// stock goes in every time.
 import { jcs } from '../core.js'
 import { base58, digestBytes, edRawOfAnchor, fromBase58 } from '../crypto.js'
 import type { Envelope } from '../delivery.js'
@@ -38,7 +50,7 @@ import type { Envelope } from '../delivery.js'
 export const OWN_LOG = 'x-own-log/0.1'
 /** the family of this profile's versions: another version of it is not supported, anything else is malformed */
 const FAMILY = /^x-own-log\/\d+\.\d+$/
-/** no record of the closed form is larger than this in its canonical form: every member is bounded (a test builds the largest) */
+/** the bytes a record may have in its canonical form, signature included (UTF-8, as JCS writes it) */
 export const OWN_RECORD_BOUND = 4096
 
 export interface AdmitBody { device: string, keyAgreement: string, deviceId: string, attempt: string }
@@ -79,44 +91,69 @@ export const signingInput = (r: Unsigned | OwnRecord): Uint8Array => {
   return te.encode(jcs({ v, kind, group, parents, signer, body }))
 }
 /** A record's id. */
-export const recordId = async (r: Unsigned | OwnRecord, subtle?: SubtleCrypto): Promise<string> => 'own:' + await digestBytes(signingInput(r), subtle)
+export const recordId = async (r: Unsigned | OwnRecord, subtle?: SubtleCrypto): Promise<string> => { const bytes = signingInput(r); return 'own:' + await digestBytes(bytes, subtle) }
 /** Signs a record with the capability of its signer (a KeyProvider's `sign` under the signer's label). */
 export async function signRecord (r: Unsigned, sign: (bytes: Uint8Array) => Promise<Uint8Array>): Promise<OwnRecord> {
-  return { ...r, sig: 'z' + base58(await sign(signingInput(r))) } as OwnRecord
+  // read before anything waits, with a signature of the right length in its
+  // place: what is signed is the copy, and what comes back is what `read` takes
+  const draft = read({ ...r, sig: 'z' + '1'.repeat(64) })
+  if (draft.form !== 'ok') throw new TypeError(`own-log: not a record of ${OWN_LOG} (${draft.form})`)
+  const signed = { ...draft.record, sig: 'z' + base58(await sign(draft.bytes)) }
+  const done = read(signed)
+  if (done.form !== 'ok') throw new TypeError(`own-log: the signed record is not one (${done.form})`)
+  return done.record
 }
 /** The hash of an envelope as it was handed out: over its four members, canonically. */
 export const envelopeHash = async (e: Envelope, subtle?: SubtleCrypto): Promise<string> =>
   digestBytes(te.encode(jcs({ rkid: e.rkid, epk: e.epk, nonce: e.nonce, ciphertext: e.ciphertext })), subtle)
 
-/** The form of something handed in as a record: closed, bounded, of this
- *  profile (every member has a length, so the whole has one: OWN_RECORD_BOUND). `unsupported`: another version of this profile, which a later
- *  reader may take; it is kept and has no effect. Never throws. */
-export function formOf (x: unknown): 'ok' | 'unsupported' | 'malformed' {
-  try {
-    if (!isObj(x) || typeof x.v !== 'string') return 'malformed'
-    if (x.v !== OWN_LOG) return FAMILY.test(x.v) ? 'unsupported' : 'malformed'
-    if (!keysAre(x, 'v', 'kind', 'group', 'parents', 'signer', 'body', 'sig')) return 'malformed'
-    if (!digest(x.group) || !text(x.signer) || edRawOfAnchor(x.signer) === null || !text(x.sig, 128) || !isObj(x.body)) return 'malformed'
-    if (!Array.isArray(x.parents) || x.parents.length > 1 || !x.parents.every((p) => typeof p === 'string' && ID.test(p))) return 'malformed'
-    const b = x.body
-    if (x.kind === 'device.admit') {
-      if (x.parents.length !== 0 || !keysAre(b, 'device', 'keyAgreement', 'deviceId', 'attempt')) return 'malformed'
-      if (!text(b.device) || edRawOfAnchor(b.device) === null || !text(b.keyAgreement) || !text(b.deviceId, 64) || !text(b.attempt, 64)) return 'malformed'
-    } else if (x.kind === 'message.sent') {
-      if (x.parents.length !== 1 || !keysAre(b, 'act', 'contactId', 'digest', 'threadId', 'rkid', 'keyAgreement', 'envelope', 'expiresAt', 'mid', 'sentAt', 'text')) return 'malformed'
-      if (!text(b.act, 128) || !text(b.contactId) || !digest(b.digest) || !text(b.threadId, 64) || !text(b.rkid) || !text(b.keyAgreement) || !digest(b.envelope) || !Number.isSafeInteger(b.expiresAt) || (b.expiresAt as number) < 0 || !text(b.mid, 64) || !text(b.sentAt, 40) || !digest(b.text)) return 'malformed'
-    } else return 'malformed'
-    return 'ok'
-  } catch { return 'malformed' }
-}
+/** What `read` makes of something handed in as a record. */
+export type Read =
+  | { form: 'ok', record: OwnRecord, bytes: Uint8Array }
+  /** another version of this profile: not read further here; the caller keeps what it was handed, for a reader that knows the version */
+  | { form: 'unsupported' }
+  | { form: 'malformed' }
+  | { form: 'oversize' }
 
-async function signatureHolds (r: OwnRecord, subtle: SubtleCrypto): Promise<boolean> {
+/** Reads something handed in as a record, once, for everything that
+ *  follows: a copy of it in the closed form of this profile, with the
+ *  canonical bytes that are signed. What cannot be written canonically, or
+ *  is larger than the bound in its canonical form with its signature, is
+ *  not a record. Synchronous: nothing of the caller's is read after this
+ *  returns. Never throws. The one way in, for `judge` and for `signRecord`. */
+export function read (x: unknown): Read {
+  try {
+    if (!isObj(x) || typeof x.v !== 'string') return { form: 'malformed' }
+    if (x.v !== OWN_LOG) return { form: FAMILY.test(x.v) ? 'unsupported' : 'malformed' }
+    // the copy, through the canonical form: what cannot be written so (a lone surrogate, a number that is none) ends here
+    const whole = jcs(x)
+    const c = JSON.parse(whole) as Record<string, unknown>
+    if (!keysAre(c, 'v', 'kind', 'group', 'parents', 'signer', 'body', 'sig')) return { form: 'malformed' }
+    if (!digest(c.group) || !text(c.signer) || edRawOfAnchor(c.signer) === null || !text(c.sig, 128) || !isObj(c.body)) return { form: 'malformed' }
+    if (!Array.isArray(c.parents) || c.parents.length > 1 || !c.parents.every((p) => typeof p === 'string' && ID.test(p))) return { form: 'malformed' }
+    const b = c.body
+    if (c.kind === 'device.admit') {
+      if (c.parents.length !== 0 || !keysAre(b, 'device', 'keyAgreement', 'deviceId', 'attempt')) return { form: 'malformed' }
+      if (!text(b.device) || edRawOfAnchor(b.device) === null || !text(b.keyAgreement) || !text(b.deviceId, 64) || !text(b.attempt, 64)) return { form: 'malformed' }
+    } else if (c.kind === 'message.sent') {
+      if (c.parents.length !== 1 || !keysAre(b, 'act', 'contactId', 'digest', 'threadId', 'rkid', 'keyAgreement', 'envelope', 'expiresAt', 'mid', 'sentAt', 'text')) return { form: 'malformed' }
+      if (!text(b.act, 128) || !text(b.contactId) || !digest(b.digest) || !text(b.threadId, 64) || !text(b.rkid) || !text(b.keyAgreement) || !digest(b.envelope) || !Number.isSafeInteger(b.expiresAt) || (b.expiresAt as number) < 0 || !text(b.mid, 64) || !text(b.sentAt, 40) || !digest(b.text)) return { form: 'malformed' }
+    } else return { form: 'malformed' }
+    if (te.encode(whole).length > OWN_RECORD_BOUND) return { form: 'oversize' }
+    const record = c as unknown as OwnRecord
+    return { form: 'ok', record, bytes: signingInput(record) }
+  } catch { return { form: 'malformed' } }
+}
+/** The form alone (`read`). */
+export const formOf = (x: unknown): Read['form'] => read(x).form
+
+async function signatureHolds (r: OwnRecord, bytes: Uint8Array, subtle: SubtleCrypto): Promise<boolean> {
   try {
     const raw = edRawOfAnchor(r.signer)
     const sig = r.sig[0] === 'z' ? fromBase58(r.sig.slice(1)) : null
     if (!raw || !sig || sig.length !== 64 || 'z' + base58(sig) !== r.sig) return false
     const key = await subtle.importKey('raw', raw as BufferSource, { name: 'Ed25519' }, false, ['verify'])
-    return await subtle.verify({ name: 'Ed25519' }, key, sig as BufferSource, signingInput(r) as BufferSource)
+    return await subtle.verify({ name: 'Ed25519' }, key, sig as BufferSource, bytes as BufferSource)
   } catch { return false }
 }
 
@@ -130,8 +167,8 @@ export type Verdict =
   | { status: 'held', why: 'missing-parent' | 'unsupported' }
   /** valid by itself and contradicted by another valid record: neither has an effect */
   | { status: 'conflict', why: 'device' | 'act' | 'document' }
-  | { status: 'invalid', why: 'malformed' | 'other-group' | 'signature' | 'not-the-founder' | 'unbound-writer' }
-  /** the same record again, later in what was handed in */
+  | { status: 'invalid', why: 'malformed' | 'oversize' | 'other-group' | 'signature' | 'not-the-founder' | 'unbound-writer' }
+  /** a record that stands, handed in again */
   | { status: 'duplicate' }
 
 export interface Judged {
@@ -146,28 +183,29 @@ export interface Judged {
 /** Judges a set of records against the root. A pure function of the set:
  *  the same records in any order give the same verdict for each. */
 export async function judge (root: OwnRoot, handedIn: readonly unknown[], subtle: SubtleCrypto = globalThis.crypto.subtle): Promise<Judged> {
+  // everything handed in is read now, before anything waits: from here on only the copies are used
+  const reads = handedIn.map((x) => read(x))
   const verdicts: Judged['verdicts'] = []
+  // 1 — each rendering by itself: the form, the community, the signature, who may sign an admission.
+  // Only what stands by itself is known by its id: a rendering whose signature does not hold takes
+  // nothing from one that does
   const first = new Map<string, { r: OwnRecord, at: number }>()
-  for (const [i, x] of handedIn.entries()) {
-    const form = formOf(x)
-    if (form === 'unsupported') { verdicts.push({ id: null, verdict: { status: 'held', why: 'unsupported' } }); continue }
-    if (form !== 'ok') { verdicts.push({ id: null, verdict: { status: 'invalid', why: 'malformed' } }); continue }
-    // a copy: what is judged is not what the caller still holds
-    const r = JSON.parse(jcs(x)) as OwnRecord
-    const id = await recordId(r, subtle)
-    if (first.has(id)) { verdicts.push({ id, verdict: { status: 'duplicate' } }); continue }
+  const standing = new Map<string, OwnRecord>()
+  for (const [i, x] of reads.entries()) {
+    if (x.form === 'unsupported') { verdicts.push({ id: null, verdict: { status: 'held', why: 'unsupported' } }); continue }
+    if (x.form !== 'ok') { verdicts.push({ id: null, verdict: { status: 'invalid', why: x.form } }); continue }
+    const r = x.record
+    const id = 'own:' + await digestBytes(x.bytes, subtle)
+    const fault: Verdict | null = r.group !== root.group ? { status: 'invalid', why: 'other-group' }
+      : !(await signatureHolds(r, x.bytes, subtle)) ? { status: 'invalid', why: 'signature' }
+        : r.kind === 'device.admit' && r.signer !== root.founder ? { status: 'invalid', why: 'not-the-founder' } : null
+    if (fault !== null) { verdicts.push({ id, verdict: fault }); continue }
+    if (standing.has(id)) { verdicts.push({ id, verdict: { status: 'duplicate' } }); continue }
     first.set(id, { r, at: i })
+    standing.set(id, r)
     verdicts.push({ id, verdict: { status: 'valid' } })   // provisional
   }
   const set = (id: string, verdict: Verdict): void => { verdicts[first.get(id)!.at].verdict = verdict }
-  // 1 — each record by itself: the community, the signature, who may sign an admission
-  const standing = new Map<string, OwnRecord>()
-  for (const [id, { r }] of first) {
-    if (r.group !== root.group) { set(id, { status: 'invalid', why: 'other-group' }); continue }
-    if (!(await signatureHolds(r, subtle))) { set(id, { status: 'invalid', why: 'signature' }); continue }
-    if (r.kind === 'device.admit' && r.signer !== root.founder) { set(id, { status: 'invalid', why: 'not-the-founder' }); continue }
-    standing.set(id, r)
-  }
   // 2 — admissions: one per device id and one per device key, or none of them
   const admits = [...standing].filter(([, r]) => r.kind === 'device.admit') as Array<[string, Extract<OwnRecord, { kind: 'device.admit' }>]>
   const contradicted = new Set<string>()
@@ -184,7 +222,7 @@ export async function judge (root: OwnRoot, handedIn: readonly unknown[], subtle
   for (const [id, r] of standing) {
     if (r.kind !== 'message.sent') continue
     const parent = r.parents[0]
-    if (!first.has(parent)) { set(id, { status: 'held', why: 'missing-parent' }); continue }
+    if (!standing.has(parent)) { set(id, { status: 'held', why: 'missing-parent' }); continue }
     if (devices[r.signer]?.admit !== parent) { set(id, { status: 'invalid', why: 'unbound-writer' }); continue }
     sents.push([id, r])
   }

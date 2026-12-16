@@ -742,6 +742,7 @@
   "formOf",
   "judge",
   "ownRootOf",
+  "read",
   "recordId",
   "signRecord",
   "signingInput"
