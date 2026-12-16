@@ -194,7 +194,7 @@
 import { MESSAGE_LIFETIME_MS } from './message.js';
 import { jcs } from './core.js';
 import { triasOf } from './state.js';
-import { ADMISSION_BOUND, anchorSet, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js';
+import { ADMISSION_BOUND, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js';
 import { classOfDuty, classOnId, hasArtifact, onFor, owedOn } from './trust/duties.js';
 import { CONTINUITY_MAPPING_TYPE, CONTINUITY_PROBE_TYPE, KEPT_PROBE_MS } from './trust/continuity.js';
 import { PROBE_CHUNK } from './continuity.js';
@@ -370,6 +370,17 @@ export function stateViolations(state) {
         v.push({ invariant: 'login-state', detail });
     const contacts = Object.values(state.contacts);
     const positions = new Set();
+    // the entries that hold an anchor head, by the relationships they stand behind: read once for the head rule
+    const headed = new Map();
+    for (const c of contacts)
+        if (c.anchorHead !== null)
+            for (const id of c.relIds) {
+                const at = headed.get(id);
+                if (at)
+                    at.push(c.id);
+                else
+                    headed.set(id, [c.id]);
+            }
     for (const c of contacts) {
         if (!c.relIds.length || new Set(c.relIds).size !== c.relIds.length)
             v.push({ invariant: 'entries', detail: `${c.id}: relIds ${jcs(c.relIds)} empty or repeated` });
@@ -386,7 +397,7 @@ export function stateViolations(state) {
             if (big(c.pos) >= big(state.entryOrder.nextPos))
                 v.push({ invariant: 'entries', detail: `${c.id}: position ${c.pos} not below nextPos ${state.entryOrder.nextPos}` });
         }
-        headViolations(v, state, c);
+        headViolations(v, state, c, headed);
     }
     const holdersOf = new Map();
     for (const c of contacts)
@@ -475,12 +486,12 @@ export function stateViolations(state) {
  *  relationships: where they hold a head, it holds one, and of the heads
  *  they know (held or linked) it holds a newest of those held or the
  *  newest of all. */
-function headViolations(v, state, c) {
+function headViolations(v, state, c, headed) {
     const all = entryRelationships(state, c);
     const rels = feeding(state, c);
     if (all.length !== rels.length || all.length !== c.relIds.length)
         return;
-    const heldBeside = (r) => r.heldCounterpartHead !== null && Object.values(state.contacts).some((o) => o.id !== c.id && o.relIds.includes(r.id) && o.anchorHead !== null);
+    const heldBeside = (r) => r.heldCounterpartHead !== null && (headed.get(r.id) ?? []).some((id) => id !== c.id);
     const read = rels.filter((r) => !heldBeside(r));
     const newest = newestHeads(read);
     // with a relationship set aside, the entry may hold a head the relationships read know nothing of (the one
@@ -489,12 +500,14 @@ function headViolations(v, state, c) {
     // (a newest one of the heads they hold, as without anything set aside, or the newest of all they know: a
     // relationship united from two holds the head of the side that leads it and the links of both, so the entry
     // may stand on the head held or on one the relationship only knows by a link)
-    const known = [...new Set(read.flatMap((r) => [...anchorSet(r)]))];
+    // (a head they know is the newest of all exactly where no link of theirs leads on from it, and one that a link
+    // leads on from is one they know)
+    const followed = (h) => read.some((r) => r.links.some((l) => l.prev === h && l.next !== h));
     const broken = read.length === rels.length
         ? (!newest.length ? c.anchorHead !== null : (c.anchorHead === null || !newest.includes(c.anchorHead)))
         : c.anchorHead === null
             ? newest.length > 0
-            : known.includes(c.anchorHead) && !newest.includes(c.anchorHead) && !newestOf(known, read.flatMap((r) => r.links)).includes(c.anchorHead);
+            : !newest.includes(c.anchorHead) && followed(c.anchorHead);
     if (broken) {
         v.push({ invariant: 'head', detail: `${c.id}: anchor head ${c.anchorHead} is not among the newest heads ${jcs(newest)} of its relationships` });
     }
