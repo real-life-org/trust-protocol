@@ -11,6 +11,15 @@
 // versions and the codec are independent; a migration never re-issues
 // stored documents, outbound or acks.
 //
+// Codec 10 is the format of 0.44.0: codec 9 plus the feature `adopted`
+// of an outbox item (a document another device of the same person sealed
+// and handed out, held here to judge the counterpart's acknowledgement and
+// never handed out: one attempt, no retry time, one submitted step, no
+// accepted or awaiting-transport step). MIGRATIONS[9] only sets the
+// version. Its fixtures are lib/test/fixtures/state-v10*.json
+// (test/fixtures/gen-state-v10.mjs); those of codec 9 are kept as written
+// and decode through the migration.
+//
 // Codec 5 is the format of 0.13.0: codec 4 plus the group's authority log
 // at stage 1 (access/log.ts), its phase and its open sync requests, and
 // the events of joining and leaving.
@@ -53,6 +62,7 @@ export const CODEC = 10
  * 8 → 9: every tuple gets `candidates`, read from its prior-candidate set
  * (candidatesBefore9), and `probeIn.kept: null`: a probe completed before
  * was matched and dropped, and no migration brings it back.
+ * 9 → 10 is the version alone: codec 10 only adds an optional field.
  */
 export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.freeze({
   3: (state: any) => ({ ...state, codec: 4 }),

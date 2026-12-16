@@ -1059,8 +1059,16 @@ export function transitionViolations(before, after, op) {
         if (!was) {
             if (it.history.length !== 1 || it.history[0].status !== 'submitted')
                 v.push({ invariant: 'outbox', detail: `${digest}: a new item starts submitted` });
+            if (it.adopted === true && (it.attempt !== 1 || it.nextAttemptAt !== undefined))
+                v.push({ invariant: 'outbox', detail: `${digest}: an adopted item starts with a retry` });
             continue;
         }
+        // an adopted item stays one, and is never handed out here: no second
+        // submission, no retry time, nothing the own transport reports
+        if ((it.adopted === true) !== (was.adopted === true))
+            v.push({ invariant: 'outbox', detail: `${digest}: adopted changed` });
+        if (it.adopted === true && (it.attempt !== 1 || it.nextAttemptAt !== undefined || it.history.filter((s) => s.status === 'submitted').length !== 1 || it.history.some((s) => s.status === 'accepted' || s.status === 'awaiting-transport')))
+            v.push({ invariant: 'outbox', detail: `${digest}: an adopted item was handed out or reported` });
         const n = (x) => x.history.filter((s) => s.status === 'accepted').length;
         if (n(it) > n(was) && op.kind !== 'report')
             v.push({ invariant: 'outbox', detail: `${digest}: accepted without a report (${op.kind})` });

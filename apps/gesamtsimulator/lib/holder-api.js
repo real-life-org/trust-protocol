@@ -52,6 +52,7 @@
 //   unblock(contactId, opts)                  message.block {blocked: false}  human
 //   recover({when})                           trust.recover          not human
 //   takeMessages(ids, {when})                 message.take           not human
+//   adoptSentMessage(sent, {when})            message.adopt          not human (experimental)
 // and the read deviceKey(name, contextLabel): the device key of a held,
 // unrevoked name under an own anchor context (identity-state.ts).
 // A missing actId is refused at runtime as actid-missing.
@@ -197,6 +198,7 @@ export async function createHolder(ports, opts = {}) {
         introduce: (requesterId, targetId, o) => human(INTRODUCTION_COMMANDS.introduce, o?.label === undefined ? { requesterId, targetId } : { requesterId, targetId, label: o.label }, o),
         sendMessage: (contactId, text, o) => human(MESSAGE_COMMANDS.send, o?.replyTo === undefined ? { contactId, text } : { contactId, text, replyTo: o.replyTo }, o),
         takeMessages: (ids, o) => engine.act(MESSAGE_COMMANDS.take, { ids }, o?.when),
+        adoptSentMessage: (sent, o) => engine.act(MESSAGE_COMMANDS.adopt, sent, o?.when),
         block: (contactId, o) => human(MESSAGE_COMMANDS.block, { contactId, blocked: true, ...mark(o) }, o),
         unblock: (contactId, o) => human(MESSAGE_COMMANDS.block, { contactId, blocked: false, ...mark(o) }, o),
         addDevice: (name, o) => human(IDENTITY_COMMANDS.addDevice, { name }, o),

@@ -50,6 +50,7 @@
 //   unblock(contactId, opts)                  message.block {blocked: false}  human
 //   recover({when})                           trust.recover          not human
 //   takeMessages(ids, {when})                 message.take           not human
+//   adoptSentMessage(sent, {when})            message.adopt          not human (experimental)
 // and the read deviceKey(name, contextLabel): the device key of a held,
 // unrevoked name under an own anchor context (identity-state.ts).
 // A missing actId is refused at runtime as actid-missing.
