@@ -349,9 +349,7 @@ export function stateViolations (state: Readonly<HolderState>): Violation[] {
   for (const detail of loginViolations(state.logins)) v.push({ invariant: 'login-state', detail })
   const contacts = Object.values(state.contacts)
   const positions = new Set<string>()
-  // the entries that hold an anchor head, by the relationships they stand behind: read once for the head rule
-  const headed = new Map<string, string[]>()
-  for (const c of contacts) if (c.anchorHead !== null) for (const id of c.relIds) { const at = headed.get(id); if (at) at.push(c.id); else headed.set(id, [c.id]) }
+  const shared = sharedRelationships(state)
   for (const c of contacts) {
     if (!c.relIds.length || new Set(c.relIds).size !== c.relIds.length) v.push({ invariant: 'entries', detail: `${c.id}: relIds ${jcs(c.relIds)} empty or repeated` })
     for (const id of c.relIds) {
@@ -363,7 +361,7 @@ export function stateViolations (state: Readonly<HolderState>): Violation[] {
       positions.add(c.pos)
       if (big(c.pos) >= big(state.entryOrder.nextPos)) v.push({ invariant: 'entries', detail: `${c.id}: position ${c.pos} not below nextPos ${state.entryOrder.nextPos}` })
     }
-    headViolations(v, state, c, headed)
+    if (!c.relIds.some((id) => shared.has(id))) headViolations(v, state, c)
   }
   const holdersOf = new Map<string, string[]>()
   for (const c of contacts) for (const id of c.relIds) holdersOf.set(id, [...(holdersOf.get(id) ?? []), c.id])
@@ -419,44 +417,32 @@ export function stateViolations (state: Readonly<HolderState>): Violation[] {
   return v
 }
 
-/** 6560 for an entry all of whose relationships feed it. A relationship
- *  that stands behind another entry too (2145) and holds a head, where
- *  that other entry holds an anchor head, is not read: the entry a
+/** The relationships that stand behind more than one entry (2145). */
+function sharedRelationships (state: Readonly<HolderState>): Set<string> {
+  const seen = new Set<string>(), shared = new Set<string>()
+  for (const c of Object.values(state.contacts)) for (const id of c.relIds) { if (seen.has(id)) shared.add(id); else seen.add(id) }
+  return shared
+}
+
+/** 6560 for an entry all of whose relationships feed it: it holds a
+ *  newest head of its relationships, and none where they hold none.
+ *
+ *  As a rule of every state this holds only for an entry none of whose
+ *  relationships stands behind another entry too (2145). The entry such a
  *  relationship feeds follows its leading tuple (2146), and a head that
  *  moves without a verification (trust/unite.ts lead) leaves every entry
- *  the anchor head verified for it. For which of the entries behind it a
- *  relationship's head was verified no single state says: the other entry
- *  may hold that head, one that follows it, or one that neither follows
- *  nor precedes it and came from a relationship of its own. That a head
- *  move changes no entry's anchor head is a statement about two states
- *  (test/trust-unite.test.mjs compares them). A shared relationship that
- *  holds no head sets nothing aside. The entry is then held to its other
- *  relationships: where they hold a head, it holds one, and of the heads
- *  they know (held or linked) it holds a newest of those held or the
- *  newest of all. */
-function headViolations (v: Violation[], state: Readonly<HolderState>, c: Readonly<Contact>, headed: ReadonlyMap<string, readonly string[]>): void {
+ *  the anchor head verified for it: the entry it feeds from then on may
+ *  hold an older head, one that follows the relationship's, one that
+ *  neither follows nor precedes it, or none, and no single state says
+ *  which of these is right. For those entries the rule is one of a commit
+ *  (transitionViolations): an entry whose anchor head a commit changes
+ *  holds a newest head of its relationships after it. */
+function headViolations (v: Violation[], state: Readonly<HolderState>, c: Readonly<Contact>): void {
   const all = entryRelationships(state, c)
   const rels = feeding(state, c)
   if (all.length !== rels.length || all.length !== c.relIds.length) return
-  const heldBeside = (r: Readonly<Relationship>): boolean =>
-    r.heldCounterpartHead !== null && (headed.get(r.id) ?? []).some((id) => id !== c.id)
-  const read = rels.filter((r) => !heldBeside(r))
-  const newest = newestHeads(read)
-  // with a relationship set aside, the entry may hold a head the relationships read know nothing of (the one
-  // verified for it on the relationship set aside); of the heads they do know, it holds a newest one, and it
-  // holds one where they hold any
-  // (a newest one of the heads they hold, as without anything set aside, or the newest of all they know: a
-  // relationship united from two holds the head of the side that leads it and the links of both, so the entry
-  // may stand on the head held or on one the relationship only knows by a link)
-  // (a head they know is the newest of all exactly where no link of theirs leads on from it, and one that a link
-  // leads on from is one they know)
-  const followed = (h: string): boolean => read.some((r) => r.links.some((l) => l.prev === h && l.next !== h))
-  const broken = read.length === rels.length
-    ? (!newest.length ? c.anchorHead !== null : (c.anchorHead === null || !newest.includes(c.anchorHead)))
-    : c.anchorHead === null
-      ? newest.length > 0
-      : !newest.includes(c.anchorHead) && followed(c.anchorHead)
-  if (broken) {
+  const newest = newestHeads(rels)
+  if (!newest.length ? c.anchorHead !== null : (c.anchorHead === null || !newest.includes(c.anchorHead))) {
     v.push({ invariant: 'head', detail: `${c.id}: anchor head ${c.anchorHead} is not among the newest heads ${jcs(newest)} of its relationships` })
   }
 }
@@ -740,6 +726,15 @@ function seqInTransition (v: Violation[], where: string, b: Readonly<{ hwm: stri
 /** The invariants of one commit from `before` to `after` by `op` (see the header). */
 export function transitionViolations (before: Readonly<HolderState>, after: Readonly<HolderState>, op: CommitOp): Violation[] {
   const v: Violation[] = []
+  // 6560 behind a relationship two entries share (2145): an anchor head set in this commit is a newest head of
+  // the entry's relationships (the state rule does not read these entries, see headViolations)
+  {
+    const shared = sharedRelationships(after)
+    for (const c of Object.values(after.contacts)) {
+      const was = Object.hasOwn(before.contacts, c.id) ? before.contacts[c.id] : undefined
+      if (was && was.anchorHead !== c.anchorHead && c.relIds.some((id) => shared.has(id))) headViolations(v, after, c)
+    }
+  }
   // the encounter (5.3, 5.5, 5.6): records only grow and a credential once
   // held in a direction stays; a challenge leaves only into a record or aged
   for (const [own, r] of Object.entries(before.encounter.records)) {
