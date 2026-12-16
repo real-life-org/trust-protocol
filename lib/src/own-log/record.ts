@@ -98,7 +98,9 @@ export async function signRecord (r: Unsigned, sign: (bytes: Uint8Array) => Prom
   // place: what is signed is the copy, and what comes back is what `read` takes
   const draft = read({ ...r, sig: 'z' + '1'.repeat(64) })
   if (draft.form !== 'ok') throw new TypeError(`own-log: not a record of ${OWN_LOG} (${draft.form})`)
-  const signed = { ...draft.record, sig: 'z' + base58(await sign(draft.bytes)) }
+  const sig = await sign(draft.bytes)
+  if (!(sig instanceof Uint8Array) || sig.length !== 64) throw new TypeError('own-log: the signer gave no Ed25519 signature')
+  const signed = { ...draft.record, sig: 'z' + base58(new Uint8Array(sig)) }
   const done = read(signed)
   if (done.form !== 'ok') throw new TypeError(`own-log: the signed record is not one (${done.form})`)
   return done.record
@@ -123,11 +125,13 @@ export type Read =
  *  returns. Never throws. The one way in, for `judge` and for `signRecord`. */
 export function read (x: unknown): Read {
   try {
-    if (!isObj(x) || typeof x.v !== 'string') return { form: 'malformed' }
-    if (x.v !== OWN_LOG) return { form: FAMILY.test(x.v) ? 'unsupported' : 'malformed' }
-    // the copy, through the canonical form: what cannot be written so (a lone surrogate, a number that is none) ends here
+    // the copy first, through the canonical form: what cannot be written so
+    // (a lone surrogate, a number that is none) ends here, and everything
+    // below, the version included, is read from the copy alone
     const whole = jcs(x)
-    const c = JSON.parse(whole) as Record<string, unknown>
+    const c: unknown = JSON.parse(whole)
+    if (!isObj(c) || typeof c.v !== 'string') return { form: 'malformed' }
+    if (c.v !== OWN_LOG) return { form: FAMILY.test(c.v) ? 'unsupported' : 'malformed' }
     if (!keysAre(c, 'v', 'kind', 'group', 'parents', 'signer', 'body', 'sig')) return { form: 'malformed' }
     if (!digest(c.group) || !text(c.signer) || edRawOfAnchor(c.signer) === null || !text(c.sig, 128) || !isObj(c.body)) return { form: 'malformed' }
     if (!Array.isArray(c.parents) || c.parents.length > 1 || !c.parents.every((p) => typeof p === 'string' && ID.test(p))) return { form: 'malformed' }
@@ -184,6 +188,7 @@ export interface Judged {
  *  the same records in any order give the same verdict for each. */
 export async function judge (root: OwnRoot, handedIn: readonly unknown[], subtle: SubtleCrypto = globalThis.crypto.subtle): Promise<Judged> {
   // everything handed in is read now, before anything waits: from here on only the copies are used
+  const group = String(root?.group), founder = String(root?.founder)
   const reads = handedIn.map((x) => read(x))
   const verdicts: Judged['verdicts'] = []
   // 1 — each rendering by itself: the form, the community, the signature, who may sign an admission.
@@ -196,9 +201,9 @@ export async function judge (root: OwnRoot, handedIn: readonly unknown[], subtle
     if (x.form !== 'ok') { verdicts.push({ id: null, verdict: { status: 'invalid', why: x.form } }); continue }
     const r = x.record
     const id = 'own:' + await digestBytes(x.bytes, subtle)
-    const fault: Verdict | null = r.group !== root.group ? { status: 'invalid', why: 'other-group' }
+    const fault: Verdict | null = r.group !== group ? { status: 'invalid', why: 'other-group' }
       : !(await signatureHolds(r, x.bytes, subtle)) ? { status: 'invalid', why: 'signature' }
-        : r.kind === 'device.admit' && r.signer !== root.founder ? { status: 'invalid', why: 'not-the-founder' } : null
+        : r.kind === 'device.admit' && r.signer !== founder ? { status: 'invalid', why: 'not-the-founder' } : null
     if (fault !== null) { verdicts.push({ id, verdict: fault }); continue }
     if (standing.has(id)) { verdicts.push({ id, verdict: { status: 'duplicate' } }); continue }
     first.set(id, { r, at: i })

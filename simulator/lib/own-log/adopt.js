@@ -10,8 +10,20 @@ export function ownRootOf(state) {
     const founder = state.groups[c.genesis].memberAnchor;
     return typeof founder === 'string' ? { group: c.genesis, founder } : null;
 }
-const isEnvelope = (e) => e !== null && typeof e === 'object' && !Array.isArray(e)
-    && ['rkid', 'epk', 'nonce', 'ciphertext'].every((k) => typeof e[k] === 'string');
+/** A copy of the four members of something handed in as an envelope, each
+ *  read once, or null where one of them is no string. */
+function envelopeCopy(e) {
+    try {
+        if (e === null || typeof e !== 'object' || Array.isArray(e))
+            return null;
+        const x = e;
+        const c = { rkid: x.rkid, epk: x.epk, nonce: x.nonce, ciphertext: x.ciphertext };
+        return typeof c.rkid === 'string' && typeof c.epk === 'string' && typeof c.nonce === 'string' && typeof c.ciphertext === 'string' ? c : null;
+    }
+    catch {
+        return null;
+    }
+}
 /** Judges the records and has the holder adopt every sent record with an
  *  effect whose envelope is among `envelopes` (looked up by its hash, never
  *  by position or by what it says of itself). Returns the judgement and
@@ -24,8 +36,8 @@ const isEnvelope = (e) => e !== null && typeof e === 'object' && !Array.isArray(
  *  what is handed in together. */
 export async function adoptJudged(holder, root, records, envelopes, when, subtle = globalThis.crypto.subtle) {
     // copies of everything before anything waits: the envelope that is hashed is the one that is handed on
-    const copies = envelopes.filter(isEnvelope).map((e) => ({ rkid: e.rkid, epk: e.epk, nonce: e.nonce, ciphertext: e.ciphertext }));
-    const fixedRoot = { group: String(root.group), founder: String(root.founder) };
+    const copies = envelopes.map(envelopeCopy).filter((e) => e !== null);
+    const fixedRoot = { group: String(root?.group), founder: String(root?.founder) };
     const stock = [...records];
     const judged = await judge(fixedRoot, stock, subtle);
     const byHash = new Map();

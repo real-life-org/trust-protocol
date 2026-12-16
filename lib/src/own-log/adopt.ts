@@ -30,8 +30,16 @@ export type AdoptOutcome =
 /** What the holder is asked for. */
 interface Adopter { adoptSentMessage: (sent: { contactId: string, digest: string, threadId: string, rkid: string, envelope: Envelope, expiresAt: Millis }, opts: { when: Millis }) => Promise<ActResult> }
 
-const isEnvelope = (e: unknown): e is Envelope => e !== null && typeof e === 'object' && !Array.isArray(e)
-  && (['rkid', 'epk', 'nonce', 'ciphertext'] as const).every((k) => typeof (e as Record<string, unknown>)[k] === 'string')
+/** A copy of the four members of something handed in as an envelope, each
+ *  read once, or null where one of them is no string. */
+function envelopeCopy (e: unknown): Envelope | null {
+  try {
+    if (e === null || typeof e !== 'object' || Array.isArray(e)) return null
+    const x = e as Record<string, unknown>
+    const c = { rkid: x.rkid, epk: x.epk, nonce: x.nonce, ciphertext: x.ciphertext }
+    return typeof c.rkid === 'string' && typeof c.epk === 'string' && typeof c.nonce === 'string' && typeof c.ciphertext === 'string' ? c as Envelope : null
+  } catch { return null }
+}
 
 /** Judges the records and has the holder adopt every sent record with an
  *  effect whose envelope is among `envelopes` (looked up by its hash, never
@@ -45,8 +53,8 @@ const isEnvelope = (e: unknown): e is Envelope => e !== null && typeof e === 'ob
  *  what is handed in together. */
 export async function adoptJudged (holder: Adopter, root: OwnRoot, records: readonly unknown[], envelopes: readonly unknown[], when: Millis, subtle: SubtleCrypto = globalThis.crypto.subtle): Promise<{ judged: Judged, outcomes: AdoptOutcome[] }> {
   // copies of everything before anything waits: the envelope that is hashed is the one that is handed on
-  const copies: Envelope[] = envelopes.filter(isEnvelope).map((e) => ({ rkid: e.rkid, epk: e.epk, nonce: e.nonce, ciphertext: e.ciphertext }))
-  const fixedRoot: OwnRoot = { group: String(root.group), founder: String(root.founder) }
+  const copies = envelopes.map(envelopeCopy).filter((e): e is Envelope => e !== null)
+  const fixedRoot: OwnRoot = { group: String(root?.group), founder: String(root?.founder) }
   const stock = [...records]
   const judged = await judge(fixedRoot, stock, subtle)
   const byHash = new Map<string, Envelope>()
