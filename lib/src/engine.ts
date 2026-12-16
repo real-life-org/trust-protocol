@@ -353,6 +353,10 @@ export interface IdentityRename { from: string[], to: string, rkids: string[] | 
 export interface Applied {
   state: HolderState
   outbound?: OutboundDraft[]
+  /** documents another device of the same person sealed and handed out:
+   *  the engine files each in the outbox as `adopted` (state.ts) and never
+   *  hands it out, in this result or later. Not journaled with the act. */
+  adopted?: OutboundDraft[]
   events?: EventDraft[]
   duties?: Duty[]
   renames?: IdentityRename[]
@@ -1343,6 +1347,7 @@ class HolderEngine implements Engine {
         return refusal
       }
       const drafts = r.outbound ?? []
+      const adopted = r.adopted ?? []
       const eventDrafts = r.events ?? []
       const newDuties = r.duties ?? []
       const emit = r.emit ?? []
@@ -1351,7 +1356,7 @@ class HolderEngine implements Engine {
       // work it opened or unblocked, the app's cue to call resume
       const wake = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, r.state, newDuties, at))
       const extra = { ...(wake !== undefined ? { nextDueAt: wake } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) }
-      if (!def.human && r.state === state && !r.renames?.length && at === state.lastWhen && !drafts.length && !eventDrafts.length && !newDuties.length && !emit.length) {
+      if (!def.human && r.state === state && !r.renames?.length && at === state.lastWhen && !drafts.length && !adopted.length && !eventDrafts.length && !newDuties.length && !emit.length) {
         return { ok: true, outbound: [...release], events: [], ...extra }
       }
       const seq = inc(state.commitSeq)
@@ -1367,6 +1372,18 @@ class HolderEngine implements Engine {
           type: o.type, threadId: o.threadId, recipient: o.recipient, envelope: o.envelope, attempt: 1,
           history: [{ status: 'submitted', at, attempt: 1 }], nextAttemptAt: dueAt(at, this.#policy.backoff(1)),
           ...(life !== undefined ? { expiresAt: life } : {}),
+        }
+      }
+      // an adopted document: in the outbox from now on, as submitted once (by
+      // the device that sent it), with no retry time; never in `outbound`
+      for (const o of adopted) {
+        if (Object.hasOwn(outbox, o.digest)) throw new Error(`engine: adopted ${o.digest} is already in the outbox`)
+        if (o.expiresAt !== undefined && (!Number.isSafeInteger(o.expiresAt) || o.expiresAt <= at)) throw new Error(`engine: adopted ${o.digest} expires at ${o.expiresAt}, not after ${at}`)
+        outbox[o.digest] = {
+          type: o.type, threadId: o.threadId, recipient: o.recipient, envelope: o.envelope, attempt: 1,
+          history: [{ status: 'submitted', at, attempt: 1 }],
+          ...(o.expiresAt !== undefined ? { expiresAt: o.expiresAt } : {}),
+          adopted: true,
         }
       }
       const duties: Record<string, Duty> = { ...r.state.duties }
@@ -1388,6 +1405,8 @@ class HolderEngine implements Engine {
         const soon = (t: Millis | null | undefined): void => { if (t !== undefined && t !== null) full = full === undefined ? t : Math.min(full, t) }
         // each document's first retry or its send deadline, whichever comes first
         for (const o of outbound) { soon(outbox[o.digest].nextAttemptAt); soon(notAfterOf(outbox[o.digest], this.#policy.horizonMs)) }
+        // an adopted document: its send deadline (it has no retry)
+        for (const o of adopted) soon(notAfterOf(outbox[o.digest], this.#policy.horizonMs))
       }
       const fullExtra = { ...(full !== undefined ? { nextDueAt: full } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) }
       if (this.#check) {
@@ -1682,6 +1701,8 @@ class HolderEngine implements Engine {
           // never re-emitted: an accepted item (the service has it) and one the
           // adapter holds (awaiting-transport, until it reports again)
           if (trias === 'accepted' || it.history[it.history.length - 1]?.status === 'awaiting-transport') continue
+          // nor an adopted one, ever: another device handed it out (state.ts)
+          if (it.adopted === true) continue
           // a type its module re-issues itself is never reproduced (Trust 6710)
           if (ownRetries().has(it.type)) continue
           if (it.nextAttemptAt !== undefined && it.nextAttemptAt > when) { due(it.nextAttemptAt); continue }
@@ -1853,6 +1874,9 @@ class HolderEngine implements Engine {
           return { state: { ...state, effects: { ...state.effects, [eff]: { ...e, ack } } } }
         }
         const it = state.outbox[report.digest]
+        // an adopted document was never handed to this holder's transport: a
+        // report of it is of nothing this holder gave out
+        if (it.adopted === true) return { ok: false, code: 'unknown-digest' }
         const trias = triasOf(it)
         const had = (s: OutboxStep['status']): boolean => it.history.some((x) => x.status === s)
         const same = { state: state as HolderState }
@@ -2346,6 +2370,8 @@ function transportEntryOf (state: Readonly<HolderState>, kind: 'document' | 'ack
   if (kind === 'document') {
     if (!Object.hasOwn(state.outbox, digest)) return null
     const it = state.outbox[digest]
+    // an adopted document is nothing this holder keeps for transport
+    if (it.adopted === true) return null
     const trias = triasOf(it)
     if (trias !== 'submitted') return null
     const notAfter = notAfterOf(it, horizonMs)
@@ -2386,7 +2412,7 @@ function answerableEntries (state: Readonly<HolderState>, _when: Millis, live: (
   const out: AnswerableEntry[] = []
   for (const d of Object.keys(state.outbox).sort()) {
     const it = state.outbox[d]
-    if (triasOf(it) !== 'accepted' || !live(it)) continue
+    if (it.adopted === true || triasOf(it) !== 'accepted' || !live(it)) continue
     out.push(structuredClone({ digest: d, kind: 'document' as const, envelope: it.envelope, recipient: it.recipient, since: it.history[0].at, held: heldOf(it) }))
   }
   return out

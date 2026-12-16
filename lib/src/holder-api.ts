@@ -124,6 +124,7 @@ import { MEMBERSHIP_COMMANDS, localAccess, membershipModule } from './membership
 import { provenanceOf } from './membership/replica.js'
 import { INTRODUCTION_COMMANDS, introductionModule } from './introduction/holder.js'
 import { MESSAGE_COMMANDS, messageModule } from './message/holder.js'
+import type { AdoptInput } from './message/holder.js'
 import type { Json } from './core.js'
 import { b64uOf } from './core.js'
 import { contactView, contactsView, deliveryStatusView, groupsView, inboxView, pendingJoinsView, profileView, promptsView } from './views.js'
@@ -292,6 +293,15 @@ export interface Holder {
   /** the inbox entries the app has durably taken over leave the inbox
    *  (4420); their completion record stays (4350); not human */
   takeMessages (ids: string[], opts: { when: Millis }): Promise<ActResult>
+  /** EXPERIMENTAL (own devices; may change or go without a major
+   *  version): adopts a message another device of the same person sealed
+   *  and handed out, so that this holder judges the counterpart's
+   *  acknowledgement of it (deliveryStatus(digest)) and never hands anything
+   *  out for it. The caller answers for the digest, the thread and the
+   *  lifetime: the holder cannot open the envelope. Refusals:
+   *  message-invalid, unknown-contact, unknown-channel, own-document,
+   *  document-expired; not human */
+  adoptSentMessage (sent: AdoptInput, opts: { when: Millis }): Promise<ActResult>
   /** the block (Message Tasks 6): set on every relationship of the
    *  contact's entry. Messages, invitations and the holder's own offers on
    *  them stop; the protocol steps owed continue; the contact observes
@@ -433,6 +443,7 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
     sendMessage: (contactId: string, text: string, o: HumanActOptions & { replyTo?: string }) =>
       human(MESSAGE_COMMANDS.send, o?.replyTo === undefined ? { contactId, text } : { contactId, text, replyTo: o.replyTo }, o),
     takeMessages: (ids: string[], o: { when: Millis }) => engine.act(MESSAGE_COMMANDS.take, { ids }, o?.when as Millis),
+    adoptSentMessage: (sent: AdoptInput, o: { when: Millis }) => engine.act(MESSAGE_COMMANDS.adopt, sent, o?.when as Millis),
     block: (contactId: string, o: ContactActOptions) => human(MESSAGE_COMMANDS.block, { contactId, blocked: true, ...mark(o) }, o),
     unblock: (contactId: string, o: ContactActOptions) => human(MESSAGE_COMMANDS.block, { contactId, blocked: false, ...mark(o) }, o),
     addDevice: (name: string, o: HumanActOptions) => human(IDENTITY_COMMANDS.addDevice, { name }, o),

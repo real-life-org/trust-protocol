@@ -60,6 +60,12 @@ export type ActError =
   /** membership.invite: the personal community takes no member but its founder (Identity §2, Access 5950) */
   | 'personal-community'
   | 'unknown-digest'
+  /** message.adopt: the channel named is not one this holder holds for the contact */
+  | 'unknown-channel'
+  /** message.adopt: this holder sent the document itself */
+  | 'own-document'
+  /** message.adopt: the document's sender lifetime has passed */
+  | 'document-expired'
   /** prompt.decide: no open prompt has this id */
   | 'unknown-prompt'
   /** prompt.decide: the prompt's expiresAt is not after when; tick removes it */

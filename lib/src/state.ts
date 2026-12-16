@@ -671,6 +671,15 @@ export interface OutboxItem {
   /** the sender lifetime its type declares (Delivery RLTP-DEL-7020):
    *  from then on failed(task-expired), never handed out again (6110, 6115) */
   expiresAt?: Millis
+  /** the document was sealed and handed out by another device of the same
+   *  person; this holder holds it to judge the counterpart's
+   *  acknowledgement and never hands it out: resume does not re-emit it,
+   *  pendingTransport and the answerable set do not name it, a report of it
+   *  is refused. It is given up as any item is (the horizon counts from
+   *  when it was adopted, so no earlier than the sending device gives it
+   *  up), and a valid acknowledgement makes it delivered, late after that.
+   *  Set when the item is filed and never changed. */
+  adopted?: true
 }
 
 // ── Duties ─────────────────────────────────────────────────────────────

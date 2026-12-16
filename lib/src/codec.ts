@@ -40,7 +40,7 @@ import { serviceViolations } from './login/state.js'
 import type { HolderEventType } from './events.js'
 
 /** The codec this library writes. */
-export const CODEC = 9
+export const CODEC = 10
 
 /**
  * Migrations keyed by the codec they read: MIGRATIONS[n] maps a valid
@@ -70,6 +70,8 @@ export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.
   6: (state: any) => ({ ...state, codec: 7, logins: { services: {} } }),
   // codec 8 (lib 0.42.0): an encounter record may carry `outAcked`; the version alone
   7: (state: any) => ({ ...state, codec: 8 }),
+  // codec 10 (lib 0.44.0): an outbox item may be `adopted` (sealed and sent by another device of the person); the version alone
+  9: (state: any) => ({ ...state, codec: 10 }),
   // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
   8: (state: any) => {
     // the labels of the held tuples by counterpart anchor, built once
@@ -299,11 +301,18 @@ const outboxStepOf = (n: number): V => (x, p) => {
 const outboxItemOf = (n: number): V => {
   const shape = obj({
     type: str, threadId: str, recipient, envelope, attempt: positive, history: arr(outboxStepOf(n)),
-  }, { nextAttemptAt: millis, expiresAt: millis })
+  }, { nextAttemptAt: millis, expiresAt: millis, ...(n >= 10 ? { adopted: lit(true) } : {}) })
   return (x, p) => {
     shape(x, p)
-    const o = x as { recipient: { keyAgreement: string }, envelope: { rkid: string } }
+    const o = x as { recipient: { keyAgreement: string }, envelope: { rkid: string }, adopted?: true, attempt: number, nextAttemptAt?: number, history: Array<{ status: string }> }
     if (o.envelope.rkid !== o.recipient.keyAgreement) fail(`${p}.envelope.rkid`, 'must equal recipient.keyAgreement')
+    // codec 10: an adopted item was never handed out here: one attempt, no
+    // retry time, and no step that only this holder's own transport makes
+    if (o.adopted === true) {
+      if (o.attempt !== 1) fail(`${p}.attempt`, 'an adopted item has one attempt')
+      if (o.nextAttemptAt !== undefined) fail(`${p}.nextAttemptAt`, 'an adopted item has no retry')
+      if (o.history.filter((s) => s.status === 'submitted').length !== 1 || o.history.some((s) => s.status === 'accepted' || s.status === 'awaiting-transport')) fail(`${p}.history`, 'an adopted item is never submitted again, accepted or held by the adapter')
+    }
   }
 }
 
@@ -573,6 +582,7 @@ const codec6 = codecShape(6)
 const codec7 = codecShape(7)
 const codec8 = codecShape(8)
 const codec9 = codecShape(9)
+const codec10 = codecShape(10)
 export const VALIDATORS: Readonly<Record<number, StateValidator>> = Object.freeze({
   3: (raw: unknown) => codec3(raw, '$'),
   4: (raw: unknown) => codec4(raw, '$'),
@@ -581,6 +591,7 @@ export const VALIDATORS: Readonly<Record<number, StateValidator>> = Object.freez
   7: (raw: unknown) => codec7(raw, '$'),
   8: (raw: unknown) => codec8(raw, '$'),
   9: (raw: unknown) => codec9(raw, '$'),
+  10: (raw: unknown) => codec10(raw, '$'),
 })
 
 // ── the codec ──────────────────────────────────────────────────────────
