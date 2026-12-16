@@ -227,13 +227,16 @@ function markReady(state, doc, arr) {
 }
 /** The completion record's retention (4340): an entry leaves once
  *  t_ref (tick's time, written as the mark) lies after sentAt + H, or once
- *  its tuple is deactivated or gone; ready marks of tuples gone leave. */
+ *  its tuple is gone; ready marks of tuples gone leave. A deactivated
+ *  tuple keeps its record for H (4340 lets it go earlier and asks for
+ *  nothing): a tuple can lead again (trust/unite.ts lead), and a message
+ *  it took before must not be taken a second time within its lifetime. */
 function retainMessages(state, when) {
     let changed = false;
     const records = {};
     for (const [label, rec] of Object.entries(state.messages.records)) {
         const t = tupleByLabel(state, label);
-        if (!t || t.tuple.deactivated) {
+        if (!t) {
             changed = true;
             continue;
         }

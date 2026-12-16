@@ -508,13 +508,15 @@ export function taskOf<V, A> (art: Artifact<V, A>, limit: number): TaskHandler<J
 }
 
 /** A tuple with its open assemblies dropped, as its deactivation leaves
- *  it (5360): for chaining and departure (PR 4c). */
-export const discardAssemblies = (t: Readonly<Tuple>): Tuple => ({
-  ...t,
-  starIn: { ...t.starIn, assembly: null },
-  groupStarIn: { ...t.groupStarIn, assembly: null },
-  probeIn: { ...t.probeIn, assembly: null },
-})
+ *  it (5360): for chaining, a head that moves and departure. What an open
+ *  assembly was collecting is its lower bound from then on (5366): a tuple
+ *  can lead again (trust/unite.ts lead), and a later chunk of a delivery
+ *  whose first chunks were dropped here must not complete it. */
+export const discardAssemblies = (t: Readonly<Tuple>): Tuple => {
+  const closed = <I extends { lowerBound: string, assembly: { salt: string } | null }>(i: I): I =>
+    (i.assembly === null ? i : { ...i, assembly: null, lowerBound: BigInt(i.assembly.salt) > BigInt(i.lowerBound) ? i.assembly.salt : i.lowerBound })
+  return { ...t, starIn: closed(t.starIn), groupStarIn: closed(t.groupStarIn), probeIn: closed(t.probeIn) }
+}
 
 // ── the star ───────────────────────────────────────────────────────────
 

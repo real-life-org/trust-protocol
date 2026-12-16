@@ -349,6 +349,7 @@ export function stateViolations (state: Readonly<HolderState>): Violation[] {
   for (const detail of loginViolations(state.logins)) v.push({ invariant: 'login-state', detail })
   const contacts = Object.values(state.contacts)
   const positions = new Set<string>()
+  const shared = sharedRelationships(state)
   for (const c of contacts) {
     if (!c.relIds.length || new Set(c.relIds).size !== c.relIds.length) v.push({ invariant: 'entries', detail: `${c.id}: relIds ${jcs(c.relIds)} empty or repeated` })
     for (const id of c.relIds) {
@@ -360,7 +361,7 @@ export function stateViolations (state: Readonly<HolderState>): Violation[] {
       positions.add(c.pos)
       if (big(c.pos) >= big(state.entryOrder.nextPos)) v.push({ invariant: 'entries', detail: `${c.id}: position ${c.pos} not below nextPos ${state.entryOrder.nextPos}` })
     }
-    headViolations(v, state, c)
+    if (!c.relIds.some((id) => shared.has(id))) headViolations(v, state, c)
   }
   const holdersOf = new Map<string, string[]>()
   for (const c of contacts) for (const id of c.relIds) holdersOf.set(id, [...(holdersOf.get(id) ?? []), c.id])
@@ -416,7 +417,26 @@ export function stateViolations (state: Readonly<HolderState>): Violation[] {
   return v
 }
 
-/** 6560 for an entry all of whose relationships feed it. */
+/** The relationships that stand behind more than one entry (2145). */
+function sharedRelationships (state: Readonly<HolderState>): Set<string> {
+  const seen = new Set<string>(), shared = new Set<string>()
+  for (const c of Object.values(state.contacts)) for (const id of c.relIds) { if (seen.has(id)) shared.add(id); else seen.add(id) }
+  return shared
+}
+
+/** 6560 for an entry all of whose relationships feed it: it holds a
+ *  newest head of its relationships, and none where they hold none.
+ *
+ *  As a rule of every state this holds only for an entry none of whose
+ *  relationships stands behind another entry too (2145). The entry such a
+ *  relationship feeds follows its leading tuple (2146), and a head that
+ *  moves without a verification (trust/unite.ts lead) leaves every entry
+ *  the anchor head verified for it: the entry it feeds from then on may
+ *  hold an older head, one that follows the relationship's, one that
+ *  neither follows nor precedes it, or none, and no single state says
+ *  which of these is right. For those entries the rule is one of a commit
+ *  (transitionViolations): an entry whose anchor head a commit changes
+ *  holds a newest head of its relationships after it. */
 function headViolations (v: Violation[], state: Readonly<HolderState>, c: Readonly<Contact>): void {
   const all = entryRelationships(state, c)
   const rels = feeding(state, c)
@@ -706,6 +726,15 @@ function seqInTransition (v: Violation[], where: string, b: Readonly<{ hwm: stri
 /** The invariants of one commit from `before` to `after` by `op` (see the header). */
 export function transitionViolations (before: Readonly<HolderState>, after: Readonly<HolderState>, op: CommitOp): Violation[] {
   const v: Violation[] = []
+  // 6560 behind a relationship two entries share (2145): an anchor head set in this commit is a newest head of
+  // the entry's relationships (the state rule does not read these entries, see headViolations)
+  {
+    const shared = sharedRelationships(after)
+    for (const c of Object.values(after.contacts)) {
+      const was = Object.hasOwn(before.contacts, c.id) ? before.contacts[c.id] : undefined
+      if (was && was.anchorHead !== c.anchorHead && c.relIds.some((id) => shared.has(id))) headViolations(v, after, c)
+    }
+  }
   // the encounter (5.3, 5.5, 5.6): records only grow and a credential once
   // held in a direction stays; a challenge leaves only into a record or aged
   for (const [own, r] of Object.entries(before.encounter.records)) {

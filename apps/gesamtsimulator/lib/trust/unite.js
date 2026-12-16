@@ -12,6 +12,9 @@
 // tuple onto a chain, the fresh tuple leading), whose result this
 // reproduces field by field.
 //
+// `lead`, at the end, is the other way a head changes: another tuple of
+// one relationship leads it, no relationship joining. Nothing calls it yet.
+//
 // Rule numbers: bare four-digit numbers are RLTP-TRU (trust-layer.md).
 //
 // What it does, `into` the relationship that stays, `from` the one taken
@@ -212,33 +215,119 @@ export function unite(state, into, from, head, bound) {
         const r = next.relationships[R0.id];
         next = { ...next, relationships: { ...next.relationships, [R0.id]: { ...r, tuples: r.tuples.map((x) => (x.ownPairLabel === head ? { ...x, entryId } : x)) } } };
     }
-    // 6560: the entries behind the two heads settle their anchor heads on
-    // what the united relationship holds now, the one that takes its
-    // verifications included, which (2145) may hold none of its own yet
-    for (const id of new Set([entryId, Eo?.id, En?.id].filter((x) => x !== undefined))) {
+    const anchors = new Set([...issuedUnder(R0), ...issuedUnder(Rn)]);
+    const differ = issuedUnder(R0).length > 0 && issuedUnder(Rn).length > 0 && anchors.size > 1;
+    next = moveDutiesTo(next, [Eo?.id, En?.id], [R0.id, Rn.id], R0.id, entryId, united.heldCounterpartHead);
+    const f = owedOnHead(state, next, R0.id, entryId, t.mappingOut.body === null || differ, out);
+    return { state: f.state, events: [{ type: 'contact.chained', contactId: entryId, from: Rn.id, into: R0.id }], duties: f.duties, renames };
+}
+/** 6560, 2146: the entries that stood behind the relationships `from`, and
+ *  the one that takes the verifications of `relId` now, settle their anchor
+ *  heads on what the relationship holds (the one that takes its
+ *  verifications may hold none of its own yet, 2145); the class duties of
+ *  `from` move to `relId` under that entry (trust/duties.ts moveDuties). */
+function moveDutiesTo(state, stoodBehind, from, relId, entryId, held) {
+    let next = state;
+    for (const id of new Set([entryId, ...stoodBehind].filter((x) => x !== undefined))) {
         const c = findContact(next, id);
         if (!c)
             continue;
-        const settled = settleHead(next, c, united.heldCounterpartHead);
+        const settled = settleHead(next, c, held);
         if (settled !== c)
             next = { ...next, contacts: { ...next.contacts, [c.id]: settled } };
     }
-    next = moveDuties(next, [R0.id, Rn.id], R0.id, entryId);
-    // 6980, 6985: the anchor mapping on the head, from the earliest anchor (2285)
-    const entry = next.contacts[entryId];
-    if (classOnToward(entry, 'anchorMapping')) {
-        const anchors = new Set([...issuedUnder(R0), ...issuedUnder(Rn)]);
-        const differ = issuedUnder(R0).length > 0 && issuedUnder(Rn).length > 0 && anchors.size > 1;
-        if (t.mappingOut.body === null || differ)
-            out.push(...classOnDuty(next, entryId, R0.id, 'anchorMapping', out));
-    }
-    // 6465: the profile on the head (trust/duties.ts)
-    out.push(...afterChain(next, R0.id, out));
-    // 2145: a merge the two entries admit runs after this commit (2230)
-    const md = mergeDutiesAfter(state, next, R0.id, { net: false });
+    return moveDuties(next, from, relId, entryId);
+}
+/** What a tuple that leads `relId` now leaves owed, `before` the state the
+ *  commit began on, `out` the duties it opened so far: the anchor mapping
+ *  on the head where its class is on and `owesMapping` says none stands
+ *  there (6980, 6985), from the earliest anchor (2285); the profile (6465,
+ *  trust/duties.ts afterChain); a merge the entries now admit, run after
+ *  this commit (2145, 2230); and the follow rule over the whole: the drop
+ *  of a class off toward the entry now, a class on for the relationship
+ *  that was not before (2850). */
+function owedOnHead(before, state, relId, entryId, owesMapping, out) {
+    const entry = state.contacts[entryId];
+    if (classOnToward(entry, 'anchorMapping') && owesMapping)
+        out.push(...classOnDuty(state, entryId, relId, 'anchorMapping', out));
+    out.push(...afterChain(state, relId, out));
+    const md = mergeDutiesAfter(before, state, relId, { net: false });
     out.push(...md.duties);
-    // the follow rule over the whole: the drop of a class off toward the
-    // entry now, a class on for the united relationship that was not before (2850)
-    const f = followClasses(state, md.state, out);
-    return { state: f.state, events: [{ type: 'contact.chained', contactId: entryId, from: Rn.id, into: R0.id }], duties: f.duties, renames };
+    return followClasses(before, md.state, out);
+}
+/**
+ * Another tuple of the live relationship `relId` leads it: `head`, one of
+ * its tuples, becomes the active head, and the tuple that led is
+ * deactivated with its open assemblies discarded (5360). Recognition as a
+ * rule over facts names the head by rank among the tuples a proven pair
+ * ends on (trust/recognition.ts `heads`, R13), so the head of a
+ * relationship can move to a tuple that led before, or to one that never
+ * did, without any tuple joining. Not used by the holder yet
+ * (trust-protocol#271): today a head changes only by an append, in `unite`.
+ * Whether `head` is the tuple to lead, and that its keys are there, is the
+ * caller's to know; a call that names no tuple of a live relationship
+ * throws. Where `head` leads already, the state comes back as it is.
+ *
+ * What stays: the relationship's id, its place in entryOrder.heads (2180:
+ * no relationship was created or taken in), its husks, the order of its
+ * tuples, and everything the relationship holds (links, bindings, the
+ * counterpart's anchor head, memory, provenance). Tuple state does not
+ * migrate (6250): the tuple that leads now has the sequences, lower
+ * bounds, baselines and revisions it had when it last led or was opened,
+ * and nothing in the outbox is addressed anew: a document that went out on
+ * the tuple that led stays on it, and its acknowledgement finds that tuple
+ * by its rkid.
+ *
+ * What follows the head: the entry that takes the relationship's
+ * verifications is the one the leading tuple names (2146, trust/state.ts
+ * entryOf), so where the relationship stands behind two entries it may be
+ * the other one now, and the class duties owed on the relationship move
+ * under it. Owed after: the anchor mapping on the head where its class is
+ * on and nothing went out on it, or what went out there was issued under
+ * another community anchor than on the tuple that led (6980, 6985); the
+ * profile (6465); a merge the entries admit as they stand (2230); the
+ * follow rule (2850).
+ *
+ * What a head that moves does not do: it verifies nothing. No entry's
+ * anchor head changes (a union settles the entries on what the united
+ * relationship holds, 6560, because a verified mapping joined them; here
+ * nothing was verified), so two entries with different anchor heads stay
+ * two until a mapping links them. It announces nothing: no contact was added, joined or verified
+ * (a subscriber sees the commit).
+ *
+ * Not here, the caller's: the probe on a head that never completed one
+ * (its duty ended when the tuple was deactivated, trust/continuity.ts):
+ * the caller opens that duty in the commit that moves the head, or a
+ * restart between the two loses it. And which request of the relationship can still be confirmed. A tuple
+ * that leads again is not deactivated, so the encounter record on it would
+ * take a confirmation again by the tuple alone; for relationships whose
+ * head moves this way the rule is `standingRequest` of
+ * encounter/ceremony.ts (at most one request per relationship, and a
+ * displaced one stays displaced).
+ */
+export function lead(state, relId, head) {
+    const R = Object.hasOwn(state.relationships, relId) ? state.relationships[relId] : undefined;
+    if (!R || !liveRel(R))
+        throw new Error(`lead: ${relId} is no live relationship`);
+    const t = R.tuples.find((x) => x.ownPairLabel === head);
+    if (!t)
+        throw new Error(`lead: ${head} is no tuple of ${relId}`);
+    if (R.activeHead === head)
+        return { state: state, events: [], duties: [], renames: [] };
+    const led = activeTuple(R);
+    const moved = {
+        ...R,
+        tuples: R.tuples.map((x) => (x.ownPairLabel === led.ownPairLabel ? discardAssemblies({ ...x, deactivated: true }) : x.ownPairLabel === head ? { ...x, deactivated: false } : x)),
+        activeHead: head,
+    };
+    let next = { ...state, relationships: { ...state.relationships, [relId]: moved } };
+    const En = entryOf(next, moved);
+    // a relationship no entry stands for (its contact gone from the state): the head moves, nothing is owed toward anyone
+    if (!En)
+        return { state: next, events: [], duties: [], renames: [] };
+    next = moveDuties(next, [relId], relId, En.id);
+    const under = [led.mappingOut.underAnchor, t.mappingOut.underAnchor];
+    const differ = under[0] !== null && under[1] !== null && under[0] !== under[1];
+    const f = owedOnHead(state, next, relId, En.id, t.mappingOut.body === null || differ, []);
+    return { state: f.state, events: [], duties: f.duties, renames: [] };
 }
