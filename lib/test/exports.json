@@ -734,6 +734,19 @@
   "tokenWindowHolds",
   "windowFrom"
  ],
+ "./own-log": [
+  "OWN_LOG",
+  "OWN_RECORD_BOUND",
+  "adoptJudged",
+  "envelopeHash",
+  "formOf",
+  "judge",
+  "ownRootOf",
+  "read",
+  "recordId",
+  "signRecord",
+  "signingInput"
+ ],
  "./testing": [
   "InMemoryStore",
   "NEW_TUPLE",

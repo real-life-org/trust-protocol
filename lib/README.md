@@ -445,6 +445,58 @@ if (checked.ok) {
 }
 ```
 
+## The own devices' records (experimental)
+
+`@real-life/trust-protocol/own-log` holds the private profile
+`x-own-log/0.1`: the records the devices of one person keep for each
+other in the log of the person's own community. It may change or go
+without a major version, and no application should build on it yet. The
+library exchanges nothing between two holders; this entry point judges
+records an application carries from one device to the other.
+
+- `device.admit`: the founding member of the personal community admits a
+  device: its key, its key for agreement, an id and the pairing attempt.
+  Signed by the founder's member anchor (`ownRootOf(state)` names it).
+- `message.sent`: a device says it sealed and handed out a message: the
+  act, the contact, the document's digest, thread and channel, the hash
+  of the envelope as handed out (`envelopeHash`), its lifetime. Signed by
+  the device's key (`deviceKey(name, context)`); its one parent is the
+  admission of that key.
+- `recordId` is the digest of the canonical bytes that are signed
+  (`signingInput`: every member but `sig`). `read` is the one way in: a
+  copy in the closed form with its canonical bytes, or `malformed` (also
+  what cannot be written canonically), `oversize` (more than
+  `OWN_RECORD_BOUND` bytes in its canonical form with the signature) or
+  `unsupported` (another version of the profile; the caller keeps what it
+  was handed). It never throws. `signRecord` signs through a capability
+  and returns only what `read` takes.
+- `judge(root, records)` is a pure function of the set: the same records
+  in any order give each the same verdict. `valid`; `held` (its parent is
+  not in the set, or it is of another version of the profile);
+  `conflict` (two admissions of one device id or key, two sent records of
+  one device for one act, or two for one document whichever admitted
+  devices signed them: neither has an effect); `invalid` with its reason
+  (`malformed`, `oversize`, `other-group`, `signature`,
+  `not-the-founder`, `unbound-writer`). A rendering whose signature does
+  not hold takes nothing from one of the same id that stands. Nothing is
+  remembered between calls: the whole stock goes in every time.
+- `adoptJudged(holder, root, records, envelopes, when)` judges and has
+  the holder adopt (`adoptSentMessage`) every sent record with an effect
+  whose envelope is at hand under the hash the record names; without the
+  envelope nothing is adopted. It returns `nextDueAt`, the earliest time
+  the holder named for what it adopted in the call: the application's
+  timer calls `tick` and `resume` then, as after every act, and an
+  adopted document without an acknowledgement is given up. The caller answers for the root (it is the
+  holder's own, `ownRootOf` of its state) and for handing in everything
+  it holds.
+
+With one seed on every device, every device can derive every device key
+and the founder's: a signature here attributes a record to a device and
+binds its fields to each other, and proves no exclusive possession. Two
+stated limits: a contradicting record that comes after the first had its
+effect adopts nothing more, and what the holder adopted before stays,
+also as delivered; and records handed in apart are judged apart.
+
 ## The login's building blocks (experimental)
 
 `@real-life/trust-protocol/login` holds the building blocks of the wallet
