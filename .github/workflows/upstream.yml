@@ -1,0 +1,27 @@
+name: upstream
+# Once a day: the versions in interop/upstream.json against their sources.
+# Differences go into one issue, which closes itself when they are settled
+# (scripts/check-upstream.mjs). The run fails only when a source could not
+# be read or the register is wrong.
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: upstream
+jobs:
+  compare:
+    # a run started by hand on a branch must not rewrite the issue
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node scripts/check-upstream.mjs --issue
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

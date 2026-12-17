@@ -86,7 +86,9 @@ fixtures/      must-fail examples for validator conformance
 conformance/   the conformance runner: recomputes every cryptographic claim
                of the vectors, validates every schema claim, and holds the
                rule-id lists per layer casting
-interop/       RLTP ceremonies in the ToIP DTGWG ceremony-definition format
+interop/       RLTP ceremonies in the ToIP DTGWG ceremony-definition format;
+               upstream.json names the versions of other specifications
+               and services this repository is built against
 terms/         the SKOS term register (rltp.skos.jsonld)
 lib/           the library @real-life/trust-protocol (TypeScript, zero
                dependencies; npm, released by tag lib-v*)
@@ -136,6 +138,8 @@ into spec sections and of the castings the READMEs name
 (`scripts/check-doc-refs.mjs`), the `specs:` declarations of the site
 pages (`scripts/check-doc-specs.mjs`), the check of this file and `CLAUDE.md`
 against the repository (`scripts/check-agents-md.mjs`), the check of
+`interop/upstream.json` against the files it names
+(`scripts/check-upstream.mjs --offline`), the check of
 `spec/status.json` against `spec/status.schema.json` and the repository,
 and of the regions generated from it (`scripts/build-spec-status.mjs --check`),
 the schema and vector validation, the conformance runner over the shipped
@@ -293,6 +297,14 @@ lists of exports and modules, so those lists exist once.
   the documents change, as `get-started/read-the-spec.md` does, is content
   and stays. A heading names its content, the first sentence states a
   fact, no promotional language.
+- **Upstream versions.** `interop/upstream.json` names the versions of TSP,
+  DTG Credentials, the Trust Tasks framework, the registry tasks and the
+  mediator this repository is built against. The `upstream` workflow
+  (`.github/workflows/upstream.yml`) compares them with their sources once a
+  day and keeps one issue with the differences. A change that follows an
+  upstream version changes its entry in the same pull request; a version
+  that was read and needs no action now is recorded under `known`, with the
+  reason. A new registry task in `lib/src/` needs an entry.
 - **Dependencies** are updated by Renovate under the shared preset of the
   real-life-org repositories (`renovate.json5`).
 
