@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `sharedConnectCarriage` (new namespace): `CarriageGate`, the decisions a transport adapter asks for before it
+  acts on a frame of one shared-connect enactment, so that every adapter decides the same way. `sender(vid)` reads
+  the sender a frame names (did:peer:2; a did:peer:4 long form; a short form against the long forms of frames that
+  opened here, never against one a sender only named; the responder takes its counterpart alone).
+  `opened(peer, kind)` decides and records in one step at one reading of the clock: a first contact only while
+  the link is live (`_exp` plus `CLOCK_TOLERANCE_S`), a sender with a relationship at any time, an invite answered;
+  an invite or a document taken forms the relationship, an accept does not. `now()` is the enactment's one clock.
+  At most `CARRIAGE_HELD_MAX` (64) senders are held; `sender` never throws on a frame's input. The binding's
+  inviter, responder and stdio sides ask it instead of keeping their own copies of these rules (#312).
+
 - `@real-life/trust-protocol/own-log` (experimental; it may change or go without a major version, and no
   application should build on it yet): the private profile `x-own-log/0.1`, two signed records the devices of one
   person keep for each other. `device.admit`: the founding member of the personal community admits a device (its
