@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "probe": "node live-probe.mjs",
-    "test": "node --test test/wire-demux.test.mjs"
+    "test": "node --test test/wire-demux.test.mjs test/shared-connect-stdio.test.mjs"
   },
   "dependencies": {
     "@noble/curves": "^2.0.1",
