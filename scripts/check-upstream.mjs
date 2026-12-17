@@ -27,6 +27,9 @@ const TASK_REPO = 'trustoverip/dtgwg-trust-tasks-tf'
 const TITLE = 'Upstream versions: differences to look at'
 const MARK = '<!-- upstream-check '
 const BOT = 'github-actions[bot]'
+// the whole comparison gets six of the job's ten minutes; the rest is for writing the issue
+export const SCAN_MS = 6 * 60_000
+const REQUEST_MS = 30_000
 // what an upstream may put into our issue: a short version-like string, no markup and no mention
 const SAFE = /^[0-9A-Za-z][0-9A-Za-z .+-]{0,39}$/
 const KINDS = {
@@ -115,12 +118,18 @@ export async function upstreamOf (entry, { net, readBytes }) {
   return found
 }
 
+/** io.now and io.deadline (milliseconds) bound the whole scan: a request is not started after the
+ *  deadline, and an entry not finished by then is unread, so what was read still reaches the issue. */
 export async function compare (register, io) {
+  const now = io.now ?? Date.now
+  const deadline = io.deadline ?? Infinity
+  const late = () => { if (now() >= deadline) throw new Error('not reached within the time this run has for reading') }
+  const net = { github: async (...a) => { late(); return io.net.github(...a) }, url: async (...a) => { late(); return io.net.url(...a) } }
   const rows = []
   for (const e of register.entries) {
     const row = { id: e.id, title: e.title, ours: e.ours, link: e.link ?? `https://github.com/${TASK_REPO}/tree/main/specs/${e.source.slug}` }
     try {
-      row.upstream = await upstreamOf(e, io)
+      row.upstream = await upstreamOf(e, { ...io, net })
       row.state = row.upstream === e.ours ? 'same' : e.known?.upstream === row.upstream ? 'known' : e.quiet ? 'quiet' : 'new'
       if (row.state === 'known') row.note = e.known.note
     } catch (err) { row.state = 'unread'; row.error = String(err.message).replace(/[^\w ./:{}-]/g, ' ').slice(0, 200) }
@@ -175,6 +184,13 @@ export function planIssue (rows, existing) {
   return { body, state: open ? 'open' : 'closed', comment }
 }
 
+/** Our issue among the bot's issues: by the mark its body carries, so that a new title keeps it;
+ *  by the title only where no body carries the mark. */
+export const ourIssue = (issues) => {
+  const own = issues.filter((i) => !i.pull_request)
+  return own.find((i) => (i.body ?? '').includes(MARK)) ?? own.find((i) => i.title === TITLE) ?? null
+}
+
 // ── command line ────────────────────────────────────────────────────────
 async function main (args) {
   if (args.length > 1 || (args[0] && !['--offline', '--issue'].includes(args[0]))) {
@@ -191,8 +207,10 @@ async function main (args) {
 
   const token = process.env.GITHUB_TOKEN
   const headers = { 'user-agent': 'trust-protocol-upstream', 'x-github-api-version': '2022-11-28', ...(token ? { authorization: `Bearer ${token}` } : {}) }
+  const deadline = Date.now() + SCAN_MS
   const get = async (href, h) => {
-    const r = await fetch(href, { headers: h, signal: AbortSignal.timeout(30_000) })
+    // never past the end of the scan, whatever the source does
+    const r = await fetch(href, { headers: h, signal: AbortSignal.timeout(Math.max(1, Math.min(REQUEST_MS, deadline - Date.now()))) })
     return { status: r.status, bytes: Buffer.from(await r.arrayBuffer()) }
   }
   const net = {
@@ -200,7 +218,7 @@ async function main (args) {
     // no token here: these are other hosts
     url: (href, accept) => get(href, { 'user-agent': headers['user-agent'], ...(accept ? { accept } : {}) }),
   }
-  const rows = await compare(register, { net, readBytes: (p) => readFileSync(join(ROOT, p)) })
+  const rows = await compare(register, { net, deadline, readBytes: (p) => readFileSync(join(ROOT, p)) })
   console.log(report(rows))
 
   if (args[0] === '--issue') {
@@ -211,12 +229,13 @@ async function main (args) {
       if (!r.ok) throw new Error(`${method} ${path.split('?')[0]} answered ${r.status}`)
       return r.json()
     }
-    let existing = null
-    for (let page = 1; !existing; page++) {
+    const all = []
+    for (let page = 1; ; page++) {
       const list = await api('GET', `issues?creator=${encodeURIComponent(BOT)}&state=all&per_page=100&page=${page}`)
-      existing = list.find((i) => !i.pull_request && i.title === TITLE) ?? null
+      all.push(...list)
       if (list.length < 100) break
     }
+    const existing = ourIssue(all)
     const plan = planIssue(rows, existing)
     if (plan && !existing) console.log(`opened #${(await api('POST', 'issues', { title: TITLE, body: plan.body })).number}`)
     else if (plan) {

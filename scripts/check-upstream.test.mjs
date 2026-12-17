@@ -1,7 +1,7 @@
 // scripts/check-upstream.mjs over made-up sources: no network.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { checkRegister, compare, planIssue, newsOf, report } from './check-upstream.mjs'
+import { checkRegister, compare, planIssue, newsOf, report, ourIssue, SCAN_MS } from './check-upstream.mjs'
 
 const task = (over = {}) => ({ id: 't', title: 'Task', ours: '0.1', evidence: [{ file: 'a.ts', text: "x/0.1'" }], source: { kind: 'task', slug: 'x' }, ...over })
 const reg = (...entries) => ({ entries })
@@ -97,4 +97,31 @@ test('an outage keeps the issue open and is no news when it ends', () => {
 test('a mark edited by hand does not break the run', () => {
   assert.match(planIssue([row('a', 'new')], { number: 1, state: 'open', body: '<!-- upstream-check {oops -->' }).comment, /\[a\]/)
   assert.deepEqual(newsOf([row('b', 'new'), row('a', 'new')]), ['a=0.2', 'b=0.2'])
+})
+
+test('a source that answers every version cannot use up the run: what was read stays, the rest is unread, the issue is still written', async () => {
+  let clock = 0
+  // each request takes 15 s, and the context answers every version
+  const net = { github: async (p) => { clock += 15_000; return { status: p === X ? 200 : 404, bytes: bytes(dirs('0.1', '0.2')) } }, url: async () => { clock += 15_000; return { status: 200, bytes: bytes('{}') } } }
+  const ctx = { id: 'ctx', title: 'Ctx', ours: 'v1', source: { kind: 'latest-url', url: 'u{n}' }, link: 'l' }
+  const rows = await compare(reg(task(), ctx, task({ id: 'later' })), { net, now: () => clock, deadline: SCAN_MS })
+  assert.deepEqual(rows.map((r) => r.state), ['new', 'unread', 'unread'])
+  assert.ok(clock <= SCAN_MS + 15_000, 'no request starts after the deadline')
+  assert.match(rows[2].error, /not reached/)
+  const plan = planIssue(rows, null)
+  assert.equal(plan.state, 'open')
+  assert.ok(plan.body.includes('ours 0.1, upstream **0.2**'), 'the finding read before the deadline is reported')
+})
+
+test('the issue is found by its mark after a new title, and by its title where no body has the mark', () => {
+  const body = planIssue([row('a', 'new')], null).body
+  const renamed = { number: 7, title: 'Something else', body }
+  const pr = { number: 8, title: 'Upstream versions: differences to look at', body, pull_request: {} }
+  const old = { number: 3, title: 'Upstream versions: differences to look at', body: 'no mark' }
+  assert.equal(ourIssue([old, pr, renamed]).number, 7)
+  assert.equal(ourIssue([old, pr]).number, 3)
+  assert.equal(ourIssue([pr]), null)
+  // the renamed issue is updated and closed like any other
+  const settled = planIssue([row('a', 'known')], { ...renamed, state: 'open' })
+  assert.equal(settled.state, 'closed')
 })
