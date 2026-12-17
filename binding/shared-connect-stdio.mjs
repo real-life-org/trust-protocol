@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+// shared-connect over stdio (dev only): one side of the ceremony, run by this
+// library's flow machine, carrying TSP 1.0 frames as base64 lines on stdin and
+// stdout instead of a mediator socket. A test harness in another implementation
+// (Keyring's jest rungs, November 2026) drives it in process, without a network:
+// the harness hands each frame its relay would deliver, and sends on what comes back.
+//
+//   node binding/shared-connect-stdio.mjs inviter   <relay-did> [--name Anton] [--did peer2|peer4]
+//   node binding/shared-connect-stdio.mjs responder <relay-did> [--name Bea]   [--did peer2|peer4]
+//
+// One JSON object per line in, one per line out, in order:
+//   inviter:   out {ready, did, link} first; in {frame} -> out {frames, log}
+//   responder: in {link} -> out {did}; in {greet} -> out {frames: [XRFI]};
+//              in {propose} -> out {frames}; in {frame} -> out {frames, log}
+//   both:      in {state} -> out {complete, declined, failure, theirCredential}
+//              in {advance: <seconds>} -> out {now}: moves this process's clock (tests of the expiry)
+// A line that is not a JSON object is answered {error} and the next line is read as usual.
+// The inviter accepts every proposal it can (the person's confirmation is a dev "yes"). As the
+// mediator-backed inviter (shared-connect-invite.mjs), it answers a first contact (XRFI) from a sender
+// it has no relationship with only while the link lives (its _exp plus the clock tolerance). A sender
+// named in the short form of a did:peer:4 is read against the long forms already seen (the link's _from,
+// the first frames), so a counterpart may switch to the short form after its introduction.
+import { createInterface } from "node:readline";
+import { ed25519, x25519 } from "@noble/curves/ed25519.js";
+import { pack as tspPack, packAccept, packInvite, unpack as tspUnpack, decodeEnvelope } from "@openvtc/vti-tsp-js";
+import { sharedConnect as sc, sharedConnectFlow as fl } from "../lib/dist/index.js";
+import { hkdf, rand, b64uOf } from "../lib/dist/crypto.js";
+
+const [role, relay] = process.argv.slice(2);
+const args = process.argv.slice(4);
+const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : dflt; };
+if (!["inviter", "responder"].includes(role) || !relay) { console.error("usage: shared-connect-stdio.mjs inviter|responder <relay-did>"); process.exit(2); }
+const NAME = opt("--name", role === "inviter" ? "Anton" : "Bea");
+const METHOD = opt("--did", "peer2");
+if (!["peer2", "peer4"].includes(METHOD)) { console.error("--did: peer2 or peer4"); process.exit(2); }
+let offsetMs = 0;
+const now = () => Date.now() + offsetMs;
+const ENVELOPE = "https://trusttasks.org/binding/tsp/0.1/envelope";
+const te = new TextEncoder(), td = new TextDecoder();
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+const b64 = (u8) => Buffer.from(u8).toString("base64");
+const newId = () => b64uOf(rand(16));
+
+const msgSeed = rand(32), pairSeed = rand(32);
+const party = await sc.partyFromSeeds(msgSeed, pairSeed, [{ kind: "tsp-mediator", address: relay }], NAME, METHOD);
+const edSecret = await hkdf(msgSeed, "shared-connect/messaging/ed25519");
+const xSecret = await hkdf(msgSeed, "shared-connect/messaging/x25519");
+if (Buffer.compare(ed25519.getPublicKey(edSecret), party.peer.ed) !== 0 || Buffer.compare(x25519.getPublicKey(xSecret), party.peer.x) !== 0) throw new Error("key derivation mismatch");
+const myDid = party.messaging.did;
+
+let flow = null, peer = null, form = "envelope", exp = 0;
+// long forms of the did:peer:4 senders seen so far, to read a short-form sender against
+const known = new Set();
+// senders this inviter formed a TSP relationship with (canonical form)
+const relationship = new Set();
+const log = [];
+const say = (s) => log.push(s);
+const packDoc = async (doc) => (await tspPack(te.encode(JSON.stringify(form === "envelope" ? { type: ENVELOPE, document: doc } : doc)), myDid, peer.did, { senderSigningKey: edSecret, receiverEncryptionKey: peer.x })).bytes;
+
+async function framesOf (r) {
+  for (const e of r.events) say(`${e.kind}${e.type ? " " + e.type.replace("https://trusttasks.org/spec/", "") : ""}${e.why ? " (" + e.why + ")" : ""}${e.reason ? " (" + e.reason + ")" : ""}${e.code ? " " + e.code + " on " + e.step + (e.message ? ": " + e.message : "") : ""}`);
+  const frames = [];
+  for (const d of r.send) { frames.push(b64(await packDoc(d))); say(`sent ${d.type.replace("https://trusttasks.org/spec/", "")} ${d.ceremony?.step ?? ""}`); }
+  if (role === "inviter" && flow.pending) {
+    say(`dev: accepting the proposal from ${flow.pending.name ?? "(no name)"}`);
+    frames.push(...(await framesOf(await flow.accept(now(), "displayed"))));
+  }
+  return frames;
+}
+
+async function onFrame (bytes) {
+  let sender = "unknown";
+  try { sender = decodeEnvelope(bytes).envelope.sender; } catch (e) { say(`unreadable frame: ${e?.message ?? e}`); return []; }
+  const p = await sc.parsePeer(sender, known);
+  if (p && sender !== sc.peer4Short(sender)) known.add(sender);
+  if (!p) { say(`sender ${sender.slice(0, 40)} is not a peer DID this ceremony reads`); return []; }
+  if (role === "responder" && !sc.sameVid(sender, peer.did)) { say("frame not from the inviter"); return []; }
+  let got;
+  try { got = await tspUnpack(bytes, { receiverDecryptionKey: xSecret, senderSigningKey: p.ed }); } catch (e) { say(`frame does not open: ${e?.message ?? e}`); return []; }
+  if (!sc.sameVid(got.receiver, myDid)) { say("frame not for me"); return []; }
+  if (got.messageType === "control") {
+    const kind = got.control?.controlType ?? "unknown";
+    say(`control ${kind}`);
+    if (role === "inviter" && String(kind).toLowerCase().includes("invite")) {
+      // first contact from a sender never seen only while the handle is live
+      const live = now() / 1000 < exp + sc.CLOCK_TOLERANCE_S;
+      if (!live && !relationship.has(sc.canonicalVid(p.did))) { say("invite from a new sender after the link expired; dropped"); return []; }
+      relationship.add(sc.canonicalVid(p.did));
+      peer = p;
+      return [b64((await packAccept(got.threadDigest, myDid, p.did, { senderSigningKey: edSecret, receiverEncryptionKey: p.x })).bytes)];
+    }
+    return [];
+  }
+  if (got.messageType !== "direct") { say(`${got.messageType} frame not handled`); return []; }
+  let body; try { body = JSON.parse(td.decode(got.payload)); } catch { say("payload not JSON"); return []; }
+  form = body?.type === ENVELOPE && body.document ? "envelope" : "bare";
+  const doc = form === "envelope" ? body.document : body;
+  say(`received ${String(doc.type).replace("https://trusttasks.org/spec/", "")} ${doc.ceremony?.step ?? ""}`);
+  if (role === "inviter") peer = p;
+  return framesOf(await flow.receive(doc, p.did, now()));
+}
+
+if (role === "inviter") {
+  const id = sc.challengeOf16(rand(16));
+  exp = Math.floor(now() / 1000) + 600;
+  flow = new fl.Inviter(party, { id, exp }, { newId });
+  out({ ready: true, did: myDid, link: await sc.sharedConnectLink({ from: myDid, id, exp, label: NAME }) });
+}
+
+let queue = Promise.resolve();
+createInterface({ input: process.stdin }).on("line", (line) => {
+  queue = queue.then(async () => {
+    log.length = 0;
+    try {
+      const m = JSON.parse(line);
+      if (!m || typeof m !== "object") throw new Error("not a JSON object");
+      if (m.frame) out({ frames: await onFrame(new Uint8Array(Buffer.from(m.frame, "base64"))), log: [...log] });
+      else if (m.link) {
+        const read = await sc.readSharedConnectLink(m.link, Math.floor(now() / 1000));
+        if (!read.ok) { out({ error: `link refused: ${read.reason}` }); return; }
+        peer = read.link.from;
+        known.add(peer.did);
+        flow = new fl.Responder(party, read.link, sc.challengeOf16(rand(16)), "scan", { newId });
+        out({ did: myDid, label: read.link.label ?? null });
+      } else if (m.greet) out({ frames: [b64((await packInvite(myDid, peer.did, { senderSigningKey: edSecret, receiverEncryptionKey: peer.x })).bytes)] });
+      else if (m.propose) out({ frames: await framesOf(await flow.start(now())), log: [...log] });
+      else if (typeof m.advance === "number") { offsetMs += m.advance * 1000; out({ now: now() }); }
+      else if (m.state) out({ complete: flow.complete, declined: flow.declined, failure: flow.failure, theirPair: flow.theirPair, theirCredential: flow.snapshot().issueTheirs?.payload?.vrc ?? null });
+      else out({ error: "unknown command" });
+    } catch (e) { out({ error: String(e?.stack ?? e) }); }
+  });
+});
