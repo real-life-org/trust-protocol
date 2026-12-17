@@ -29,6 +29,8 @@ const MARK = '<!-- upstream-check '
 const BOT = 'github-actions[bot]'
 // the whole comparison gets six of the job's ten minutes; the rest is for writing the issue
 export const SCAN_MS = 6 * 60_000
+// and one source at most this much of it, so that a slow one cannot crowd out the rest
+export const SOURCE_MS = 30_000
 const REQUEST_MS = 30_000
 // what an upstream may put into our issue: a short version-like string, no markup and no mention
 const SAFE = /^[0-9A-Za-z][0-9A-Za-z .+-]{0,39}$/
@@ -41,8 +43,8 @@ const KINDS = {
 }
 
 // ── the register against the repository ─────────────────────────────────
-/** Whether the text names this version as a whole: 0.1 is not in 0.10, 0.1.2 or 10.1. */
-const names = (text, version) => new RegExp(`(?<![0-9]|[0-9]\\.)${version.replaceAll('.', '\\.')}(?!\\.?[0-9])`).test(text ?? '')
+/** Whether the text names this version as a whole: 0.1 is not in 0.10, 0.1.2, 10.1 or 0.1-rc.1. */
+const names = (text, version) => new RegExp(`(?<![0-9A-Za-z.+-])v?${version.replaceAll('.', '\\.')}(?![0-9A-Za-z]|[.+-][0-9A-Za-z])`).test(text ?? '')
 /** read(path) answers the text of a file or null; library: the texts of lib/src. */
 export function checkRegister (register, { read, library }) {
   const errors = []
@@ -65,7 +67,8 @@ export function checkRegister (register, { read, library }) {
     for (const { file, text } of e.evidence ?? []) {
       const body = read(file)
       // the bare number is what both sides have in common ("Release 1.0", "TSP 1.0")
-      if (!names(text, /[0-9][0-9.]*$/.exec(e.ours)?.[0] ?? e.ours)) bad(`the evidence text does not name ${e.ours}: ${text}`)
+      // the version token of ours: `Release 1.0` and `TSP 1.0` share `1.0`; `v0.45.0` is `0.45.0`
+      if (!names(text, /[0-9][0-9A-Za-z.+-]*$/.exec(e.ours)?.[0] ?? e.ours)) bad(`the evidence text does not name ${e.ours}: ${text}`)
       if (body === null) bad(`${file} does not exist`)
       else if (!body.includes(text)) bad(`${file} no longer contains ${JSON.stringify(text)}; bring ours and the evidence up to date`)
     }
@@ -123,10 +126,16 @@ export async function upstreamOf (entry, { net, readBytes }) {
 export async function compare (register, io) {
   const now = io.now ?? Date.now
   const deadline = io.deadline ?? Infinity
-  const late = () => { if (now() >= deadline) throw new Error('not reached within the time this run has for reading') }
-  const net = { github: async (...a) => { late(); return io.net.github(...a) }, url: async (...a) => { late(); return io.net.url(...a) } }
   const rows = []
   for (const e of register.entries) {
+    // this source's own end: its share, never past the end of the scan
+    const end = Math.min(deadline, now() + SOURCE_MS)
+    const left = () => {
+      const ms = end - now()
+      if (ms > 0) return ms
+      throw new Error(end === deadline ? 'not reached within the time this run has for reading' : 'took longer than one source may')
+    }
+    const net = { github: async (p, raw) => io.net.github(p, raw, left()), url: async (u, accept) => io.net.url(u, accept, left()) }
     const row = { id: e.id, title: e.title, ours: e.ours, link: e.link ?? `https://github.com/${TASK_REPO}/tree/main/specs/${e.source.slug}` }
     try {
       row.upstream = await upstreamOf(e, { ...io, net })
@@ -208,15 +217,15 @@ async function main (args) {
   const token = process.env.GITHUB_TOKEN
   const headers = { 'user-agent': 'trust-protocol-upstream', 'x-github-api-version': '2022-11-28', ...(token ? { authorization: `Bearer ${token}` } : {}) }
   const deadline = Date.now() + SCAN_MS
-  const get = async (href, h) => {
-    // never past the end of the scan, whatever the source does
-    const r = await fetch(href, { headers: h, signal: AbortSignal.timeout(Math.max(1, Math.min(REQUEST_MS, deadline - Date.now()))) })
+  // ms: what the source has left; a request never runs past it
+  const get = async (href, h, ms) => {
+    const r = await fetch(href, { headers: h, signal: AbortSignal.timeout(Math.max(1, Math.min(REQUEST_MS, ms))) })
     return { status: r.status, bytes: Buffer.from(await r.arrayBuffer()) }
   }
   const net = {
-    github: (path, raw) => get(`https://api.github.com/${path}`, { ...headers, accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' }),
+    github: (path, raw, ms) => get(`https://api.github.com/${path}`, { ...headers, accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' }, ms),
     // no token here: these are other hosts
-    url: (href, accept) => get(href, { 'user-agent': headers['user-agent'], ...(accept ? { accept } : {}) }),
+    url: (href, accept, ms) => get(href, { 'user-agent': headers['user-agent'], ...(accept ? { accept } : {}) }, ms),
   }
   const rows = await compare(register, { net, deadline, readBytes: (p) => readFileSync(join(ROOT, p)) })
   console.log(report(rows))

@@ -504,6 +504,40 @@ for (const f of specFiles) {
     if (complete(prefix, ['bundle'])) err('ceremony: encounter-scan with a non-terminal bundle is still complete on {bundle} — the completion check is not effective')
     else ok('ceremony: encounter-scan with a non-terminal bundle is a prefix on {bundle} (must-fail)')
   }
+  // A declared read ({ step, is } in completion, `reads` on a step) looks at
+  // one member of a step's payload. The meta-schema states its rules in prose
+  // (the member is required at every level and a closed set of strings, `is`
+  // is one of its values), and this check does not read task schemas, so it
+  // admits no declared read at all rather than one it cannot judge.
+  const declaredReads = (d) => {
+    const found = Object.entries(d.steps ?? {}).filter(([, s]) => s.reads !== undefined).map(([n]) => `steps.${n}.reads`)
+    const walk = (p, at) => {
+      if (Array.isArray(p)) p.forEach((q, i) => walk(q, `${at}[${i}]`))
+      else if (p && typeof p === 'object') {
+        if ('step' in p || 'is' in p) found.push(at)
+        for (const [k, v] of Object.entries(p)) walk(v, `${at}.${k}`)
+      }
+    }
+    walk(d.completion, 'completion')
+    return found
+  }
+  for (const f of defs) {
+    const at = declaredReads(parsed[`interop/ceremonies/${f}`])
+    if (at.length) err(`ceremony: ${f}: a declared read (${at.join(', ')}) is not checked here; no definition may use one`)
+    else ok(`ceremony: ${f}: no declared read`)
+  }
+  if (enc) {
+    const probes = [
+      { ...enc, completion: { step: 'bundle', is: 'bogus' } },
+      { ...enc, completion: { allOf: ['bundle', { anyOf: [{ step: 'bundle', is: 'bogus' }] }] } },
+      { ...enc, steps: { ...enc.steps, bundle: { ...enc.steps.bundle, reads: '/payload/decision' } } },
+    ]
+    for (const p of probes) {
+      if (declaredReads(p).length) ok(`ceremony: encounter-scan with a declared read at ${declaredReads(p)[0]} is rejected (must-fail)`)
+      else err('ceremony: a declared read went unnoticed — the declared-read check is not effective')
+    }
+  }
+
   // the meta-schema's openingStep rule, for every definition: exactly one
   // required step has an empty prev (coDerived definitions are exempt)
   for (const f of defs) {

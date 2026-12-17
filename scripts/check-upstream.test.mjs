@@ -1,7 +1,7 @@
 // scripts/check-upstream.mjs over made-up sources: no network.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { checkRegister, compare, planIssue, newsOf, report, ourIssue, SCAN_MS } from './check-upstream.mjs'
+import { checkRegister, compare, planIssue, newsOf, report, ourIssue, SCAN_MS, SOURCE_MS } from './check-upstream.mjs'
 
 const task = (over = {}) => ({ id: 't', title: 'Task', ours: '0.1', evidence: [{ file: 'a.ts', text: "x/0.1'" }], source: { kind: 'task', slug: 'x' }, ...over })
 const reg = (...entries) => ({ entries })
@@ -22,6 +22,16 @@ test('the register must say what the files say', () => {
   for (const other of ['0.10', '0.1.2', '10.1', '2.0.1']) {
     assert.match(checkRegister(reg(task({ evidence: [{ file: 'b', text: `x/${other}'` }] })), { read: () => `x/${other}'`, library: [] })[0] ?? '', /does not name 0\.1/, other)
   }
+  // prerelease and build suffixes are part of the version
+  const mediator = (ours, text) => checkRegister(reg({ id: 'm', title: 'M', ours, evidence: [{ file: 'f', text }], source: { kind: 'release', repo: 'o/r' } }), { read: () => text, library: [] })
+  assert.deepEqual(mediator('v0.45.0', 'mediator:v0.45.0@'), [])
+  assert.deepEqual(mediator('v0.45.0-rc.1', 'mediator:v0.45.0-rc.1@'), [])
+  assert.match(mediator('v0.45.0', 'mediator:v0.45.0-rc.1@')[0] ?? '', /does not name/)
+  assert.match(mediator('v0.45.0', 'mediator:v0.45.0+build.7@')[0] ?? '', /does not name/)
+  assert.match(mediator('v0.45.0-rc.1', 'mediator:v0.45.0@')[0] ?? '', /does not name/)
+  assert.match(mediator('v0.45.0', 'mediator:v10.45.0@')[0] ?? '', /does not name/)
+  // the shared number of differently worded versions still counts
+  assert.deepEqual(mediator('Release 1.0', '"TSP 1.0"'), [])
   assert.match(offline(reg(task({ evidence: [] })))[0], /evidence is required/)
   assert.match(offline(reg(task(), task()))[0], /used twice/)
   assert.match(offline(reg(task({ source: { kind: 'guess' } })))[0], /unknown source kind/)
@@ -99,18 +109,29 @@ test('a mark edited by hand does not break the run', () => {
   assert.deepEqual(newsOf([row('b', 'new'), row('a', 'new')]), ['a=0.2', 'b=0.2'])
 })
 
-test('a source that answers every version cannot use up the run: what was read stays, the rest is unread, the issue is still written', async () => {
+test('a slow source has its own share of the scan: the sources after it are still read', async () => {
   let clock = 0
   // each request takes 15 s, and the context answers every version
   const net = { github: async (p) => { clock += 15_000; return { status: p === X ? 200 : 404, bytes: bytes(dirs('0.1', '0.2')) } }, url: async () => { clock += 15_000; return { status: 200, bytes: bytes('{}') } } }
   const ctx = { id: 'ctx', title: 'Ctx', ours: 'v1', source: { kind: 'latest-url', url: 'u{n}' }, link: 'l' }
   const rows = await compare(reg(task(), ctx, task({ id: 'later' })), { net, now: () => clock, deadline: SCAN_MS })
-  assert.deepEqual(rows.map((r) => r.state), ['new', 'unread', 'unread'])
-  assert.ok(clock <= SCAN_MS + 15_000, 'no request starts after the deadline')
-  assert.match(rows[2].error, /not reached/)
+  assert.deepEqual(rows.map((r) => r.state), ['new', 'unread', 'new'])
+  assert.match(rows[1].error, /longer than one source may/)
+  assert.ok(clock <= 15_000 + SOURCE_MS + 15_000 + 15_000, 'the slow source stops at its share')
+})
+
+test('the end of the scan holds for every source: what was read stays, the rest is unread, the issue is still written', async () => {
+  let clock = 0
+  const net = { github: async () => { clock += 15_000; return { status: 200, bytes: bytes(dirs('0.1', '0.2')) } } }
+  const many = Array.from({ length: 40 }, (_, i) => task({ id: `t${i}` }))
+  const rows = await compare(reg(...many), { net, now: () => clock, deadline: SCAN_MS })
+  const read = rows.filter((r) => r.state === 'new').length
+  assert.equal(read, SCAN_MS / 15_000)
+  assert.ok(rows.slice(read).every((r) => r.state === 'unread' && /not reached/.test(r.error)))
+  assert.ok(clock <= SCAN_MS, 'no request starts after the end')
   const plan = planIssue(rows, null)
   assert.equal(plan.state, 'open')
-  assert.ok(plan.body.includes('ours 0.1, upstream **0.2**'), 'the finding read before the deadline is reported')
+  assert.ok(plan.body.includes('ours 0.1, upstream **0.2**'), 'the findings read before the end are reported')
 })
 
 test('the issue is found by its mark after a new title, and by its title where no body has the mark', () => {
