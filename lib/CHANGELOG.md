@@ -15,6 +15,12 @@
   one clock, `counterpart()` the counterpart as known so far; a gate made again after a restart is given it. The
   binding's inviter, responder and stdio sides ask the gate instead of keeping their own copies of these rules
   (#312).
+- `sharedconnect.show` takes `card: false`: a code shown in person without this side's card. The code is about a
+  third shorter (689 to about 470 characters with a name, QR version 18 to 14 or 15 at level L), for cameras that
+  do not read a dense code. Its scanner then has no back-code (`no-card`) and the enactment completes by a carrier;
+  each side's card still travels in its issue step. Anything but `false` keeps the card, as before. Read with
+  `assertion: false` (the messaging identity without the `.A` segment, 50 characters less), checked against Keyring
+  and the Consensual reader on 17 December 2026.
 
 - `@real-life/trust-protocol/own-log` (experimental; it may change or go without a major version, and no
   application should build on it yet): the private profile `x-own-log/0.1`, two signed records the devices of one

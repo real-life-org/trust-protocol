@@ -69,7 +69,9 @@ export const RETENTION = 30 * 24 * 3_600_000
 /** `assertion: false`: this side's messaging identity is written without the `.A` segment (`peer2Of`'s option,
  *  50 characters shorter in the link); the step proofs need only `authentication`. Default: with `.A`. The
  *  identity is stored with the enactment, so a restart keeps the form chosen here. */
-export interface ShowInput { relays: Relay[], minutes?: number, name?: string, channel?: 'displayed' | 'sent', carrier?: CarrierOfferInput, origin?: string, assertion?: boolean }
+/** `card: false`: a code shown in person without this side's card, about a third shorter (a smaller QR code). Its
+ *  scanner then has no way back without a carrier (`no-card`); an app leaves the card out where a carrier is in reach. */
+export interface ShowInput { relays: Relay[], minutes?: number, name?: string, channel?: 'displayed' | 'sent', carrier?: CarrierOfferInput, origin?: string, assertion?: boolean, card?: boolean }
 export interface ProposeInput { link: string, relays: Relay[], channel: 'scan' | 'link', name?: string, carrier?: CarrierOfferInput, assertion?: boolean }
 export interface ReceiveInput { doc: unknown, sender: string }
 /** `id`: the enactment this side answered as responder; `origin`: the host of the code, as `show` takes it */
@@ -228,7 +230,7 @@ const showDef: CommandDef<ShowInput, ShowPrep> = {
     // step) and the name as its label. Too long, the label goes first: without the card the counterpart can
     // open no contact offline (`no-card`), without the label it only lacks the name. A link without the card
     // is the last form, for a counterpart reached by a carrier
-    const card = channel === 'displayed' ? await sc.issueCard(party, await sc.linkCardChallenge(did, id, exp), nowS * 1000) : undefined
+    const card = channel === 'displayed' && input?.card !== false ? await sc.issueCard(party, await sc.linkCardChallenge(did, id, exp), nowS * 1000) : undefined
     // the name as the link carries it (NFC, the one label rule); an invalid name is refused as before, only a
     // valid one that does not fit is dropped
     const shownName = name && channel === 'displayed' ? sc.normalLabel(name) ?? null : undefined
