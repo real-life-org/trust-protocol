@@ -4,7 +4,7 @@
   "title": "Connect two people across apps",
   "summary": "One person shows a code or sends a link that names a per-encounter messaging identifier with its relays and a fresh single-use handle; the other scans it, proposes the relationship, and both issue a relationship credential to each other. Two existing registry tasks, no third party. Every step carries a proof. When both are offline the proposal is shown back as a code and the rest follows once a carrier exists.",
   "status": "draft",
-  "targetFrameworkVersion": "0.6.0",
+  "targetFrameworkVersion": "0.7.0",
   "authors": [
     "RLTP (Real Life Trust Protocol)",
     "Consensual"
