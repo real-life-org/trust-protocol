@@ -19,6 +19,9 @@ test('the register must say what the files say', () => {
   assert.deepEqual(offline(reg(task())), [])
   assert.match(offline(reg(task({ ours: '0.2' })))[0], /does not name 0\.2/)
   assert.match(offline(reg(task({ ours: '0.2', evidence: [{ file: 'a.ts', text: "x/0.2'" }] })))[0], /no longer contains/)
+  for (const other of ['0.10', '0.1.2', '10.1', '2.0.1']) {
+    assert.match(checkRegister(reg(task({ evidence: [{ file: 'b', text: `x/${other}'` }] })), { read: () => `x/${other}'`, library: [] })[0] ?? '', /does not name 0\.1/, other)
+  }
   assert.match(offline(reg(task({ evidence: [] })))[0], /evidence is required/)
   assert.match(offline(reg(task(), task()))[0], /used twice/)
   assert.match(offline(reg(task({ source: { kind: 'guess' } })))[0], /unknown source kind/)
@@ -59,7 +62,12 @@ test('the latest url stops at the first 404 and fails on any other answer', asyn
 test('a copy is compared byte for byte', async () => {
   const e = { id: 'c', title: 'C', ours: 'identical', source: { kind: 'copy', url: 'u', file: 'f' }, link: 'l' }
   assert.equal((await compare(reg(e), io({ u: 'copy' })))[0].state, 'same')
-  assert.equal((await compare(reg(e), io({ u: 'copy\n' })))[0].state, 'new')
+  const [one] = await compare(reg(e), io({ u: 'copy\n' }))
+  assert.equal(one.state, 'new')
+  // a change that was read stays known; the next one is news
+  const known = { ...e, known: { upstream: one.upstream, note: 'read' } }
+  assert.equal((await compare(reg(known), io({ u: 'copy\n' })))[0].state, 'known')
+  assert.equal((await compare(reg(known), io({ u: 'copy again' })))[0].state, 'new')
 })
 
 const row = (id, state, upstream = '0.2') => ({ id, title: id, ours: '0.1', link: 'l', state, ...(state === 'unread' ? { error: 'x answered 503' } : { upstream }) })

@@ -17,6 +17,7 @@
 // is wrong or a source could not be read (an unread source says nothing about
 // its version), 2 on usage errors.
 import { readFileSync, readdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -37,6 +38,8 @@ const KINDS = {
 }
 
 // ── the register against the repository ─────────────────────────────────
+/** Whether the text names this version as a whole: 0.1 is not in 0.10, 0.1.2 or 10.1. */
+const names = (text, version) => new RegExp(`(?<![0-9]|[0-9]\\.)${version.replaceAll('.', '\\.')}(?!\\.?[0-9])`).test(text ?? '')
 /** read(path) answers the text of a file or null; library: the texts of lib/src. */
 export function checkRegister (register, { read, library }) {
   const errors = []
@@ -59,7 +62,7 @@ export function checkRegister (register, { read, library }) {
     for (const { file, text } of e.evidence ?? []) {
       const body = read(file)
       // the bare number is what both sides have in common ("Release 1.0", "TSP 1.0")
-      if (!text?.includes(/[0-9][0-9.]*$/.exec(e.ours)?.[0] ?? e.ours)) bad(`the evidence text does not name ${e.ours}: ${text}`)
+      if (!names(text, /[0-9][0-9.]*$/.exec(e.ours)?.[0] ?? e.ours)) bad(`the evidence text does not name ${e.ours}: ${text}`)
       if (body === null) bad(`${file} does not exist`)
       else if (!body.includes(text)) bad(`${file} no longer contains ${JSON.stringify(text)}; bring ours and the evidence up to date`)
     }
@@ -104,8 +107,9 @@ export async function upstreamOf (entry, { net, readBytes }) {
     if (n === 0) throw new Error(`${s.url} answers no version`)
     found = 'v' + n
   } else if (s.kind === 'copy') {
+    // the digest tells one change from the next, for `known` and for the comments
     const theirs = s.url ? ok(await net.url(s.url, s.accept), s.url) : await file(s.repo, s.path)
-    found = theirs.equals(readBytes(s.file)) ? 'identical' : 'changed'
+    found = theirs.equals(readBytes(s.file)) ? 'identical' : `sha256 ${createHash('sha256').update(theirs).digest('hex').slice(0, 16)}`
   }
   if (typeof found !== 'string' || !SAFE.test(found)) throw new Error('the version read is not a plain version string')
   return found
