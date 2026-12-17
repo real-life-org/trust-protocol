@@ -483,7 +483,10 @@ records an application carries from one device to the other.
 - `adoptJudged(holder, root, records, envelopes, when)` judges and has
   the holder adopt (`adoptSentMessage`) every sent record with an effect
   whose envelope is at hand under the hash the record names; without the
-  envelope nothing is adopted. The caller answers for the root (it is the
+  envelope nothing is adopted. It returns `nextDueAt`, the earliest time
+  the holder named for what it adopted in the call: the application's
+  timer calls `tick` and `resume` then, as after every act, and an
+  adopted document without an acknowledgement is given up. The caller answers for the root (it is the
   holder's own, `ownRootOf` of its state) and for handing in everything
   it holds.
 

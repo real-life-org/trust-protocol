@@ -14,7 +14,8 @@
   version of the profile; `conflict` where two admissions name one device id or key, or two sent records one act
   of a device or one document, and then neither has an effect; `invalid` with its reason), and a rendering whose
   signature does not hold takes nothing from one that stands. Nothing is remembered between calls. `adoptJudged` has a holder adopt (`adoptSentMessage`) every sent
-  record with an effect whose envelope is at hand under the hash the record names. With one seed on every device
+  record with an effect whose envelope is at hand under the hash the record names, and hands on the earliest
+  `nextDueAt` the holder named. With one seed on every device
   a signature here binds a record's fields and attributes it to a device; it proves no exclusive possession.
   Stated limits: a contradicting record that comes after the first had its effect adopts nothing more, and what
   the holder adopted stays, also as delivered; records handed in apart are judged apart; the caller answers for

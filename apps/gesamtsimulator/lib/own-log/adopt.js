@@ -26,8 +26,12 @@ function envelopeCopy(e) {
 }
 /** Judges the records and has the holder adopt every sent record with an
  *  effect whose envelope is among `envelopes` (looked up by its hash, never
- *  by position or by what it says of itself). Returns the judgement and
- *  what became of each such record.
+ *  by position or by what it says of itself). Returns the judgement, what
+ *  became of each such record, and `nextDueAt`: the earliest time the
+ *  holder named for the documents it adopted in this call (the timer
+ *  contract of every holder act: the application calls `tick` and `resume`
+ *  then, and an adopted document that got no acknowledgement is given up),
+ *  absent where it named none.
  *
  *  The caller answers for two things. The root is the holder's own
  *  (`ownRootOf` of its state): a root from anywhere else makes its founder
@@ -48,6 +52,7 @@ export async function adoptJudged(holder, root, records, envelopes, when, subtle
         catch { /* not writable canonically: it is under no hash */ }
     }
     const outcomes = [];
+    let nextDueAt;
     for (const s of judged.sent) {
         const envelope = byHash.get(s.body.envelope);
         if (envelope === undefined) {
@@ -60,6 +65,8 @@ export async function adoptJudged(holder, root, records, envelopes, when, subtle
         }
         const r = await holder.adoptSentMessage({ contactId: s.body.contactId, digest: s.body.digest, threadId: s.body.threadId, rkid: s.body.rkid, envelope: { ...envelope }, expiresAt: s.body.expiresAt }, { when });
         outcomes.push(r.ok ? { id: s.id, outcome: 'adopted' } : { id: s.id, outcome: 'refused', code: r.code });
+        if (r.ok && typeof r.nextDueAt === 'number' && Number.isSafeInteger(r.nextDueAt))
+            nextDueAt = nextDueAt === undefined ? r.nextDueAt : Math.min(nextDueAt, r.nextDueAt);
     }
-    return { judged, outcomes };
+    return { judged, outcomes, ...(nextDueAt !== undefined ? { nextDueAt } : {}) };
 }
