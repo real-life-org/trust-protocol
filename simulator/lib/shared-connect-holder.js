@@ -188,7 +188,8 @@ const showDef = {
         // step) and the name as its label. Too long, the label goes first: without the card the counterpart can
         // open no contact offline (`no-card`), without the label it only lacks the name. A link without the card
         // is the last form, for a counterpart reached by a carrier
-        const card = channel === 'displayed' && input?.card !== false ? await sc.issueCard(party, await sc.linkCardChallenge(did, id, exp), nowS * 1000) : undefined;
+        // `card: false` only for a code that names a relay: without one the card in the code is the only way back
+        const card = channel === 'displayed' && !(input?.card === false && relays.length > 0) ? await sc.issueCard(party, await sc.linkCardChallenge(did, id, exp), nowS * 1000) : undefined;
         // the name as the link carries it (NFC, the one label rule); an invalid name is refused as before, only a
         // valid one that does not fit is dropped
         const shownName = name && channel === 'displayed' ? sc.normalLabel(name) ?? null : undefined;

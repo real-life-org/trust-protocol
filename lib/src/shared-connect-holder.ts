@@ -70,7 +70,8 @@ export const RETENTION = 30 * 24 * 3_600_000
  *  50 characters shorter in the link); the step proofs need only `authentication`. Default: with `.A`. The
  *  identity is stored with the enactment, so a restart keeps the form chosen here. */
 /** `card: false`: a code shown in person without this side's card, about a third shorter (a smaller QR code). Its
- *  scanner then has no way back without a carrier (`no-card`); an app leaves the card out where a carrier is in reach. */
+ *  scanner then has no way back without a carrier (`no-card`); an app leaves the card out where a carrier is in reach.
+ *  Taken only where the code names a relay: a code without one keeps the card, its only way back. */
 export interface ShowInput { relays: Relay[], minutes?: number, name?: string, channel?: 'displayed' | 'sent', carrier?: CarrierOfferInput, origin?: string, assertion?: boolean, card?: boolean }
 export interface ProposeInput { link: string, relays: Relay[], channel: 'scan' | 'link', name?: string, carrier?: CarrierOfferInput, assertion?: boolean }
 export interface ReceiveInput { doc: unknown, sender: string }
@@ -230,7 +231,8 @@ const showDef: CommandDef<ShowInput, ShowPrep> = {
     // step) and the name as its label. Too long, the label goes first: without the card the counterpart can
     // open no contact offline (`no-card`), without the label it only lacks the name. A link without the card
     // is the last form, for a counterpart reached by a carrier
-    const card = channel === 'displayed' && input?.card !== false ? await sc.issueCard(party, await sc.linkCardChallenge(did, id, exp), nowS * 1000) : undefined
+    // `card: false` only for a code that names a relay: without one the card in the code is the only way back
+    const card = channel === 'displayed' && !(input?.card === false && relays.length > 0) ? await sc.issueCard(party, await sc.linkCardChallenge(did, id, exp), nowS * 1000) : undefined
     // the name as the link carries it (NFC, the one label rule); an invalid name is refused as before, only a
     // valid one that does not fit is dropped
     const shownName = name && channel === 'displayed' ? sc.normalLabel(name) ?? null : undefined
