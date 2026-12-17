@@ -5,6 +5,6 @@ RLTP ceremonies expressed in the ToIP DTGWG ceremony-definition format.
 - [`encounter-scan.ceremony.json`](encounter-scan.ceremony.json) — `encounter-scan@0.25`, the registered ceremony of the Encounter Layer (0.31, Section 5.8)
 - [`shared-connect.ceremony.json`](shared-connect.ceremony.json) — `shared-connect@0.1`, the cross-app connection flow over the registry's `vrc/relationships/propose` and `issue` tasks, as proposed in [trustoverip/dtgwg-trust-tasks-tf#1034](https://github.com/trustoverip/dtgwg-trust-tasks-tf/issues/1034); implemented in `lib/src/shared-connect.ts`, enacted by [`vectors/shared-connect.json`](../../vectors/shared-connect.json), which `scripts/validate.mjs` checks against this definition
 
-[`dtgwg/ceremony.meta.schema.json`](dtgwg/ceremony.meta.schema.json) is an unmodified copy of `ceremonies/ceremony.meta.schema.json` from [trustoverip/dtgwg-trust-tasks-tf](https://github.com/trustoverip/dtgwg-trust-tasks-tf/blob/fef8e757640d87256680f953ce8680e9181bec21/ceremonies/ceremony.meta.schema.json) at commit `fef8e75`. `scripts/validate.mjs` validates every definition here against it.
+[`dtgwg/ceremony.meta.schema.json`](dtgwg/ceremony.meta.schema.json) is an unmodified copy of `ceremonies/ceremony.meta.schema.json` from [trustoverip/dtgwg-trust-tasks-tf](https://github.com/trustoverip/dtgwg-trust-tasks-tf/blob/03191b5def9a6e8fe1b5e30559c1c34342ece9dc/ceremonies/ceremony.meta.schema.json) at commit `03191b5`. `scripts/validate.mjs` validates every definition here against it.
 
 Back to the [specification index](../../).
