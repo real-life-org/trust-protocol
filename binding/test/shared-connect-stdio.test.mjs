@@ -20,18 +20,27 @@ const bytes = (s) => new Uint8Array(Buffer.from(s, "base64"));
 function side (role, ...args) {
   const child = spawn(process.execPath, [SCRIPT, role, RELAY, ...args], { stdio: ["pipe", "pipe", "pipe"] });
   const waiting = [], early = [], log = [];
-  let stderr = "";
+  let stderr = "", ended = null;
   child.stderr.on("data", (d) => (stderr += d));
   createInterface({ input: child.stdout }).on("line", (line) => {
     const v = JSON.parse(line);
     if (Array.isArray(v.log)) log.push(...v.log);
-    const w = waiting.shift(); if (w) w(v); else early.push(v);
+    const w = waiting.shift(); if (w) w.resolve(v); else early.push(v);
   });
-  const next = () => early.length ? Promise.resolve(early.shift()) : new Promise((r) => waiting.push(r));
+  // a process that ends (a start that fails, a crash, stop()) rejects every read waiting and every later one,
+  // with what it said on stderr, instead of leaving the test to wait
+  const end = (why) => {
+    if (ended) return;
+    ended = new Error(`${role} side ended (${why})${stderr ? ":\n" + stderr : ""}`);
+    for (const w of waiting.splice(0)) w.reject(ended);
+  };
+  child.on("exit", (code, signal) => end(signal ? `signal ${signal}` : `exit ${code}`));
+  child.on("error", (e) => end(e.message));
+  const next = () => early.length ? Promise.resolve(early.shift()) : ended ? Promise.reject(ended) : new Promise((resolve, reject) => waiting.push({ resolve, reject }));
   return {
     log, next,
-    raw: (line) => { child.stdin.write(line + "\n"); return next(); },
-    ask: async (m) => { child.stdin.write(JSON.stringify(m) + "\n"); const v = await next(); if (v.error) throw new Error(v.error + "\n" + stderr); return v; },
+    raw: (line) => { if (!ended) child.stdin.write(line + "\n"); return next(); },
+    ask: async (m) => { if (!ended) child.stdin.write(JSON.stringify(m) + "\n"); const v = await next(); if (v.error) throw new Error(v.error + "\n" + stderr); return v; },
     stop: () => child.kill(),
   };
 }
@@ -131,4 +140,21 @@ test("a malformed line is answered with an error and the next line is read", asy
     assert.ok((await inv.raw("42")).error);
     assert.equal((await inv.ask({ state: true })).complete, false);
   } finally { inv.stop(); }
+});
+
+test("a responder whose clock is past the link's expiry refuses the link and sends nothing", async () => {
+  const inv = side("inviter"), resp = side("responder");
+  try {
+    const { link } = await inv.next();
+    // the link lives 600 s; past it and the clock tolerance the reader says expired at the simulated time
+    await resp.ask({ advance: 600 + sc.CLOCK_TOLERANCE_S + 1 });
+    await assert.rejects(resp.ask({ link }), /link refused: expired/);
+    await assert.rejects(resp.ask({ greet: true }));
+  } finally { inv.stop(); resp.stop(); }
+});
+
+test("a side that ends early rejects the read waiting and every later one, with its stderr", async () => {
+  const bad = side("inviter", "--did", "peer9");
+  await assert.rejects(bad.next(), /inviter side ended \(exit 2\)[\s\S]*--did: peer2 or peer4/);
+  await assert.rejects(bad.ask({ state: true }), /inviter side ended/);
 });

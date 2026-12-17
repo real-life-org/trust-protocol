@@ -116,7 +116,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       if (!m || typeof m !== "object") throw new Error("not a JSON object");
       if (m.frame) out({ frames: await onFrame(new Uint8Array(Buffer.from(m.frame, "base64"))), log: [...log] });
       else if (m.link) {
-        const read = await sc.readSharedConnectLink(m.link);
+        const read = await sc.readSharedConnectLink(m.link, Math.floor(now() / 1000));
         if (!read.ok) { out({ error: `link refused: ${read.reason}` }); return; }
         peer = read.link.from;
         known.add(peer.did);
