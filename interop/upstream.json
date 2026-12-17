@@ -1,0 +1,89 @@
+{
+  "$comment": "The versions of other people's specifications and services this repository is built against. scripts/check-upstream.mjs compares them with their sources once a day (.github/workflows/upstream.yml) and keeps one issue with the differences; `npm run validate` checks, offline, that `ours` is what the files under `evidence` say. npm packages are not listed: Renovate follows them. `known` records a decision: that upstream version was read and needs no action now, for the reason in `note`; a later version is reported again. `quiet` entries are listed in the issue but never open it.",
+  "entries": [
+    {
+      "id": "tsp",
+      "title": "Trust Spanning Protocol",
+      "ours": "Release 1.0",
+      "evidence": [{ "file": "binding/package.json", "text": "TSP 1.0" }],
+      "source": { "kind": "text", "repo": "trustoverip/tswg-tsp-specification", "path": "spec/spec.md", "pattern": "\\*\\*Specification Status\\*\\*: *([^\\n]+)" },
+      "link": "https://github.com/trustoverip/tswg-tsp-specification/commits/main/spec/spec.md"
+    },
+    {
+      "id": "dtg-credentials",
+      "title": "DTG Credentials",
+      "ours": "0.6.0",
+      "evidence": [{ "file": "lib/src/encounter.ts", "text": "DTG Credentials WD 0.6.0" }, { "file": "contexts/index.md", "text": "DTG Credentials WD 0.6.0" }],
+      "source": { "kind": "text", "repo": "trustoverip/dtgwg-cred-spec", "path": "spec/header.md", "pattern": "_Document Status:_ *Working Draft ([0-9.]+)" },
+      "link": "https://github.com/trustoverip/dtgwg-cred-spec/commits/main/spec"
+    },
+    {
+      "id": "dtg-context",
+      "title": "DTG credential context, latest published version",
+      "ours": "v1",
+      "evidence": [{ "file": "lib/src/encounter.ts", "text": "https://registry.trustoverip.org/dtg/context/v1'" }],
+      "source": { "kind": "latest-url", "url": "https://registry.trustoverip.org/dtg/context/v{n}", "accept": "application/ld+json" },
+      "known": { "upstream": "v2", "note": "v2 adds only `purposes` inside the `authority` of a VAC, which this library does not issue. v3 will add the `salt` that DTG Credentials 0.7.0 requires, and has to be followed." },
+      "link": "https://github.com/trustoverip/dtgwg-cred-spec/blob/main/spec/body.md#context-versions"
+    },
+    {
+      "id": "dtg-context-bytes",
+      "title": "DTG credential context v1, our copy",
+      "ours": "identical",
+      "source": { "kind": "copy", "url": "https://registry.trustoverip.org/dtg/context/v1", "accept": "application/ld+json", "file": "contexts/dtg-v1.jsonld" },
+      "link": "https://registry.trustoverip.org/dtg/context/v1"
+    },
+    {
+      "id": "trust-tasks-framework",
+      "title": "Trust Tasks framework",
+      "ours": "0.7.0",
+      "evidence": [{ "file": "interop/ceremonies/shared-connect.ceremony.json", "text": "\"targetFrameworkVersion\": \"0.7.0\"" }],
+      "source": { "kind": "text", "repo": "trustoverip/dtgwg-trust-tasks-tf", "path": "SPEC.md", "pattern": "_Document Status:_ *Working Draft ([0-9.]+)" },
+      "link": "https://github.com/trustoverip/dtgwg-trust-tasks-tf/blob/main/SPEC.md"
+    },
+    {
+      "id": "ceremony-meta-schema",
+      "title": "Ceremony meta-schema, our copy",
+      "ours": "identical",
+      "source": { "kind": "copy", "repo": "trustoverip/dtgwg-trust-tasks-tf", "path": "ceremonies/ceremony.meta.schema.json", "file": "interop/ceremonies/dtgwg/ceremony.meta.schema.json" },
+      "link": "https://github.com/trustoverip/dtgwg-trust-tasks-tf/commits/main/ceremonies/ceremony.meta.schema.json"
+    },
+    {
+      "id": "task-propose",
+      "title": "Trust Task `vrc/relationships/propose`",
+      "ours": "0.1",
+      "evidence": [{ "file": "lib/src/shared-connect.ts", "text": "TASK_PROPOSE = 'https://trusttasks.org/spec/vrc/relationships/propose/0.1'" }],
+      "source": { "kind": "task", "slug": "vrc/relationships/propose" }
+    },
+    {
+      "id": "task-issue",
+      "title": "Trust Task `vrc/relationships/issue`",
+      "ours": "0.1",
+      "evidence": [{ "file": "lib/src/shared-connect.ts", "text": "TASK_ISSUE = 'https://trusttasks.org/spec/vrc/relationships/issue/0.1'" }],
+      "source": { "kind": "task", "slug": "vrc/relationships/issue" }
+    },
+    {
+      "id": "task-error",
+      "title": "Trust Task `trust-task-error`, the version we send",
+      "ours": "0.5",
+      "evidence": [{ "file": "lib/src/shared-connect.ts", "text": "TASK_ERROR = 'https://trusttasks.org/spec/trust-task-error/0.5'" }],
+      "source": { "kind": "task", "slug": "trust-task-error" }
+    },
+    {
+      "id": "task-next-step",
+      "title": "Trust Task `trust-task-next-step`",
+      "ours": "0.1",
+      "evidence": [{ "file": "lib/src/adapters/vti-mediator.ts", "text": "TRUST_TASK_NEXT_STEP_TYPE = 'https://trusttasks.org/spec/trust-task-next-step/0.1'" }],
+      "source": { "kind": "task", "slug": "trust-task-next-step" }
+    },
+    {
+      "id": "mediator",
+      "title": "Affinidi Messaging Mediator, the local test mediator",
+      "ours": "v0.45.0",
+      "evidence": [{ "file": "binding/test-mediator/docker-compose.yml", "text": "ghcr.io/affinidi/messaging-mediator:v0.45.0@" }, { "file": "binding/README.md", "text": "ghcr.io/affinidi/messaging-mediator:v0.45.0@" }],
+      "source": { "kind": "release", "repo": "affinidi/affinidi-messaging-mediator" },
+      "quiet": true,
+      "link": "https://github.com/affinidi/affinidi-messaging-mediator/releases"
+    }
+  ]
+}
