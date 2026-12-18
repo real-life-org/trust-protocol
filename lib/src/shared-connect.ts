@@ -646,7 +646,10 @@ export const DECLINE_CODE = 'vrc/relationships/propose:declined'
 /** trust-task-error versions a decline is read in (0.2 to 0.6, as the VTI mediator profile reads them). */
 const ERROR_TYPES = new Set(['0.2', '0.3', '0.4', '0.5', '0.6'].map((v) => 'https://trusttasks.org/spec/trust-task-error/' + v))
 export const SPENT_REASON = 'This code has already been used.'
-export async function decline (inviter: Party, proposeDoc: any, nowMs: number, id: string, message?: string) {
+/** The marker an RLTP inviter puts on its answer to a proposal on a spent handle, so the proposer's app can tell
+ *  it from a person's decline: `{ spent: true }` under RLTP's namespace, in the 0.2 response's `ext` and the 0.1
+ *  error's `details`. Signed with the document; a counterpart that does not write it reads as a person's decline. */
+export async function decline (inviter: Party, proposeDoc: any, nowMs: number, id: string, message?: string, opts: { spent?: boolean } = {}) {
   if (message !== undefined && ([...message].length < 1 || [...message].length > 1024)) throw new Error('decline reason: 1 to 1024 code points')
   const when = iso(nowMs)
   const head = {
@@ -654,12 +657,18 @@ export async function decline (inviter: Party, proposeDoc: any, nowMs: number, i
     issuer: inviter.messaging.did, recipient: proposeDoc.issuer, issuedAt: when,
     ceremony: { enactment: proposeDoc.ceremony.enactment, step: 'propose' } as Ceremony,
   }
+  const mark = opts.spent ? { [RLTP_EXT]: { spent: true } } : undefined
   const doc = proposeDoc.type === TASK_PROPOSE_02
-    ? { ...head, type: responseTypeOf(proposeDoc), payload: { accept: false, ...(message !== undefined ? { reason: message } : {}) } }
-    : { ...head, type: TASK_ERROR, payload: { code: DECLINE_CODE, retryable: false, inResponseTo: { typeUri: proposeDoc.type, id: proposeDoc.id }, ...(message !== undefined ? { message } : {}) } }
+    ? { ...head, type: responseTypeOf(proposeDoc), payload: { accept: false, ...(message !== undefined ? { reason: message } : {}), ...(mark ? { ext: mark } : {}) } }
+    : { ...head, type: TASK_ERROR, payload: { code: DECLINE_CODE, retryable: false, inResponseTo: { typeUri: proposeDoc.type, id: proposeDoc.id }, ...(message !== undefined ? { message } : {}), ...(mark ? { details: mark } : {}) } }
   return signStep(inviter.messaging, doc, when)
 }
 /** The free text of a decline, either form: the 0.2 response's `reason`, the 0.1 error's `message`. */
+/** Is a (checked) decline the inviter's answer to a proposal on a spent handle, as an RLTP inviter marks it? */
+export const isSpentDecline = (doc: any): boolean => {
+  const holder = isProposeResponseType(doc?.type) ? doc?.payload?.ext : doc?.payload?.details
+  return isObj(holder) && isObj(holder[RLTP_EXT]) && holder[RLTP_EXT].spent === true
+}
 export const declineMessage = (doc: any): string | null => (isProposeResponseType(doc?.type) ? doc.payload?.reason : doc?.payload?.message) ?? null
 /** Is `doc` a trust-task-error of the other side in this enactment's thread? Envelope (any error version
  *  read), parties, thread, enactment, then the proof; `step` is the step it names. Any other document is

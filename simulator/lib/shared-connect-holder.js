@@ -511,6 +511,7 @@ export function sharedConnectView(state) {
             channel: e.channel, theirChannel: theirChannelOf(e), met: metInEnactment(e), promptId: pending ? promptIdOf(e.id) : null, contactId: e.contactId,
             carrierNonce: canonicalCarrierNonce(state.register, idsOf(e.label).relId)?.nonce ?? null,
             failure: f.failed ? { code: f.failed.code, step: f.failed.step, message: f.failed.message } : null,
+            decline: f.decline ? { spent: e.role === 'responder' && sc.isSpentDecline(f.decline), message: sc.declineMessage(f.decline) } : null,
             theirCredential: f.issueTheirs?.payload?.vrc ?? null, myCredential: f.issueMine?.payload?.vrc ?? null, outbox: Machine.outboxOf(f), openedAt: e.openedAt, closedAt: e.closedAt,
         };
     });

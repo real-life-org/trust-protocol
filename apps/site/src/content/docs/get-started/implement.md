@@ -131,8 +131,10 @@ time, anyone else only while the link lives). The holder proposes in
 `accept: false`. A counterpart that reads only 0.1 cannot answer a 0.2
 proposal. When a carrier delivers a second, different proposal for a code
 already used while the link lives, the inviter answers it with a decline, so
-its sender does not wait for the link to expire. A back-code read after the
-enactment ended gets no answer.
+its sender does not wait for the link to expire; the answer is marked, and
+the view's `decline.spent` lets the app say that the code was used rather
+than name a person who declined. A back-code read after the enactment ended
+gets no answer.
 
 The entry point `@real-life/trust-protocol/did-log` (experimental) writes
 and verifies the log of a login identifier in the did:webvh format, signed
