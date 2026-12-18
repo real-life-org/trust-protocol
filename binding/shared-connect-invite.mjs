@@ -35,7 +35,7 @@ import { join } from "node:path";
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { authenticateToMediator, MediatorSession } from "@openvtc/vti-didcomm-js";
 import { pack as tspPack, packAccept, unpack as tspUnpack, decodeEnvelope } from "@openvtc/vti-tsp-js";
-import { sharedConnect as sc, sharedConnectFlow as fl } from "../lib/dist/index.js";
+import { sharedConnect as sc, sharedConnectFlow as fl, sharedConnectCarriage as cc } from "../lib/dist/index.js";
 import { hkdf, edFromSeed, rand, b64uOf } from "../lib/dist/crypto.js";
 
 const args = process.argv.slice(2);
@@ -102,10 +102,10 @@ const auth = await authenticateToMediator({
 });
 say(`authenticated at ${MEDIATOR_DID} (ws ${auth.mediator.wsEndpoint})`);
 
-const knownVids = new Set();
+// who sent a frame and whether it is taken: the library decides (lib shared-connect-carriage.ts)
+const gate = new cc.CarriageGate({ role: "inviter", exp });
 // the flow machine holds the enactment (lib shared-connect-flow.ts); this CLI only carries frames
 const flow = new fl.Inviter(party, { id: myChallenge, exp }, { newId, statedDigest: !flag("--no-stated-digest"), credentialProfile: flag("--plain-vrc") ? "dtg" : "rltp", digestBase: flag("--digest-base58") ? "z" : "u" });
-const relationship = new Set();
 let form = "bare";
 const timers = [];
 const finish = (why) => { say(why); for (const t of timers) clearTimeout(t); try { session.close(); } catch {} setTimeout(() => process.exit(flow.complete ? 0 : 1), 200); };
@@ -140,21 +140,19 @@ const onTspFrame = (qb2) => (queue = queue.then(() => handleFrame(qb2), () => ha
 async function handleFrame (qb2) {
   let senderVid = "unknown";
   try { senderVid = decodeEnvelope(qb2).envelope.sender ?? "unknown"; } catch {}
-  // the sender's long form is known from its first frame or propose; a short form resolves against it
-  const peer = await sc.parsePeer(senderVid, knownVids);
-  if (peer && senderVid !== sc.peer4Short(senderVid)) knownVids.add(senderVid);
-  if (!peer) { say(`frame from ${senderVid}: not a peer DID this ceremony reads; dropped`); return; }
+  const read = await gate.sender(senderVid);
+  if (!read.ok) { say(`frame from ${String(senderVid).slice(0, 40)}: ${read.reason}; dropped`); return; }
+  const peer = read.peer;
   let got;
   try { got = await tspUnpack(qb2, { receiverDecryptionKey: xSecret, senderSigningKey: peer.ed }); } catch (e) { say(`frame from ${senderVid.slice(0, 40)}… does not open (${e?.message ?? e}); dropped`); return; }
   if (!sc.sameVid(got.receiver, myDid)) { say(`frame for ${got.receiver}: not for me; dropped`); return; }
   if (got.messageType === "control") {
     const kind = got.control?.controlType ?? "unknown";
-    // first contact from a sender never seen only while the handle is live (the bound checkPropose applies)
-    const live = Date.now() / 1000 < exp + sc.CLOCK_TOLERANCE_S;
-    if (!live && !relationship.has(peer.did)) { say(`XRF${kind} from a new sender after the link expired; dropped`); return; }
+    // a first contact only while the handle is live (the bound checkPropose applies too)
+    const taken = gate.opened(peer, String(kind).toLowerCase().includes("invite") ? "invite" : "control");
+    if (!taken.ok) { say(`XRF${kind} from ${peer.did.slice(0, 40)}…: ${taken.reason}; dropped`); return; }
     say(`control ${kind} from ${peer.did.slice(0, 40)}…`);
-    if (String(kind).toLowerCase().includes("invite")) {
-      relationship.add(peer.did);
+    if (taken.answer) {
       try {
         const acc = await packAccept(got.threadDigest, myDid, peer.did, { senderSigningKey: edSecret, receiverEncryptionKey: peer.x });
         session.sendBinary(acc.bytes);
@@ -164,15 +162,19 @@ async function handleFrame (qb2) {
     return;
   }
   if (got.messageType !== "direct") { say(`${got.messageType} message; not handled`); return; }
+  const taken = gate.opened(peer, "direct");
+  if (!taken.ok) { say(`document from ${peer.did.slice(0, 40)}…: ${taken.reason}; dropped`); return; }
   let body;
   try { body = JSON.parse(td.decode(got.payload)); } catch { say("direct payload is not JSON; dropped"); return; }
   let doc = body;
   if (body && body.type === BINDING_ENVELOPE && body.document) { doc = body.document; form = "envelope"; }
   save(`in-${Date.now()}-${String(doc.type ?? "untyped").split("/").slice(-2).join("-").replace("#", "_")}.json`, doc);
-  const r = await flow.receive(doc, peer.did, Date.now());
+  const r = await flow.receive(doc, peer.did, gate.now());
+  // the sender is recorded only if the flow machine took the document
+  gate.took(peer, r);
   await apply(peer, r);
   // the person confirms here: the app shows the (unverified) name and asks before anything is issued; dev run: accepting
-  if (flow.pending) { say("dev run: accepting"); await apply(peer, await flow.accept(Date.now(), "displayed")); }
+  if (flow.pending) { say("dev run: accepting"); await apply(peer, await flow.accept(gate.now(), "displayed")); }
 }
 
 const session = new MediatorSession({

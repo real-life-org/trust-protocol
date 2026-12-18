@@ -15,15 +15,14 @@
 //   both:      in {state} -> out {complete, declined, failure, theirCredential}
 //              in {advance: <seconds>} -> out {now}: moves this process's clock (tests of the expiry)
 // A line that is not a JSON object is answered {error} and the next line is read as usual.
-// The inviter accepts every proposal it can (the person's confirmation is a dev "yes"). As the
-// mediator-backed inviter (shared-connect-invite.mjs), it answers a first contact (XRFI) from a sender
-// it has no relationship with only while the link lives (its _exp plus the clock tolerance). A sender
-// named in the short form of a did:peer:4 is read against the long forms already seen (the link's _from,
-// the first frames), so a counterpart may switch to the short form after its introduction.
+// The inviter accepts every proposal it can (the person's confirmation is a dev "yes"). Who sent a frame
+// and whether it is taken (a first contact only while the link lives, a short-form did:peer:4 against the
+// long forms of frames that opened) is the library's decision (sharedConnectCarriage.CarriageGate), the
+// same one every other adapter asks; this side only packs, unpacks and answers.
 import { createInterface } from "node:readline";
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { pack as tspPack, packAccept, packInvite, unpack as tspUnpack, decodeEnvelope } from "@openvtc/vti-tsp-js";
-import { sharedConnect as sc, sharedConnectFlow as fl } from "../lib/dist/index.js";
+import { sharedConnect as sc, sharedConnectFlow as fl, sharedConnectCarriage as cc } from "../lib/dist/index.js";
 import { hkdf, rand, b64uOf } from "../lib/dist/crypto.js";
 
 const [role, relay] = process.argv.slice(2);
@@ -48,11 +47,9 @@ const xSecret = await hkdf(msgSeed, "shared-connect/messaging/x25519");
 if (Buffer.compare(ed25519.getPublicKey(edSecret), party.peer.ed) !== 0 || Buffer.compare(x25519.getPublicKey(xSecret), party.peer.x) !== 0) throw new Error("key derivation mismatch");
 const myDid = party.messaging.did;
 
-let flow = null, peer = null, form = "envelope", exp = 0;
-// long forms of the did:peer:4 senders seen so far, to read a short-form sender against
-const known = new Set();
-// senders this inviter formed a TSP relationship with (canonical form)
-const relationship = new Set();
+let flow = null, peer = null, form = "envelope";
+// the library decides who sent a frame and whether it is taken (lib shared-connect-carriage.ts); this side carries
+let gate = null;
 const log = [];
 const say = (s) => log.push(s);
 const packDoc = async (doc) => (await tspPack(te.encode(JSON.stringify(form === "envelope" ? { type: ENVELOPE, document: doc } : doc)), myDid, peer.did, { senderSigningKey: edSecret, receiverEncryptionKey: peer.x })).bytes;
@@ -71,38 +68,42 @@ async function framesOf (r) {
 async function onFrame (bytes) {
   let sender = "unknown";
   try { sender = decodeEnvelope(bytes).envelope.sender; } catch (e) { say(`unreadable frame: ${e?.message ?? e}`); return []; }
-  const p = await sc.parsePeer(sender, known);
-  if (p && sender !== sc.peer4Short(sender)) known.add(sender);
-  if (!p) { say(`sender ${sender.slice(0, 40)} is not a peer DID this ceremony reads`); return []; }
-  if (role === "responder" && !sc.sameVid(sender, peer.did)) { say("frame not from the inviter"); return []; }
+  if (!gate) { say("no enactment yet"); return []; }
+  const read = await gate.sender(sender);
+  if (!read.ok) { say(`sender ${String(sender).slice(0, 40)}: ${read.reason}`); return []; }
+  const p = read.peer;
   let got;
   try { got = await tspUnpack(bytes, { receiverDecryptionKey: xSecret, senderSigningKey: p.ed }); } catch (e) { say(`frame does not open: ${e?.message ?? e}`); return []; }
   if (!sc.sameVid(got.receiver, myDid)) { say("frame not for me"); return []; }
   if (got.messageType === "control") {
     const kind = got.control?.controlType ?? "unknown";
     say(`control ${kind}`);
-    if (role === "inviter" && String(kind).toLowerCase().includes("invite")) {
-      // first contact from a sender never seen only while the handle is live
-      const live = now() / 1000 < exp + sc.CLOCK_TOLERANCE_S;
-      if (!live && !relationship.has(sc.canonicalVid(p.did))) { say("invite from a new sender after the link expired; dropped"); return []; }
-      relationship.add(sc.canonicalVid(p.did));
+    const taken = gate.opened(p, String(kind).toLowerCase().includes("invite") ? "invite" : "control");
+    if (!taken.ok) { say(taken.reason === "after-expiry" ? "invite from a new sender after the link expired; dropped" : `control dropped: ${taken.reason}`); return []; }
+    if (role === "inviter" && taken.answer) {
       peer = p;
       return [b64((await packAccept(got.threadDigest, myDid, p.did, { senderSigningKey: edSecret, receiverEncryptionKey: p.x })).bytes)];
     }
     return [];
   }
   if (got.messageType !== "direct") { say(`${got.messageType} frame not handled`); return []; }
+  const taken = gate.opened(p, "direct");
+  if (!taken.ok) { say(`document dropped: ${taken.reason}`); return []; }
   let body; try { body = JSON.parse(td.decode(got.payload)); } catch { say("payload not JSON"); return []; }
   form = body?.type === ENVELOPE && body.document ? "envelope" : "bare";
   const doc = form === "envelope" ? body.document : body;
   say(`received ${String(doc.type).replace("https://trusttasks.org/spec/", "")} ${doc.ceremony?.step ?? ""}`);
   if (role === "inviter") peer = p;
-  return framesOf(await flow.receive(doc, p.did, now()));
+  const r = await flow.receive(doc, p.did, gate.now());
+  // the sender is recorded only if the flow machine took the document
+  gate.took(p, r);
+  return framesOf(r);
 }
 
 if (role === "inviter") {
   const id = sc.challengeOf16(rand(16));
-  exp = Math.floor(now() / 1000) + 600;
+  const exp = Math.floor(now() / 1000) + 600;
+  gate = new cc.CarriageGate({ role: "inviter", exp, now });
   flow = new fl.Inviter(party, { id, exp }, { newId });
   out({ ready: true, did: myDid, link: await sc.sharedConnectLink({ from: myDid, id, exp, label: NAME }) });
 }
@@ -119,7 +120,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         const read = await sc.readSharedConnectLink(m.link, Math.floor(now() / 1000));
         if (!read.ok) { out({ error: `link refused: ${read.reason}` }); return; }
         peer = read.link.from;
-        known.add(peer.did);
+        gate = new cc.CarriageGate({ role: "responder", exp: read.link.exp, counterpart: peer.did, now });
         flow = new fl.Responder(party, read.link, sc.challengeOf16(rand(16)), "scan", { newId });
         out({ did: myDid, label: read.link.label ?? null });
       } else if (m.greet) out({ frames: [b64((await packInvite(myDid, peer.did, { senderSigningKey: edSecret, receiverEncryptionKey: peer.x })).bytes)] });

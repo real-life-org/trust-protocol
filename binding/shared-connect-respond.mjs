@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { authenticateToMediator, MediatorSession } from "@openvtc/vti-didcomm-js";
 import { pack as tspPack, packInvite, unpack as tspUnpack, decodeEnvelope } from "@openvtc/vti-tsp-js";
-import { sharedConnect as sc, sharedConnectFlow as fl } from "../lib/dist/index.js";
+import { sharedConnect as sc, sharedConnectFlow as fl, sharedConnectCarriage as cc } from "../lib/dist/index.js";
 import { hkdf, rand, b64uOf } from "../lib/dist/crypto.js";
 
 const args = process.argv.slice(2);
@@ -43,6 +43,7 @@ const newId = () => b64uOf(rand(16));
 const read = (await sc.readSharedConnectLink(link));
 if (!read.ok) { console.error(`link refused: ${read.reason}`); process.exit(1); }
 const inviter = read.link.from;
+const gate = new cc.CarriageGate({ role: "responder", exp: read.link.exp, counterpart: inviter.did });
 const relay = process.env.MEDIATOR_DID ?? inviter.relays.find((r) => r.kind === "tsp-mediator")?.address;
 if (!relay) { console.error("the link names no tsp-mediator relay"); process.exit(1); }
 say(`inviter ${inviter.did.slice(0, 48)}… label ${read.link.label ?? "(none)"}; relay ${relay}`);
@@ -89,16 +90,23 @@ let queue = Promise.resolve();
 const onTspFrame = (qb2) => (queue = queue.then(() => handleFrame(qb2), () => handleFrame(qb2)));
 async function handleFrame (qb2) {
   let senderVid = "unknown"; try { senderVid = decodeEnvelope(qb2).envelope.sender ?? "unknown"; } catch {}
-  if (!sc.sameVid(senderVid, inviter.did)) { say(`frame from ${senderVid.slice(0, 40)}…: not the inviter; dropped`); return; }
+  // who sent it and whether it is taken: the library decides (lib shared-connect-carriage.ts); the responder takes its counterpart alone
+  const seen = await gate.sender(senderVid);
+  if (!seen.ok) { say(`frame from ${String(senderVid).slice(0, 40)}…: ${seen.reason}; dropped`); return; }
+  const peer = seen.peer;
   let got;
-  try { got = await tspUnpack(qb2, { receiverDecryptionKey: xSecret, senderSigningKey: inviter.ed }); } catch (e) { say(`frame does not open (${e?.message ?? e}); dropped`); return; }
+  try { got = await tspUnpack(qb2, { receiverDecryptionKey: xSecret, senderSigningKey: peer.ed }); } catch (e) { say(`frame does not open (${e?.message ?? e}); dropped`); return; }
   if (!sc.sameVid(got.receiver, myDid)) { say(`frame for ${got.receiver}: not for me; dropped`); return; }
-  if (got.messageType === "control") { say(`control ${got.control?.controlType ?? "unknown"} from the inviter`); return; }
+  if (got.messageType === "control") { gate.opened(peer, "control"); say(`control ${got.control?.controlType ?? "unknown"} from the inviter`); return; }
   if (got.messageType !== "direct") { say(`${got.messageType}; not handled`); return; }
+  const taken = gate.opened(peer, "direct");
+  if (!taken.ok) { say(`document dropped: ${taken.reason}`); return; }
   let body; try { body = JSON.parse(td.decode(got.payload)); } catch { say("payload not JSON"); return; }
   const doc = body?.type === ENVELOPE && body.document ? body.document : body;
   save(`in-${Date.now()}-${String(doc.type ?? "untyped").split("/").slice(-2).join("-").replace("#", "_")}.json`, doc);
-  await apply(await flow.receive(doc, inviter.did, Date.now()));
+  const r = await flow.receive(doc, inviter.did, gate.now());
+  gate.took(peer, r);
+  await apply(r);
 }
 
 const session = new MediatorSession({ mediator: auth.mediator, mediatorJwt: auth.accessToken, client: { did: myDid, kid: xKid, privateKey: xSecret, publicKey: xPublic }, netPolicy, onTspFrame, onClose: () => say("socket closed"), onError: (e) => say(`socket error: ${e?.message ?? e}`) });
@@ -107,6 +115,6 @@ await session.connect();
 // relationship forming, then the proposal
 const xrfi = await packInvite(myDid, inviter.did, { senderSigningKey: edSecret, receiverEncryptionKey: inviter.x });
 session.sendBinary(xrfi.bytes); say(`sent XRFI (${xrfi.bytes.length} B)`);
-await apply(await flow.start(Date.now()));
+await apply(await flow.start(gate.now()));
 setTimeout(() => finish(`no completion after ${WAIT} min; giving up`), WAIT * 60_000).unref?.();
 process.on("SIGINT", () => finish("interrupted"));

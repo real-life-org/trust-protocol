@@ -115,21 +115,24 @@ test("a responder that names itself by the short form of its did:peer:4 after th
   } finally { inv.stop(); }
 });
 
-test("after the link expired the inviter answers no first contact, but still a sender it formed a relationship with", async () => {
-  const inv = side("inviter"), early = side("responder"), late = side("responder");
+test("after the link expired the inviter answers its counterpart alone: an invite while live forms no lasting relationship", async () => {
+  const inv = side("inviter"), chosen = side("responder"), other = side("responder");
   try {
     const { link } = await inv.next();
-    await early.ask({ link }); await late.ask({ link });
-    const earlyXrfi = (await early.ask({ greet: true })).frames[0];
-    const lateXrfi = (await late.ask({ greet: true })).frames[0];
-    assert.equal((await inv.ask({ frame: earlyXrfi })).frames.length, 1, "XRFA while the link lives");
+    await chosen.ask({ link }); await other.ask({ link });
+    const chosenXrfi = (await chosen.ask({ greet: true })).frames[0];
+    const otherXrfi = (await other.ask({ greet: true })).frames[0];
+    assert.equal((await inv.ask({ frame: chosenXrfi })).frames.length, 1, "XRFA while the link lives");
+    assert.equal((await inv.ask({ frame: otherXrfi })).frames.length, 1, "XRFA while the link lives");
+    // the chosen one's proposal is taken: it is the counterpart
+    for (const f of (await chosen.ask({ propose: true })).frames) await inv.ask({ frame: f });
     // past _exp plus the clock tolerance (the link lives 600 s, the tolerance is 60 s)
     await inv.ask({ advance: 600 + sc.CLOCK_TOLERANCE_S + 1 });
-    const refused = await inv.ask({ frame: lateXrfi });
+    const refused = await inv.ask({ frame: otherXrfi });
     assert.deepEqual(refused.frames, []);
     assert.ok(refused.log.some((l) => /after the link expired/.test(l)), refused.log.join("\n"));
-    assert.equal((await inv.ask({ frame: earlyXrfi })).frames.length, 1, "a known sender is answered again");
-  } finally { inv.stop(); early.stop(); late.stop(); }
+    assert.equal((await inv.ask({ frame: chosenXrfi })).frames.length, 1, "the counterpart is answered after the expiry");
+  } finally { inv.stop(); chosen.stop(); other.stop(); }
 });
 
 test("a malformed line is answered with an error and the next line is read", async () => {
@@ -157,4 +160,27 @@ test("a side that ends early rejects the read waiting and every later one, with 
   const bad = side("inviter", "--did", "peer9");
   await assert.rejects(bad.next(), /inviter side ended \(exit 2\)[\s\S]*--did: peer2 or peer4/);
   await assert.rejects(bad.ask({ state: true }), /inviter side ended/);
+});
+
+test("a document the inviter's flow does not take leaves no relationship: after the expiry that sender is a new one", async () => {
+  const inv = side("inviter");
+  try {
+    const { link } = await inv.next();
+    const read = await sc.readSharedConnectLink(link);
+    const inviter = read.link.from;
+    const msgSeed = rand(32);
+    const me = await sc.partyFromSeeds(msgSeed, rand(32), [{ kind: "tsp-mediator", address: RELAY }], "Mallory", "peer2");
+    const ed = await hkdf(msgSeed, "shared-connect/messaging/ed25519");
+    const frame = async (doc) => b64((await tspPack(te.encode(JSON.stringify({ type: ENVELOPE, document: doc })), me.messaging.did, inviter.did, { senderSigningKey: ed, receiverEncryptionKey: inviter.x })).bytes);
+    // while the link lives: a document that is no step of the ceremony; the flow refuses it
+    const r = await inv.ask({ frame: await frame({ type: "https://example.org/not-a-step", id: "x1" }) });
+    assert.deepEqual(r.frames, []);
+    assert.ok(r.log.some((l) => /refused|ignored/.test(l)), r.log.join("\n"));
+    // past the expiry: that sender has no relationship, its invite is a first contact and is dropped
+    await inv.ask({ advance: 600 + sc.CLOCK_TOLERANCE_S + 1 });
+    const xrfi = b64((await packInvite(me.messaging.did, inviter.did, { senderSigningKey: ed, receiverEncryptionKey: inviter.x })).bytes);
+    const late = await inv.ask({ frame: xrfi });
+    assert.deepEqual(late.frames, []);
+    assert.ok(late.log.some((l) => /after the link expired/.test(l)), late.log.join("\n"));
+  } finally { inv.stop(); }
 });
