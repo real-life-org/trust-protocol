@@ -18,7 +18,9 @@ services:
       retries: 5
 
   mediator:
-    image: ghcr.io/affinidi/messaging-mediator:v0.45.0@sha256:3e53ea634d9a3a26352480ff0b5266b8486489e0e672faa6bd6705549005f538
+    # The version mediator.web-of-trust.de runs. MEDIATOR_IMAGE runs another
+    # one beside it for a compatibility check (binding/README.md).
+    image: ${MEDIATOR_IMAGE:-ghcr.io/affinidi/messaging-mediator:v0.66.0@sha256:6275ece05a24045644fcb4b8d6d363cfd776464eb614dbbb71c139d1cab61d10}
     container_name: mediator-test
     user: "${MEDIATOR_UID}:${MEDIATOR_GID}"
     depends_on:
@@ -50,6 +52,7 @@ services:
       LIMIT_MESSAGE_EXPIRY_SECONDS: "604800"
       LIMIT_DELIVERED_EXPIRY_SECONDS: "0"
       LIMIT_RATE_LIMIT_PER_IP: "0"
+      METRICS_ALLOW_CIDRS: 127.0.0.1/32
       LIMIT_DID_RATE_LIMIT_PER_SECOND: "0"
     networks: [internal, edge]
     labels: ["com.centurylinklabs.watchtower.enable=false"]
