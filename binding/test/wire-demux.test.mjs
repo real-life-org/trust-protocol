@@ -264,10 +264,16 @@ function mediatorDouble(mediatorDid = MEDIATOR_DID) {
     }
     return out;
   };
-  /** The message ids a client has acked (its messages-received). */
+  /** The message ids a client has acked (its messages-received). As the
+   *  mediator from 0.52 on, a messages-received naming more than 100 ids is
+   *  refused whole, and the client is not told. */
   const ackedBy = async (did, clientXPublic, clientKid) =>
     (await messagesFrom(did, clientXPublic, clientKid))
-      .filter((m) => m.type.endsWith("/messages-received")).flatMap((m) => m.body.message_id_list);
+      .filter((m) => m.type.endsWith("/messages-received") && m.body.message_id_list.length <= 100)
+      .flatMap((m) => m.body.message_id_list);
+  /** How many ids each messages-received of a client named, in order. */
+  const ackSizes = async (did) =>
+    (await messagesFrom(did)).filter((m) => m.type.endsWith("/messages-received")).map((m) => m.body.message_id_list.length);
   /** How many sessions a client has finished opening: each connect ends
    *  with the live-delivery change on the new socket. */
   const liveDeliveries = async (did) =>
@@ -282,7 +288,7 @@ function mediatorDouble(mediatorDid = MEDIATOR_DID) {
 
   return Object.assign(med, {
     transport: { fetch, resolve, WebSocketImpl: FakeWs },
-    deliver, ackedBy, liveDeliveries, messageOf, rotate, sockets, dropped, forwarded, direct, opened, sent,
+    deliver, ackedBy, ackSizes, liveDeliveries, messageOf, rotate, sockets, dropped, forwarded, direct, opened, sent,
     offersTo: (did) => offered.filter((d) => d === did).length,
     releaseOpens: () => { med.holdOpens = false; for (const open of heldOpens.splice(0)) open(); },
     publicKey: () => xPublic,
@@ -852,6 +858,22 @@ test("an ack on a closed socket fails, so the intent stays and the next advance 
     return ids.length > 0 && ids;
   }, "the ack at the mediator");
   assert.equal(acked.length, 1);
+  alice.close(); bob.close();
+});
+
+test("a conclusion of more than 100 documents is acknowledged in messages-received of at most 100 ids each, so the mediator takes every ack", async () => {
+  const med = mediatorDouble();
+  const { A, alice, bob } = await pair(med, []);
+  const n = 230;
+  for (let i = 0; i < n; i++) bob.submit(sealBytes(), Date.now());
+  await bob.settle(); await reached(A, n);
+  const c = alice.collect(Date.now());
+  assert.equal(c.items.length, n);
+  alice.conclude(c, Date.now()); await alice.settle();
+  assert.equal(alice.ackState().pending.length, 0);
+  await until(async () => (await med.ackedBy(A.ids.conn.did)).length === n, `the acks of all ${n} at the mediator`);
+  const sizes = await med.ackSizes(A.ids.conn.did);
+  assert.ok(sizes.every((s) => s <= 100), `every messages-received names at most 100 ids: ${sizes.join(", ")}`);
   alice.close(); bob.close();
 });
 
