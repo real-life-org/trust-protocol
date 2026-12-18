@@ -294,7 +294,13 @@ lists of exports and modules, so those lists exist once.
   a GitHub Release whose notes are that version's section of
   `lib/CHANGELOG.md` (`.github/workflows/release.yml`,
   `scripts/changelog-section.mjs`); a tag without a section fails before
-  the publish. The tag is pushed by a human.
+  the publish. The tag is pushed by a human, or by an agent under the
+  author's standing go (18 December 2026): once the release pull request
+  that changes `lib/package.json` has merged, on its merge commit, named
+  after that version, with CI green there; the agent then follows the
+  workflow and checks the version on the npm registry. Moving or deleting
+  a tag, or a release without a release pull request, still needs the
+  author.
 - **Site pages state the current protocol, not its history.** No "since
   casting 0.30", no "previously", no "earlier generation". Explaining how
   the documents change, as `get-started/read-the-spec.md` does, is content
