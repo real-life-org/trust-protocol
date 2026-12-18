@@ -8,17 +8,22 @@ name: release
 #   git tag lib-v<version> && git push origin lib-v<version>
 # The prepack hook builds and runs the full vector contract before any
 # publish — a version that does not reproduce its vectors never reaches
-# the registry. After the publish, a GitHub Release for the tag carries
-# that version's section of lib/CHANGELOG.md as its notes.
+# the registry. A second job then creates the GitHub Release for the tag,
+# with that version's section of lib/CHANGELOG.md as its notes.
+#
+# The two jobs are apart so that a failed GitHub Release can be retried
+# with "Re-run failed jobs" without publishing to npm again; the release
+# job updates the notes of a release that already exists.
 on:
   push:
     tags: ['lib-v*']
-permissions:
-  id-token: write   # OIDC for npm trusted publishing
-  contents: write   # create the GitHub Release for the tag
+permissions: {}
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # OIDC for npm trusted publishing
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -41,12 +46,28 @@ jobs:
       # prepack runs build + the full vector contract
       - run: npm publish --provenance --access public
         working-directory: lib
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create or update the GitHub Release for the tag
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: GitHub Release with the changelog section as notes
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${GITHUB_REF_NAME#lib-v}"
           node scripts/changelog-section.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" --verify-tag \
-            --title "@real-life/trust-protocol $VERSION" \
-            --notes-file "$RUNNER_TEMP/notes.md"
+          TITLE="@real-life/trust-protocol $VERSION"
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "$TITLE" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$TITLE" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          fi
