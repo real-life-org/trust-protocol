@@ -30,6 +30,7 @@ test("each departure of a ring is named", async () => {
     "an extra member": { ...RING, reason: "approval" }, "a payload member beyond the binding's": { ...RING, payload: { ...RING.payload, sender: A.did } },
     "another mediator field": { ...RING, payload: { ...RING.payload, mediator: A.did } }, "v 2": { ...RING, payload: { ...RING.payload, v: 2 } },
     "another receiver": { ...RING, recipient: A.did }, "another type": { ...RING, type: T.request }, "a bad timestamp": { ...RING, issuedAt: "18.12.2026" },
+    "an empty handle": { ...RING, payload: { ...RING.payload, handle: "" } },
   };
   for (const [what, doc] of Object.entries(bad)) assert.notDeepEqual(await checkDocument(await sign(doc), ring), [], what);
   assert.notDeepEqual(await checkDocument(await sign(RING, { purpose: "assertionMethod" }), ring), [], "assertionMethod");
@@ -41,6 +42,7 @@ test("each departure of an answer is named", async () => {
     "a payload beside {}": { ...ANSWER, payload: { unexpected: true } }, "no threadId": without(ANSWER, "threadId"),
     "another thread": { ...ANSWER, threadId: "urn:uuid:other" }, "another recipient": { ...ANSWER, recipient: MED.did },
     "an extra member": { ...ANSWER, ext: { "org.example": {} } },
+    "no id": without(ANSWER, "id"), "no issuedAt": without(ANSWER, "issuedAt"),
   };
   for (const [what, doc] of Object.entries(bad)) assert.notDeepEqual(await checkDocument(await sign(doc), ans), [], what);
   const set = { ...ANSWER, type: `${T.set}#response`, payload: { wakeCapable: "yes" } };
