@@ -6,12 +6,15 @@
   "type": "module",
   "scripts": {
     "probe": "node live-probe.mjs",
-    "test": "node --test test/wire-demux.test.mjs test/shared-connect-stdio.test.mjs test/wake-kit.test.mjs test/wake-ledger.test.mjs"
+    "test": "node --test test/wire-demux.test.mjs test/shared-connect-stdio.test.mjs test/wake-kit.test.mjs test/wake-schemas.test.mjs test/wake-check.test.mjs test/wake-judge.test.mjs"
   },
   "dependencies": {
     "@noble/curves": "^2.0.1",
     "@openvtc/vti-didcomm-js": "0.13.0",
     "@openvtc/vti-tsp-js": "0.4.0",
     "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "ajv": "^8.20.0"
   }
 }
