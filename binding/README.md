@@ -150,9 +150,11 @@ devices that share a DID change places faster.
   next document; the mediator reports one `duplicate-channel` to the
   device that yielded and nothing to the one that took over. Of 120
   documents deposited for a recipient that is offline, the recipient is
-  handed 49 on return (per-peer limit 50 in the configuration), and the
-  sender is told nothing about the rest. Mediator 0.45.0 told the sender
-  `e.p.limits.queue.peer` and handed the recipient 8.
+  handed 49 on return (per-peer limit 50 in the configuration). The
+  sender's session is told `e.p.limits.queue.peer` for the rest, later
+  than the probe watches for it (seen in a diagnostic run that read the
+  wire's log at the end); the binding logs the report and nothing acts on
+  it. Mediator 0.45.0 handed the recipient 8.
 - `live-device-addresses-probe.mjs` — the counterpart: one carrier nonce,
   so one connection DID, per device, and at the peer one leg per device.
   On 18 December 2026 against the local test mediator (mediator 0.66.0),
@@ -166,23 +168,34 @@ devices that share a DID change places faster.
   while one of them is off. On 18 December 2026 against the local test
   mediator (mediator 0.66.0; its settings keep a document for 7 days,
   `LIMIT_MESSAGE_EXPIRY_SECONDS`, and let one sender queue 50 for one
-  recipient, `LIMIT_QUEUED_SEND_MESSAGES_PER_PEER`), two runs, the same
-  each time, and the two-run step three times:
+  recipient, `LIMIT_QUEUED_SEND_MESSAGES_PER_PEER`, which the stack now
+  sets to 100 as production does), two runs, the same each time, and the
+  two-run step three times:
   - A document for a device that never opened a session is not kept: the
     mediator answers `e.p.message.tsp.no_endpoint`, and the device is not
     handed it when it opens later. A device has to have opened its
     address once before its sister deposits for it.
   - For a device that opened once and is off, 60 documents were deposited
     one after the other; on its return the device was handed the first 49
-    and none of the other 11. **The sender is told nothing, and its
-    adapter holds all 60 as `accepted`**, also two seconds later. Mediator
-    0.45.0 told the sender's session `e.p.limits.queue.peer`; the refusal
-    was logged and reached no submission there either.
+    and none of the other 11. **The sender's adapter holds all 60 as
+    `accepted`**, also two seconds later. The mediator tells the sender's
+    session `e.p.limits.queue.peer` (10 times in a diagnostic run that
+    read the wire's log at the end, after the probe's two seconds); the
+    binding logs it, and it names no deposit, so it reaches no
+    submission.
   - On its return the device is handed all 49 at its first opening, and
     nothing at the next. Mediator 0.45.0 handed 8 per opening (8, 8, 8, 8,
     8, 8, 1), because this binding collects what live delivery pushes and
     does not ask for the rest. Within one opening the order is not always
     the order of deposit.
+  - With the per-peer limit raised to 1000 (`COUNT=100`, `COUNT=101`,
+    `COUNT=120`, one run each): all are kept, and 100 waiting documents
+    are handed at one opening and acknowledged at once. With 101 or more, every waiting document is handed again at the next
+    opening (101: 101, 101, 0; 120: 904 handings in 9 openings): the
+    binding acknowledges all it collected in one `messages-received`, and
+    the mediator refuses one that names more than 100 and tells the
+    client `w.m.protocol.pickup.messages_received.limit`, which the
+    binding only logs. None is lost.
   - A document collected and not concluded is handed again at the next
     opening, with nothing kept on the device; after a conclusion whose
     acknowledgement went out it is not handed again (watched for 4 s). A

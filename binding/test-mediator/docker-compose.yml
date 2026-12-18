@@ -53,6 +53,7 @@ services:
       LIMIT_DELIVERED_EXPIRY_SECONDS: "0"
       LIMIT_RATE_LIMIT_PER_IP: "0"
       METRICS_ALLOW_CIDRS: 127.0.0.1/32
+      LIMIT_QUEUED_SEND_MESSAGES_PER_PEER: "100"
       LIMIT_DID_RATE_LIMIT_PER_SECOND: "0"
     networks: [internal, edge]
     labels: ["com.centurylinklabs.watchtower.enable=false"]
