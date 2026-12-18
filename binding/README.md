@@ -371,3 +371,155 @@ sign-up and direct delivery for logged-in senders,
 which `deploy/mediator` in `real-life-org/web-of-trust` configures. A run
 on 6 November 2026 against `mediator.web-of-trust.de` completed the
 enactment in six seconds.
+
+## Waking, part 1: the mediator side (dev only)
+
+`live-wake-probe.mjs` measures `messaging/wake/set/0.1` and
+`messaging/wake/request/0.1` at mediator 0.66.0 (`v0.66.0`, commit
+`a261b778`), specification texts at registry commit `c0444b80`
+(`trustoverip/dtgwg-trust-tasks-tf`). In place of the push gateway a test
+receiver R takes the rings: a DIDComm account at the mediator
+(`did:peer:2` with a `DIDCommMessaging` service naming the mediator and a
+`keyAgreement` key), which `wake/set` accepts as gateway. R records each
+`push/wake/0.2` it is handed, one by one, with its handle, document id and
+whether issuer, recipient and proof hold. The probe says "rung" only of a
+ring R holds for the handle of the account in question; the mediator's
+decision is read per case from `wake_requests_total{outcome}`, one request
+per case. The real gateway (`OpenVTC/vti-push-gateway`) is part 2.
+
+`wake-kit.mjs` carries the probe's parties. They are not `vti-wire.mjs`:
+the mediator answers a Trust Task with a TSP message from its own VID,
+which the wire refuses by design; the kit reads those answers (and the
+mediator's DIDComm problem reports), and packs deposits with the same two
+calls and the same `depositAddressing` as the wire. It also holds a
+test-bench signer for `proofPurpose: authentication` (the library's
+`diSign` writes `assertionMethod`), checked offline against the library's
+`diVerify` (`test/wake-kit.test.mjs`) and live by the mediator. Every
+endpoint is checked against `127.0.0.1` only (vti-didcomm-js net policy
+with `allowHosts`).
+
+A second mediator for the guest case, `test-mediator-2/` (port 7038, its
+own names, no relay to the first). Its identity uses the public URL
+`http://127.1:7038/mediator/v1`, which keeps its DID under the gateway's
+512-byte limit (below):
+
+```sh
+cd binding/test-mediator-2
+# the setup of "A local test mediator" above, with
+#   --public-url "http://127.1:7038/mediator/v1"
+docker compose up -d
+cd ..
+RLTP_LIVE_MEDIATOR=1 ADMIN_KEY_FILE=test-mediator/setup/conf/admin-monitor.json \
+  MEDIATOR_DID="$(sed -n 's/^MEDIATOR_DID=//p' test-mediator/.env)" \
+  MEDIATOR_DID_2="$(sed -n 's/^MEDIATOR_DID=//p' test-mediator-2/.env)" \
+  node live-wake-probe.mjs        # CASES=F1,F3 selects; LONG=1 adds the 610 s case
+```
+
+The metrics are read inside the container (`docker exec`; the endpoint
+answers 127.0.0.1 only); `DOCKER` names the command if `docker` is not on
+the path. `TRUST_TASK_VERIFICATION=enforce docker compose up -d` runs a
+mediator in `enforce` (default `warn`, as in production); `VERIFICATION`
+tells the probe. An `armed` request whose id never arrives is counted as
+`arm_expired` 120 s later, in whichever case is running then; the probe
+compares only the outcome a case expects.
+
+Results, 18 December 2026: three full runs in `warn` (in the first, two
+cases failed for errors of the probe, fixed since; the other results were
+the same each time), one run of the proof cases in `enforce`, one run with
+`LONG=1`.
+
+**Identities (F0).** The test mediator's `did:peer:2` from
+`mediator-setup --protocol tsp` is 522 bytes: 110 for DID and keys, 206
+for the DIDComm service, 120 for the authentication service, 86 for the
+TSP service. That is over the gateway's 512 bytes for `allowedTriggers` and
+the `mediator` field. The same setup with the public URL
+`http://127.1:7038/mediator/v1` gives 506 bytes, and that mediator resolves,
+logs clients in and rings (every F2 case). The production mediator's DID is
+81 bytes. `--protocol tsp` writes DIDComm services, and the mediator rings
+over DIDComm. R's DID is about 850 bytes (its service names the mediator's
+DID).
+
+**One mediator (F1).** A and B have accounts at M1, B has a handle and is
+offline; A deposits, predicts the queue id and asks. Outcome per case:
+
+| Case | Outcome | Rings for B's handle |
+|---|---|---|
+| `routed` / `direct` | `rung` | 1 / 1 |
+| B connected | `online` | 0 |
+| a new request naming the same id | `already_rung` | 1 (the first) |
+| the same document again | refused, problem report `e.p.idConflict` | 1 (the first) |
+| an id never stored; one stored and one unknown | `armed` | 0 |
+| mail B collected and acknowledged | `armed` (the message is gone, so the id counts as not stored yet) | 0 |
+| B without handle / without account | `no_handle` / `no_account` | — |
+| the administrator puts A on B's access list after the deposit | `blocked` | 0 |
+| request before the deposit | `armed`, then `rung` when it is stored | 1 |
+| request armed, B connects, then the deposit is stored | `online` | 0 |
+| a second message from A within the minute | `rate_limited` | 1 |
+| a second sender within 15 s | `coalesced` | 1 |
+| after 610 s (`LONG=1`) | `stale` | 0 |
+
+Every accepted request was answered `messaging/wake/request/0.1#response`
+with `{}`. Answer times: 9 to 20 ms in one run, 30 to 192 ms in another,
+with the ranges of the outcomes overlapping; no outcome stood apart, which
+is not a claim of equal times. Refusals before the addressee is looked up
+are problem reports. The 10 per day and 30 per hour limits were not run; they
+are the defaults in the source (`conf/mediator.toml`, `[processors.wake]`).
+The administrator's `access-list/update` names the account and the entries
+by DID hash, where the registry text says DID; over TSP it is refused
+(`e.p.permissionDenied`, `BLOCK_REMOTE_ADMIN_MSGS` wants an admin signature
+with a key id), over DIDComm it is taken.
+
+**Queue id (F3).** A computes
+`hex(SHA-256(UTF-8(base64url(inner TSP bytes))))` before it sends, and asks
+with that alone; B, collecting, holds the message under the same id, in
+`routed`, `direct` and as a guest at M2. Asked with the hash of the binary
+bytes, with the id of the same text packed a second time, or with a UUID,
+the mediator arms the request and rings nothing.
+
+**Proofs (F3).** `wake/request` is checked strictly in both modes: no proof
+`e.p.proofRequired`; a wrong signature and `assertionMethod`
+`e.p.proofInvalid`; another issuer `e.p.identityMismatch`; `issuedAt` 10
+minutes back `e.p.expired`. `wake/set` in `warn` takes all six; in
+`enforce` it refuses the wrong signature, the other issuer and the old
+document with the same codes, and takes a missing proof and
+`assertionMethod`.
+
+**Several relationships and devices (F6).** Two connection DIDs with the
+same handle: both get `wakeCapable: true`, and two messages at once give
+two rings for that handle, which say nothing about which DID they were for.
+Two devices setting a handle for one DID: the second replaces the first,
+only it is rung. A handle changed, cleared (`wake/set` without
+`wakeHandle`: `no_handle`) and set again after a new login: only the last
+is rung.
+
+**R away (F7, mediator part).** With R offline the mediator still counts
+the ring as `sent` and stores it in R's queue; R is handed it when it
+returns, and again at the next connection: the client acknowledges no
+mediator message without `thid`. After an explicit acknowledgement it is
+not handed again. B's mail arrives complete on its next connection. A ring
+stored for R while R was away 610 s was not handed on its return
+(`LONG=1`; the ring's DIDComm `expires_time` is 300 s), although the request
+counted as `rung` and its ids are spent: a later request naming them meets
+`already_rung` (F1).
+
+**Unwanted rings (F8).** B's answer to A (standing in for the
+`delivery-ack`) is mail like any other: with a request it rings A. The same
+text packed twice gives two ids; both are stored, the second request is
+`rate_limited`. Which deposits ask for a wake has to be decided above the
+wire.
+
+**Guest at a foreign mediator (F2).** M1 and M2 have no relay. A (home
+M1) logs in at M2 under its connection DID, deposits for B and asks M2: M2
+rings B's handle, and the predicted id is B's, for a `did:peer:2` (844
+bytes, `tsp-mediator` service naming M1) and for a `did:key` derived from
+the carrier (`seedKeys(…).carrierContext(nonce, M2)`). A had no account at
+M2 before the login and has one after the logout; M2 takes mail for A
+afterwards and hands it to A at its next login there. B answering as a
+guest at M1 rings A's handle at M1. A DID that never logged in at M2 sends
+the same request as authcrypted DIDComm to `/inbound` without a session:
+HTTP 200, M2 rings, and the DID has no account afterwards; the answer did
+not reach the DID at its home mediator (M1, named in its DIDComm service)
+within 2 s, and M2 counted no relay. Over TSP without a session: HTTP 401
+(`authentication_required`). That the wire carries the guest case does not
+mean the app can: the delivery adapter wants one carrier for both sides
+(`lib/src/adapters/vti-mediator.ts`).
