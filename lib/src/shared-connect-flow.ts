@@ -10,8 +10,11 @@
 // what the checks of shared-connect.ts refuse. The inviter waits for the
 // person between the propose and the acceptance (`accept()` / `decline()`);
 // the responder confirmed when it read the link, so it proposes on `start()`
-// and issues as soon as the acceptance is in. A decline is the registry's
-// trust-task-error with `vrc/relationships/propose:declined` (propose 0.1 §4).
+// and issues as soon as the acceptance is in. A decline is written in the
+// version of the proposal: the response `accept: false` for propose 0.2, the
+// registry's trust-task-error `vrc/relationships/propose:declined` for 0.1;
+// both forms are read. A proposal on a handle that is already spent is
+// answered the same way and changes nothing here (one link, one person).
 // Ids come from the caller (`newId`), never from here.
 //
 // Persistence: `snapshot()` is the whole state as plain JSON for the holder's
@@ -50,7 +53,8 @@ export interface FlowResult { send: any[], events: FlowEvent[], finished: boolea
 /** `card: true`: the own issue carries the pair's card in the RLTP ext (needs `party.pair.keyAgreement`). */
 /** `deliveryHints`: this side's delivery hints for the card (with `card`); kept in the snapshot from the
  *  machine's first construction, so a restored machine issues the same card without them in its options. */
-export interface FlowOptions { newId: () => string, statedDigest?: boolean, credentialProfile?: 'rltp' | 'dtg', digestBase?: 'u' | 'z', card?: boolean, deliveryHints?: string[] }
+/** `proposeVersion`: the version the responder proposes in (default '0.1'); the inviter answers in the version it is asked in. */
+export interface FlowOptions { newId: () => string, proposeVersion?: sc.ProposeVersion, statedDigest?: boolean, credentialProfile?: 'rltp' | 'dtg', digestBase?: 'u' | 'z', card?: boolean, deliveryHints?: string[] }
 /** What the inviter's app shows while it waits for the person. */
 export interface Pending { propose: any, name: string | null, relationshipDid: string }
 
@@ -151,14 +155,20 @@ export class Inviter extends Machine<InviterSnapshot> {
   receive (doc: any, peerDid: string, nowMs: number): Promise<FlowResult> { return this.serial(() => this.take(doc, peerDid, nowMs)) }
   private async take (doc: any, peerDid: string, nowMs: number): Promise<FlowResult> {
     const s = this.s, type = typeOf(doc), me = this.party.messaging.did
-    if (!sc.sameVid(doc?.issuer, peerDid) || (s.propose && !sc.sameVid(doc.issuer, s.propose.issuer))) return result([], [{ kind: 'refused', type, reason: 'issuer' }])
-    if (type === sc.TASK_PROPOSE) {
+    if (!sc.sameVid(doc?.issuer, peerDid)) return result([], [{ kind: 'refused', type, reason: 'issuer' }])
+    if (sc.isProposeType(type) && s.propose && !(doc.id === s.propose.id && same(doc, s.propose))) {
+      // the handle is spent: a proposal that checks (the same link, live, signed by its sender) is answered with a
+      // decline in its version, so its sender learns the code is used; nothing of it is kept here
+      const r = await sc.checkPropose(doc, { did: me, id: s.id, exp: s.exp }, nowMs)
+      if (r) return result([], [{ kind: 'refused', type, reason: r }], this.finished)
+      const answer = await sc.decline(this.party, doc, nowMs, this.o.newId(), sc.SPENT_REASON)
+      return result([answer], [{ kind: 'refused', type, reason: 'second-propose' }], this.finished)
+    }
+    if (s.propose && !sc.sameVid(doc.issuer, s.propose.issuer)) return result([], [{ kind: 'refused', type, reason: 'issuer' }])
+    if (sc.isProposeType(type)) {
       if (s.propose) {
-        if (doc.id === s.propose.id && same(doc, s.propose)) {
-          // a redelivery: what we answered goes out again (nothing while the person has not decided)
-          return result(s.accept ? [s.accept, s.issueMine] : s.decline ? [s.decline] : [], [{ kind: 'ignored', type, why: 'duplicate' }], this.finished)
-        }
-        return result([], [{ kind: 'refused', type, reason: 'second-propose' }])
+        // a redelivery: what we answered goes out again (nothing while the person has not decided)
+        return result(s.accept ? [s.accept, s.issueMine] : s.decline ? [s.decline] : [], [{ kind: 'ignored', type, why: 'duplicate' }], this.finished)
       }
       const r = await sc.checkPropose(doc, { did: me, id: s.id, exp: s.exp }, nowMs)
       if (r) return result([], [{ kind: 'refused', type, reason: r }])
@@ -296,7 +306,7 @@ export class Responder extends Machine<ResponderSnapshot> {
   start (nowMs: number): Promise<FlowResult> {
     return this.serial(async () => {
       const s = this.s
-      if (!s.propose) s.propose = await sc.propose(this.party, s.link.from, s.link.id, s.challenge, nowMs)
+      if (!s.propose) s.propose = await sc.propose(this.party, s.link.from, s.link.id, s.challenge, nowMs, undefined, this.o.proposeVersion)
       return result([s.propose], [])
     })
   }
@@ -306,7 +316,8 @@ export class Responder extends Machine<ResponderSnapshot> {
     const s = this.s, type = typeOf(doc), me = this.party.messaging.did
     if (!sc.sameVid(peerDid, s.link.from) || !sc.sameVid(doc?.issuer, s.link.from)) return result([], [{ kind: 'refused', type, reason: 'issuer' }])
     if (!s.propose) return result([], [{ kind: 'refused', type, reason: 'before-propose' }])
-    if (type === sc.TASK_PROPOSE + '#response') {
+    // a 0.2 response `accept: false` is the decline: taken where the error form of a decline is taken, below
+    if (sc.isProposeResponseType(type) && doc?.payload?.accept !== false) {
       if (s.accept) return result(same(doc, s.accept) ? [s.issueMine] : [], [{ kind: 'ignored', type, why: 'duplicate' }], this.finished)
       if (s.decline || s.failed) return result([], [{ kind: 'ignored', type, why: 'after-decision' }], true)
       const r = await sc.checkAccept(doc, s.propose, s.link.from, nowMs)
@@ -354,14 +365,15 @@ export class Responder extends Machine<ResponderSnapshot> {
       if (this.complete) events.push({ kind: 'complete' })
       return result([], events, this.finished)
     }
-    // a trust-task-error of the inviter in our thread: on step propose with the decline code it is the
-    // decline; any other code ends the enactment as failed; anything else is not a step
+    // the inviter's decline (the 0.2 response `accept: false`, or a trust-task-error on step propose with the
+    // decline code, in either version); any other error code ends the enactment as failed; anything else is
+    // not a step
     const d = await sc.checkDecline(doc, s.propose, s.link.from, nowMs)
     if (d === null) {
       if (s.accept || s.failed) return result([], [{ kind: 'ignored', type, why: 'after-decision' }], this.finished)
       if (s.decline) return result([], [{ kind: 'ignored', type, why: 'duplicate' }], true)
       s.decline = doc; s.held = []
-      return result([], [{ kind: 'declined', message: doc.payload.message ?? null }], true)
+      return result([], [{ kind: 'declined', message: sc.declineMessage(doc) }], true)
     }
     if (d !== 'not-a-decline') return result([], [{ kind: 'refused', type, reason: d }])
     return this.takeError(doc, { threadId: s.propose.id, enactment: s.link.id, issuerDid: s.link.from }, nowMs)

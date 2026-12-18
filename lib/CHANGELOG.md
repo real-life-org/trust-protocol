@@ -2,6 +2,26 @@
 
 ## 0.45.0
 
+- shared-connect reads `vrc/relationships/propose/0.2` (registry #1624, after trustoverip/dtgwg-trust-tasks-spec#37)
+  beside 0.1, and the ceremony definition names 0.2 for its `propose` step, as the registry asked on
+  trustoverip/dtgwg-trust-tasks-tf#1611. A side answers in the version of the proposal it answers: in 0.2 the
+  acceptance is the response `accept: true` with the pairwise identifier, and a decline is the response
+  `accept: false` (no identifier, no `witnessed`, an optional `reason` of 1 to 1024 code points) instead of the
+  `declined` error, which a 0.1 proposal still gets and which is read as a decline of either version. A responder
+  proposes in `FlowOptions.proposeVersion` (`'0.1'` by default, while counterparts such as Keyring read only 0.1;
+  berkmancenter/keyring-wallet#1799). New: `TASK_PROPOSE_02`, `PROPOSE_TYPES`, `isProposeType`,
+  `isProposeResponseType`, `proposeTypeOf`, `responseTypeOf`, `declineMessage`, `SPENT_REASON`, type
+  `ProposeVersion`; `propose()` takes the version as its last argument. A back-code of a 0.2 proposal adds `v=0.2`;
+  one without `v` is a 0.1 proposal as before, one with another value is not a back-code.
+- A proposal on a handle that is already spent is answered: the inviter's flow machine checks it as it checks the
+  first one (the same link, live, signed by its sender) and returns a decline in its version, addressed to its
+  sender (`SPENT_REASON`), with the event `refused` / `second-propose`; nothing of it is kept, and the first
+  enactment is unchanged. Before, a second scanner learned nothing and waited until its link expired. The holder
+  addresses every document it sends to the recipient the document names (one `sharedconnect.send` per recipient).
+- `vectors/shared-connect.json`: the enactment runs on propose 0.2; new sections `decline` (the 0.2 decline and the
+  response forms 0.2 forbids) and `propose01` (the 0.1 forms a reader still takes). `binding/shared-connect-stdio.mjs`
+  takes `--propose 0.1|0.2`.
+
 - `sharedConnectCarriage` (new namespace): `CarriageGate`, the decisions a transport adapter asks for before it
   acts on a frame of one shared-connect enactment, so that every adapter decides the same way. An enactment has one
   counterpart: the responder's is the link's `_from`; the inviter's is the sender whose proposal the flow machine

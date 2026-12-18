@@ -51,8 +51,8 @@
     {
       "id": "task-propose",
       "title": "Trust Task `vrc/relationships/propose`",
-      "ours": "0.1",
-      "evidence": [{ "file": "lib/src/shared-connect.ts", "text": "TASK_PROPOSE = 'https://trusttasks.org/spec/vrc/relationships/propose/0.1'" }],
+      "ours": "0.2",
+      "evidence": [{ "file": "lib/src/shared-connect.ts", "text": "TASK_PROPOSE_02 = 'https://trusttasks.org/spec/vrc/relationships/propose/0.2'" }, { "file": "interop/ceremonies/shared-connect.ceremony.json", "text": "https://trusttasks.org/spec/vrc/relationships/propose/0.2" }],
       "source": { "kind": "task", "slug": "vrc/relationships/propose" }
     },
     {
