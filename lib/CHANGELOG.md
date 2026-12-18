@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.48.0
+
+- A responder that scanned the smaller rendering of an invitation (`compactLink`, no card) and then the full one
+  of the same invitation takes its card: `sharedconnect.back` takes `link`, read with the library's reader (the card
+  verified and bound to identity, handle and expiry), and `Responder.takeCard(read)` keeps it where the identity,
+  handle and expiry are this enactment's and no card is held yet. The back-code then shows, and the contact opens
+  without a carrier as with the full code scanned first. The card of another invitation, a card that does not
+  verify, and the smaller rendering again take nothing (`no-card`). The proposal stays as sent.
+
 ## 0.47.0
 
 - `sharedConnect.compactLink(link, nowS?)`: the same invitation without the card, about a third shorter, so an app

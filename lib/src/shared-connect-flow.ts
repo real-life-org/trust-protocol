@@ -281,6 +281,20 @@ export class Responder extends Machine<ResponderSnapshot> {
   /** the inviter's card from the link, or null */
   get codeCard (): any | null { return this.s.codeCard ?? null }
 
+  /** The inviter's card from another rendering of the same invitation, read later: a scanner that read the smaller
+   *  code (no card) and then the full one of the same invitation (`sharedConnect.compactLink`). Taken only from a
+   *  link this library's reader verified (its card bound to identity, handle and expiry) whose identity, handle and
+   *  expiry are this enactment's, and only while this side holds no card yet; true when this side holds that card
+   *  now. Nothing else changes: the proposal stays as sent. */
+  takeCard (read: ReadLink): boolean {
+    const s = this.s
+    if (!read || !read.card || !read.from || typeof read.from.did !== 'string') return false
+    if (!sc.sameVid(read.from.did, s.link.from) || read.id !== s.link.id || read.exp !== s.link.exp) return false
+    if (s.codeCard) return s.codeCard.anchor === read.card.anchor && s.codeCard.keyAgreement === read.card.keyAgreement
+    s.codeCard = read.card
+    return true
+  }
+
   /** the proposal shown back as a code, with this side's card (the offline path). Only for a code this side's
    *  camera read (`scan`) that carried the inviter's card, and with a card of its own (`card: true`): otherwise
    *  null. The card is issued at the proposal's time, so the same code comes out every time. Throws

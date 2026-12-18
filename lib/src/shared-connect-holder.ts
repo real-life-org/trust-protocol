@@ -76,7 +76,9 @@ export interface ShowInput { relays: Relay[], minutes?: number, name?: string, c
 export interface ProposeInput { link: string, relays: Relay[], channel: 'scan' | 'link', name?: string, carrier?: CarrierOfferInput, assertion?: boolean }
 export interface ReceiveInput { doc: unknown, sender: string }
 /** `id`: the enactment this side answered as responder; `origin`: the host of the code, as `show` takes it */
-export interface BackInput { id: string, origin?: string }
+/** `link`: the full rendering of the same invitation, read now, where this side scanned the smaller one first: its card
+ *  is taken (`Responder.takeCard`) and the back-code made with it */
+export interface BackInput { id: string, origin?: string, link?: string }
 /** `id`: the enactment whose link this side shows; `code`: the back-code its camera read */
 export interface ReadBackInput { id: string, code: string }
 
@@ -376,6 +378,11 @@ const backDef: CommandDef<BackInput, BackPrep> = {
     // only a code this side's camera read counts as shown in person; and only a link with the inviter's card
     // lets this side open without a carrier
     if (e.channel !== 'scan') return no('not-met')
+    // the smaller code was scanned, the full one of the same invitation now: its card, verified by the reader
+    if (!machine.codeCard && typeof input.link === 'string') {
+      const read = await sc.readSharedConnectLink(input.link, Math.floor(ctx.when / 1000))
+      if (read.ok) machine.takeCard(read.link)
+    }
     if (!machine.codeCard) return no('no-card')
     // the inviter takes the proposal only while its link lives (`expired-link` after): a code shown later
     // would open a contact here that the other side can no longer get
