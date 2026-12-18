@@ -5,8 +5,8 @@
 // (Keyring's jest rungs, November 2026) drives it in process, without a network:
 // the harness hands each frame its relay would deliver, and sends on what comes back.
 //
-//   node binding/shared-connect-stdio.mjs inviter   <relay-did> [--name Anton] [--did peer2|peer4]
-//   node binding/shared-connect-stdio.mjs responder <relay-did> [--name Bea]   [--did peer2|peer4]
+//   node binding/shared-connect-stdio.mjs inviter   <relay-did> [--name Anton] [--did peer2|peer4] [--no-assertion]
+//   node binding/shared-connect-stdio.mjs responder <relay-did> [--name Bea]   [--did peer2|peer4] [--no-assertion]
 //
 // One JSON object per line in, one per line out, in order:
 //   inviter:   out {ready, did, link} first; in {frame} -> out {frames, log}
@@ -41,7 +41,7 @@ const b64 = (u8) => Buffer.from(u8).toString("base64");
 const newId = () => b64uOf(rand(16));
 
 const msgSeed = rand(32), pairSeed = rand(32);
-const party = await sc.partyFromSeeds(msgSeed, pairSeed, [{ kind: "tsp-mediator", address: relay }], NAME, METHOD);
+const party = await sc.partyFromSeeds(msgSeed, pairSeed, [{ kind: "tsp-mediator", address: relay }], NAME, METHOD, { assertion: !args.includes("--no-assertion") });
 const edSecret = await hkdf(msgSeed, "shared-connect/messaging/ed25519");
 const xSecret = await hkdf(msgSeed, "shared-connect/messaging/x25519");
 if (Buffer.compare(ed25519.getPublicKey(edSecret), party.peer.ed) !== 0 || Buffer.compare(x25519.getPublicKey(xSecret), party.peer.x) !== 0) throw new Error("key derivation mismatch");
