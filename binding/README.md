@@ -380,7 +380,7 @@ depends on our TSP wire: the queue id a sender predicts, the proofs, and the
 ring as a gateway receives it. A test receiver R stands in for the push
 gateway: a DIDComm account at the mediator whose `did:peer:2` names the
 mediator as its `DIDCommMessaging` service, which `wake/set` takes as
-gateway. The guest at a foreign mediator follows in its own section. The
+gateway. The guest at a foreign mediator is in its own section below. The
 mediator's rules for when to ring are documented below from its source and
 tests, not measured here.
 
@@ -529,3 +529,36 @@ observations:
   has to be decided above the wire. Observed earlier: a sealed
   `delivery-ack` rang its sender; the same content packed twice was stored
   twice, the second request `rate_limited`.
+
+### The guest at a foreign mediator
+
+Two local mediators, no relay configured between them and none observed. A's
+home is M1. A comes to M2 under its connection DID, logs in there, deposits
+for B (home M2) and asks M2. The case is the queue id case at M2, judged the
+same way: store, B's reception, no ring for the hash of the binary bytes,
+the id of a second packing or the `sealedEnvelopeId`, and exactly one valid
+ring for B's handle for the predicted id. It runs for each identity form on
+its own. Two full runs of all 18 cases on restarted mediators, 18 December
+2026, all pass:
+
+| Case | A's connection DID | Result |
+|---|---|---|
+| `guest.peer2` | the shared-connect `did:peer:2`, 844 bytes, `tsp-mediator` service naming M1 | pass |
+| `guest.didkey` | the `did:key` the library derives from a carrier context (`seedKeys(…).carrierContext(nonce, M2)`) | pass |
+| `guest.accountless` | a `did:peer:2` that never logged in at M2 | pass |
+
+In `guest.accountless`, G deposits for B at M2. The never-logged-in DID
+then sends a request naming G's queue id as authcrypted DIDComm to M2's
+`/inbound`, without a session: HTTP 200 and exactly one valid ring for B's
+handle. The same request over TSP without a session: HTTP 401, no ring in
+its window. Holding the queue id of a TSP message is the binding: a party
+that did not deposit the message rang for it.
+
+Observed, not judged: A had no account at M2 before its login and has one
+after it (role 0, `ACLS 0x159`, the compose's `GLOBAL_DEFAULT_ACL`); the
+never-logged-in DID has none afterwards. The answer to its DIDComm request
+was not observed: no receiving path is set up for it.
+
+That the wire carries the guest case does not mean the app can: the
+delivery adapter wants one carrier for both sides
+(`lib/src/adapters/vti-mediator.ts`).

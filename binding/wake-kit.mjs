@@ -18,7 +18,7 @@
 //     hex(SHA-256(UTF-8(base64url(inner bytes)))).
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { WebSocket } from "ws";
-import { authenticateToMediator, MediatorSession, multibase, didKey, didPeer, jwk } from "@openvtc/vti-didcomm-js";
+import { authenticateToMediator, MediatorSession, multibase, didKey, didPeer, jwk, pack as didcommPack } from "@openvtc/vti-didcomm-js";
 import { pack as tspPack, unpack as tspUnpack, packRouted, decodeEnvelope } from "@openvtc/vti-tsp-js";
 import { jcs } from "../lib/dist/core.js";
 import { sha, base58, fromBase58, b64uOf, rand, cat } from "../lib/dist/crypto.js";
@@ -94,6 +94,13 @@ export async function verifyProof(doc, issuer, { purpose = "authentication" } = 
 export async function taskDoc(type, payload, id, mediatorDid, { sign = {}, issuedAt = new Date(), issuer = id.did } = {}) {
   const doc = { id: `urn:uuid:${crypto.randomUUID()}`, type, issuer, recipient: mediatorDid, issuedAt: issuedAt.toISOString().slice(0, 19) + "Z", payload };
   return sign === null ? doc : signAuthentication(doc, id, sign);
+}
+
+/** `doc` in the Trust Tasks DIDComm envelope, authcrypted from `id` to the mediator (the message id and the JWE). */
+export async function didcommTask(doc, id, mediatorDid) {
+  const med = keysOf(mediatorDid);
+  const message = { id: crypto.randomUUID(), type: "https://trusttasks.org/binding/didcomm/0.1/envelope", from: id.did, to: [mediatorDid], created_time: Math.floor(Date.now() / 1000), body: doc };
+  return { id: message.id, jwe: await didcommPack({ message, sender: { kid: id.xKid, privateJwk: jwk.privateJwk("X25519", id.xSecret, id.xPub) }, recipient: { kid: med.xKid, publicJwk: jwk.publicJwk("X25519", med.xPub) } }) };
 }
 
 /**
@@ -233,6 +240,12 @@ export async function stored(redisContainer, msgId, toDid, docker = (process.env
   if (!/^[0-9a-f]{64}$/.test(msgId)) return false;
   const out = execFileSync(docker[0], [...docker.slice(1), "exec", redisContainer, "redis-cli", "EXISTS", `MSG:${msgId}:${await didHash(toDid)}`], { encoding: "utf8" });
   return out.trim() === "1";
+}
+/** The account the mediator's store holds for `did` ({ ROLE_TYPE, ACLS, … }), or null. */
+export async function account(redisContainer, did, docker = (process.env.DOCKER ?? "docker").split(" ")) {
+  const { execFileSync } = await import("node:child_process");
+  const out = execFileSync(docker[0], [...docker.slice(1), "exec", redisContainer, "redis-cli", "HGETALL", `DID:${await didHash(did)}`], { encoding: "utf8" }).trim().split("\n").filter(Boolean);
+  return out.length < 2 ? null : Object.fromEntries(out.flatMap((v, i) => (i % 2 ? [] : [[v, out[i + 1]]])));
 }
 /** Wait until `fn()` gives something truthy, at most `timeoutMs`; its value, or null. */
 export async function until(fn, timeoutMs, everyMs = 20) {

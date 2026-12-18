@@ -26,6 +26,7 @@ export function complete(log, a, b) {
  *   { kind: "rings", party, receiverDid, from, to, handles: [handle, …] }   exactly these, each once
  *   { kind: "stored", id, recipient }                                        read from the store
  *   { kind: "received", party, sender, qid, from, to }                       exactly this mail from sender
+ *   { kind: "evidence", name, want }                                         a recorded value (an HTTP status)
  * logs: { [party]: log }; evidence: [{ kind: "store", id, recipient, present }]; [from, to] the case.
  */
 export async function judge({ statements, logs, evidence = [], from, to, mediatorDid }) {
@@ -82,6 +83,10 @@ export async function judge({ statements, logs, evidence = [], from, to, mediato
       const qids = [...new Set(es.map((e) => e.qid))];
       if (qids.length > 1 || (qids.length === 1 && qids[0] !== s.qid)) fails.push(`received ${s.qid}: handed ${JSON.stringify(qids)}`);
       else if (qids.length === 0) (complete(logs[s.party] ?? [], s.from, s.to) ? fails : opens).push(`received ${s.qid}: not handed in the window`);
+    } else if (s.kind === "evidence") {
+      const r = evidence.find((x) => x.kind === "evidence" && x.name === s.name);
+      if (!r) opens.push(`${s.name}: not recorded`);
+      else if (r.value !== s.want) fails.push(`${s.name}: ${r.value}, expected ${s.want}`);
     } else fails.push(`unknown statement ${s.kind}`);
   }
   // every observation in the case's window is explained by a statement, or it decides
