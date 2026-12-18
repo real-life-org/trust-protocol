@@ -17,11 +17,11 @@
 //   5. both devices deposit to the peer under the same connection DID: does
 //      the peer get both?
 //
-// Measured on 24 November 2026 against the local test mediator (0.45.0),
+// Measured on 18 December 2026 against the local test mediator (0.66.0),
 // three runs, the same each time: the mediator keeps one live websocket per
 // DID (`w.websocket.duplicate-channel-refused`,
 // `w.websocket.duplicate-channel`). Both devices are handed a deposited
-// document, the second up to 5 s later (1). Of their two conclusions one
+// document, each after about 250 ms (1). Of their two conclusions one
 // acknowledgement does not go out within 4 s (2). A document whose
 // acknowledgement went out was not handed to the device that was offline
 // within 8 s of its return (3); one left unconcluded is handed to the other

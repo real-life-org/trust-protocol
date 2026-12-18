@@ -65,21 +65,21 @@ adapter (`lib/src/adapters/vti-mediator.ts`) takes any wire that keeps the
 
 ## A local test mediator
 
-`test-mediator/docker-compose.yml` starts the mediator image and the
-settings of `mediator.web-of-trust.de` with Redis, over plain HTTP, bound
+`test-mediator/docker-compose.yml` starts the mediator version and the
+settings of `mediator.web-of-trust.de` (0.66.0) with Redis, over plain HTTP, bound
 to `127.0.0.1:7037`. Probes that open many sessions, or that make sessions
 fight for a socket, belong there and not on a shared instance. Its
 identity is a `did:peer` generated once (git-ignored, with its secrets):
 
 ```sh
 cd binding/test-mediator
-IMAGE=ghcr.io/affinidi/messaging-mediator:v0.45.0@sha256:3e53ea634d9a3a26352480ff0b5266b8486489e0e672faa6bd6705549005f538
+IMAGE=ghcr.io/affinidi/messaging-mediator:v0.66.0@sha256:6275ece05a24045644fcb4b8d6d363cfd776464eb614dbbb71c139d1cab61d10
 mkdir -p setup secrets
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/setup:/work" -w /work \
   --entrypoint mediator-setup "$IMAGE" \
   --non-interactive --deployment container --protocol tsp \
   --did-method peer --public-url "http://127.0.0.1:7037/mediator/v1" --ssl none \
-  --secret-storage file --database-url "redis://redis:6379/" \
+  --secret-storage file --allow-plaintext-file --database-url "redis://redis:6379/" \
   --admin generate -c conf/mediator.toml > /dev/null   # stdout carries the admin key
 cp setup/conf/secrets.json secrets/secrets.json && chmod 600 secrets/secrets.json
 { echo "MEDIATOR_DID=$(sed -n 's/^mediator_did = "did:\/\/\(.*\)"/\1/p' setup/conf/mediator.toml)"
@@ -96,6 +96,8 @@ RLTP_LIVE_MEDIATOR=1 MEDIATOR_ALLOW_INSECURE=1 \
 ```
 
 `docker compose down -v` stops it and forgets every account and message.
+For a compatibility check against the version before, run the same stack
+with `MEDIATOR_IMAGE=ghcr.io/affinidi/messaging-mediator:v0.45.0@sha256:3e53ea634d9a3a26352480ff0b5266b8486489e0e672faa6bd6705549005f538 docker compose up -d`.
 Against this mediator `live-probe.mjs` passes and
 `live-two-devices-probe.mjs` gives the result measured on the shared
 instance, with one difference: without a rate limit in front, the two
@@ -117,11 +119,12 @@ devices that share a DID change places faster.
 - `live-two-devices-probe.mjs` — one address, two devices: two wires over
   the same relationship root and carrier nonce (the same connection DID)
   and one for the peer. A measurement, not a verdict; it prints what
-  happens. On 24 November 2026 against the local test mediator (mediator
-  0.45.0), three runs, the same each time: the mediator keeps one live
+  happens. On 18 December 2026 against the local test mediator (mediator
+  0.66.0), three runs, the same each time: the mediator keeps one live
   websocket per DID (`w.websocket.duplicate-channel-refused`,
   `w.websocket.duplicate-channel`); both devices are handed a deposited
-  document, the second up to 5 s later; of their two conclusions one
+  document, each after about 250 ms (mediator 0.45.0: the second up to 5 s
+  later); of their two conclusions one
   acknowledgement does not go out within 4 s; a document whose
   acknowledgement went out was not handed to the device that was offline
   within 8 s of its return; one left unconcluded is handed to the other
@@ -136,8 +139,8 @@ devices that share a DID change places faster.
   deposits late and acknowledges late or not at all (the wire does both
   only on its socket). Run it on the local mediator.
 - `live-shared-address-probe.mjs` — the same shared connection DID without
-  those two habits of the binding, against the local test mediator (three
-  runs, the same each time): a second session without a socket is
+  those two habits of the binding, against the local test mediator (mediator
+  0.66.0, 18 December 2026, three runs, the same each time): a second session without a socket is
   admitted beside the device that holds it, which keeps its socket and is
   told of no duplicate; over HTTP that session fetches (`/fetch`) the
   document the first collected and has not concluded, and deposits
@@ -145,22 +148,23 @@ devices that share a DID change places faster.
   not reconnect after losing the socket, the second holds the unconcluded
   document about 30 ms after starting, deposits and is handed the peer's
   next document; the mediator reports one `duplicate-channel` to the
-  device that yielded and nothing to the one that took over. For a
-  recipient that is offline the mediator refuses the sender with
-  `e.p.limits.queue.peer` (per-peer limit 50 in its configuration); of
-  120 documents deposited the recipient was handed 8 on return, a number
-  this probe does not explain.
+  device that yielded and nothing to the one that took over. Of 120
+  documents deposited for a recipient that is offline, the recipient is
+  handed 49 on return (per-peer limit 50 in the configuration), and the
+  sender is told nothing about the rest. Mediator 0.45.0 told the sender
+  `e.p.limits.queue.peer` and handed the recipient 8.
 - `live-device-addresses-probe.mjs` — the counterpart: one carrier nonce,
   so one connection DID, per device, and at the peer one leg per device.
-  On 23 November 2026 against the local test mediator (below), three runs:
+  On 18 December 2026 against the local test mediator (mediator 0.66.0),
+  three runs:
   the peer's document on both legs reaches both devices; a device that was
   offline gets its copy when it comes back, although the other concluded
   its own; both devices deposit at the same time and the peer gets both;
   a leg between the two devices carries a document each way; the mediator
   reports no duplicate websocket.
 - `live-device-leg-probe.mjs` — what the leg between two devices keeps
-  while one of them is off. On 13 December 2026 against the local test
-  mediator (below; its settings keep a document for 7 days,
+  while one of them is off. On 18 December 2026 against the local test
+  mediator (mediator 0.66.0; its settings keep a document for 7 days,
   `LIMIT_MESSAGE_EXPIRY_SECONDS`, and let one sender queue 50 for one
   recipient, `LIMIT_QUEUED_SEND_MESSAGES_PER_PEER`), two runs, the same
   each time, and the two-run step three times:
@@ -170,18 +174,15 @@ devices that share a DID change places faster.
     address once before its sister deposits for it.
   - For a device that opened once and is off, 60 documents were deposited
     one after the other; on its return the device was handed the first 49
-    and none of the other 11. The sender's session was told
-    `e.p.limits.queue.peer`; the probe reads that code from the session's
-    log and cannot say which deposit it answers, so "refused from the
-    fiftieth on" is concluded from what arrived. **The sender's adapter
-    holds all 60 as `accepted`**, also two seconds later: the refusal is
-    logged and reaches no submission.
-  - On its return the device is handed 8 documents per opening of its
-    session, not more: after it concluded them nothing further came
-    within 4 s, and the next opening brought the next 8 (8, 8, 8, 8, 8,
-    8, 1). This binding collects what live delivery pushes and does not
-    ask for the rest. Within one opening the order is not always the
-    order of deposit.
+    and none of the other 11. **The sender is told nothing, and its
+    adapter holds all 60 as `accepted`**, also two seconds later. Mediator
+    0.45.0 told the sender's session `e.p.limits.queue.peer`; the refusal
+    was logged and reached no submission there either.
+  - On its return the device is handed all 49 at its first opening, and
+    nothing at the next. Mediator 0.45.0 handed 8 per opening (8, 8, 8, 8,
+    8, 8, 1), because this binding collects what live delivery pushes and
+    does not ask for the rest. Within one opening the order is not always
+    the order of deposit.
   - A document collected and not concluded is handed again at the next
     opening, with nothing kept on the device; after a conclusion whose
     acknowledgement went out it is not handed again (watched for 4 s). A
@@ -242,6 +243,10 @@ Mediator 0.45.0 at
 |---|---|---|
 | `live-probe.mjs` | PASS: 657 B payload → inner 984 B → outer 1392 B, delivered after 282 ms; reply 635 B → 963 B → 1371 B, 262 ms | PASS: 657 B → 984 B, 270 ms; 635 B → 963 B, 258 ms |
 | `live-delivery-probe.mjs` | PASS: document 1105 B → 1434 B → 1842 B, ack 1647 B → 1974 B → 2382 B, deposit → ack validated 569 ms | PASS: 1105 B → 1434 B, ack 1646 B → 1974 B, 529 ms |
+
+After the update to 0.66.0 (18.12.2026), `live-delivery-probe.mjs` passed
+against the same DID in both forms, with the same sizes (inner 1434 B,
+outer 1842 B in `routed`).
 
 `live-interop-probe.mjs` (28.10.2026, profile 0.30, library 0.10.1,
 the double on `trust-tasks-rs` and `trust-tasks-tsp` 0.36.0), each cell

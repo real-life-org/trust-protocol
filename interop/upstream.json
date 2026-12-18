@@ -79,8 +79,8 @@
     {
       "id": "mediator",
       "title": "Affinidi Messaging Mediator, the local test mediator",
-      "ours": "v0.45.0",
-      "evidence": [{ "file": "binding/test-mediator/docker-compose.yml", "text": "ghcr.io/affinidi/messaging-mediator:v0.45.0@" }, { "file": "binding/README.md", "text": "ghcr.io/affinidi/messaging-mediator:v0.45.0@" }],
+      "ours": "v0.66.0",
+      "evidence": [{ "file": "binding/test-mediator/docker-compose.yml", "text": "ghcr.io/affinidi/messaging-mediator:v0.66.0@" }, { "file": "binding/README.md", "text": "ghcr.io/affinidi/messaging-mediator:v0.66.0@" }],
       "source": { "kind": "release", "repo": "affinidi/affinidi-messaging-mediator" },
       "quiet": true,
       "link": "https://github.com/affinidi/affinidi-messaging-mediator/releases"
