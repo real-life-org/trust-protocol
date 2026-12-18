@@ -118,7 +118,8 @@ binding/       dev-only wire binding of the VTI mediator adapter
                probes, two local test mediators (binding/test-mediator/,
                binding/test-mediator-2/) and the wake test bench
                (binding/live-wake-probe.mjs, binding/wake-kit.mjs,
-               binding/wake-ledger.mjs)
+               binding/wake-check.mjs, binding/wake-judge.mjs, and the
+               fixed registry and mediator schemas in binding/wake-schemas/)
 scripts/       publication checks, vector generators, and the build scripts
                for the simulator freeze and the generated types
 ```
