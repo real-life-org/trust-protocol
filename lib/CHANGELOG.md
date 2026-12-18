@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.45.0
+## 0.46.0
 
 - The engine decodes a stored state once per version: a store never reuses a version token (no ABA), so a read
   that finds the token it decoded last takes that frozen state again instead of canonicalizing, validating and
@@ -25,6 +25,8 @@
 - `vectors/shared-connect.json`: the enactment runs on propose 0.2; new sections `decline` (the 0.2 decline and the
   response forms 0.2 forbids) and `propose01` (the 0.1 forms a reader still takes). `binding/shared-connect-stdio.mjs`
   takes `--propose 0.1|0.2`.
+
+## 0.45.0
 
 - `sharedConnectCarriage` (new namespace): `CarriageGate`, the decisions a transport adapter asks for before it
   acts on a frame of one shared-connect enactment, so that every adapter decides the same way. An enactment has one
