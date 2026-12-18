@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.47.0
 
+- `sharedConnect.compactLink(link, nowS?)`: the same invitation without the card, about a third shorter, so an app
+  can show the full code at once and switch to the smaller one while its own wire for the invitation holds (one
+  enactment, two renderings; a scanner of either proposes to the same enactment, only the full one gives a
+  back-code). Read with the library's own reader and written again on the link's own origin; `null` where there
+  may be no such rendering: no card, no relay a reader takes, a link that does not read or has expired. Pure, no
+  change to the stored state. `sharedconnect.show` with `card: false` stays as it was.
 - The engine decodes a stored state once per version: a store never reuses a version token (no ABA), so a read
   that finds the token it decoded last takes that frozen state again instead of canonicalizing, validating and
   freezing the stored JSON once more. Every view and every act reads the whole state, so before, the cost of each

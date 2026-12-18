@@ -453,6 +453,23 @@ export const normalLabel = (label) => {
         return null;
     return n;
 };
+/** The same invitation without the card: a code about a third shorter (a smaller QR code), one enactment in two
+ *  renderings. Read with this library's own reader and written again from what it read, on the link's own origin:
+ *  identity, handle, expiry, name and flow as before, the card parameters left out. Null where there may be no such
+ *  rendering: a link that does not read (or has expired at `nowS`), one without a card, and one whose identity
+ *  names no relay a reader takes (its card is then the only way back). Never throws. */
+export async function compactLink(link, nowS = Math.floor(Date.now() / 1000)) {
+    try {
+        const read = await readSharedConnectLink(link, nowS);
+        if (!read.ok || !read.link.card || read.link.from.relays.length === 0)
+            return null;
+        const origin = new URL(link).origin;
+        return await sharedConnectLink({ from: read.link.from.did, id: read.link.id, exp: read.link.exp, kind: 'code', ...(read.link.label ? { label: read.link.label } : {}) }, origin, nowS);
+    }
+    catch {
+        return null;
+    }
+}
 /** Render the link. `exp` in epoch seconds; `nowS` is what the expiry caps are measured against. */
 export async function sharedConnectLink(f, origin = LINK_ORIGIN, nowS = Math.floor(Date.now() / 1000)) {
     if (!canonicalChallenge(f.id))
