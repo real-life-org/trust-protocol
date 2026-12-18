@@ -1079,8 +1079,10 @@ the state as opaque JSON and gives it back; the library decodes it
 (a deep, independent copy; `null` state and version for an empty store) and
 `commit(version, next): Promise<{ok: true, version} | {ok: false, reason:
 'conflict'}>` as compare-and-swap: atomic, storing a copy, a version token
-never reused in the store's lifetime. One writer per holder; the adapter
-guarantees it. Then run the contract against it:
+never reused in the store's lifetime. The engine relies on that token: a read
+that finds the token it decoded last takes that decoded state again, so a store
+that reused a token would hand out a state it no longer holds. One writer per
+holder; the adapter guarantees it. Then run the contract against it:
 
 ```ts
 import { test } from 'node:test'
