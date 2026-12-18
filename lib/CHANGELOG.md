@@ -1,12 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.45.0
 
 - `sharedConnectCarriage` (new namespace): `CarriageGate`, the decisions a transport adapter asks for before it
   acts on a frame of one shared-connect enactment, so that every adapter decides the same way. An enactment has one
   counterpart: the responder's is the link's `_from`; the inviter's is the sender whose proposal the flow machine
-  took, pinned from the machine's own `proposed` event by `took(peer, result)`, so gate and machine never decide
-  differently about it. The counterpart is taken at any time, also after the link expired; anyone else is a first
+  took, pinned from the machine's own `proposed` event (or the holder's `sharedconnect.pending`, for an adapter over
+  `sharedConnectReceive`) by `took(peer, result)`, so gate and machine never decide differently about it. The counterpart is taken at any time, also after the link expired; anyone else is a first
   contact, taken only by the inviter and only while the link is live (`_exp` plus `CLOCK_TOLERANCE_S`).
   `sender(vid)` reads the sender a frame names (did:peer:2; a did:peer:4 long form; a short form against the
   counterpart's long form or one of a first contact's frame that opened here, kept provisionally: at most

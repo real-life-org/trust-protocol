@@ -102,7 +102,10 @@ The holder also runs the shared connection ceremony across apps
 gives the trigger link to display, `sharedConnectPropose` reads one, and
 every document the carrier delivers for it goes to `sharedConnectReceive`
 with its TSP sender; the inviter confirms the proposal as a prompt. Without
-a carrier the two codes carry each side's card. `sharedConnectBack` gives
+a carrier the two codes carry each side's card; where a carrier is in reach
+an app may show the code without its card (`card: false`, about a third
+shorter, for cameras that do not read a dense code), and the card then
+travels in the issue step. `sharedConnectBack` gives
 the responder's proposal as a code to show back, and the responder's contact
 opens with it, from the card in the link it scanned. Once the inviter's
 acceptance has arrived, a new `sharedConnectBack` is refused (the act
@@ -119,7 +122,10 @@ holder (`sharedConnect()` view, which also names how a counterpart ended an
 enactment with an error). An enactment met when this side read or showed
 the code in one place and the counterpart does not state a link; a contact
 met when any of its relationships came from an encounter, an introduction or
-an enactment that met. Trust goes only to a contact that met.
+an enactment that met. Trust goes only to a contact that met. A transport
+adapter asks `sharedConnectCarriage.CarriageGate` before it acts on a frame:
+who sent it, and whether it is taken (the enactment's one counterpart at any
+time, anyone else only while the link lives).
 
 The entry point `@real-life/trust-protocol/did-log` (experimental) writes
 and verifies the log of a login identifier in the did:webvh format, signed
