@@ -102,3 +102,12 @@ test("the ledger explains an expiry by an arm of the run that is due, and by not
   c.record("stored", { delta: { "req:rung": 1, "ring:sent": 1 }, at: 2_000, consumesArm: true });
   assert.deepEqual(c.record("later", { delta: { "req:arm_expired": 1 }, at: 200_000 }).outcomes, { arm_expired: 1 }, "an arm the store consumed explains nothing");
 });
+
+test("loop review, F3 trace: the ring came from a wrong id and the predicted id rang nothing", () => {
+  const armed = (name) => ({ name, answer: "uniform", outcomes: { armed: 1 }, rings: [] });
+  const want = [{ name: "deposit", answer: "none", outcomes: {}, rings: [] }, armed("binary"), armed("repacked"), armed("sealedEnvelopeId"), { name: "predicted", answer: "uniform", outcomes: { rung: 1 }, rings: ["h-1"] }];
+  const seen = [step("deposit", { answer: undefined }), step("binary", { outcomes: { rung: 1 }, rings: 1, deliveries: [d("h-1", "x")] }), step("repacked", { outcomes: { armed: 1 } }), step("sealedEnvelopeId", { outcomes: { armed: 1 } }), step("predicted", { outcomes: { armed: 1 } })];
+  const r = judge(want, seen);
+  assert.equal(r.status, "fail");
+  assert.ok(r.diffs.some((x) => x.startsWith("step 2 (binary)")) && r.diffs.some((x) => x.startsWith("step 5 (predicted)")), r.diffs.join("\n"));
+});
