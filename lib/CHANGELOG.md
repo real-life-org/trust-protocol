@@ -3,16 +3,18 @@
 ## Unreleased
 
 - `sharedConnectCarriage` (new namespace): `CarriageGate`, the decisions a transport adapter asks for before it
-  acts on a frame of one shared-connect enactment, so that every adapter decides the same way. `sender(vid)` reads
-  the sender a frame names (did:peer:2; a did:peer:4 long form; a short form against the long forms of frames that
-  opened here, never against one a sender only named; the responder takes its counterpart alone).
-  `opened(peer, kind)` decides and records in one step at one reading of the clock: a first contact only while
-  the link is live (`_exp` plus `CLOCK_TOLERANCE_S`), a sender with a relationship at any time, an invite answered;
-  an invite forms the relationship, an accept does not. A document is only let through by `opened`;
-  `took(peer, result)` records its sender once the flow machine took it (no `refused`, no `ignored`), so a
-  document the machine refused leaves no relationship and takes no place. `now()` is the enactment's one clock.
-  At most `CARRIAGE_HELD_MAX` (64) senders are held, one cap over long forms and relationships together; `sender` never throws on a frame's input. The binding's
-  inviter, responder and stdio sides ask it instead of keeping their own copies of these rules (#312).
+  acts on a frame of one shared-connect enactment, so that every adapter decides the same way. An enactment has one
+  counterpart: the responder's is the link's `_from`; the inviter's is the sender whose proposal the flow machine
+  took, pinned from the machine's own `proposed` event by `took(peer, result)`, so gate and machine never decide
+  differently about it. The counterpart is taken at any time, also after the link expired; anyone else is a first
+  contact, taken only by the inviter and only while the link is live (`_exp` plus `CLOCK_TOLERANCE_S`).
+  `sender(vid)` reads the sender a frame names (did:peer:2; a did:peer:4 long form; a short form against the
+  counterpart's long form or one of a first contact's frame that opened here, kept provisionally: at most
+  `CARRIAGE_HELD_MAX` (64), least recently used first out, so nothing a first contact does keeps the counterpart
+  out). `opened(peer, kind)` decides at one reading of the clock and answers an invite. `now()` is the enactment's
+  one clock, `counterpart()` the counterpart as known so far; a gate made again after a restart is given it. The
+  binding's inviter, responder and stdio sides ask the gate instead of keeping their own copies of these rules
+  (#312).
 
 - `@real-life/trust-protocol/own-log` (experimental; it may change or go without a major version, and no
   application should build on it yet): the private profile `x-own-log/0.1`, two signed records the devices of one

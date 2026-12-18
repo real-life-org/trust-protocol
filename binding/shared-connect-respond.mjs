@@ -43,7 +43,7 @@ const newId = () => b64uOf(rand(16));
 const read = (await sc.readSharedConnectLink(link));
 if (!read.ok) { console.error(`link refused: ${read.reason}`); process.exit(1); }
 const inviter = read.link.from;
-const gate = new cc.CarriageGate({ exp: read.link.exp, counterpart: inviter.did });
+const gate = new cc.CarriageGate({ role: "responder", exp: read.link.exp, counterpart: inviter.did });
 const relay = process.env.MEDIATOR_DID ?? inviter.relays.find((r) => r.kind === "tsp-mediator")?.address;
 if (!relay) { console.error("the link names no tsp-mediator relay"); process.exit(1); }
 say(`inviter ${inviter.did.slice(0, 48)}… label ${read.link.label ?? "(none)"}; relay ${relay}`);

@@ -3,126 +3,130 @@
 // shared-connect carriage: what a transport adapter asks before it acts on a frame of one enactment.
 //
 // The adapter carries frames (it packs, unpacks, sends); the decisions are made here, once, so that every
-// adapter (the reference CLIs, the stdio side, an app's wire) decides the same way:
+// adapter (the reference CLIs, the stdio side, an app's wire) decides the same way. An enactment has one
+// counterpart, and everything turns on it:
 //
-//  - Who sent it: a sender named by its did:peer:2, or by a did:peer:4 in its long form or, after its
-//    introduction, its short form. A short form is read against the long forms this enactment has seen in a
-//    frame that opened under them, never against one a sender only named (otherwise anyone could fill the
-//    store). The responder knows its counterpart from the link and takes frames from it alone.
-//  - Whether it is taken: a first contact (a sender with no relationship yet) only while the link is live,
-//    its `_exp` plus CLOCK_TOLERANCE_S; a sender with a relationship at any time. A relationship forms with a
-//    relationship-forming invite (XRFI), or with a document the flow machine took (`took`), never with one it
-//    refused or ignored; the responder's counterpart has one from the start.
+//  - The counterpart: for the responder the link's `_from`, from the start; for the inviter the sender whose
+//    proposal the flow machine took, pinned from the machine's own `proposed` event (`took`), so the gate never
+//    decides differently from the machine about who it is. The counterpart is taken at any time, also after the
+//    link expired, and it occupies no place in the provisional store below.
+//  - Anyone else: a first contact, taken only while the link is live (`_exp` plus CLOCK_TOLERANCE_S), and only
+//    by the inviter (the responder takes its counterpart alone). What a first contact leaves here is provisional:
+//    the long form of a did:peer:4 that sent a frame which opened, kept so its short form reads later, in a store
+//    of at most CARRIAGE_HELD_MAX that drops the least recently used. Nothing a first contact does can keep the
+//    counterpart out.
 //  - When: one clock, read in the step that decides.
 //
-// The order the adapter keeps: `sender(vid)` before it opens the frame (it needs the sender's keys), then the
-// frame opens under `peer.ed`, then `opened(peer, kind)` decides (and, for an invite or a control frame,
-// records) in one step. For a document `opened` records nothing: the adapter hands the document to the flow
-// machine and passes its result to `took(peer, result)`, which records the sender only if the machine took the
-// document. A frame that does not open, and a document the machine refused, leave no trace here.
+// The order the adapter keeps: `sender(vid)` before it opens the frame (it needs the sender's keys); the frame
+// opens under `peer.ed`; `opened(peer, kind)` decides; a document goes to the flow machine, and its result to
+// `took(peer, result)`. A frame that does not open is never passed to `opened`, so it leaves nothing here.
 import { CLOCK_TOLERANCE_S, canonicalVid, parsePeer, peer4Short, sameVid } from './shared-connect.js';
-/** At most this many senders (canonical identities, by a long form or a relationship or both) are held for one
- *  enactment; a frame that would add one more is refused `full`. */
+/** At most this many long forms of first contacts are kept (least recently used first out); the counterpart's
+ *  is kept apart and never dropped. */
 export const CARRIAGE_HELD_MAX = 64;
+const longForm = (did) => peer4Short(did) !== null && peer4Short(did) !== did;
+const isEvent = (e, kind) => !!e && typeof e === 'object' && e.kind === kind;
 export class CarriageGate {
+    #role;
     #exp;
-    #counterpart;
     #now;
-    /** long forms of did:peer:4 senders whose frames opened here (and the counterpart's from the link) */
-    #known = new Set();
-    /** senders in a relationship, canonical form */
-    #related = new Set();
-    /** every sender held, by a long form or a relationship or both, canonical form: the one cap counts these */
-    #held = new Set();
-    /** peers this gate gave out from `sender`: `opened` takes no other */
+    #counterpart;
+    /** the counterpart's long form, when it is a did:peer:4 */
+    #counterpartLong = null;
+    /** long forms of first contacts whose frames opened here, least recently used first */
+    #recent = new Map();
+    /** peers this gate gave out from `sender`: `opened` and `took` take no other */
     #given = new WeakSet();
     constructor(input) {
-        const exp = input?.exp;
+        const role = input?.role;
+        if (role !== 'inviter' && role !== 'responder')
+            throw new TypeError("CarriageGate: role must be 'inviter' or 'responder'");
+        const exp = input.exp;
         if (typeof exp !== 'number' || !Number.isFinite(exp))
             throw new TypeError('CarriageGate: exp must be a finite number of seconds');
         const counterpart = input.counterpart;
         if (counterpart !== undefined && typeof counterpart !== 'string')
             throw new TypeError('CarriageGate: counterpart must be a string');
+        if (role === 'responder' && counterpart === undefined)
+            throw new TypeError("CarriageGate: the responder's counterpart (the link's _from) is required");
         const now = input.now ?? Date.now;
         if (typeof now !== 'function')
             throw new TypeError('CarriageGate: now must be a function');
+        this.#role = role;
         this.#exp = exp;
         this.#now = now;
         this.#counterpart = counterpart ?? null;
-        if (counterpart !== undefined) {
-            if (peer4Short(counterpart) !== null && peer4Short(counterpart) !== counterpart)
-                this.#known.add(counterpart);
-            this.#related.add(canonicalVid(counterpart));
-            this.#held.add(canonicalVid(counterpart));
-        }
+        if (counterpart !== undefined && longForm(counterpart))
+            this.#counterpartLong = counterpart;
     }
     /** The enactment's clock, for every other check the adapter makes (the flow machine's `nowMs`). */
     now() { return this.#now(); }
     /** Whether the link is live now: before `_exp` plus the clock tolerance. */
     live() { return this.#now() / 1000 < this.#exp + CLOCK_TOLERANCE_S; }
+    /** The counterpart as known so far, or null (the inviter, before the flow machine took a proposal). */
+    counterpart() { return this.#counterpartLong ?? this.#counterpart; }
     /** Read the sender a frame names, before the frame is opened. Never throws. */
     async sender(vid) {
+        const known = this.#counterpartLong ? [this.#counterpartLong, ...this.#recent.values()] : [...this.#recent.values()];
         let peer = null;
         try {
-            peer = await parsePeer(vid, this.#known);
+            peer = await parsePeer(vid, known);
         }
         catch {
             peer = null;
         }
         if (!peer)
             return { ok: false, reason: 'not-a-peer-did' };
-        if (this.#counterpart !== null && !sameVid(peer.did, this.#counterpart))
+        if (this.#role === 'responder' && !sameVid(peer.did, this.#counterpart))
             return { ok: false, reason: 'not-the-counterpart' };
         this.#given.add(peer);
         return { ok: true, peer };
     }
-    /** A frame from `peer` opened under its key: take it or not, in one step at one reading of the clock; an invite
-     *  or a control frame taken is recorded here, a document only by `took`. Call it only for a frame that opened,
-     *  with the peer `sender` gave for it. Never throws. */
+    /** A frame from `peer` opened under its key: take it or not, in one step at one reading of the clock. The
+     *  counterpart's at any time; anyone else's only while the link lives, and then its long form is kept
+     *  provisionally. Call it only for a frame that opened, with the peer `sender` gave for it. Never throws. */
     opened(peer, kind) {
         if (!peer || typeof peer !== 'object' || !this.#given.has(peer))
             return { ok: false, reason: 'not-read' };
         if (kind !== 'invite' && kind !== 'control' && kind !== 'direct')
             return { ok: false, reason: 'not-read' };
-        const id = canonicalVid(peer.did);
-        const related = this.#related.has(id);
-        if (!related && !this.live())
+        const counterpart = this.#counterpart !== null && sameVid(peer.did, this.#counterpart);
+        if (!counterpart && !this.live())
             return { ok: false, reason: 'after-expiry' };
-        // a document: let through, record nothing (took records, after the flow machine took it)
-        if (kind === 'direct')
-            return { ok: true, answer: false };
-        const long = peer4Short(peer.did) !== null && peer4Short(peer.did) !== peer.did;
-        const forms = kind === 'invite' && !related;
-        const learns = long && !this.#known.has(peer.did);
-        // one cap over every sender held, whichever store it enters: a sender already held may be learned or related
-        if ((forms || learns) && !this.#held.has(id) && this.#held.size >= CARRIAGE_HELD_MAX)
-            return { ok: false, reason: 'full' };
-        if (learns)
-            this.#known.add(peer.did);
-        if (forms)
-            this.#related.add(id);
-        if (forms || learns)
-            this.#held.add(id);
+        if (!counterpart) {
+            // a first contact: keep its long form, or mark it used where the frame named it by its short form
+            const long = longForm(peer.did) ? peer.did : this.#recent.get(canonicalVid(peer.did));
+            if (long)
+                this.#remember(long);
+        }
         return { ok: true, answer: kind === 'invite' };
     }
-    /** The flow machine's result for a document `opened` let through from `peer`: if the machine took it (no
-     *  `refused` and no `ignored` event), the sender's long form and relationship are recorded, within the cap.
-     *  True when recorded (or already held). Never throws. */
+    /** The flow machine's result for a document from `peer`: where the machine took this sender's proposal (its
+     *  `proposed` event), the sender is the inviter's counterpart from now on. The machine's own decision, so the
+     *  two never differ; nothing else here records anything. True when `peer` is the counterpart after the call.
+     *  Never throws. */
     took(peer, result) {
         if (!peer || typeof peer !== 'object' || !this.#given.has(peer))
             return false;
-        const events = result?.events;
-        if (!Array.isArray(events))
-            return false;
-        if (events.some((e) => !e || typeof e !== 'object' || e.kind === 'refused' || e.kind === 'ignored'))
-            return false;
-        const id = canonicalVid(peer.did);
-        if (!this.#held.has(id) && this.#held.size >= CARRIAGE_HELD_MAX)
-            return false;
-        if (peer4Short(peer.did) !== null && peer4Short(peer.did) !== peer.did)
-            this.#known.add(peer.did);
-        this.#related.add(id);
-        this.#held.add(id);
-        return true;
+        if (this.#role === 'inviter' && this.#counterpart === null) {
+            const events = result?.events;
+            if (Array.isArray(events) && events.some((e) => isEvent(e, 'proposed'))) {
+                this.#counterpart = peer.did;
+                const long = longForm(peer.did) ? peer.did : [...this.#recent.values()].find((l) => sameVid(l, peer.did)) ?? null;
+                if (long) {
+                    this.#counterpartLong = long;
+                    this.#recent.delete(canonicalVid(long));
+                }
+            }
+        }
+        return this.#counterpart !== null && sameVid(peer.did, this.#counterpart);
+    }
+    /** keep a first contact's long form, most recently used last; the least recently used goes beyond the bound */
+    #remember(long) {
+        const id = canonicalVid(long);
+        this.#recent.delete(id);
+        this.#recent.set(id, long);
+        while (this.#recent.size > CARRIAGE_HELD_MAX)
+            this.#recent.delete(this.#recent.keys().next().value);
     }
 }

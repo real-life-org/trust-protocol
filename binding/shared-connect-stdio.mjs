@@ -103,7 +103,7 @@ async function onFrame (bytes) {
 if (role === "inviter") {
   const id = sc.challengeOf16(rand(16));
   const exp = Math.floor(now() / 1000) + 600;
-  gate = new cc.CarriageGate({ exp, now });
+  gate = new cc.CarriageGate({ role: "inviter", exp, now });
   flow = new fl.Inviter(party, { id, exp }, { newId });
   out({ ready: true, did: myDid, link: await sc.sharedConnectLink({ from: myDid, id, exp, label: NAME }) });
 }
@@ -120,7 +120,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         const read = await sc.readSharedConnectLink(m.link, Math.floor(now() / 1000));
         if (!read.ok) { out({ error: `link refused: ${read.reason}` }); return; }
         peer = read.link.from;
-        gate = new cc.CarriageGate({ exp: read.link.exp, counterpart: peer.did, now });
+        gate = new cc.CarriageGate({ role: "responder", exp: read.link.exp, counterpart: peer.did, now });
         flow = new fl.Responder(party, read.link, sc.challengeOf16(rand(16)), "scan", { newId });
         out({ did: myDid, label: read.link.label ?? null });
       } else if (m.greet) out({ frames: [b64((await packInvite(myDid, peer.did, { senderSigningKey: edSecret, receiverEncryptionKey: peer.x })).bytes)] });

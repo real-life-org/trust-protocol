@@ -115,21 +115,24 @@ test("a responder that names itself by the short form of its did:peer:4 after th
   } finally { inv.stop(); }
 });
 
-test("after the link expired the inviter answers no first contact, but still a sender it formed a relationship with", async () => {
-  const inv = side("inviter"), early = side("responder"), late = side("responder");
+test("after the link expired the inviter answers its counterpart alone: an invite while live forms no lasting relationship", async () => {
+  const inv = side("inviter"), chosen = side("responder"), other = side("responder");
   try {
     const { link } = await inv.next();
-    await early.ask({ link }); await late.ask({ link });
-    const earlyXrfi = (await early.ask({ greet: true })).frames[0];
-    const lateXrfi = (await late.ask({ greet: true })).frames[0];
-    assert.equal((await inv.ask({ frame: earlyXrfi })).frames.length, 1, "XRFA while the link lives");
+    await chosen.ask({ link }); await other.ask({ link });
+    const chosenXrfi = (await chosen.ask({ greet: true })).frames[0];
+    const otherXrfi = (await other.ask({ greet: true })).frames[0];
+    assert.equal((await inv.ask({ frame: chosenXrfi })).frames.length, 1, "XRFA while the link lives");
+    assert.equal((await inv.ask({ frame: otherXrfi })).frames.length, 1, "XRFA while the link lives");
+    // the chosen one's proposal is taken: it is the counterpart
+    for (const f of (await chosen.ask({ propose: true })).frames) await inv.ask({ frame: f });
     // past _exp plus the clock tolerance (the link lives 600 s, the tolerance is 60 s)
     await inv.ask({ advance: 600 + sc.CLOCK_TOLERANCE_S + 1 });
-    const refused = await inv.ask({ frame: lateXrfi });
+    const refused = await inv.ask({ frame: otherXrfi });
     assert.deepEqual(refused.frames, []);
     assert.ok(refused.log.some((l) => /after the link expired/.test(l)), refused.log.join("\n"));
-    assert.equal((await inv.ask({ frame: earlyXrfi })).frames.length, 1, "a known sender is answered again");
-  } finally { inv.stop(); early.stop(); late.stop(); }
+    assert.equal((await inv.ask({ frame: chosenXrfi })).frames.length, 1, "the counterpart is answered after the expiry");
+  } finally { inv.stop(); chosen.stop(); other.stop(); }
 });
 
 test("a malformed line is answered with an error and the next line is read", async () => {

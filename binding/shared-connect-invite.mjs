@@ -103,7 +103,7 @@ const auth = await authenticateToMediator({
 say(`authenticated at ${MEDIATOR_DID} (ws ${auth.mediator.wsEndpoint})`);
 
 // who sent a frame and whether it is taken: the library decides (lib shared-connect-carriage.ts)
-const gate = new cc.CarriageGate({ exp });
+const gate = new cc.CarriageGate({ role: "inviter", exp });
 // the flow machine holds the enactment (lib shared-connect-flow.ts); this CLI only carries frames
 const flow = new fl.Inviter(party, { id: myChallenge, exp }, { newId, statedDigest: !flag("--no-stated-digest"), credentialProfile: flag("--plain-vrc") ? "dtg" : "rltp", digestBase: flag("--digest-base58") ? "z" : "u" });
 let form = "bare";
