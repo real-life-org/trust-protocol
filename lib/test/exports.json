@@ -346,6 +346,7 @@
   "sharedConnect.checkIssue",
   "sharedConnect.checkPropose",
   "sharedConnect.checkReceipt",
+  "sharedConnect.compactLink",
   "sharedConnect.credential",
   "sharedConnect.decline",
   "sharedConnect.declineMessage",

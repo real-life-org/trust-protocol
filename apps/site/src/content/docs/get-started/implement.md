@@ -102,10 +102,10 @@ The holder also runs the shared connection ceremony across apps
 gives the trigger link to display, `sharedConnectPropose` reads one, and
 every document the carrier delivers for it goes to `sharedConnectReceive`
 with its TSP sender; the inviter confirms the proposal as a prompt. Without
-a carrier the two codes carry each side's card; where a carrier is in reach
-an app may show the code without its card (`card: false`, about a third
-shorter, for cameras that do not read a dense code), and the card then
-travels in the issue step. `sharedConnectBack` gives
+a carrier the two codes carry each side's card; an app may show the
+same invitation without the card (`sharedConnect.compactLink`, about a third
+shorter, for cameras that do not read a dense code) while its connection for
+the invitation holds, and the card then travels in the issue step. `sharedConnectBack` gives
 the responder's proposal as a code to show back, and the responder's contact
 opens with it, from the card in the link it scanned. Once the inviter's
 acceptance has arrived, a new `sharedConnectBack` is refused (the act
