@@ -358,6 +358,12 @@ const backDef = {
         // lets this side open without a carrier
         if (e.channel !== 'scan')
             return no('not-met');
+        // the smaller code was scanned, the full one of the same invitation now: its card, verified by the reader
+        if (!machine.codeCard && typeof input.link === 'string') {
+            const read = await sc.readSharedConnectLink(input.link, Math.floor(ctx.when / 1000));
+            if (read.ok)
+                await machine.takeCard(read.link);
+        }
         if (!machine.codeCard)
             return no('no-card');
         // the inviter takes the proposal only while its link lives (`expired-link` after): a code shown later
