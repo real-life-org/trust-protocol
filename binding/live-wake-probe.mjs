@@ -8,6 +8,11 @@
 //                   message under for B (store read), the one B is handed it under (B's own
 //                   computation) and the one that rings: three wrong ids, each alone, ring
 //                   nothing in a window R is seen connected through; the predicted id rings once
+//   guest.<form>    the same at M2 for an A whose home is M1, logged in at M2 under its connection
+//                   DID (the shared-connect did:peer:2, or the carrier-derived did:key)
+//   guest.accountless  a DID that never logged in at M2 names another party's queue id over
+//                   DIDComm without a session (HTTP status, one ring), then over TSP (HTTP status,
+//                   no ring); where the DIDComm answer goes is not observed
 //   proof.<task>.*  valid and invalid proofs on wake/set and wake/request: the mediator's answer
 //                   (checked against the registry schemas, the profile, its proof and the
 //                   request) or its refusal with the code
@@ -15,7 +20,7 @@
 // all it sends and receives (wake-kit Party); wake-judge.mjs then decides pass, fail or open
 // from those records alone. Metrics are printed, never judged.
 //
-//   RLTP_LIVE_MEDIATOR=1 MEDIATOR_DID=… [MEDIATOR_DID_2=…] [CASES=qid,proof] node live-wake-probe.mjs
+//   RLTP_LIVE_MEDIATOR=1 MEDIATOR_DID=… [MEDIATOR_DID_2=…] [CASES=qid,guest,proof] node live-wake-probe.mjs
 //   DOCKER="flatpak-spawn --host docker"   for `docker exec` / `docker logs` (store, mode, metrics)
 //
 // The parties' network ways are bound to the mediator's host:port before the first contact
@@ -24,6 +29,8 @@ import { execFileSync } from "node:child_process";
 import * as k from "./wake-kit.mjs";
 import { judge } from "./wake-judge.mjs";
 import { wrapSealed } from "../lib/dist/adapters/vti-mediator.js";
+import { pack as tspPack } from "@openvtc/vti-tsp-js";
+import { deriveWireIdentities } from "./vti-wire.mjs";
 
 if (process.env.RLTP_LIVE_MEDIATOR !== "1") { console.log("live-wake-probe: skipped (set RLTP_LIVE_MEDIATOR=1)"); process.exit(0); }
 const env = process.env;
@@ -49,7 +56,7 @@ const results = [];
 async function kase(id, title, m, fn) {
   if (selected && !selected.some((p) => id.startsWith(p))) { results.push({ id, status: "not run" }); return; }
   const c = { statements: [], evidence: [], parties: {}, notes: [] };
-  c.party = async (name, id = k.newDidKey()) => (c.parties[name] = await new k.Party(name, id, m.did, { origin: m.origin }).connect());
+  c.party = async (name, id = k.newDidKey(), at = m) => (c.parties[name] = await new k.Party(name, id, at.did, { origin: at.origin }).connect());
   c.state = (s) => c.statements.push(s);
   let before = null;
   try { before = await k.metrics(m.container, docker); } catch { /* printed as unavailable */ }
@@ -89,10 +96,17 @@ async function wakeable(c, m, R) {
 const isRing = (e) => e.kind === "didcomm" && e.message?.body?.type === k.T.pushWake;
 
 // ── queue id ─────────────────────────────────────────────────────────────────────────────────
-const qid = (m, mode) => async (c) => {
+const qid = (m, mode, guest) => async (c) => {
   const R = await c.party("R", k.newPeer2([{ kind: "didcomm-service", address: m.did }]));
   const { B, handle } = await wakeable(c, m, R);
-  const A = await c.party("A");
+  let A;
+  if (guest) {                       // A's home is M1; it comes to m as a guest under its connection DID
+    const aId = await guest();
+    (await new k.Party("A@M1", aId, M1.did, { origin: M1.origin }).connect()).close();
+    const before = await k.account(m.redis, aId.did, docker);
+    A = await c.party("A", aId);
+    c.notes.push(`A's DID ${Buffer.byteLength(aId.did)} B; its account at ${m.name} (observed, not judged): before ${before ? "yes" : "none"}, after the login ${JSON.stringify(await k.account(m.redis, aId.did, docker))}`);
+  } else A = await c.party("A");
   const seal = { rkid: "k1", epk: k.hex(crypto.getRandomValues(new Uint8Array(32))), nonce: "n", ciphertext: k.hex(crypto.getRandomValues(new Uint8Array(64))) };
   const carried = await wrapSealed(seal, { issuer: A.id.did, recipient: B.id.did, since: Date.now() });
   const text = new TextDecoder().decode(carried.bytes);
@@ -119,6 +133,43 @@ const qid = (m, mode) => async (c) => {
 };
 for (const mode of ["routed", "direct"]) await kase(`qid.${mode}`, `the predicted queue id, ${mode}, at M1`, M1, qid(M1, mode));
 if (M2) await kase("qid.routed.M2", `the same at M2 (its ${Buffer.byteLength(M2.did)}-byte identity)`, M2, qid(M2, "routed"));
+
+// ── the guest at a foreign mediator: A's home is M1, B's is M2, no relay between them ──────────
+const rand32 = () => crypto.getRandomValues(new Uint8Array(32));
+if (M2) {
+  await kase("guest.peer2", "A as a guest at M2 under the shared-connect did:peer:2 (relay M1)", M2, qid(M2, "routed", () => k.newPeer2([{ kind: "tsp-mediator", address: M1.did }])));
+  await kase("guest.didkey", "A as a guest at M2 under the did:key the library derives from a carrier context (carrier M2)", M2,
+    qid(M2, "routed", async () => k.newDidKey((await deriveWireIdentities(rand32(), M2.did, rand32())).conn.edSecret)));
+  await kase("guest.accountless", "a DID that never logged in at M2 names another party's queue id over DIDComm, then over TSP, without a session", M2, async (c) => {
+    const R = await c.party("R", k.newPeer2([{ kind: "didcomm-service", address: M2.did }]));
+    const { B, handle } = await wakeable(c, M2, R);
+    const G = await c.party("G");
+    const dep = await G.deposit(B.id.did, "mail");
+    c.evidence.push({ kind: "store", id: dep.predicted, recipient: B.id.did, present: Boolean(await k.until(() => k.stored(M2.redis, dep.predicted, B.id.did, docker), WAIT, 100)) });
+    c.state({ kind: "stored", id: dep.predicted, recipient: B.id.did });
+    const F = k.newPeer2([{ kind: "didcomm-service", address: M1.did }]);
+    const { fetch } = k.localTransport(M2.origin);
+    const inbound = `${R.auth.mediator.restEndpoint}/inbound`;
+    const post = async (name, body, type) => {
+      const res = await fetch(inbound, { method: "POST", headers: { "content-type": type }, body, redirect: "error" });
+      c.evidence.push({ kind: "evidence", name, value: res.status });
+    };
+    let from = k.now(), mark = lastSeq(R);
+    const doc = await k.taskDoc(k.T.request, { addressee: B.id.did, msgIds: [dep.predicted] }, F, M2.did);
+    await post("HTTP status of the DIDComm request", (await k.didcommTask(doc, F, M2.did)).jwe, "application/didcomm-encrypted+json");
+    c.state({ kind: "evidence", name: "HTTP status of the DIDComm request", want: 200 });
+    await next(R, mark, isRing);
+    await sleep(QUIET);
+    c.state({ kind: "rings", party: "R", receiverDid: R.id.did, from, to: k.now(), handles: [handle] });
+    from = k.now();
+    const doc2 = await k.taskDoc(k.T.request, { addressee: B.id.did, msgIds: [dep.predicted] }, F, M2.did);
+    await post("HTTP status of the TSP request", (await tspPack(new TextEncoder().encode(JSON.stringify(doc2)), F.did, M2.did, { senderSigningKey: F.edSecret, receiverEncryptionKey: k.keysOf(M2.did).xPub })).bytes, "application/octet-stream");
+    c.state({ kind: "evidence", name: "HTTP status of the TSP request", want: 401 });
+    await sleep(QUIET);
+    c.state({ kind: "rings", party: "R", receiverDid: R.id.did, from, to: k.now(), handles: [] });
+    c.notes.push(`F's account at M2 afterwards (observed, not judged): ${JSON.stringify(await k.account(M2.redis, F.did, docker))}; the answer to F's DIDComm request: not observed, no receiving path is set up for it`);
+  });
+}
 
 // ── proofs, in the mode the running mediator reports ─────────────────────────────────────────
 const other = k.newDidKey();

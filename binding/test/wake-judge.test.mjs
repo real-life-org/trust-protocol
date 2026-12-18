@@ -116,3 +116,10 @@ test("the same answer handed twice is one answer, and said so", async () => {
   assert.equal(v.status, "pass", v.lines.join("\n"));
   assert.ok(v.lines.some((l) => l.includes("handed 2×")));
 });
+
+test("a recorded value (an HTTP status): equal passes, another fails, none is open", async () => {
+  const run = (evidence) => judge({ statements: [{ kind: "evidence", name: "HTTP status", want: 401 }], logs: {}, evidence, from: 0, to: 1, mediatorDid: MED.did });
+  assert.equal((await run([{ kind: "evidence", name: "HTTP status", value: 401 }])).status, "pass");
+  assert.equal((await run([{ kind: "evidence", name: "HTTP status", value: 200 }])).status, "fail");
+  assert.equal((await run([])).status, "open");
+});
