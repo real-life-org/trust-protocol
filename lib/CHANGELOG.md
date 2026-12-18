@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.47.0
 
 - The engine decodes a stored state once per version: a store never reuses a version token (no ABA), so a read
   that finds the token it decoded last takes that frozen state again instead of canonicalizing, validating and

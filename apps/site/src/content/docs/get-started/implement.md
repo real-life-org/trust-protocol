@@ -95,7 +95,9 @@ name the counterpart's hints and the own nonce
 committed (a crash, a lock) asks `replay(actId, when)`, which answers the
 act's journaled result or `unknown-act` and never runs the act again.
 `InMemoryStore` is for tests;
-an app brings its own store, which passes the `storeContract` suite.
+an app brings its own store, which passes the `storeContract` suite. The
+holder decodes the stored state once per version token, so a store never
+reuses a token.
 
 The holder also runs the shared connection ceremony across apps
 (`interop/ceremonies/shared-connect.ceremony.json`): `sharedConnectShow`
