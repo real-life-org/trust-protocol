@@ -2,3 +2,6 @@ node_modules/
 test-mediator/setup/
 test-mediator/secrets/
 test-mediator/.env
+test-mediator-2/setup/
+test-mediator-2/secrets/
+test-mediator-2/.env

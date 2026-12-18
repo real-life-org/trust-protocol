@@ -1,0 +1,67 @@
+# A second local test mediator (M2) beside binding/test-mediator (M1), for the
+# guest case of live-wake-probe.mjs: the same image and settings, its own
+# container, network and volume names, port 127.0.0.1:7038. No relay between
+# the two is configured or used. Setup: binding/README.md, "Waking".
+# Start: docker compose up -d      Stop and forget everything: docker compose down -v
+name: mediator-test-2
+
+services:
+  redis:
+    image: redis:7.4.11-alpine@sha256:d9436322172a5b482c187bf1f363d3c4fea086fcca6b9c8a94de8f0f39ed3193
+    container_name: mediator-test-2-redis
+    command: ["redis-server", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    networks: [internal]
+    labels: ["com.centurylinklabs.watchtower.enable=false"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  mediator:
+    # The version mediator.web-of-trust.de runs. MEDIATOR_IMAGE runs another
+    # one beside it for a compatibility check (binding/README.md).
+    image: ${MEDIATOR_IMAGE:-ghcr.io/affinidi/messaging-mediator:v0.66.0@sha256:6275ece05a24045644fcb4b8d6d363cfd776464eb614dbbb71c139d1cab61d10}
+    container_name: mediator-test-2
+    user: "${MEDIATOR_UID}:${MEDIATOR_GID}"
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:7038:7037"
+    volumes:
+      - ./secrets/secrets.json:/etc/mediator/secrets.json:ro
+    environment:
+      LOG_JSON: "true"
+      MEDIATOR_DID: did://${MEDIATOR_DID}
+      ADMIN_DID: did://${ADMIN_DID}
+      MEDIATOR_SECRETS_BACKEND: file:///etc/mediator/secrets.json
+      LOCAL_ENDPOINTS: http://127.0.0.1:7038
+      DATABASE_URL: redis://redis:6379/
+      MEDIATOR_ACL_MODE: explicit_deny
+      GLOBAL_DEFAULT_ACL: DENY_ALL,MODE_EXPLICIT_DENY,LOCAL,SEND_MESSAGES,RECEIVE_MESSAGES,SEND_FORWARDED
+      ENABLE_INTER_MEDIATOR_RELAY: "true"
+      LOCAL_DIRECT_DELIVERY_ALLOWED: "true"
+      LOCAL_DIRECT_DELIVERY_ALLOW_ANON: "false"
+      FORCE_SESSION_DID_MATCH: "true"
+      BLOCK_ANONYMOUS_OUTER_ENVELOPE: "true"
+      BLOCK_REMOTE_ADMIN_MSGS: "true"
+      TRUST_TASK_VERIFICATION: ${TRUST_TASK_VERIFICATION:-warn}
+      CORS_ALLOW_ORIGIN: "*"
+      JWT_ACCESS_EXPIRY: "900"
+      JWT_REFRESH_EXPIRY: "86400"
+      LIMIT_MESSAGE_EXPIRY_SECONDS: "604800"
+      LIMIT_DELIVERED_EXPIRY_SECONDS: "0"
+      LIMIT_RATE_LIMIT_PER_IP: "0"
+      METRICS_ALLOW_CIDRS: 127.0.0.1/32
+      LIMIT_QUEUED_SEND_MESSAGES_PER_PEER: "100"
+      LIMIT_DID_RATE_LIMIT_PER_SECOND: "0"
+    networks: [internal, edge]
+    labels: ["com.centurylinklabs.watchtower.enable=false"]
+
+networks:
+  edge:
+    name: mediator-test-2-edge
+  internal:
+    name: mediator-test-2-internal
+    internal: true
