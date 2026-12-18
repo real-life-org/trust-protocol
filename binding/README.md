@@ -166,8 +166,9 @@ devices that share a DID change places faster.
   while one of them is off. On 18 December 2026 against the local test
   mediator (mediator 0.66.0; its settings keep a document for 7 days,
   `LIMIT_MESSAGE_EXPIRY_SECONDS`, and let one sender queue 50 for one
-  recipient, `LIMIT_QUEUED_SEND_MESSAGES_PER_PEER`), two runs, the same
-  each time, and the two-run step three times:
+  recipient, `LIMIT_QUEUED_SEND_MESSAGES_PER_PEER`, which the stack now
+  sets to 100 as production does), two runs, the same each time, and the
+  two-run step three times:
   - A document for a device that never opened a session is not kept: the
     mediator answers `e.p.message.tsp.no_endpoint`, and the device is not
     handed it when it opens later. A device has to have opened its
@@ -183,6 +184,13 @@ devices that share a DID change places faster.
     8, 8, 1), because this binding collects what live delivery pushes and
     does not ask for the rest. Within one opening the order is not always
     the order of deposit.
+  - With the per-peer limit raised to 1000 (`COUNT=100`, `COUNT=101`,
+    `COUNT=120`, one run each): all are kept, and 100 waiting documents
+    are handed at one opening and acknowledged at once. With 101 or more, every waiting document is handed again at the next
+    opening (101: 101, 101, 0; 120: 904 handings in 9 openings): the
+    binding acknowledges all it collected in one `messages-received`, and
+    the mediator refuses one that names more than 100 without telling the
+    client. None is lost.
   - A document collected and not concluded is handed again at the next
     opening, with nothing kept on the device; after a conclusion whose
     acknowledgement went out it is not handed again (watched for 4 s). A
