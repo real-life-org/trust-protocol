@@ -371,3 +371,161 @@ sign-up and direct delivery for logged-in senders,
 which `deploy/mediator` in `real-life-org/web-of-trust` configures. A run
 on 6 November 2026 against `mediator.web-of-trust.de` completed the
 enactment in six seconds.
+
+## Waking: what concerns our wire (dev only)
+
+`live-wake-probe.mjs` measures, at mediator 0.66.0 (`v0.66.0`, commit
+`a261b778`), what of `messaging/wake/set/0.1` and `messaging/wake/request/0.1`
+depends on our TSP wire: the queue id a sender predicts, the proofs, and the
+ring as a gateway receives it. A test receiver R stands in for the push
+gateway: a DIDComm account at the mediator whose `did:peer:2` names the
+mediator as its `DIDCommMessaging` service, which `wake/set` takes as
+gateway. The guest at a foreign mediator follows in its own section. The
+mediator's rules for when to ring are documented below from its source and
+tests, not measured here.
+
+Each case states before it runs what it will show and by which
+observation:
+
+| Case | Statement | Evidence |
+|---|---|---|
+| `qid.routed`, `qid.direct` (M1), `qid.routed.M2` | the queue id A computes before sending, `hex(SHA-256(UTF-8(base64url(inner TSP bytes))))`, is the one the mediator stores the message under for B, the one B is handed it under, and the one that rings; the hash of the binary bytes, the id of the same carried sealed-envelope document packed a second time, and its `sealedEnvelopeId` ring nothing | the mediator's store (`MSG:<id>:<hash of B>` in its Redis); B's own computation on receipt; R's record: no ring in each wrong id's window, exactly one valid ring for B's handle in the predicted id's |
+| `proof.set.*`, `proof.request.*` | for a valid proof, none, a wrong signature, `assertionMethod`, another issuer and an `issuedAt` 10 minutes back: the answer or the refusal with its code, in the mode the running mediator parsed (its log) | the requester's record |
+
+Three parts decide, and nothing else:
+
+- `wake-check.mjs` checks a document against the registry's schemas: the
+  framework envelope its task names (0.5 for `push/wake/0.2`, 0.6 for the
+  two `messaging/wake` tasks) and the payload or `$defs.Response`. Then it
+  checks a small profile per task (the members that must be there and the
+  only ones that may), the `authentication` proof by the issuer (for a
+  `did:peer` also through the library's `verifyStep`), issuer, recipient and
+  the request answered. A refusal, a DIDComm problem report, has a checker
+  of its own. The schemas are fixed copies in `wake-schemas/`
+  (`trustoverip/dtgwg-trust-tasks-tf` at `c0444b80`, with the bundles mediator
+  v0.66.0 ships; files and hashes in `MANIFEST.json`).
+  `test/wake-schemas.test.mjs` checks the hashes, checks that the registry's
+  schemas are the mediator's bundles once their references are inlined, and
+  checks that every invalid example of the registry is refused. Validated
+  with ajv 2020, `$anchor`, union types, and `date-time` and `uri` formats.
+  ajv is a dev dependency of `binding/` for this, the version the
+  repository root uses.
+- Every party is fresh per case and records, in one append-only log, all it
+  sends and is handed: TSP frames (the mediator's answers, peer mail),
+  DIDComm messages of any sender whose DID resolves offline, frames that did
+  not open, the errors the session reports, and the opening and closing of
+  its connection. A frame handed twice is logged twice (`wake-kit.mjs`,
+  `Party`).
+- `wake-judge.mjs` reads those logs, the store readings and the statements,
+  and returns pass, fail or open. A contradiction is fail. Missing or
+  ambiguous evidence is open: no answer, a gap or an error in a receiver's
+  log, a frame that did not open, a store not read. Pass needs every
+  statement borne out and every observation in the case's window explained
+  by one; an observation no statement explains (an extra ring, an answer to
+  nothing asked, a second mail) is fail. "No ring" holds only for a window
+  in which R's log shows its connection open from start to end with no error
+  in it. The metrics of the mediator are printed and never judged.
+  `test/wake-judge.test.mjs` runs the whole way offline, from real TSP
+  frames of a fixed mediator identity through the recorder to the verdict.
+  It covers a clean run, the loop review's trace (the ring in a wrong id's
+  window and none for the predicted one), and duplicate, foreign, late,
+  invalid and missing rings, deviant, extra and missing answers, wrong
+  codes, gaps and errors.
+
+The parties' network ways are bound to the mediator's host and port before
+the first contact (`localTransport`: `127.0.0.1:7037` for M1, `127.0.0.1:7038`
+for M2, `http:` and `ws:` only), on top of the net policy that admits
+`127.0.0.1` alone; `test/wake-kit.test.mjs` shows with a counting transport
+that a refused target is never called. That no relay was observed is not
+that relaying is off: both composes keep `ENABLE_INTER_MEDIATOR_RELAY` as in
+production.
+
+```sh
+cd binding/test-mediator-2
+# the setup of "A local test mediator" above, with
+#   --public-url "http://127.1:7038/mediator/v1"
+docker compose up -d
+cd ..
+RLTP_LIVE_MEDIATOR=1 MEDIATOR_DID="$(sed -n 's/^MEDIATOR_DID=//p' test-mediator/.env)" \
+  MEDIATOR_DID_2="$(sed -n 's/^MEDIATOR_DID=//p' test-mediator-2/.env)" \
+  node live-wake-probe.mjs        # CASES=qid,proof selects; DOCKER names docker if needed
+```
+
+`TRUST_TASK_VERIFICATION=enforce docker compose up -d` starts a mediator in
+`enforce` (default `warn`, as in production).
+
+### Results
+
+18 December 2026, mediators restarted before each run:
+
+- In `warn`, two full runs of 15 cases, all pass.
+- In `enforce`, the 12 proof cases, all pass.
+
+The windows for "no ring" ran 1500 ms after the awaited answer.
+
+| Case | Result |
+|---|---|
+| `qid.routed`, `qid.direct`, `qid.routed.M2` | pass. The store holds the message under the predicted id for B; B is handed it under that id; each wrong id is answered `{}` and no ring comes in its window; the predicted id gives exactly one valid ring for B's handle |
+| `proof.request.valid` | answered `{}`, no ring (the id names nothing stored) |
+| `proof.request.none` | refused `e.p.proofRequired` |
+| `proof.request.wrongSig`, `.assertionMethod` | refused `e.p.proofInvalid` |
+| `proof.request.foreignIssuer` | refused `e.p.identityMismatch` |
+| `proof.request.expired` | refused `e.p.expired`, in both modes |
+| `proof.set.*` in `warn` | all six answered `{ "wakeCapable": true }` |
+| `proof.set.*` in `enforce` | refused: a wrong signature, another issuer, an old document, with the same codes; answered: no proof, `assertionMethod` |
+
+B's `wake/set` answer was handed to B a second time when it connected again
+(identical bytes, reported, one answer). A deposit was not checked
+separately when it was accepted. The case shows only what follows from it.
+
+### Identities
+
+The test mediator's `did:peer:2` from `mediator-setup --protocol tsp` is
+522 bytes: 110 for DID and keys, 206 for the DIDComm service, 120 for the
+authentication service, 86 for the TSP service (decoded from the DID). That
+is over the gateway's 512 bytes for `allowedTriggers` and the `mediator`
+field. The second mediator, set up with `http://127.1:7038/mediator/v1`, has
+506 bytes and passes `qid.routed.M2`. R's DID is about 850 bytes. The
+production mediator's DID in `deploy/mediator/did/did.jsonl` of
+`real-life-org/web-of-trust` is 81 bytes (read there, not by the probe).
+`--protocol tsp` writes DIDComm services, and the mediator rings over
+DIDComm.
+
+### When the mediator rings: from its source and tests
+
+The rules, from the source at v0.66.0 ([`request.rs`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-mediator/src/wake/request.rs),
+[`limits.rs`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-mediator/src/wake/limits.rs), [`ring.rs`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-mediator/src/wake/ring.rs)) and the mediator's
+own end-to-end tests ([`wake.rs`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-test-mediator/tests/e2e/wake.rs)). The probe does not judge these.
+Earlier runs of this bench, with a judge that review found too lenient,
+observed the same; they are listed as observations, with that limit.
+
+| Rule | Source and upstream test | Observed here earlier, not judged |
+|---|---|---|
+| a handle is held when the gateway resolves with a `DIDCommMessaging` service and `keyAgreement`; absence clears | `set.rs`; [`wake_set_holds_a_reachable_handle_and_absence_clears_it`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-test-mediator/tests/e2e/wake.rs#L285) | `wakeCapable: true` for R; cleared: `no_handle` |
+| no account, no handle: nothing rings, the answer is the same | `request.rs` rule 1; [`no_handle_and_no_account_ring_nothing_and_answer_the_same`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-test-mediator/tests/e2e/wake.rs#L390) | `no_account`, `no_handle`, `{}` |
+| delivered mail rings nothing | rule 2; [`delivered_or_foreign_mail_rings_nothing`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-test-mediator/tests/e2e/wake.rs#L421) | collected and acknowledged mail: `armed` (the message is gone) |
+| for a message whose envelope names no sender, holding the id is the binding | rule 3; [`anoncrypt_mail_rings_for_whoever_holds_its_id`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-test-mediator/tests/e2e/wake.rs#L460) | a DID that never logged in rang B with the queue id of a message another party deposited |
+| a requester on the addressee's access list rings nothing | rule 4; [`a_blocked_requester_rings_nothing`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-test-mediator/tests/e2e/wake.rs#L477) | `blocked` (set by the administrator over DIDComm; over TSP its update is refused, `e.p.permissionDenied`) |
+| an online device is not rung | rule 5; [`an_online_device_is_not_rung`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-test-mediator/tests/e2e/wake.rs#L500) | `online` |
+| each message rings once; per pair 1 a minute and 10 a day, per addressee one ring per 15 s and 30 an hour | rules 6, 7, `limits.rs`; [`the_rate_limits_hold`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-test-mediator/tests/e2e/wake.rs#L522) | `already_rung`, `rate_limited`, `coalesced`; 10/day and 30/h not run |
+| mail older than 600 s rings nothing | rule 2; [`stale_mail_rings_nothing`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-test-mediator/tests/e2e/wake.rs#L549) | `stale` after 610 s |
+| a request ahead of its mail is held 120 s | arming; [`a_request_ahead_of_its_mail_rings_when_the_mail_arrives`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-test-mediator/tests/e2e/wake.rs#L596) | `armed`, then `rung` or `online` when stored |
+| an unproven request is refused | [`an_unproven_request_is_refused`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-test-mediator/tests/e2e/wake.rs#L647) | measured here, `proof.request.*` |
+| `tokenUnregistered` drops the handle, `notAllowed` stops ringing it | `ring.rs`; [`token_unregistered_drops_the_handle_and_not_allowed_stops_ringing`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-test-mediator/tests/e2e/wake.rs#L678) | not observed (needs the gateway) |
+
+Two consequences for the app, from the source, supported by those earlier
+observations:
+
+- **A ring can be lost while its ids are spent.** The mediator marks the
+  named ids as rung before it checks the budget and sends
+  ([`request.rs` rules 6, 7](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-mediator/src/wake/request.rs#L322-L349)). The ring is a DIDComm
+  message valid 300 s ([`ring.rs`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-mediator/src/wake/ring.rs#L101-L136)). A gateway away
+  longer gets nothing, and a later request naming the same ids meets
+  `already_rung`. Observed earlier: after 310 s `already_rung`, the receiver
+  handed nothing on its return, after 610 s `stale`.
+- **Every deposit followed by a request rings, acknowledgements included,
+  and a repacked message is a new id.** The `delivery-ack` is mail like any
+  other, and each packing gives a new queue id. Which deposits ask for a wake
+  has to be decided above the wire. Observed earlier: a sealed
+  `delivery-ack` rang its sender; the same content packed twice was stored
+  twice, the second request `rate_limited`.
