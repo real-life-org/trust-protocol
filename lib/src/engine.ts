@@ -1200,10 +1200,20 @@ class HolderEngine implements Engine {
     try { return await this.#store.read() } catch (e) { throw new InfraError('store-read', undefined, { cause: e }) }
   }
 
+  /** The state last decoded, under its version. A store never reuses a version token (ports.ts, no
+   *  ABA), so the same token names the same content: the decoded, frozen state is taken again instead of
+   *  decoding the stored JSON once more. Every view and every act reads the whole state, so without it
+   *  the cost of each call grows with everything the holder keeps. */
+  #decoded: { readonly version: string, readonly state: Readonly<HolderState> } | null = null
+
   async #read (): Promise<{ state: Readonly<HolderState>, version: string | null }> {
     const snap = await this.#readRaw()
     if (snap.state === null) throw new Error('engine: the store holds no state')
-    return { state: freezeDeep(decodeState(snap.state)), version: snap.version }
+    const kept = this.#decoded
+    if (kept !== null && snap.version !== null && kept.version === snap.version) return { state: kept.state, version: snap.version }
+    const state = freezeDeep(decodeState(snap.state))
+    this.#decoded = snap.version === null ? null : { version: snap.version, state }
+    return { state, version: snap.version }
   }
 
   /** Initialise an empty store with the empty state, or check the stored one decodes. */
