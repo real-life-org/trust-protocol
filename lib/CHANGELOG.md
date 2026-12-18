@@ -9,7 +9,7 @@
   `opened(peer, kind)` decides and records in one step at one reading of the clock: a first contact only while
   the link is live (`_exp` plus `CLOCK_TOLERANCE_S`), a sender with a relationship at any time, an invite answered;
   an invite or a document taken forms the relationship, an accept does not. `now()` is the enactment's one clock.
-  At most `CARRIAGE_HELD_MAX` (64) senders are held; `sender` never throws on a frame's input. The binding's
+  At most `CARRIAGE_HELD_MAX` (64) senders are held, one cap over long forms and relationships together; `sender` never throws on a frame's input. The binding's
   inviter, responder and stdio sides ask it instead of keeping their own copies of these rules (#312).
 
 - `@real-life/trust-protocol/own-log` (experimental; it may change or go without a major version, and no

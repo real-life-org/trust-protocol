@@ -19,7 +19,8 @@
 // frame opens under `peer.ed`, then `opened(peer, kind)` decides and records in one step. A frame that does
 // not open is never passed to `opened`, so nothing is recorded for it.
 import { CLOCK_TOLERANCE_S, canonicalVid, parsePeer, peer4Short, sameVid } from './shared-connect.js';
-/** At most this many long forms and relationships are held for one enactment; a frame beyond is refused `full`. */
+/** At most this many senders (canonical identities, by a long form or a relationship or both) are held for one
+ *  enactment; a frame that would add one more is refused `full`. */
 export const CARRIAGE_HELD_MAX = 64;
 export class CarriageGate {
     #exp;
@@ -29,6 +30,8 @@ export class CarriageGate {
     #known = new Set();
     /** senders in a relationship, canonical form */
     #related = new Set();
+    /** every sender held, by a long form or a relationship or both, canonical form: the one cap counts these */
+    #held = new Set();
     /** peers this gate gave out from `sender`: `opened` takes no other */
     #given = new WeakSet();
     constructor(input) {
@@ -48,6 +51,7 @@ export class CarriageGate {
             if (peer4Short(counterpart) !== null && peer4Short(counterpart) !== counterpart)
                 this.#known.add(counterpart);
             this.#related.add(canonicalVid(counterpart));
+            this.#held.add(canonicalVid(counterpart));
         }
     }
     /** The enactment's clock, for every other check the adapter makes (the flow machine's `nowMs`). */
@@ -84,12 +88,15 @@ export class CarriageGate {
         const long = peer4Short(peer.did) !== null && peer4Short(peer.did) !== peer.did;
         const forms = kind !== 'control' && !related;
         const learns = long && !this.#known.has(peer.did);
-        if ((forms && this.#related.size >= CARRIAGE_HELD_MAX) || (learns && this.#known.size >= CARRIAGE_HELD_MAX))
+        // one cap over every sender held, whichever store it enters: a sender already held may be learned or related
+        if ((forms || learns) && !this.#held.has(id) && this.#held.size >= CARRIAGE_HELD_MAX)
             return { ok: false, reason: 'full' };
         if (learns)
             this.#known.add(peer.did);
         if (forms)
             this.#related.add(id);
+        if (forms || learns)
+            this.#held.add(id);
         return { ok: true, answer: kind === 'invite' };
     }
 }
