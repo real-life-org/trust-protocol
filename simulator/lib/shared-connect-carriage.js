@@ -25,7 +25,9 @@ import { CLOCK_TOLERANCE_S, canonicalVid, parsePeer, peer4Short, sameVid } from 
  *  is kept apart and never dropped. */
 export const CARRIAGE_HELD_MAX = 64;
 const longForm = (did) => peer4Short(did) !== null && peer4Short(did) !== did;
-const isEvent = (e, kind) => !!e && typeof e === 'object' && e.kind === kind;
+/** the event that the inviter took a proposal: the flow machine's `proposed`, or the holder's `sharedconnect.pending`
+ *  (an adapter over `sharedConnectReceive` hands the holder's result) */
+const tookProposal = (e) => !!e && typeof e === 'object' && (e.kind === 'proposed' || e.type === 'sharedconnect.pending');
 export class CarriageGate {
     #role;
     #exp;
@@ -101,8 +103,9 @@ export class CarriageGate {
         }
         return { ok: true, answer: kind === 'invite' };
     }
-    /** The flow machine's result for a document from `peer`: where the machine took this sender's proposal (its
-     *  `proposed` event), the sender is the inviter's counterpart from now on. The machine's own decision, so the
+    /** The result for a document from `peer`, the flow machine's or the holder's (`sharedConnectReceive`): where it
+     *  took this sender's proposal (`proposed`, or the holder's `sharedconnect.pending`), the sender is the inviter's
+     *  counterpart from now on. The machine's own decision, so the
      *  two never differ; nothing else here records anything. True when `peer` is the counterpart after the call.
      *  Never throws. */
     took(peer, result) {
@@ -110,7 +113,7 @@ export class CarriageGate {
             return false;
         if (this.#role === 'inviter' && this.#counterpart === null) {
             const events = result?.events;
-            if (Array.isArray(events) && events.some((e) => isEvent(e, 'proposed'))) {
+            if (Array.isArray(events) && events.some(tookProposal)) {
                 this.#counterpart = peer.did;
                 const long = longForm(peer.did) ? peer.did : [...this.#recent.values()].find((l) => sameVid(l, peer.did)) ?? null;
                 if (long) {

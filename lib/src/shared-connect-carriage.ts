@@ -52,7 +52,9 @@ export interface CarriageGateInput {
 }
 
 const longForm = (did: string): boolean => peer4Short(did) !== null && peer4Short(did) !== did
-const isEvent = (e: unknown, kind: string): boolean => !!e && typeof e === 'object' && (e as { kind?: unknown }).kind === kind
+/** the event that the inviter took a proposal: the flow machine's `proposed`, or the holder's `sharedconnect.pending`
+ *  (an adapter over `sharedConnectReceive` hands the holder's result) */
+const tookProposal = (e: unknown): boolean => !!e && typeof e === 'object' && ((e as { kind?: unknown }).kind === 'proposed' || (e as { type?: unknown }).type === 'sharedconnect.pending')
 
 export class CarriageGate {
   readonly #role: 'inviter' | 'responder'
@@ -119,15 +121,16 @@ export class CarriageGate {
     return { ok: true, answer: kind === 'invite' }
   }
 
-  /** The flow machine's result for a document from `peer`: where the machine took this sender's proposal (its
-   *  `proposed` event), the sender is the inviter's counterpart from now on. The machine's own decision, so the
+  /** The result for a document from `peer`, the flow machine's or the holder's (`sharedConnectReceive`): where it
+   *  took this sender's proposal (`proposed`, or the holder's `sharedconnect.pending`), the sender is the inviter's
+   *  counterpart from now on. The machine's own decision, so the
    *  two never differ; nothing else here records anything. True when `peer` is the counterpart after the call.
    *  Never throws. */
   took (peer: Peer2, result: unknown): boolean {
     if (!peer || typeof peer !== 'object' || !this.#given.has(peer)) return false
     if (this.#role === 'inviter' && this.#counterpart === null) {
       const events = (result as { events?: unknown } | null | undefined)?.events
-      if (Array.isArray(events) && events.some((e) => isEvent(e, 'proposed'))) {
+      if (Array.isArray(events) && events.some(tookProposal)) {
         this.#counterpart = peer.did
         const long = longForm(peer.did) ? peer.did : [...this.#recent.values()].find((l) => sameVid(l, peer.did)) ?? null
         if (long) { this.#counterpartLong = long; this.#recent.delete(canonicalVid(long)) }
