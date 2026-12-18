@@ -8,16 +8,22 @@ name: release
 #   git tag lib-v<version> && git push origin lib-v<version>
 # The prepack hook builds and runs the full vector contract before any
 # publish — a version that does not reproduce its vectors never reaches
-# the registry.
+# the registry. A second job then creates the GitHub Release for the tag,
+# with that version's section of lib/CHANGELOG.md as its notes.
+#
+# The two jobs are apart so that a failed GitHub Release can be retried
+# with "Re-run failed jobs" without publishing to npm again; the release
+# job updates the notes of a release that already exists.
 on:
   push:
     tags: ['lib-v*']
-permissions:
-  id-token: write   # OIDC for npm trusted publishing
-  contents: read
+permissions: {}
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # OIDC for npm trusted publishing
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,7 +32,7 @@ jobs:
           registry-url: https://registry.npmjs.org
       # trusted publishing needs npm >= 11.5.1
       - run: npm install -g npm@latest
-      - name: tag must match lib/package.json
+      - name: tag must match lib/package.json and have a changelog section
         run: |
           TAG="${GITHUB_REF_NAME#lib-v}"
           PKG="$(node -p "require('./lib/package.json').version")"
@@ -34,8 +40,34 @@ jobs:
             echo "tag lib-v$TAG does not match package version $PKG" >&2
             exit 1
           fi
+          node scripts/changelog-section.mjs "$PKG" > /dev/null
       - run: npm ci --no-audit --no-fund
         working-directory: lib
       # prepack runs build + the full vector contract
       - run: npm publish --provenance --access public
         working-directory: lib
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create or update the GitHub Release for the tag
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: GitHub Release with the changelog section as notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#lib-v}"
+          node scripts/changelog-section.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
+          TITLE="@real-life/trust-protocol $VERSION"
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "$TITLE" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$TITLE" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          fi
