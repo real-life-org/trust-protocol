@@ -7,7 +7,9 @@
   verified and bound to identity, handle and expiry), and `Responder.takeCard(read)` keeps it where the identity,
   handle and expiry are this enactment's and no card is held yet. The back-code then shows, and the contact opens
   without a carrier as with the full code scanned first. The card of another invitation, a card that does not
-  verify, and the smaller rendering again take nothing (`no-card`). The proposal stays as sent.
+  verify, and the smaller rendering again take nothing (`no-card`). The card must agree with what the step
+  machine already received (the acceptance names its anchor, an issue's card its key), and `takeCard` runs in the
+  same queue as `receive`. The proposal stays as sent.
 
 ## 0.47.0
 

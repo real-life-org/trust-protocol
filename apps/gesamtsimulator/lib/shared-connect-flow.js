@@ -293,18 +293,29 @@ export class Responder extends Machine {
     /** The inviter's card from another rendering of the same invitation, read later: a scanner that read the smaller
      *  code (no card) and then the full one of the same invitation (`sharedConnect.compactLink`). Taken only from a
      *  link this library's reader verified (its card bound to identity, handle and expiry) whose identity, handle and
-     *  expiry are this enactment's, and only while this side holds no card yet; true when this side holds that card
+     *  expiry are this enactment's, only while this side holds no card yet, and only where it agrees with what this
+     *  side already received: the acceptance names the card's pair anchor, an issue that carries a card carries the
+     *  same key agreement key (the checks `receive` makes in the other order). In the same queue as `receive`, so a
+     *  document arriving meanwhile is judged before or after it, never beside it. True when this side holds that card
      *  now. Nothing else changes: the proposal stays as sent. */
     takeCard(read) {
-        const s = this.s;
-        if (!read || !read.card || !read.from || typeof read.from.did !== 'string')
-            return false;
-        if (!sc.sameVid(read.from.did, s.link.from) || read.id !== s.link.id || read.exp !== s.link.exp)
-            return false;
-        if (s.codeCard)
-            return s.codeCard.anchor === read.card.anchor && s.codeCard.keyAgreement === read.card.keyAgreement;
-        s.codeCard = read.card;
-        return true;
+        return this.serial(async () => {
+            const s = this.s;
+            if (!read || !read.card || !read.from || typeof read.from.did !== 'string')
+                return false;
+            if (!sc.sameVid(read.from.did, s.link.from) || read.id !== s.link.id || read.exp !== s.link.exp)
+                return false;
+            const card = read.card;
+            if (s.codeCard)
+                return s.codeCard.anchor === card.anchor && s.codeCard.keyAgreement === card.keyAgreement;
+            if (s.accept && s.accept.payload?.relationshipDid !== card.anchor)
+                return false;
+            const issued = s.issueTheirs ? sc.cardOfIssue(s.issueTheirs) : null;
+            if (issued && issued.keyAgreement !== card.keyAgreement)
+                return false;
+            s.codeCard = card;
+            return true;
+        });
     }
     /** the proposal shown back as a code, with this side's card (the offline path). Only for a code this side's
      *  camera read (`scan`) that carried the inviter's card, and with a card of its own (`card: true`): otherwise

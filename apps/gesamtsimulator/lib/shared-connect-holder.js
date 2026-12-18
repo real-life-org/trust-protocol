@@ -362,7 +362,7 @@ const backDef = {
         if (!machine.codeCard && typeof input.link === 'string') {
             const read = await sc.readSharedConnectLink(input.link, Math.floor(ctx.when / 1000));
             if (read.ok)
-                machine.takeCard(read.link);
+                await machine.takeCard(read.link);
         }
         if (!machine.codeCard)
             return no('no-card');
