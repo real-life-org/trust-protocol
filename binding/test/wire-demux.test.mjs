@@ -266,7 +266,7 @@ function mediatorDouble(mediatorDid = MEDIATOR_DID) {
   };
   /** The message ids a client has acked (its messages-received). As the
    *  mediator from 0.52 on, a messages-received naming more than 100 ids is
-   *  refused whole, and the client is not told. */
+   *  refused whole (the mediator reports it; this double does not). */
   const ackedBy = async (did, clientXPublic, clientKid) =>
     (await messagesFrom(did, clientXPublic, clientKid))
       .filter((m) => m.type.endsWith("/messages-received") && m.body.message_id_list.length <= 100)

@@ -49,8 +49,9 @@ adapter (`lib/src/adapters/vti-mediator.ts`) takes any wire that keeps the
 - Delete-to-ack stays the adapter's: the session subclass acks a frame
   only when the adapter concludes it (payload digest ↔ mediator queue id),
   in `messages-received` of at most 100 ids each: the mediator from 0.52
-  on refuses a longer list whole and does not tell the client, which is
-  then handed every document again.
+  on refuses a longer list whole (reporting
+  `w.m.protocol.pickup.messages_received.limit`), and the client is then
+  handed every document again.
 - A problem report of the mediator on the session is logged; a refusal of
   direct delivery (`e.p.direct_delivery.denied`, mediator 0.45 with local
   direct delivery off) sets `directRefused()` for the wire's life and

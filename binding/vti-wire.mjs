@@ -118,7 +118,9 @@ class RltpMediatorSession extends MediatorSession {
   }
   /** Acks in messages-received of at most ACK_BATCH ids each: Message
    *  Pickup 3.0 sets no bound, and a mediator may refuse a long list whole
-   *  without telling the client (Affinidi's from 0.52 on: more than 100). */
+   *  (Affinidi's from 0.52 on: more than 100, reported as
+   *  w.m.protocol.pickup.messages_received.limit), after which every
+   *  document is handed again. */
   async ackTsp(ids) {
     for (let i = 0; i < ids.length; i += ACK_BATCH) await this._ackReceived(ids.slice(i, i + ACK_BATCH));
   }
