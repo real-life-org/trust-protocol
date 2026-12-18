@@ -73,6 +73,12 @@ export type ActError =
   /** trust.merge: the manual merge joins at most one entry (6640), and
    *  never relationships the binding rule keeps apart (6605) */
   | 'not-mergeable'
+  /** `trust.rename`: the name is empty, longer than PETNAME_MAX code points, or holds control characters */
+  | 'bad-name'
+  /** sharedconnect.rename: the enactment opened a contact; name the contact (`trust.rename`) */
+  | 'has-contact'
+  /** sharedconnect.rename: the enactment did not complete, so it has no party to name */
+  | 'not-complete'
   /** identity.addDevice: not a device name of 6.2 (Identity §5.5) */
   | 'device-name-invalid'
   /** identity.addDevice: the register already holds the name (Identity §5.5, SHOULD) */

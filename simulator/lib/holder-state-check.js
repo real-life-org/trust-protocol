@@ -6,4 +6,6 @@ const members = true;
 void members;
 const items = true;
 void items;
+const contacts = true;
+void contacts;
 export {};

@@ -87,6 +87,8 @@ export type HolderEvent = EventBase & (
   | { type: 'group.vouched', groupId: string, member: string }
   /** the block of the contact's relationships set or cleared (Message Tasks 6.1) */
   | { type: 'contact.blocked', contactId: string, blocked: boolean }
+  /** the person set or cleared the local name of a contact (`trust.rename`) */
+  | { type: 'contact.renamed', contactId: string }
   /** a message issued (Message Tasks 5): its mid and its document's digest,
    *  whose sender status deliveryStatus answers */
   | { type: 'message.sent', contactId: string, mid: string, digest: string }
@@ -105,6 +107,8 @@ export type HolderEvent = EventBase & (
   | { type: 'sharedconnect.pending', id: string, promptId: string, name: string | null }
   | { type: 'sharedconnect.accepted', id: string }
   | { type: 'sharedconnect.declined', id: string }
+  /** the person set or cleared the local name of another app's party (`sharedconnect.rename`) */
+  | { type: 'sharedconnect.renamed', id: string }
   /** the counterpart's credential verified and held in the enactment */
   | { type: 'sharedconnect.credential', id: string, step: 'issue-inviter' | 'issue-responder' }
   /** both credentials and receipts: the enactment is complete; `contactId` when a contact was opened (a card came) */

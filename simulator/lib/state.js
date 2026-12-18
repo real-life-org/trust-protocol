@@ -113,3 +113,19 @@ export function sharedConnectOriginOf(state, contact, ix = sharedConnectIndex(st
     const met = other || own.some(metInEnactment);
     return { enactmentId: oldest.id, channel: oldest.channel, theirChannel: theirChannelOf(oldest), met };
 }
+/** The most code points a local name keeps. */
+export const PETNAME_MAX = 64;
+/** A local name as it is kept: NFC, trimmed, 1 to PETNAME_MAX code points, no control or format characters
+ *  (C0, C1, the bidi controls); null for anything else. The one place the rule is written: the act and the
+ *  invariants both ask it. */
+export function petnameOf(raw) {
+    if (typeof raw !== 'string')
+        return null;
+    const n = raw.normalize('NFC').trim();
+    const len = [...n].length;
+    if (len < 1 || len > PETNAME_MAX)
+        return null;
+    if (/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(n))
+        return null;
+    return n;
+}

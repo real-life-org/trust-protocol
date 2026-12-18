@@ -98,7 +98,7 @@ export { SC_COMMANDS, SC_PROMPT, sharedConnectModule, sharedConnectView, type Sh
 import { decodeState as decodeStructural } from './codec.js'
 import type { OpaqueHolderState } from './state.js'
 export type { OpaqueHolderState as HolderState, Dec, Millis, B64u, TrustClass, Setting, PromptKind, PromptChoice, OutboxStatus, SharedConnectOrigin, SharedConnectChannel } from './state.js'
-export { metByChannel, metInEnactment } from './state.js'
+export { metByChannel, metInEnactment, petnameOf, PETNAME_MAX } from './state.js'
 export { CODEC, StateCodecError } from './codec.js'
 export type { StateCodecErrorCode } from './codec.js'
 /** Load a stored state (a JSON string or a parsed value): an independent,

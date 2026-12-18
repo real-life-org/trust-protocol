@@ -134,10 +134,16 @@ export interface ContactView {
    *  fresh relationships chained into it (6a.4); a relationship that
    *  stands behind two entries (2145) is listed under both */
   relationships: RelationshipView[]
-  /** the verified profile's name (6425); the ceremony card's name enters
-   *  the state only when Encounter graduates (PR 7), so without a profile
-   *  it is undefined */
+  /** the name to show: the person's own local name for the contact (`petname`), else the verified
+   *  profile's name (`profileName`, 6425), else the name the contact stated when it was met (`statedName`,
+   *  a stand-in until its profile arrives); undefined when there is none of the three */
   displayName?: string
+  /** the local name this holder's person gave the contact (`trust.rename`); never sent */
+  petname?: string
+  /** the name of the contact's verified profile, as the contact states it */
+  profileName?: string
+  /** the name the contact stated when it was met (the ceremony card's), unverified */
+  statedName?: string
   provenance: 'ceremony' | 'introduced'
   /** the introducer, for an introduced contact */
   via?: string
@@ -426,7 +432,10 @@ const project = (state: Readonly<HolderState>, c: Readonly<Contact>, ix: EntryIn
     aliases: [...c.aliases],
     joined: joinedMark(state, c),
     relationships: own.map((r) => relationshipView(state, r, rix, scix)),
-    ...(profile?.name !== undefined ? { displayName: profile.name } : cardName !== undefined ? { displayName: cardName } : {}),
+    ...((c.petname ?? profile?.name ?? cardName) !== undefined ? { displayName: (c.petname ?? profile?.name ?? cardName) as string } : {}),
+    ...(c.petname !== undefined ? { petname: c.petname } : {}),
+    ...(profile?.name !== undefined ? { profileName: profile.name } : {}),
+    ...(cardName !== undefined ? { statedName: cardName } : {}),
     provenance: origin.provenance.kind,
     ...(origin.provenance.kind === 'introduced' && origin.provenance.via !== undefined ? { via: origin.provenance.via } : {}),
     ...(scOrigin ? { sharedConnect: scOrigin } : {}),
