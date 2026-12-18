@@ -125,7 +125,11 @@ met when any of its relationships came from an encounter, an introduction or
 an enactment that met. Trust goes only to a contact that met. A transport
 adapter asks `sharedConnectCarriage.CarriageGate` before it acts on a frame:
 who sent it, and whether it is taken (the enactment's one counterpart at any
-time, anyone else only while the link lives).
+time, anyone else only while the link lives). The proposal is read in
+`vrc/relationships/propose` 0.1 and 0.2 and answered in its own version; in
+0.2 a decline is the response `accept: false`. The holder proposes in 0.1
+while counterparts move to 0.2. A second proposal on a code already used is
+answered with a decline, so its sender does not wait for the link to expire.
 
 The entry point `@real-life/trust-protocol/did-log` (experimental) writes
 and verifies the log of a login identifier in the did:webvh format, signed

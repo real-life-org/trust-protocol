@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.45.0
+## 0.46.0
 
 - shared-connect reads `vrc/relationships/propose/0.2` (registry #1624, after trustoverip/dtgwg-trust-tasks-spec#37)
   beside 0.1, and the ceremony definition names 0.2 for its `propose` step, as the registry asked on
@@ -21,6 +21,8 @@
 - `vectors/shared-connect.json`: the enactment runs on propose 0.2; new sections `decline` (the 0.2 decline and the
   response forms 0.2 forbids) and `propose01` (the 0.1 forms a reader still takes). `binding/shared-connect-stdio.mjs`
   takes `--propose 0.1|0.2`.
+
+## 0.45.0
 
 - `sharedConnectCarriage` (new namespace): `CarriageGate`, the decisions a transport adapter asks for before it
   acts on a frame of one shared-connect enactment, so that every adapter decides the same way. An enactment has one
