@@ -8,13 +8,14 @@ name: release
 #   git tag lib-v<version> && git push origin lib-v<version>
 # The prepack hook builds and runs the full vector contract before any
 # publish — a version that does not reproduce its vectors never reaches
-# the registry.
+# the registry. After the publish, a GitHub Release for the tag carries
+# that version's section of lib/CHANGELOG.md as its notes.
 on:
   push:
     tags: ['lib-v*']
 permissions:
   id-token: write   # OIDC for npm trusted publishing
-  contents: read
+  contents: write   # create the GitHub Release for the tag
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -26,7 +27,7 @@ jobs:
           registry-url: https://registry.npmjs.org
       # trusted publishing needs npm >= 11.5.1
       - run: npm install -g npm@latest
-      - name: tag must match lib/package.json
+      - name: tag must match lib/package.json and have a changelog section
         run: |
           TAG="${GITHUB_REF_NAME#lib-v}"
           PKG="$(node -p "require('./lib/package.json').version")"
@@ -34,8 +35,18 @@ jobs:
             echo "tag lib-v$TAG does not match package version $PKG" >&2
             exit 1
           fi
+          node scripts/changelog-section.mjs "$PKG" > /dev/null
       - run: npm ci --no-audit --no-fund
         working-directory: lib
       # prepack runs build + the full vector contract
       - run: npm publish --provenance --access public
         working-directory: lib
+      - name: GitHub Release with the changelog section as notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#lib-v}"
+          node scripts/changelog-section.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "@real-life/trust-protocol $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md"

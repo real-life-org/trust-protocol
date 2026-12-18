@@ -290,8 +290,11 @@ lists of exports and modules, so those lists exist once.
   and `https://real-life.org/trust-tasks/` exist for documentation and
   distribution, not as runtime infrastructure.
 - **Releases.** A tag `lib-v<version>` whose version matches
-  `lib/package.json` publishes the library with npm provenance
-  (`.github/workflows/release.yml`). The tag is pushed by a human.
+  `lib/package.json` publishes the library with npm provenance and creates
+  a GitHub Release whose notes are that version's section of
+  `lib/CHANGELOG.md` (`.github/workflows/release.yml`,
+  `scripts/changelog-section.mjs`); a tag without a section fails before
+  the publish. The tag is pushed by a human.
 - **Site pages state the current protocol, not its history.** No "since
   casting 0.30", no "previously", no "earlier generation". Explaining how
   the documents change, as `get-started/read-the-spec.md` does, is content
