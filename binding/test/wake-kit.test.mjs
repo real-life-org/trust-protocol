@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { diVerify } from "../../lib/dist/crypto.js";
 import { verifyStep } from "../../lib/dist/shared-connect.js";
-import { signAuthentication, verifyProof, newDidKey, newPeer2, queueIdOf, T } from "../wake-kit.mjs";
+import { signAuthentication, verifyProof, newDidKey, newPeer2, queueIdOf, localTransport, T } from "../wake-kit.mjs";
 
 const M = "did:web:mediator.example";
 const seed = (n) => new Uint8Array(32).fill(n);
@@ -66,4 +66,21 @@ test("the predicted queue id is SHA-256 over the base64url text of the inner byt
     assert.equal(await queueIdOf(bytes), createHash("sha256").update(text, "utf8").digest("hex"));
     assert.notEqual(await queueIdOf(bytes), createHash("sha256").update(bytes).digest("hex"), "not the hash of the binary bytes");
   }
+});
+
+test("the transport lets through only its origin, before any call", async () => {
+  const calls = [];
+  const fetch = async (u) => { calls.push(`fetch ${u}`); return { ok: true }; };
+  class Socket { constructor(u) { calls.push(`ws ${u}`); } }
+  const t = localTransport("127.0.0.1:7037", { fetch, WebSocket: Socket });
+  await t.fetch("http://127.0.0.1:7037/mediator/v1/authenticate/challenge");
+  new t.WebSocketImpl("ws://127.0.0.1:7037/mediator/v1/ws");
+  assert.deepEqual(calls, ["fetch http://127.0.0.1:7037/mediator/v1/authenticate/challenge", "ws ws://127.0.0.1:7037/mediator/v1/ws"]);
+  for (const u of ["http://127.0.0.1:8080/x", "http://127.0.0.2:7037/x", "https://127.0.0.1:7037/x", "http://mediator.web-of-trust.de/x", "http://127.0.0.1:7038/x", "not a url"]) {
+    await assert.rejects(t.fetch(u), /is not at/, u);
+  }
+  for (const u of ["ws://127.0.0.1:8080/ws", "wss://127.0.0.1:7037/ws", "ws://localhost:7037/ws", "http://127.0.0.1:7037/ws"]) {
+    assert.throws(() => new t.WebSocketImpl(u), /is not at/, u);
+  }
+  assert.equal(calls.length, 2, "no refused target reached the real transport");
 });

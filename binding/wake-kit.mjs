@@ -7,19 +7,18 @@
 // vti-wire.mjs stays as it is. Deposits are packed with the same two calls and
 // the same addressing (`depositAddressing`) as vti-wire.mjs.
 //
-// Three tools:
+// What it holds:
 //   · `signAuthentication` — an eddsa-jcs-2022 proof with proofPurpose
 //     `authentication` (the library's diSign writes `assertionMethod`), built
-//     from the library's JCS, hash and base58; checked by `verifyProof`, by the
-//     library's diVerify (offline test) and by the mediator itself (probe).
-//   · `Party` — one identity at one mediator: ATM login, a socket, Trust Tasks
-//     sent bare over TSP to the mediator, deposits, and a record of every frame
-//     that arrives (mediator answer, peer mail, DIDComm message of the
-//     mediator), each with the queue id it arrived under.
+//     from the library's JCS, hash and base58; `verifyProof` checks one.
+//   · `Party` — one identity at one mediator (ATM login, a socket, Trust Tasks
+//     sent bare over TSP, deposits) and the recorder of all it sends and receives.
+//   · `localTransport` — every network way bound to one host:port before contact.
 //   · `queueIdOf` — the id the mediator stores a TSP message under,
 //     hex(SHA-256(UTF-8(base64url(inner bytes)))).
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
-import { authenticateToMediator, MediatorSession, multibase, didKey, didPeer, identityOfKid, pack as didcommPack, jwk } from "@openvtc/vti-didcomm-js";
+import { WebSocket } from "ws";
+import { authenticateToMediator, MediatorSession, multibase, didKey, didPeer, jwk } from "@openvtc/vti-didcomm-js";
 import { pack as tspPack, unpack as tspUnpack, packRouted, decodeEnvelope } from "@openvtc/vti-tsp-js";
 import { jcs } from "../lib/dist/core.js";
 import { sha, base58, fromBase58, b64uOf, rand, cat } from "../lib/dist/crypto.js";
@@ -35,7 +34,6 @@ export const didHash = async (did) => hex(await sha(te.encode(did)));
 export const T = {
   set: "https://trusttasks.org/spec/messaging/wake/set/0.1",
   request: "https://trusttasks.org/spec/messaging/wake/request/0.1",
-  accessList: "https://trusttasks.org/spec/messaging/access-list/update/0.1",
   pushWake: "https://trusttasks.org/spec/push/wake/0.2",
 };
 /** Only the local instances: http/ws on 127.0.0.1, nothing else (vti-didcomm-js net-guard). */
@@ -98,93 +96,103 @@ export async function taskDoc(type, payload, id, mediatorDid, { sign = {}, issue
   return sign === null ? doc : signAuthentication(doc, id, sign);
 }
 
-/** `doc` in the Trust Tasks DIDComm envelope, authcrypted from `id` to the mediator (returns the message id and the JWE). */
-export async function didcommTask(doc, id, mediatorDid) {
-  const med = keysOf(mediatorDid);
-  const message = { id: crypto.randomUUID(), type: "https://trusttasks.org/binding/didcomm/0.1/envelope", from: id.did, to: [mediatorDid], created_time: Math.floor(Date.now() / 1000), body: doc };
-  return { id: message.id, jwe: await didcommPack({ message, sender: { kid: id.xKid, privateJwk: jwk.privateJwk("X25519", id.xSecret, id.xPub) }, recipient: { kid: med.xKid, publicJwk: jwk.publicJwk("X25519", med.xPub) } }) };
+/**
+ * Network ways bound to one origin (host:port) before any contact: a fetch and a WebSocket
+ * class that refuse every other target without calling the real ones. `fetch` and `WebSocket`
+ * are seams for the offline test, which counts the calls that get through.
+ */
+export function localTransport(origin, { fetch: f = globalThis.fetch, WebSocket: W = WebSocket } = {}) {
+  const allowed = (u, schemes) => { try { const x = new URL(String(u)); return x.host === origin && schemes.includes(x.protocol); } catch { return false; } };
+  return {
+    fetch: (u, init) => (allowed(u?.url ?? u, ["http:"]) ? f(u, init) : Promise.reject(new Error(`transport: ${u} is not at ${origin}`))),
+    WebSocketImpl: class extends W {
+      constructor(u, ...rest) { if (!allowed(u, ["ws:"])) throw new Error(`transport: ${u} is not at ${origin}`); super(u, ...rest); }
+    },
+  };
 }
 
-/** The mediator's own DIDComm frames get their raw text recorded (for the ack id) before the stock handling. */
+/** The session hands every DIDComm frame it opened to the recorder, with its raw text, before the stock handling. */
 class RecordingSession extends MediatorSession {
   async _dispatchFrame(result, text) {
-    if (result.senderDid === identityOfKid(this.mediator.did)) await this.onMediatorFrame?.(result.message, text, result.senderDid);
+    await this.onFrame?.(result, text);
     return super._dispatchFrame(result, text);
   }
 }
+/** One counter across all parties, so the logs of a case can be read in one order. */
+let seq = 0;
+export const now = () => performance.now();
 
-/** One identity at one mediator. `log` receives every event with its time and this party's name. */
+/**
+ * One identity at one mediator, and the recorder of everything that goes in and out of it:
+ * `log` is append-only; each entry { seq, t, kind, … }:
+ *   open / close (by: "us" | "socket")       the connection, as this side saw it
+ *   sent { via, docId?, predicted? }         what this side sent
+ *   tsp { from, qid, doc | text }            a TSP frame opened: the mediator's (doc) or a peer's (text)
+ *   unopened { from, qid, why }              a TSP frame that did not open
+ *   didcomm { from, qid, message }           a DIDComm message, any authenticated sender
+ *   error { stage, message }                 whatever the session reported
+ * Nothing is overwritten or dropped; a frame handed twice is logged twice.
+ */
 export class Party {
-  /** `origin`: the host:port every endpoint the mediator's DID names must have (127.0.0.1:7037). */
-  constructor(name, id, mediatorDid, { log = () => {}, origin } = {}) {
+  constructor(name, id, mediatorDid, { origin, transport } = {}) {
     if (!origin) throw new Error("Party: the mediator's origin is required");
-    Object.assign(this, { name, id, mediatorDid, log, origin });
+    Object.assign(this, { name, id, mediatorDid, origin, log: [] });
+    this.transport = transport ?? localTransport(origin);
     this.peers = new Map();     // did → Ed25519 public key of a counterpart whose mail this party opens
-    this.mail = [];             // { qid, from, text, at }
-    this.answers = new Map();   // threadId → { doc, at } (at: performance.now() on arrival)
-    this.mediatorMsgs = [];     // DIDComm from the mediator: { qid, from, message, at }
-    this.unopened = [];         // { qid, sender, why }
     this.medEd = keysOf(mediatorDid).edPub;
   }
+  note(entry) { this.log.push({ seq: ++seq, t: now(), ...entry }); }
   async login() {
-    this.auth = await authenticateToMediator({ mediatorDid: this.mediatorDid, clientDid: this.id.did, clientKid: this.id.xKid, clientX25519Private: this.id.xSecret, clientX25519Public: this.id.xPub, netPolicy: LOCAL_ONLY });
-    for (const url of [this.auth.mediator.restEndpoint, this.auth.mediator.wsEndpoint, this.auth.mediator.authEndpoint]) {
-      if (url && new URL(url).host !== this.origin) throw new Error(`Party: ${url} is not at ${this.origin}`);
-    }
+    this.auth = await authenticateToMediator({ mediatorDid: this.mediatorDid, clientDid: this.id.did, clientKid: this.id.xKid, clientX25519Private: this.id.xSecret, clientX25519Public: this.id.xPub, netPolicy: LOCAL_ONLY, fetch: this.transport.fetch });
     return this;
   }
   async connect() {
     if (!this.auth) await this.login();
     this.session = new RecordingSession({
-      mediator: this.auth.mediator, mediatorJwt: this.auth.accessToken, netPolicy: LOCAL_ONLY,
+      mediator: this.auth.mediator, mediatorJwt: this.auth.accessToken, netPolicy: LOCAL_ONLY, WebSocketImpl: this.transport.WebSocketImpl,
       client: { did: this.id.did, kid: this.id.xKid, privateKey: this.id.xSecret, publicKey: this.id.xPub },
-      onTspFrame: (qb2) => this.#tsp(qb2), onError: () => {}, onMediatorMessage: () => {},
+      // every DID this bench knows resolves offline, so a foreign known sender's message opens too
+      resolveSender: async (did, skid) => { try { const k = keysOf(did); return k.xKid === skid ? { kid: skid, publicJwk: jwk.publicJwk("X25519", k.xPub) } : null; } catch { return null; } },
+      onTspFrame: (qb2) => this.tsp(qb2),
+      onError: (e, info) => this.note({ kind: "error", stage: info?.stage ?? "session", message: e?.message ?? String(e) }),
+      onClose: () => this.note({ kind: "close", by: "socket" }),
+      onMediatorMessage: () => {},
     });
-    this.session.onMediatorFrame = async (message, text, from) => {
-      const at = performance.now();
-      this.mediatorMsgs.push({ qid: hex(await sha(te.encode(text))), from, message, at });
-      // a refusal of a task sent over TSP comes back as a DIDComm problem report threaded to it
-      if (message.type?.endsWith("/problem-report") && message.pthid) this.answers.set(message.pthid, { doc: { type: "problem-report", payload: { code: message.body?.code } }, at });
-    };
+    this.session.onFrame = async (result, text) => this.note({ kind: "didcomm", from: result.senderDid, qid: hex(await sha(te.encode(text))), message: result.message });
     await this.session.connect();
+    this.note({ kind: "open" });
     return this;
   }
-  close() { try { this.session?.close(); } catch { /* teardown */ } this.session = null; }
-  /** A TSP frame: the mediator's answer, or mail from a known peer; anything else stays queued (throw). */
-  async #tsp(qb2) {
-    const at = performance.now(), text = b64uOf(qb2), qid = hex(await sha(te.encode(text)));
-    let sender = "unknown";
-    try { sender = decodeEnvelope(qb2).envelope.sender; } catch { /* unreadable */ }
-    const fromMediator = sender === this.mediatorDid;
-    const signPub = fromMediator ? this.medEd : this.peers.get(sender);
-    if (!signPub) { this.unopened.push({ qid, sender, why: "unknown sender" }); throw new Error("unknown sender"); }
-    const got = await tspUnpack(qb2, { receiverDecryptionKey: this.id.xSecret, senderSigningKey: signPub });
-    if (got.receiver !== this.id.did || got.messageType !== "direct") { this.unopened.push({ qid, sender, why: `${got.messageType} for ${got.receiver}` }); throw new Error("not for me"); }
-    if (fromMediator) {
-      const doc = JSON.parse(td.decode(got.payload));
-      this.answers.set(doc.threadId ?? `?${qid}`, { doc, at, qid });
-      this.log(`${this.name} ← mediator ${doc.type?.split("/spec/")[1] ?? doc.type} ${doc.payload?.code ?? ""}`);
-    } else {
-      this.mail.push({ qid, from: sender, text: td.decode(got.payload), at });
-      this.log(`${this.name} ← mail from ${sender.slice(0, 28)}… qid ${qid.slice(0, 12)}`);
-    }
+  close() {
+    if (!this.session) return;
+    this.note({ kind: "close", by: "us" });
+    try { this.session.close(); } catch (e) { this.note({ kind: "error", stage: "close", message: e.message }); }
+    this.session = null;
   }
-  /** Send a Trust Task document bare over TSP to the mediator and wait for the answer threaded to it;
-   *  `ms` runs from the send to the answer's arrival, not to the end of the wait. */
-  async task(doc, { timeoutMs = 5000 } = {}) {
+  /** A TSP frame: opened with the mediator's key or a known peer's; one that does not open is logged
+   *  and left queued (the throw withholds the acknowledgement). Exported for the offline test. */
+  async tsp(qb2) {
+    const text = b64uOf(qb2), qid = hex(await sha(te.encode(text)));
+    let from = "unknown";
+    try { from = decodeEnvelope(qb2).envelope.sender; } catch { /* unreadable */ }
+    const signPub = from === this.mediatorDid ? this.medEd : this.peers.get(from);
+    let got;
+    try {
+      if (!signPub) throw new Error("unknown sender");
+      got = await tspUnpack(qb2, { receiverDecryptionKey: this.id.xSecret, senderSigningKey: signPub });
+      if (got.receiver !== this.id.did || got.messageType !== "direct") throw new Error(`${got.messageType} for ${got.receiver}`);
+    } catch (e) { this.note({ kind: "unopened", from, qid, why: e.message }); throw e; }
+    const body = td.decode(got.payload);
+    if (from !== this.mediatorDid) return this.note({ kind: "tsp", from, qid, text: body });
+    let doc = null;
+    try { doc = JSON.parse(body); } catch { /* recorded as text */ }
+    this.note({ kind: "tsp", from, qid, ...(doc ? { doc } : { text: body }) });
+  }
+  /** Send a Trust Task document bare over TSP to the mediator. */
+  async send(doc) {
     const m = await tspPack(te.encode(JSON.stringify(doc)), this.id.did, this.mediatorDid, { senderSigningKey: this.id.edSecret, receiverEncryptionKey: this.auth.mediator.x25519Pub });
-    this.answers.delete(doc.id);
-    const sent = performance.now();
+    this.note({ kind: "sent", via: "tsp", docId: doc.id });
     this.session.sendBinary(m.bytes);
-    const a = await until(() => this.answers.get(doc.id), timeoutMs);
-    return a ? { doc: a.doc, ms: a.at - sent } : { doc: null };
-  }
-  /** The same over DIDComm on this party's socket (an administrator signs as its session DID this way). */
-  async taskDidcomm(doc, { timeoutMs = 5000 } = {}) {
-    const { id, jwe } = await didcommTask(doc, this.id, this.mediatorDid);
-    this.session.send(jwe);
-    const r = await this.session.waitFor(id, timeoutMs, { from: this.mediatorDid }).catch(() => null);
-    return { doc: r ? (r.message.body?.type ? r.message.body : { type: r.message.type, payload: r.message.body }) : null };
   }
   /** Deposit `text` for `peerDid` as vti-wire.mjs does; the queue id is predicted from the inner bytes before the send
    *  (`send: false` packs and predicts only; `resend` sends those bytes later). */
@@ -195,11 +203,10 @@ export class Party {
     const out = mode === "routed"
       ? (await packRouted(inner.bytes, [...addr.outer.route], addr.outer.sender, addr.outer.receiver, { senderSigningKey: this.id.edSecret, receiverEncryptionKey: this.auth.mediator.x25519Pub })).bytes
       : inner.bytes;
-    if (send) this.session.sendBinary(out);
+    if (send) this.resend(out, predicted);
     return { predicted, innerHash: hex(await sha(inner.bytes)), outerBytes: out };
   }
-  /** Re-send exactly these bytes (a deposit packed once, sent twice). */
-  resend(bytes) { this.session.sendBinary(bytes); }
+  resend(bytes, predicted) { this.note({ kind: "sent", via: "deposit", predicted }); this.session.sendBinary(bytes); }
 }
 
 /** wake_requests_total / wake_rings_total by outcome and messages_forwarded_total, read inside the container (the metrics endpoint answers 127.0.0.1 only). */
