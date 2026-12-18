@@ -184,3 +184,22 @@ test("a document the inviter's flow does not take leaves no relationship: after 
     assert.ok(late.log.some((l) => /after the link expired/.test(l)), late.log.join("\n"));
   } finally { inv.stop(); }
 });
+
+test("propose 0.2 between two stdio sides; a second responder on the spent handle is answered with a decline", async () => {
+  const inv = side("inviter"), resp = side("responder", "--propose", "0.2"), late = side("responder", "--propose", "0.2")
+  try {
+    const { link } = await inv.next()
+    await resp.ask({ link }); await late.ask({ link })
+    await pump((await resp.ask({ greet: true })).frames, inv, resp)
+    await pump((await resp.ask({ propose: true })).frames, inv, resp)
+    assert.equal((await inv.ask({ state: true })).complete, true, inv.log.join("\n"))
+    assert.equal((await resp.ask({ state: true })).complete, true, resp.log.join("\n"))
+    assert.ok(resp.log.some((l) => l.includes("vrc/relationships/propose/0.2#response")), resp.log.join("\n"))
+    // the second responder: the inviter forms the relationship while the link lives, then answers its proposal
+    await pump((await late.ask({ greet: true })).frames, inv, late)
+    await pump((await late.ask({ propose: true })).frames, inv, late)
+    const st = await late.ask({ state: true })
+    assert.equal(st.declined, true, late.log.join("\n"))
+    assert.equal((await inv.ask({ state: true })).complete, true, "the first enactment is untouched")
+  } finally { inv.stop(); resp.stop(); late.stop() }
+})

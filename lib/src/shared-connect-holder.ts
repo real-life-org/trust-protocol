@@ -197,7 +197,15 @@ function applyStep (state: Readonly<HolderState>, step: Step, when: Millis, extr
     const opened = openFor(s, e, after.codeCard.anchor as string, after.codeCard.keyAgreement as string, when)
     if (opened) { s = opened.state; contactId = opened.contactId; events.push(...(opened.events ?? [])); duties = opened.duties ?? [] }
   }
-  if (step.r.send.length) events.push({ type: 'sharedconnect.send', id: e.id, to: e.role === 'inviter' ? (after as InviterSnapshot).propose?.issuer ?? '' : e.link.from, docs: step.r.send as JsonObject[] })
+  // each document goes to the party it names as recipient: the responder always to the inviter; the inviter to the
+  // proposer of the enactment, and its answer to a proposal on a spent handle to that proposal's sender. One
+  // event per recipient, in the order the machine returned the documents
+  if (e.role === 'responder') { if (step.r.send.length) events.push({ type: 'sharedconnect.send', id: e.id, to: e.link.from, docs: step.r.send as JsonObject[] }) }
+  else {
+    const by = new Map<string, JsonObject[]>()
+    for (const d of step.r.send as JsonObject[]) { const to = String(d.recipient); by.set(to, [...(by.get(to) ?? []), d]) }
+    for (const [to, docs] of by) events.push({ type: 'sharedconnect.send', id: e.id, to, docs })
+  }
   const next: SharedConnectEnactment = { ...e, flow: after as unknown as Record<string, Json>, status, contactId, theirPair, closedAt: e.closedAt ?? (status !== 'open' ? when : null) }
   return { state: { ...s, prompts, sharedConnect: { enactments: { ...s.sharedConnect.enactments, [e.id]: next } } }, events, duties }
 }

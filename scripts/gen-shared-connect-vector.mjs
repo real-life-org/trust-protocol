@@ -41,7 +41,7 @@ const link = (await sc.sharedConnectLink({ from: inviter.messaging.did, id: invi
 const read = (await sc.readSharedConnectLink(link, nowS))
 if (!read.ok) throw new Error('link does not read: ' + read.reason)
 
-const propose = await sc.propose(responder, read.link.from.did, read.link.id, responderChallenge, T('05'))
+const propose = await sc.propose(responder, read.link.from.did, read.link.id, responderChallenge, T('05'), undefined, '0.2')
 const accept = await sc.accept(inviter, propose, T('07'), await fixedId('accept'))
 const taskDigest = await sc.taskDigest(propose)
 const vrcInviter = await sc.credential(inviter, propose.payload.relationshipDid, propose, 'displayed', T('07'))
@@ -78,7 +78,7 @@ const linkCases = [
 ]
 for (const c of linkCases) { const r = (await sc.readSharedConnectLink(c.link, c.at ?? nowS)); if (r.ok || r.reason !== c.reason) fail('link case ' + c.name + ': ' + (r.ok ? 'ok' : r.reason)) }
 const lateProposeAt = (exp + 120) * 1000
-const latePropose = await sc.propose(responder, inviter.messaging.did, inviterChallenge, responderChallenge, lateProposeAt)
+const latePropose = await sc.propose(responder, inviter.messaging.did, inviterChallenge, responderChallenge, lateProposeAt, undefined, '0.2')
 const proposeCases = [
   { name: 'propose for another inviter (recipient)', doc: propose, me: { ...me, did: responder.messaging.did }, at: T('06'), reason: 'recipient' },
   { name: 'propose under another _id (enactment)', doc: propose, me: { ...me, id: responderChallenge }, at: T('06'), reason: 'enactment' },
@@ -132,7 +132,7 @@ for (const c of offlineBackCases) if ((await sc.readBackCode(c.code, me)) !== nu
 const inviter4 = await sc.partyFromSeeds(await seed('inviter/messaging'), await seed('inviter/pair'), [MED, NOSTR], 'Anton', 'peer4')
 const responder4 = await sc.partyFromSeeds(await seed('responder/messaging'), await seed('responder/pair'), [MED], 'Day', 'peer4')
 const link4 = (await sc.sharedConnectLink({ from: inviter4.messaging.did, id: inviterChallenge, exp, kind: 'link' }, undefined, nowS))
-const propose4 = await sc.propose(responder4, inviter4.messaging.did, inviterChallenge, responderChallenge, T('05'))
+const propose4 = await sc.propose(responder4, inviter4.messaging.did, inviterChallenge, responderChallenge, T('05'), undefined, '0.2')
 const accept4 = await sc.accept(inviter4, propose4, T('07'), await fixedId('accept'))
 const vrcInviter4 = await sc.credential(inviter4, propose4.payload.relationshipDid, propose4, 'displayed', T('07'))
 const issueInviter4 = await sc.issue(inviter4, propose4.issuer, propose4.id, inviterChallenge, 'issue-inviter', vrcInviter4, T('07'), await fixedId('issue-inviter'))
@@ -141,8 +141,39 @@ if (await sc.checkPropose(propose4, me4, T('06')) !== null) fail('propose (peer4
 if (await sc.checkAccept(accept4, propose4, inviter4.messaging.did, T('08')) !== null) fail('accept (peer4)')
 if (await sc.checkIssue(issueInviter4, { issuerDid: inviter4.messaging.did, myDid: responder4.messaging.did, threadId: propose4.id, enactment: inviterChallenge, step: 'issue-inviter', issuerPair: inviter4.pair.anchor, myPair: responder4.pair.anchor, propose: propose4 }, T('08')) !== null) fail('issue-inviter (peer4)')
 
+// propose 0.2 (registry #1624): the decline is the response; the response forms 0.2 forbids; the back-code of
+// an unknown version. And the 0.1 forms a reader still takes (a counterparty that speaks 0.1): the same proposal
+// in 0.1, its acceptance, and its decline as the trust-task-error `declined`
+const decline = await sc.decline(inviter, propose, T('07'), await fixedId('decline'), 'Not now.')
+if (await sc.checkDecline(decline, propose, inviter.messaging.did, T('08')) !== null) fail('decline')
+const resigned = async (doc, payload, type = doc.type) => { const { proof, ...rest } = doc; return sc.signStep(inviter.messaging, { ...rest, type, payload }, rest.issuedAt) }
+const responseCases = [
+  { name: 'acceptance without relationshipDid', doc: await resigned(accept, { accept: true }), check: 'accept', reason: 'payload' },
+  { name: 'acceptance in the 0.1 response type for a 0.2 proposal', doc: await resigned(accept, accept.payload, sc.TASK_PROPOSE + '#response'), check: 'accept', reason: 'type' },
+  { name: 'decline naming a relationshipDid', doc: await resigned(decline, { accept: false, relationshipDid: inviter.pair.anchor }), check: 'decline', reason: 'payload' },
+  { name: 'decline answering on witnessing', doc: await resigned(decline, { accept: false, witnessed: false }), check: 'decline', reason: 'payload' },
+  { name: 'decline with a reason of 1025 code points', doc: await resigned(decline, { accept: false, reason: 'x'.repeat(1025) }), check: 'decline', reason: 'payload' },
+  { name: 'decline with a changed reason (proof)', doc: { ...decline, payload: { ...decline.payload, reason: 'Never.' } }, check: 'decline', reason: 'proof' },
+]
+for (const c of responseCases) {
+  const r = c.check === 'accept' ? await sc.checkAccept(c.doc, propose, inviter.messaging.did, T('08')) : await sc.checkDecline(c.doc, propose, inviter.messaging.did, T('08'))
+  if (r !== c.reason) fail('response case ' + c.name + ': ' + r)
+}
+const backCodeUnknown = backCode.replace('&v=0.2', '&v=0.3')
+if ((await sc.proposeFromBackCode(backCodeUnknown, me)) !== null) fail('back-code with an unknown version')
+const propose01 = await sc.propose(responder, read.link.from.did, read.link.id, responderChallenge, T('05'), undefined, '0.1')
+const accept01 = await sc.accept(inviter, propose01, T('07'), await fixedId('accept-01'))
+const decline01 = await sc.decline(inviter, propose01, T('07'), await fixedId('decline-01'), 'Not now.')
+const backCode01 = sc.backCodeOf(propose01)
+if (await sc.checkPropose(propose01, me, T('06')) !== null) fail('propose 0.1')
+if (await sc.checkAccept(accept01, propose01, inviter.messaging.did, T('08')) !== null) fail('accept 0.1')
+if (await sc.checkDecline(decline01, propose01, inviter.messaging.did, T('08')) !== null) fail('decline 0.1')
+// a 0.1 counterparty's declined error is read as the decline of the 0.2 proposal too (propose 0.2, Changes from 0.1)
+if (await sc.checkDecline(decline01, propose, inviter.messaging.did, T('08')) !== null) fail('a 0.1 declined error read as the decline of the 0.2 proposal')
+if (JSON.stringify(await sc.proposeFromBackCode(backCode01, me)) !== JSON.stringify(propose01)) fail('back-code 0.1')
+
 const out = {
-  description: 'One enactment of the shared connection ceremony (shared-connect 0.1) on the registry tasks vrc/relationships/propose 0.1 and vrc/relationships/issue 0.1, started by a VTI trigger link whose _from is the inviter\'s per-encounter did:peer:2 carrying its relays as services. The responder proposes (its challenge is the propose id and the threadId of every later document); ceremony.enactment is the link\'s _id (the inviter\'s challenge) on every step. Step documents are signed under authentication by #key-1 of the issuer\'s did:peer:2 (eddsa-jcs-2022); credentials are signed by the pairwise did:key (relationshipDid) under assertionMethod, with the document @context repeated in the proof; they carry the two registry contexts only and cite the propose with the DTG members taskContext (its id) and taskDigestMultibase (its task digest, base58btc), plus the issuer\'s channel as the IRI https://real-life.org/rltp/v1#channel. The back-code is the responder\'s propose in reconstruction form for the offline path: recipient, type, step, enactment and the proof configuration are rebuilt from the inviter\'s own state. Keys derive from fixed seeds and the challenges are fixed bytes; Ed25519 is deterministic, so a second implementation with the same seeds reproduces every byte, link, back-code and proofValues included, and one with its own keys verifies the proofs instead. `mustFail` lists what a reader or a receiving side refuses, with the expected reason. Generated by scripts/gen-shared-connect-vector.mjs; lib/test/shared-connect-vector.test.mjs verifies every proof and check.',
+  description: 'One enactment of the shared connection ceremony (shared-connect 0.1) on the registry tasks vrc/relationships/propose 0.2 and vrc/relationships/issue 0.1 (the 0.1 forms of propose in `propose01`), started by a VTI trigger link whose _from is the inviter\'s per-encounter did:peer:2 carrying its relays as services. The responder proposes (its challenge is the propose id and the threadId of every later document); ceremony.enactment is the link\'s _id (the inviter\'s challenge) on every step. Step documents are signed under authentication by #key-1 of the issuer\'s did:peer:2 (eddsa-jcs-2022); credentials are signed by the pairwise did:key (relationshipDid) under assertionMethod, with the document @context repeated in the proof; they carry the two registry contexts only and cite the propose with the DTG members taskContext (its id) and taskDigestMultibase (its task digest, base58btc), plus the issuer\'s channel as the IRI https://real-life.org/rltp/v1#channel. The back-code is the responder\'s propose in reconstruction form for the offline path: recipient, type, step, enactment and the proof configuration are rebuilt from the inviter\'s own state. Keys derive from fixed seeds and the challenges are fixed bytes; Ed25519 is deterministic, so a second implementation with the same seeds reproduces every byte, link, back-code and proofValues included, and one with its own keys verifies the proofs instead. `mustFail` lists what a reader or a receiving side refuses, with the expected reason. Generated by scripts/gen-shared-connect-vector.mjs; lib/test/shared-connect-vector.test.mjs verifies every proof and check.',
   ceremony: sc.CEREMONY_URI,
   flow: sc.FLOW_URI,
   seeds: { note: 'hkdf(sha-256, ikm = utf8 of `seed`, no salt, info = label); messaging keys: Ed25519 from hkdf(msgSeed, "shared-connect/messaging/ed25519"), X25519 from hkdf(msgSeed, "shared-connect/messaging/x25519"); pair anchor: Ed25519 from the pair seed directly', seed: 'rltp shared-connect vector seed 2026-11', labels: { inviter: ['inviter/messaging', 'inviter/pair'], responder: ['responder/messaging', 'responder/pair'] } },
@@ -172,6 +203,17 @@ const out = {
     responder: { messaging: responder4.messaging.did, short: sc.peer4Short(responder4.messaging.did), document: responder4.peer.doc, relays: responder4.peer.relays },
     link: { value: link4, length: link4.length },
     steps: { propose: propose4, accept: accept4, 'issue-inviter': issueInviter4 },
+  },
+  decline: {
+    note: 'The inviter\'s decline of steps.propose: the propose 0.2 response with accept: false, no relationshipDid, no witnessed, and an optional reason of 1 to 1024 code points. A proposal on a handle already spent is answered the same way. `mustFail` lists response forms 0.2 forbids, with the reason the check returns.',
+    document: decline,
+    mustFail: responseCases.map((c) => ({ name: c.name, document: c.doc, check: c.check, reason: c.reason })),
+  },
+  propose01: {
+    note: 'The same enactment in vrc/relationships/propose/0.1, as a counterparty still speaking 0.1 writes it: the request differs only in its type; the acceptance is the 0.1 response; a decline is the trust-task-error vrc/relationships/propose:declined (its message the free text). A reader takes both versions and answers in the version of the proposal it answers. The back-code of a 0.1 proposal carries no v; the one of a 0.2 proposal adds v=0.2, and a code with another v is not a back-code.',
+    steps: { propose: propose01, accept: accept01, decline: decline01 },
+    backCode: { value: backCode01, length: backCode01.length, rebuilds: 'propose01.steps.propose' },
+    mustFail: { backCodes: [{ name: 'back-code naming an unknown version', code: backCodeUnknown, result: 'not a back-code' }] },
   },
   mustFail: {
     links: linkCases.map((c) => ({ name: c.name, link: c.link, readAt: c.at ?? nowS, reason: c.reason })),

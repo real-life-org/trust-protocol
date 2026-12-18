@@ -6,7 +6,9 @@
 // the harness hands each frame its relay would deliver, and sends on what comes back.
 //
 //   node binding/shared-connect-stdio.mjs inviter   <relay-did> [--name Anton] [--did peer2|peer4] [--no-assertion]
-//   node binding/shared-connect-stdio.mjs responder <relay-did> [--name Bea]   [--did peer2|peer4] [--no-assertion]
+//   node binding/shared-connect-stdio.mjs responder <relay-did> [--name Bea]   [--did peer2|peer4] [--no-assertion] [--propose 0.1|0.2]
+//   (--propose: the version of vrc/relationships/propose the responder proposes in, 0.1 by default; the inviter
+//   answers in the version it is asked in, and answers a proposal on a spent handle with a decline)
 //
 // One JSON object per line in, one per line out, in order:
 //   inviter:   out {ready, did, link} first; in {frame} -> out {frames, log}
@@ -31,6 +33,8 @@ const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args
 if (!["inviter", "responder"].includes(role) || !relay) { console.error("usage: shared-connect-stdio.mjs inviter|responder <relay-did>"); process.exit(2); }
 const NAME = opt("--name", role === "inviter" ? "Anton" : "Bea");
 const METHOD = opt("--did", "peer2");
+const PROPOSE = opt("--propose", "0.1");
+if (!["0.1", "0.2"].includes(PROPOSE)) { console.error("--propose: 0.1 or 0.2"); process.exit(2); }
 if (!["peer2", "peer4"].includes(METHOD)) { console.error("--did: peer2 or peer4"); process.exit(2); }
 let offsetMs = 0;
 const now = () => Date.now() + offsetMs;
@@ -121,7 +125,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         if (!read.ok) { out({ error: `link refused: ${read.reason}` }); return; }
         peer = read.link.from;
         gate = new cc.CarriageGate({ role: "responder", exp: read.link.exp, counterpart: peer.did, now });
-        flow = new fl.Responder(party, read.link, sc.challengeOf16(rand(16)), "scan", { newId });
+        flow = new fl.Responder(party, read.link, sc.challengeOf16(rand(16)), "scan", { newId, proposeVersion: PROPOSE });
         out({ did: myDid, label: read.link.label ?? null });
       } else if (m.greet) out({ frames: [b64((await packInvite(myDid, peer.did, { senderSigningKey: edSecret, receiverEncryptionKey: peer.x })).bytes)] });
       else if (m.propose) out({ frames: await framesOf(await flow.start(now())), log: [...log] });

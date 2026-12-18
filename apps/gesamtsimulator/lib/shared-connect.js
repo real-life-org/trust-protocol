@@ -59,6 +59,18 @@ export const LINK_ORIGIN = 'https://link.trustoverip.org';
 export const FLOW_URI = LINK_ORIGIN + FLOW_PATH;
 export const LINK_PATH = '/t';
 export const TASK_PROPOSE = 'https://trusttasks.org/spec/vrc/relationships/propose/0.1';
+/** propose 0.2 (registry #1624, after dtgwg-trust-tasks-spec#37): the same request; the response always
+ *  carries `accept`, and a decline is the response `accept: false` (optional `reason`), not an error. Both
+ *  versions are read; a side answers in the version of the proposal it answers, and proposes in the version
+ *  its caller chose (0.1 by default, while counterparts still read only 0.1). */
+export const TASK_PROPOSE_02 = 'https://trusttasks.org/spec/vrc/relationships/propose/0.2';
+export const PROPOSE_TYPES = Object.freeze([TASK_PROPOSE, TASK_PROPOSE_02]);
+export const isProposeType = (t) => typeof t === 'string' && PROPOSE_TYPES.includes(t);
+export const isProposeResponseType = (t) => typeof t === 'string' && t.endsWith('#response') && isProposeType(t.slice(0, -'#response'.length));
+/** the type a proposal of `version` is written in */
+export const proposeTypeOf = (version = '0.1') => version === '0.2' ? TASK_PROPOSE_02 : TASK_PROPOSE;
+/** the type the answer to `proposeDoc` is written in: its own version */
+export const responseTypeOf = (proposeDoc) => proposeDoc.type + '#response';
 export const TASK_ISSUE = 'https://trusttasks.org/spec/vrc/relationships/issue/0.1';
 /** Codes shown in person: at most 10 minutes (5 min challenge + clock tolerance). Links: at most 7 days. */
 export const MAX_EXP_CODE_S = 10 * 60;
@@ -633,14 +645,14 @@ export async function verifyStep(doc, known = []) {
     return S().verify({ name: 'Ed25519' }, pub, sig, hashData);
 }
 /** The responder's proposal. `responderChallenge` becomes the document id. */
-export async function propose(responder, inviterDid, enactment, responderChallenge, nowMs, expiresMs) {
+export async function propose(responder, inviterDid, enactment, responderChallenge, nowMs, expiresMs, version = '0.1') {
     if (!canonicalChallenge(responderChallenge) || !canonicalChallenge(enactment))
         throw new Error('challenges must be canonical 16-byte values');
     const when = iso(nowMs);
     // the propose opens the exchange: its threadId is its own id, the thread every later document names
     // (SPEC §4.9; Keyring's inviter requires it on the opening document too)
     const doc = {
-        id: responderChallenge, type: TASK_PROPOSE, threadId: responderChallenge,
+        id: responderChallenge, type: proposeTypeOf(version), threadId: responderChallenge,
         issuer: responder.messaging.did, recipient: inviterDid, issuedAt: when,
         ceremony: { enactment, step: 'propose' },
         payload: { relationshipDid: responder.pair.anchor },
@@ -661,30 +673,39 @@ export async function propose(responder, inviterDid, enactment, responderChallen
 export async function accept(inviter, proposeDoc, nowMs, id) {
     const when = iso(nowMs);
     const doc = {
-        id, type: TASK_PROPOSE + '#response', threadId: proposeDoc.id,
+        id, type: responseTypeOf(proposeDoc), threadId: proposeDoc.id,
         issuer: inviter.messaging.did, recipient: proposeDoc.issuer, issuedAt: when,
         ceremony: { enactment: proposeDoc.ceremony.enactment, step: 'propose' },
         payload: { accept: true, relationshipDid: inviter.pair.anchor },
     };
     return signStep(inviter.messaging, doc, when);
 }
-/** The registry's error document a decline is (propose 0.1 §4: "a decline is an error response, not a
- *  message type"): trust-task-error/0.5 in the propose's thread with the code
- *  `vrc/relationships/propose:declined`, no pairwise identifier named. Keyring writes the same form. */
+/** A decline, in the version of the proposal it answers. propose 0.2: the response `accept: false`, no
+ *  pairwise identifier, `reason` where the caller gives one (1 to 1024 code points). propose 0.1 §4 ("a decline
+ *  is an error response, not a message type"): trust-task-error/0.5 in the propose's thread with the code
+ *  `vrc/relationships/propose:declined`, the reason as its `message`. The same function answers a proposal on a
+ *  handle already spent (`SPENT_REASON`). */
 export const TASK_ERROR = 'https://trusttasks.org/spec/trust-task-error/0.5';
 export const DECLINE_CODE = 'vrc/relationships/propose:declined';
 /** trust-task-error versions a decline is read in (0.2 to 0.6, as the VTI mediator profile reads them). */
 const ERROR_TYPES = new Set(['0.2', '0.3', '0.4', '0.5', '0.6'].map((v) => 'https://trusttasks.org/spec/trust-task-error/' + v));
+export const SPENT_REASON = 'This code has already been used.';
 export async function decline(inviter, proposeDoc, nowMs, id, message) {
+    if (message !== undefined && ([...message].length < 1 || [...message].length > 1024))
+        throw new Error('decline reason: 1 to 1024 code points');
     const when = iso(nowMs);
-    const doc = {
-        id, type: TASK_ERROR, threadId: proposeDoc.id,
+    const head = {
+        id, threadId: proposeDoc.id,
         issuer: inviter.messaging.did, recipient: proposeDoc.issuer, issuedAt: when,
         ceremony: { enactment: proposeDoc.ceremony.enactment, step: 'propose' },
-        payload: { code: DECLINE_CODE, retryable: false, inResponseTo: { typeUri: TASK_PROPOSE, id: proposeDoc.id }, ...(message !== undefined ? { message } : {}) },
     };
+    const doc = proposeDoc.type === TASK_PROPOSE_02
+        ? { ...head, type: responseTypeOf(proposeDoc), payload: { accept: false, ...(message !== undefined ? { reason: message } : {}) } }
+        : { ...head, type: TASK_ERROR, payload: { code: DECLINE_CODE, retryable: false, inResponseTo: { typeUri: proposeDoc.type, id: proposeDoc.id }, ...(message !== undefined ? { message } : {}) } };
     return signStep(inviter.messaging, doc, when);
 }
+/** The free text of a decline, either form: the 0.2 response's `reason`, the 0.1 error's `message`. */
+export const declineMessage = (doc) => (isProposeResponseType(doc?.type) ? doc.payload?.reason : doc?.payload?.message) ?? null;
 /** Is `doc` a trust-task-error of the other side in this enactment's thread? Envelope (any error version
  *  read), parties, thread, enactment, then the proof; `step` is the step it names. Any other document is
  *  `not-an-error`. The flow reads a decline from it (code `DECLINE_CODE` on step `propose`) and every other
@@ -707,8 +728,30 @@ export async function checkError(doc, expect, nowMs = Date.now()) {
         return 'proof';
     return { code: doc.payload.code, step: doc.ceremony.step, message: doc.payload.message ?? null };
 }
-/** Is `doc` the inviter's decline of this side's propose? A checked error on step `propose` with the decline code. */
+/** Is `doc` the inviter's decline of this side's propose? Either the response `accept: false` in the version of the
+ *  proposal (propose 0.2), or a checked error on step `propose` with the decline code, which is read whatever the
+ *  version of the proposal (propose 0.2, Changes from 0.1: a 0.1 counterparty's `declined` error is a decline). */
 export async function checkDecline(doc, proposeDoc, inviterDid, nowMs = Date.now()) {
+    if (isProposeResponseType(doc?.type)) {
+        if (!isObj(doc.payload) || doc.payload.accept !== false)
+            return 'not-a-decline';
+        if (doc.type !== responseTypeOf(proposeDoc))
+            return 'type';
+        const e = envelopeRefusal(doc, doc.type, nowMs);
+        if (e)
+            return e;
+        if (!sameVid(doc.issuer, inviterDid))
+            return 'issuer';
+        if (!sameVid(doc.recipient, proposeDoc.issuer))
+            return 'recipient';
+        if (doc.threadId !== proposeDoc.id)
+            return 'thread';
+        if (doc.ceremony.enactment !== proposeDoc.ceremony.enactment || doc.ceremony.step !== 'propose')
+            return 'enactment';
+        if (!(await verifyStep(doc, [inviterDid])))
+            return 'proof';
+        return null;
+    }
     const r = await checkError(doc, { threadId: proposeDoc.id, enactment: proposeDoc.ceremony.enactment, issuerDid: inviterDid, myDid: proposeDoc.issuer }, nowMs);
     if (r === 'not-an-error')
         return 'not-a-decline';
@@ -874,6 +917,7 @@ function envelopeRefusal(doc, expectType, nowMs) {
     const p = doc.payload;
     switch (expectType) {
         case TASK_PROPOSE:
+        case TASK_PROPOSE_02:
             if (!closed(p, ['relationshipDid', 'witnessed', 'reason', 'ext']) || typeof p.relationshipDid !== 'string' || !optBool(p.witnessed) || !optExt(p.ext))
                 return 'payload';
             if (p.reason !== undefined && (typeof p.reason !== 'string' || [...p.reason].length < 1 || [...p.reason].length > 500))
@@ -884,6 +928,18 @@ function envelopeRefusal(doc, expectType, nowMs) {
                 return 'payload';
             if (p.accept !== true)
                 return 'accept-flag';
+            break;
+        case TASK_PROPOSE_02 + '#response':
+            // 0.2: `accept` always; an acceptance names the pairwise identifier and gives no reason, a decline names
+            // neither identifier nor witnessing and may give a reason (1 to 1024 code points)
+            if (!closed(p, ['accept', 'relationshipDid', 'witnessed', 'reason', 'ext']) || typeof p.accept !== 'boolean' || !optBool(p.witnessed) || !optExt(p.ext))
+                return 'payload';
+            if (p.accept && (typeof p.relationshipDid !== 'string' || p.reason !== undefined))
+                return 'payload';
+            if (!p.accept && (p.relationshipDid !== undefined || p.witnessed !== undefined))
+                return 'payload';
+            if (p.reason !== undefined && (typeof p.reason !== 'string' || [...p.reason].length < 1 || [...p.reason].length > 1024))
+                return 'payload';
             break;
         case TASK_ISSUE:
             if (!closed(p, ['vrc', 'vrcDigestMultibase', 'ext']) || !isObj(p.vrc) || !optExt(p.ext))
@@ -925,7 +981,7 @@ function envelopeRefusal(doc, expectType, nowMs) {
  *  propose is taken whenever it arrives before `_exp` (issuedAt in the future and the propose's own
  *  expiresAt are still refused). */
 export async function checkPropose(doc, me, nowMs) {
-    const e = envelopeRefusal(doc, TASK_PROPOSE, nowMs);
+    const e = envelopeRefusal(doc, isProposeType(doc?.type) ? doc.type : TASK_PROPOSE, nowMs);
     if (e)
         return e;
     if (nowMs >= (me.exp + CLOCK_TOLERANCE_S) * 1000)
@@ -949,9 +1005,11 @@ export async function checkPropose(doc, me, nowMs) {
  *  and a late one changes nothing, so an inbox fetched late or an inviter that was offline when the
  *  propose arrived still completes (issuedAt in the future and expiresAt are still refused). */
 export async function checkAccept(doc, proposeDoc, inviterDid, nowMs = Date.now()) {
-    const e = envelopeRefusal(doc, TASK_PROPOSE + '#response', nowMs);
+    const e = envelopeRefusal(doc, responseTypeOf(proposeDoc), nowMs);
     if (e)
         return e;
+    if (doc.payload.accept !== true)
+        return 'accept-flag';
     if (!sameVid(doc.issuer, inviterDid))
         return 'issuer';
     if (!sameVid(doc.recipient, proposeDoc.issuer))
@@ -1051,7 +1109,12 @@ export function backCodeOf(proposeDoc, origin = LINK_ORIGIN, card) {
     if (card !== undefined && (card.anchor !== proposeDoc.payload.relationshipDid || card.challenge?.issuedAt !== proposeDoc.issuedAt || card.proof?.created !== proposeDoc.issuedAt))
         throw new Error('back-code form: the card is the proposer\'s, at the propose\'s issuedAt');
     const t = Math.floor(Date.parse(proposeDoc.issuedAt) / 1000);
+    if (!isProposeType(proposeDoc.type))
+        throw new Error('back-code form: a propose of a version this library writes');
     let frag = '_from=' + proposeDoc.issuer + '&_id=' + proposeDoc.id + '&_type=' + (origin === LINK_ORIGIN ? BACK_PATH : LINK_ORIGIN + BACK_PATH) + '&rel=' + proposeDoc.payload.relationshipDid + '&t=' + t;
+    // the version of the proposal, where it is not 0.1 (a code without `v` is a 0.1 proposal, as every earlier code)
+    if (proposeDoc.type === TASK_PROPOSE_02)
+        frag += '&v=0.2';
     if (proposeDoc.payload.reason !== undefined)
         frag += '&n=' + encodeURIComponent(proposeDoc.payload.reason);
     if (card !== undefined)
@@ -1090,9 +1153,12 @@ export async function readBackCode(code, me) {
     const vm = peer2MethodFor(peer, 'authentication');
     if (!vm)
         return null;
+    const v = p.get('v');
+    if (v !== undefined && v !== '0.2')
+        return null;
     const when = iso(Number(t) * 1000);
     const doc = {
-        id, type: TASK_PROPOSE, threadId: id, issuer: peer.did, recipient: me.did, issuedAt: when,
+        id, type: v === '0.2' ? TASK_PROPOSE_02 : TASK_PROPOSE, threadId: id, issuer: peer.did, recipient: me.did, issuedAt: when,
         ceremony: { enactment: me.id, step: 'propose' },
         payload: { relationshipDid: rel },
     };
