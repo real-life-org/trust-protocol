@@ -8,7 +8,9 @@
   opened here, never against one a sender only named; the responder takes its counterpart alone).
   `opened(peer, kind)` decides and records in one step at one reading of the clock: a first contact only while
   the link is live (`_exp` plus `CLOCK_TOLERANCE_S`), a sender with a relationship at any time, an invite answered;
-  an invite or a document taken forms the relationship, an accept does not. `now()` is the enactment's one clock.
+  an invite forms the relationship, an accept does not. A document is only let through by `opened`;
+  `took(peer, result)` records its sender once the flow machine took it (no `refused`, no `ignored`), so a
+  document the machine refused leaves no relationship and takes no place. `now()` is the enactment's one clock.
   At most `CARRIAGE_HELD_MAX` (64) senders are held, one cap over long forms and relationships together; `sender` never throws on a frame's input. The binding's
   inviter, responder and stdio sides ask it instead of keeping their own copies of these rules (#312).
 

@@ -158,3 +158,26 @@ test("a side that ends early rejects the read waiting and every later one, with 
   await assert.rejects(bad.next(), /inviter side ended \(exit 2\)[\s\S]*--did: peer2 or peer4/);
   await assert.rejects(bad.ask({ state: true }), /inviter side ended/);
 });
+
+test("a document the inviter's flow does not take leaves no relationship: after the expiry that sender is a new one", async () => {
+  const inv = side("inviter");
+  try {
+    const { link } = await inv.next();
+    const read = await sc.readSharedConnectLink(link);
+    const inviter = read.link.from;
+    const msgSeed = rand(32);
+    const me = await sc.partyFromSeeds(msgSeed, rand(32), [{ kind: "tsp-mediator", address: RELAY }], "Mallory", "peer2");
+    const ed = await hkdf(msgSeed, "shared-connect/messaging/ed25519");
+    const frame = async (doc) => b64((await tspPack(te.encode(JSON.stringify({ type: ENVELOPE, document: doc })), me.messaging.did, inviter.did, { senderSigningKey: ed, receiverEncryptionKey: inviter.x })).bytes);
+    // while the link lives: a document that is no step of the ceremony; the flow refuses it
+    const r = await inv.ask({ frame: await frame({ type: "https://example.org/not-a-step", id: "x1" }) });
+    assert.deepEqual(r.frames, []);
+    assert.ok(r.log.some((l) => /refused|ignored/.test(l)), r.log.join("\n"));
+    // past the expiry: that sender has no relationship, its invite is a first contact and is dropped
+    await inv.ask({ advance: 600 + sc.CLOCK_TOLERANCE_S + 1 });
+    const xrfi = b64((await packInvite(me.messaging.did, inviter.did, { senderSigningKey: ed, receiverEncryptionKey: inviter.x })).bytes);
+    const late = await inv.ask({ frame: xrfi });
+    assert.deepEqual(late.frames, []);
+    assert.ok(late.log.some((l) => /after the link expired/.test(l)), late.log.join("\n"));
+  } finally { inv.stop(); }
+});

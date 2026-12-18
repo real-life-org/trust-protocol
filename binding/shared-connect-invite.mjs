@@ -170,6 +170,8 @@ async function handleFrame (qb2) {
   if (body && body.type === BINDING_ENVELOPE && body.document) { doc = body.document; form = "envelope"; }
   save(`in-${Date.now()}-${String(doc.type ?? "untyped").split("/").slice(-2).join("-").replace("#", "_")}.json`, doc);
   const r = await flow.receive(doc, peer.did, gate.now());
+  // the sender is recorded only if the flow machine took the document
+  gate.took(peer, r);
   await apply(peer, r);
   // the person confirms here: the app shows the (unverified) name and asks before anything is issued; dev run: accepting
   if (flow.pending) { say("dev run: accepting"); await apply(peer, await flow.accept(gate.now(), "displayed")); }

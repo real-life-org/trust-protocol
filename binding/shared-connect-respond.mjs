@@ -104,7 +104,9 @@ async function handleFrame (qb2) {
   let body; try { body = JSON.parse(td.decode(got.payload)); } catch { say("payload not JSON"); return; }
   const doc = body?.type === ENVELOPE && body.document ? body.document : body;
   save(`in-${Date.now()}-${String(doc.type ?? "untyped").split("/").slice(-2).join("-").replace("#", "_")}.json`, doc);
-  await apply(await flow.receive(doc, inviter.did, gate.now()));
+  const r = await flow.receive(doc, inviter.did, gate.now());
+  gate.took(peer, r);
+  await apply(r);
 }
 
 const session = new MediatorSession({ mediator: auth.mediator, mediatorJwt: auth.accessToken, client: { did: myDid, kid: xKid, privateKey: xSecret, publicKey: xPublic }, netPolicy, onTspFrame, onClose: () => say("socket closed"), onError: (e) => say(`socket error: ${e?.message ?? e}`) });

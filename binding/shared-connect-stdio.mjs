@@ -94,7 +94,10 @@ async function onFrame (bytes) {
   const doc = form === "envelope" ? body.document : body;
   say(`received ${String(doc.type).replace("https://trusttasks.org/spec/", "")} ${doc.ceremony?.step ?? ""}`);
   if (role === "inviter") peer = p;
-  return framesOf(await flow.receive(doc, p.did, gate.now()));
+  const r = await flow.receive(doc, p.did, gate.now());
+  // the sender is recorded only if the flow machine took the document
+  gate.took(p, r);
+  return framesOf(r);
 }
 
 if (role === "inviter") {
