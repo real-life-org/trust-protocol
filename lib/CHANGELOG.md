@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The engine decodes a stored state once per version: a store never reuses a version token (no ABA), so a read
+  that finds the token it decoded last takes that frozen state again instead of canonicalizing, validating and
+  freezing the stored JSON once more. Every view and every act reads the whole state, so before, the cost of each
+  call grew with everything the holder keeps (in the WoT app about twenty reads per gesture).
+
 ## 0.46.0
 
 - shared-connect reads `vrc/relationships/propose/0.2` (registry #1624, after trustoverip/dtgwg-trust-tasks-spec#37)
