@@ -1,443 +1,305 @@
 #!/usr/bin/env node
 // live-wake-probe.mjs — waking at the mediator (messaging/wake/set/0.1, messaging/wake/request/0.1,
-// mediator 0.66.0), measured against local test mediators with an observable test receiver in
-// place of the push gateway. Part 1 of the wake test bench (binding/README.md, "Waking").
+// mediator 0.66.0) against the local test mediators, with an observable test receiver R in place
+// of the push gateway. Part 1 of the wake test bench (binding/README.md, "Waking"): F0, F1, F3.
 //
-// The test receiver R is a DIDComm account at the mediator (did:peer:2, DIDCommMessaging service
-// naming the mediator, keyAgreement), so `wake/set` takes it as gateway. It records every
-// `push/wake` the mediator sends it, one by one, with the handle it names, the document id, and
-// whether issuer, recipient and proof hold. "Rung" is said only of a ring R holds for the handle
-// of the account in question, never from a metric alone. The
-// mediator's decision is read per case from wake_requests_total{outcome}, one request at a time.
+// R is a DIDComm account at the mediator (did:peer:2 whose DIDCommMessaging service names the
+// mediator), so `wake/set` takes it as gateway. Every case is a sequence of steps (a deposit, a
+// request, a connection); each step waits for the events it needs, with an upper bound, then keeps
+// its window open QUIET_MS for what must not happen, and writes into the ledger every push/wake
+// delivery R was handed in the window (any handle, each checked on its own), the step's answer
+// and the change of the counters. wake-ledger.mjs then compares the whole sequence with the
+// expected one. A case is pass, fail, open (no conclusion), observed (printed, not judged) or
+// not run.
 //
-//   RLTP_LIVE_MEDIATOR=1 MEDIATOR_DID=… [MEDIATOR_DID_2=…] [CASES=F1,F3] [LONG=1] node live-wake-probe.mjs
-//   DOCKER="flatpak-spawn --host docker"   how to reach `docker exec` for the metrics (default docker)
-//   ADMIN_KEY_FILE=test-mediator/setup/conf/admin-monitor.json   the local administrator (F1 block)
-//   VERIFICATION=warn|enforce   the mode M1 runs with (TRUST_TASK_VERIFICATION in its compose)
+//   RLTP_LIVE_MEDIATOR=1 MEDIATOR_DID=… [MEDIATOR_DID_2=…] [CASES=F1,F3] node live-wake-probe.mjs
+//   DOCKER="flatpak-spawn --host docker"   how to reach `docker exec` (metrics, store, mode)
+//   ADMIN_KEY_FILE=test-mediator/setup/conf/admin-monitor.json   the local administrator (F1.blocked)
 //
-// Only 127.0.0.1 is spoken to (wake-kit LOCAL_ONLY; the mediators' DIDs name nothing else).
+// Only the two local instances are spoken to: every endpoint a mediator's DID names must be at
+// its origin (127.0.0.1:7037, 127.0.0.1:7038), and wake-kit's net policy admits 127.0.0.1 only.
 import { readFileSync } from "node:fs";
-import { pack as tspPack } from "@openvtc/vti-tsp-js";
+import { execFileSync } from "node:child_process";
 import * as k from "./wake-kit.mjs";
-import { deriveWireIdentities } from "./vti-wire.mjs";
+import { Ledger, checkRing, checkAnswer, judge, PUSH_WAKE } from "./wake-ledger.mjs";
+import { wrapSealed } from "../lib/dist/adapters/vti-mediator.js";
 
 if (process.env.RLTP_LIVE_MEDIATOR !== "1") { console.log("live-wake-probe: skipped (set RLTP_LIVE_MEDIATOR=1)"); process.exit(0); }
 const env = process.env;
 if (!env.MEDIATOR_DID) { console.error("live-wake-probe: MEDIATOR_DID (the local test mediator) is required"); process.exit(2); }
-const only = env.CASES ? env.CASES.split(",") : null;
-const run = (id) => !only || only.some((p) => id.startsWith(p));
+const docker = (env.DOCKER ?? "docker").split(" ");
+const QUIET = Number(env.QUIET_MS ?? 1500), WAIT = 5000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const t0 = Date.now();
 const say = (s) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1).padStart(6)}] ${s}`);
-const failures = [];
-const timings = [];
-const docker = env.DOCKER?.split(" ");
+const SET_RESPONSE = `${k.T.set}#response`;
 
-/** One mediator with its own test receiver R. */
-async function mediator(name, did, container) {
+/** A mediator, its test receiver R, and the mode its running configuration reports. */
+async function mediator(name, did, origin, container) {
+  const logs = execFileSync(docker[0], [...docker.slice(1), "logs", container], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 30 });
+  const mode = [...logs.matchAll(/trust_task_verification: (\w+)/g)].at(-1)?.[1]?.toLowerCase();
   const R = k.newPeer2([{ kind: "didcomm-service", address: did }]);
-  const r = await new k.Party(`R@${name}`, R, did).connect();
-  say(`${name}: ${did.length} B DID; R ${R.did.length} B DID (DIDCommMessaging → ${name})`);
-  return { name, did, container, R, r };
+  const r = await new k.Party(`R@${name}`, R, did, { origin }).connect();
+  const { restEndpoint, wsEndpoint, authEndpoint } = r.auth.mediator;
+  say(`${name}: DID ${did.length} B, verification ${mode}; targets ${restEndpoint}, ${authEndpoint}, ${wsEndpoint}; R's DID ${R.did.length} B`);
+  return { name, did, origin, container, redis: `${container}-redis`, mode, R, r };
 }
-/** Every push/wake R holds for `handle`, one entry per ring document, with how often it was handed over. */
-async function ringsFor(m, handle) {
-  const by = new Map();
-  for (const x of m.r.mediatorMsgs) {
-    const d = x.message.body;
-    if (d?.type !== k.T.pushWake || d.payload?.handle !== handle) continue;
-    const e = by.get(d.id) ?? { id: d.id, deliveries: 0, qid: x.qid, payload: d.payload, ok: d.issuer === m.did && d.recipient === m.R.did && await k.verifyProof(d, m.did) && x.message.from === m.did };
-    e.deliveries++;
-    by.set(d.id, e);
-  }
-  return [...by.values()];
-}
-const metrics = (m) => k.metrics(m.container, docker);
-
+const M1 = await mediator("M1", env.MEDIATOR_DID, "127.0.0.1:7037", "mediator-test");
+const M2 = env.MEDIATOR_DID_2 ? await mediator("M2", env.MEDIATOR_DID_2, "127.0.0.1:7038", "mediator-test-2") : null;
+const ledger = new Ledger();
 let n = 0;
-/** A fresh account B at `m` with its own handle at R (or none); B is not connected afterwards. */
-async function recipient(m, { handle = true, id = k.newDidKey() } = {}) {
-  const b = await new k.Party(`B${++n}`, id, m.did).connect();
+const party = (m, name, id = k.newDidKey()) => new k.Party(`${name}${++n}`, id, m.did, { origin: m.origin }).connect();
+
+/** One step of a case: act, wait for the awaited events, keep the window open, record. */
+async function step(c, m, name, expected, act, { consumesArm = false } = {}) {
+  const before = await k.metrics(m.container, docker);
+  const mark = m.r.mediatorMsgs.length;
+  const res = (await act()) ?? {};
+  const need = Object.values(expected.outcomes).reduce((x, y) => x + y, 0);
+  await k.until(async () => {
+    const d = k.delta(before, await k.metrics(m.container, docker));
+    const counted = Object.entries(d).filter(([key]) => key.startsWith("req:") && key !== "req:arm_expired").reduce((x, [, v]) => x + v, 0);
+    return counted >= need && m.r.mediatorMsgs.length - mark >= expected.rings.length;
+  }, WAIT, 300);
+  await sleep(QUIET);
+  const delta = k.delta(before, await k.metrics(m.container, docker));
+  const deliveries = [];
+  for (const x of m.r.mediatorMsgs.slice(mark)) {
+    if (/messagepickup\/3\.0\/status|problem-report/.test(x.message.type)) continue;
+    deliveries.push({ handle: x.message.body?.payload?.handle, docId: x.message.body?.id, qid: x.qid, why: await checkRing(x, { mediatorDid: m.did, receiverDid: m.R.did }) });
+  }
+  const answer = res.request ? await checkAnswer(res.reply.doc, res.request, { mediatorDid: m.did }, res.reply.ms) : undefined;
+  c.expected.push({ name, ...expected });
+  c.steps.push(ledger.record(name, { answer, delta, deliveries, at: Date.now(), consumesArm }));
+  return res;
+}
+const want = (answer, outcomes = {}, rings = []) => ({ answer, outcomes, rings });
+/** A request step: `ids` asked for `addressee`, signed as `opts` says. */
+const ask = (c, m, a, name, addressee, ids, expected, opts = {}) => step(c, m, name, expected, async () => {
+  const request = await k.taskDoc(k.T.request, { addressee, msgIds: ids }, a.id, m.did, opts);
+  return { request, reply: await a.task(request) };
+});
+const deposit = (c, m, a, name, to, text, mode = "routed", expected = want("none"), opts) => step(c, m, name, expected, () => a.deposit(to, text, mode, opts));
+
+/** A fresh account B with a handle at R (or none); not connected afterwards. */
+async function recipient(c, m, { handle = true } = {}) {
+  const b = await party(m, "B");
   const h = handle ? `h-${n}-${crypto.randomUUID().slice(0, 8)}` : null;
   if (h) {
-    const set = await b.task(await k.taskDoc(k.T.set, { wakeHandle: { gateway: m.R.did, handle: h } }, id, m.did));
-    if (set.doc?.payload?.wakeCapable !== true) throw new Error(`wake/set not taken: ${JSON.stringify(set.doc?.payload)}`);
+    const set = (await b.task(await k.taskDoc(k.T.set, { wakeHandle: { gateway: m.R.did, handle: h } }, b.id, m.did))).doc;
+    c.fact("wake/set answered #response { wakeCapable: true }", set?.type === SET_RESPONSE && JSON.stringify(set.payload) === '{"wakeCapable":true}');
   }
   b.close();
-  return { b, id, h };
+  return { b, h };
 }
-const sender = async (m, id = k.newDidKey()) => new k.Party(`A${++n}`, id, m.did).connect();
-/** Send one wake/request and keep the answer and its time. */
-async function ask(a, m, addressee, ids, opts = {}) {
-  const res = await a.task(await k.taskDoc(k.T.request, { addressee, msgIds: ids }, a.id, m.did, opts));
-  return { type: res.doc?.type?.split("/spec/")[1] ?? res.doc?.type ?? "(none)", payload: res.doc?.payload, ms: res.ms };
-}
-
-/**
- * One case: `act` does its steps and returns { m, h, answer?, b?, predicted? }; after `wait` ms the
- * outcome counter and R's rings for this handle are read and compared with `expect`
- * ({ outcome, rings }); `expect` absent: observed only.
- */
-async function kase(id, title, act, { expect, wait = 1500 } = {}) {
-  if (!run(id)) return;
-  const ms = [];
-  for (const mm of env.MEDIATOR_DID_2 ? [M1, M2] : [M1]) ms.push(await metrics(mm));
-  let r;
-  try { r = await act(); } catch (e) { failures.push(id); say(`✗ ${id} ${title}: ${e.message}`); return; }
-  await sleep(wait);
-  const delta = k.delta(ms[r.m === M2 ? 1 : 0], await metrics(r.m));
-  const rings = r.h ? await ringsFor(r.m, r.h) : [];
-  if (r.answer) timings.push({ id, ms: r.answer.ms, outcome: Object.keys(delta).filter((x) => x.startsWith("req:")).join("+") });
-  let mail = "";
-  if (r.b && r.predicted) {
-    r.b.peers.set(r.a.id.did, k.keysOf(r.a.id.did).edPub);
-    if (!r.b.session) await r.b.connect();
-    await sleep(800);
-    const got = r.b.mail.filter((x) => x.from === r.a.id.did);
-    mail = `; B holds ${got.length} from A, predicted id ${got.some((x) => x.qid === r.predicted) ? "=" : "≠"} stored id`;
-    r.b.close();
-  }
-  const seen = `answer ${r.answer ? `${r.answer.type} ${JSON.stringify(r.answer.payload)} ${r.answer.ms.toFixed(0)} ms` : "-"}; metrics ${JSON.stringify(delta)}; rings for ${r.h ?? "-"}: ${rings.length}${rings.length ? ` (${rings.map((x) => `${x.ok ? "valid" : "INVALID"}, handed ${x.deliveries}×`).join("; ")})` : ""}${mail}${r.note ? "; " + r.note : ""}`;
-  let verdict = "observed";
-  if (expect) {
-    const ok = (expect.outcome === undefined || (delta[`req:${expect.outcome}`] ?? 0) >= 1)
-      && (expect.rings === undefined || (rings.length === expect.rings && rings.every((x) => x.ok)))
-      && (expect.answer === undefined || r.answer?.type === expect.answer)
-      && (!mail || !mail.includes("≠"));
-    verdict = ok ? "PASS" : "FAIL";
-    if (!ok) failures.push(id);
-  }
-  say(`${verdict === "FAIL" ? "✗" : verdict === "PASS" ? "✓" : "·"} ${id} ${title} — ${seen}`);
-  return { r, delta, rings };
-}
-const R = "messaging/wake/request/0.1#response";
-/** A deposits for B and asks; the common shape of most cases. */
-const plain = (m, { mode = "routed", before, between } = {}) => async () => {
-  const { b, id, h } = await recipient(m);
-  const a = await sender(m);
-  await sleep(300);
-  const dep = await a.deposit(id.did, `for ${id.did.slice(-6)}`, mode);
-  await sleep(300);
-  await before?.({ a, b, dep });
-  const answer = await ask(a, m, id.did, [dep.predicted]);
-  await between?.({ a, b, dep });
-  return { m, h, a, b, answer, predicted: dep.predicted };
-};
-
-const M1 = await mediator("M1", env.MEDIATOR_DID, env.MEDIATOR_CONTAINER ?? "mediator-test");
-const M2 = env.MEDIATOR_DID_2 ? await mediator("M2", env.MEDIATOR_DID_2, env.MEDIATOR_CONTAINER_2 ?? "mediator-test-2") : null;
-say(`F0: production mediator DID (web-of-trust deploy/mediator) for comparison: 81 B; gateway limit 512 B`);
-
-// ── F1 one mediator (routed, direct) ─────────────────────────────────────────────────────────
-await kase("F1.routed", "A and B at M1, B offline, routed", plain(M1), { expect: { outcome: "rung", rings: 1, answer: R } });
-await kase("F1.direct", "the same, direct", plain(M1, { mode: "direct" }), { expect: { outcome: "rung", rings: 1, answer: R } });
-await kase("F1.online", "B connected", async () => {
-  const { b, id, h } = await recipient(M1);
-  await b.connect();
-  const a = await sender(M1);
-  const dep = await a.deposit(id.did, "x");
-  await sleep(300);
-  const answer = await ask(a, M1, id.did, [dep.predicted]);
-  await sleep(500); b.close();
-  return { m: M1, h, answer };
-}, { expect: { rings: 0, answer: R } });
-await kase("F1.same-id", "a second request naming the same queue id", plain(M1, {
-  between: async ({ a, b, dep }) => { await sleep(1500); await ask(a, M1, b.id.did, [dep.predicted]); },
-}), { expect: { outcome: "already_rung", rings: 1 }, wait: 2000 });
-await kase("F1.same-doc", "the same Trust Task document sent again", async () => {
-  const { id, h } = await recipient(M1);
-  const a = await sender(M1);
-  const dep = await a.deposit(id.did, "x");
-  await sleep(300);
-  const doc = await k.taskDoc(k.T.request, { addressee: id.did, msgIds: [dep.predicted] }, a.id, M1.did);
-  await a.task(doc);
-  await sleep(1000);
-  const again = await a.task(doc);
-  return { m: M1, h, answer: { type: again.doc?.type?.split("/spec/")[1] ?? again.doc?.type, payload: again.doc?.payload, ms: again.ms } };
-});
-await kase("F1.unknown", "an id that was never stored", async () => {
-  const { id, h } = await recipient(M1);
-  const a = await sender(M1);
-  return { m: M1, h, answer: await ask(a, M1, id.did, ["0".repeat(64)]) };
-}, { expect: { outcome: "armed", rings: 0, answer: R } });
-await kase("F1.collected", "mail B has collected and acknowledged", plain(M1, {
-  before: async ({ a, b }) => { b.peers.set(a.id.did, k.keysOf(a.id.did).edPub); await b.connect(); await sleep(800); b.close(); await sleep(300); },
-}), { expect: { rings: 0, answer: R } });
-await kase("F1.mixed", "one stored id and one unknown", async () => {
-  const { id, h } = await recipient(M1);
-  const a = await sender(M1);
-  const dep = await a.deposit(id.did, "x");
-  await sleep(300);
-  return { m: M1, h, answer: await ask(a, M1, id.did, [dep.predicted, "1".repeat(64)]) };
-}, { expect: { outcome: "armed", rings: 0 } });
-await kase("F1.no-handle", "B has no handle", async () => {
-  const { id } = await recipient(M1, { handle: false });
-  const a = await sender(M1);
-  const dep = await a.deposit(id.did, "x");
-  await sleep(300);
-  return { m: M1, answer: await ask(a, M1, id.did, [dep.predicted]) };
-}, { expect: { outcome: "no_handle", answer: R } });
-await kase("F1.no-account", "B has no account", async () => {
-  const a = await sender(M1);
-  return { m: M1, answer: await ask(a, M1, k.newDidKey().did, ["2".repeat(64)]) };
-}, { expect: { outcome: "no_account", answer: R } });
-if (env.ADMIN_KEY_FILE) await kase("F1.blocked", "the administrator puts A on B's access list after the deposit", async () => {
-  const { id, h } = await recipient(M1);
-  const a = await sender(M1);
-  const dep = await a.deposit(id.did, "x");
-  await sleep(300);
-  const adm = JSON.parse(readFileSync(env.ADMIN_KEY_FILE, "utf8"));
-  const admin = await new k.Party("admin", k.newDidKey(new Uint8Array(Buffer.from(adm.secrets[0].privateKeyJwk.d, "base64url"))), M1.did).connect();
-  // by DID hash, as the mediator keys its accounts; over TSP the mediator refuses an admin task (no key id to check)
-  const upd = await admin.taskDidcomm(await k.taskDoc(k.T.accessList, { did: await k.didHash(id.did), add: [await k.didHash(a.id.did)] }, admin.id, M1.did));
-  admin.close();
-  return { m: M1, h, answer: await ask(a, M1, id.did, [dep.predicted]), note: `access-list/update answered ${upd.doc?.type?.split("/spec/")[1]} ${JSON.stringify(upd.doc?.payload)}` };
-}, { expect: { outcome: "blocked", rings: 0, answer: R } });
-
-// orders (rule 13): request → deposit, deposit → request (F1.routed), B online between deposit and
-// request (F1.online), B online between request and the stored message's evaluation
-await kase("F1.order.request-first", "request before the deposit (armed, then stored)", async () => {
-  const { b, id, h } = await recipient(M1);
-  const a = await sender(M1);
-  // the predicted id is known before anything is sent: pack, predict, ask, then send the same bytes
-  const pre = await a.deposit(id.did, "late", "routed", { send: false });
-  const answer = await ask(a, M1, id.did, [pre.predicted]);
-  await sleep(1000);
-  a.resend(pre.outerBytes);
-  return { m: M1, h, a, b, answer, predicted: pre.predicted };
-}, { expect: { outcome: "rung", rings: 1 }, wait: 2500 });
-await kase("F1.order.online-between", "request armed, B connects, then the deposit is stored", async () => {
-  const { b, id, h } = await recipient(M1);
-  const a = await sender(M1);
-  const pre = await a.deposit(id.did, "late", "routed", { send: false });
-  const answer = await ask(a, M1, id.did, [pre.predicted]);
+/** B collects: the message is in the store under the predicted id for B before, B is handed it under
+ *  that id, and it leaves the store once B has acknowledged it. */
+async function collect(c, m, b, a, predicted, { close = true } = {}) {
+  c.fact("the store holds the message under the predicted id for B", await k.stored(m.redis, predicted, b.id.did, docker));
   b.peers.set(a.id.did, k.keysOf(a.id.did).edPub);
-  await b.connect();
-  a.resend(pre.outerBytes);
-  await sleep(1500); b.close();
-  return { m: M1, h, answer, note: `B was handed ${b.mail.length}` };
-}, { expect: { rings: 0 }, wait: 2000 });
+  if (!b.session) await b.connect();
+  const got = await k.until(() => b.mail.find((x) => x.from === a.id.did), WAIT);
+  c.fact("B is handed it under the predicted id", got?.qid === predicted);
+  c.fact("it leaves the store after B's acknowledgement", Boolean(await k.until(async () => !(await k.stored(m.redis, predicted, b.id.did, docker)), WAIT, 100)));
+  if (close) b.close();
+}
 
-// limits: per pair (1/min) and per addressee coalescing (15 s); 10 per day and 30 per hour are read from the source, not run
-await kase("F1.limit.pair", "a second message from the same A within the minute", async () => {
-  const { id, h } = await recipient(M1);
-  const a = await sender(M1);
-  const d1 = await a.deposit(id.did, "1"); await sleep(300);
-  await ask(a, M1, id.did, [d1.predicted]); await sleep(1500);
-  const d2 = await a.deposit(id.did, "2"); await sleep(300);
-  return { m: M1, h, answer: await ask(a, M1, id.did, [d2.predicted]) };
-}, { expect: { outcome: "rate_limited", rings: 1 } });
-await kase("F1.limit.coalesce", "a second sender for the same B within 15 s", async () => {
-  const { id, h } = await recipient(M1);
-  const a1 = await sender(M1), a2 = await sender(M1);
-  const d1 = await a1.deposit(id.did, "1"); await sleep(300);
-  await ask(a1, M1, id.did, [d1.predicted]); await sleep(1500);
-  const d2 = await a2.deposit(id.did, "2"); await sleep(300);
-  return { m: M1, h, answer: await ask(a2, M1, id.did, [d2.predicted]) };
-}, { expect: { outcome: "coalesced", rings: 1 } });
+const selected = env.CASES ? env.CASES.split(",") : null;
+const results = [];
+async function kase(id, title, fn, { observedOnly = false } = {}) {
+  if (selected && !selected.some((p) => id.startsWith(p))) { results.push({ id, status: "not run" }); return; }
+  const c = { expected: [], steps: [], facts: [], notes: [] };
+  c.fact = (label, ok) => c.facts.push({ label, ok: Boolean(ok) });
+  c.note = (s) => c.notes.push(s);
+  let error = null;
+  try { await fn(c); } catch (e) { error = e.message; }
+  const j = judge(c.expected, c.steps);
+  const failedFacts = c.facts.filter((f) => !f.ok).map((f) => `not so: ${f.label}`);
+  const status = error || failedFacts.length || j.status === "fail" ? "fail" : observedOnly ? "observed" : j.status;
+  results.push({ id, status });
+  const steps = c.steps.map((s) => `${s.name}: ${s.answer ? `${s.answer.kind}${s.answer.code ? " " + s.answer.code : ""}${s.answer.ms !== undefined ? ` ${s.answer.ms.toFixed(0)} ms` : ""}` : "-"} ${JSON.stringify(s.outcomes)} rings ${s.deliveries.map((d) => d.handle).join(",") || "none"}`).join(" | ");
+  say(`${{ pass: "✓", fail: "✗", open: "?", observed: "·" }[status]} ${status.toUpperCase()} ${id} ${title} — ${steps}${c.notes.length ? " | " + c.notes.join("; ") : ""}`);
+  for (const d of [error && `error: ${error}`, ...failedFacts, ...j.diffs].filter(Boolean)) say(`    ${d}`);
+}
+const isRung = (h) => want("uniform", { rung: 1 }, [h]);
 
-// ── F3 queue id and proof ────────────────────────────────────────────────────────────────────
-await kase("F3.counter", "wrong ids: hash of the binary bytes, a new packing, a UUID", async () => {
-  const { id, h } = await recipient(M1);
-  const a = await sender(M1);
-  const dep = await a.deposit(id.did, "same text"); await sleep(300);
-  const repack = await a.deposit(id.did, "same text", "routed", { send: false });
-  const wrong = { binary: dep.innerHash, repacked: repack.predicted, uuid: crypto.randomUUID() };
-  const answers = [];
-  for (const w of Object.values(wrong)) answers.push((await ask(a, M1, id.did, [w])).type);
-  await sleep(1500);
-  const before = (await ringsFor(M1, h)).length;
-  const answer = await ask(a, M1, id.did, [dep.predicted]);
-  return { m: M1, h, answer, note: `rings after the three wrong ids: ${before}; their answers ${answers.join(", ")}` };
-}, { expect: { outcome: "rung", rings: 1 } });
-const mode = env.VERIFICATION ?? "warn";
-const variants = (other) => ({
-  valid: {}, none: { sign: null }, wrongSig: { sign: { key: other.edSecret } }, assertionMethod: { sign: { purpose: "assertionMethod" } },
-  foreignIssuer: { issuer: other.did, sign: { vm: other.edVm, key: other.edSecret } }, expired: { issuedAt: new Date(Date.now() - 600_000), sign: { created: new Date(Date.now() - 600_000).toISOString().slice(0, 19) + "Z" } },
+// ── F0 identities ────────────────────────────────────────────────────────────────────────────
+await kase("F0.identities", "lengths of the identities in bytes (gateway limit 512)", async (c) => {
+  for (const m of [M1, M2].filter(Boolean)) c.note(`${m.name} ${Buffer.byteLength(m.did)} B, R at ${m.name} ${Buffer.byteLength(m.R.did)} B`);
+}, { observedOnly: true });
+const plain = (m, mode) => async (c) => {
+  const { b, h } = await recipient(c, m);
+  const a = await party(m, "A");
+  const dep = await deposit(c, m, a, "deposit", b.id.did, "mail", mode);
+  await ask(c, m, a, "request", b.id.did, [dep.predicted], isRung(h));
+  await collect(c, m, b, a, dep.predicted);
+};
+if (M2) await kase("F0.short-identity", "the 506-byte mediator identity: A and B at M2, routed", plain(M2, "routed"));
+
+// ── F1 one mediator ──────────────────────────────────────────────────────────────────────────
+await kase("F1.routed", "A and B at M1, B offline, routed", plain(M1, "routed"));
+await kase("F1.direct", "the same, direct", plain(M1, "direct"));
+await kase("F1.online", "B connected, handed the mail and not acknowledging it", async (c) => {
+  const { b } = await recipient(c, M1);
+  await b.connect();                              // B knows no A: it opens nothing and acknowledges nothing
+  const a = await party(M1, "A");
+  const dep = await deposit(c, M1, a, "deposit", b.id.did, "mail");
+  c.fact("B was handed the frame", await k.until(() => b.unopened.some((x) => x.sender === a.id.did), WAIT));
+  await ask(c, M1, a, "request", b.id.did, [dep.predicted], want("uniform", { online: 1 }));
+  c.fact("the message is still in the store", await k.stored(M1.redis, dep.predicted, b.id.did, docker));
+  b.close();
 });
-if (run("F3.proof")) for (const [name, opts] of Object.entries(variants(k.newDidKey()))) {
-  await kase(`F3.proof.set.${name}`, `wake/set, ${mode}, proof ${name}`, async () => {
-    const b = await new k.Party(`B${++n}`, k.newDidKey(), M1.did).connect();
-    const r = await b.task(await k.taskDoc(k.T.set, { wakeHandle: { gateway: M1.R.did, handle: `h-${n}` } }, b.id, M1.did, opts));
+await kase("F1.connect-then-ask", "deposit, B connects and collects, then the request (B still connected)", async (c) => {
+  const { b } = await recipient(c, M1);
+  const a = await party(M1, "A");
+  const dep = await deposit(c, M1, a, "deposit", b.id.did, "mail");
+  await collect(c, M1, b, a, dep.predicted, { close: false });
+  await ask(c, M1, a, "request", b.id.did, [dep.predicted], want("uniform", { armed: 1 }));
+  b.close();
+});
+await kase("F1.collected", "mail B collected and acknowledged, B offline again", async (c) => {
+  const { b } = await recipient(c, M1);
+  const a = await party(M1, "A");
+  const dep = await deposit(c, M1, a, "deposit", b.id.did, "mail");
+  await collect(c, M1, b, a, dep.predicted);
+  await ask(c, M1, a, "request", b.id.did, [dep.predicted], want("uniform", { armed: 1 }));
+});
+await kase("F1.same-id", "a second request naming the same id", async (c) => {
+  const { b, h } = await recipient(c, M1);
+  const a = await party(M1, "A");
+  const dep = await deposit(c, M1, a, "deposit", b.id.did, "mail");
+  await ask(c, M1, a, "first", b.id.did, [dep.predicted], isRung(h));
+  await ask(c, M1, a, "second", b.id.did, [dep.predicted], want("uniform", { already_rung: 1 }));
+});
+await kase("F1.same-doc", "the same Trust Task document again", async (c) => {
+  const { b, h } = await recipient(c, M1);
+  const a = await party(M1, "A");
+  const dep = await deposit(c, M1, a, "deposit", b.id.did, "mail");
+  const request = await k.taskDoc(k.T.request, { addressee: b.id.did, msgIds: [dep.predicted] }, a.id, M1.did);
+  await step(c, M1, "first", isRung(h), async () => ({ request, reply: await a.task(request) }));
+  await step(c, M1, "again", want("error:e.p.idConflict"), async () => ({ request, reply: await a.task(request) }));
+});
+await kase("F1.unknown", "an id never stored", async (c) => {
+  const { b } = await recipient(c, M1);
+  await ask(c, M1, await party(M1, "A"), "request", b.id.did, ["0".repeat(64)], want("uniform", { armed: 1 }));
+});
+await kase("F1.mixed", "one stored id and one unknown", async (c) => {
+  const { b } = await recipient(c, M1);
+  const a = await party(M1, "A");
+  const dep = await deposit(c, M1, a, "deposit", b.id.did, "mail");
+  await ask(c, M1, a, "request", b.id.did, [dep.predicted, "1".repeat(64)], want("uniform", { armed: 1 }));
+});
+await kase("F1.no-handle", "B has no handle", async (c) => {
+  const { b } = await recipient(c, M1, { handle: false });
+  const a = await party(M1, "A");
+  const dep = await deposit(c, M1, a, "deposit", b.id.did, "mail");
+  await ask(c, M1, a, "request", b.id.did, [dep.predicted], want("uniform", { no_handle: 1 }));
+});
+await kase("F1.no-account", "B has no account", async (c) => {
+  await ask(c, M1, await party(M1, "A"), "request", k.newDidKey().did, ["2".repeat(64)], want("uniform", { no_account: 1 }));
+});
+if (env.ADMIN_KEY_FILE) await kase("F1.blocked", "the administrator puts A on B's access list after the deposit", async (c) => {
+  const { b } = await recipient(c, M1);
+  const a = await party(M1, "A");
+  const dep = await deposit(c, M1, a, "deposit", b.id.did, "mail");
+  const key = JSON.parse(readFileSync(env.ADMIN_KEY_FILE, "utf8")).secrets[0].privateKeyJwk.d;
+  const admin = await party(M1, "admin", k.newDidKey(new Uint8Array(Buffer.from(key, "base64url"))));
+  // the mediator keys accounts by DID hash; an admin task needs a key id to check (BLOCK_REMOTE_ADMIN_MSGS), which TSP lacks
+  const update = async () => k.taskDoc(k.T.accessList, { did: await k.didHash(b.id.did), add: [await k.didHash(a.id.did)] }, admin.id, M1.did);
+  const overTsp = (await admin.task(await update())).doc;
+  c.fact("over TSP the administrator's update is refused (e.p.permissionDenied)", overTsp?.type === "problem-report" && overTsp.payload.code === "e.p.permissionDenied");
+  const overDidcomm = (await admin.taskDidcomm(await update())).doc;
+  c.fact("over DIDComm it is taken (one entry added)", overDidcomm?.type === `${k.T.accessList}#response` && overDidcomm.payload.added?.length === 1);
+  admin.close();
+  await ask(c, M1, a, "request", b.id.did, [dep.predicted], want("uniform", { blocked: 1 }));
+});
+// orders (rule 13): deposit → request is F1.routed; deposit → B connects → request is F1.connect-then-ask
+await kase("F1.order.request-first", "request before the deposit (armed, then stored)", async (c) => {
+  const { b, h } = await recipient(c, M1);
+  const a = await party(M1, "A");
+  const pre = await a.deposit(b.id.did, "late", "routed", { send: false });   // packed and predicted, not sent
+  await ask(c, M1, a, "request", b.id.did, [pre.predicted], want("uniform", { armed: 1 }));
+  await step(c, M1, "deposit", want("none", { rung: 1 }, [h]), () => a.resend(pre.outerBytes), { consumesArm: true });
+  await collect(c, M1, b, a, pre.predicted);
+});
+await kase("F1.order.online-between", "request armed, B connects, then the deposit is stored", async (c) => {
+  const { b } = await recipient(c, M1);
+  const a = await party(M1, "A");
+  const pre = await a.deposit(b.id.did, "late", "routed", { send: false });
+  await ask(c, M1, a, "request", b.id.did, [pre.predicted], want("uniform", { armed: 1 }));
+  await step(c, M1, "B connects", want("none"), () => b.connect());
+  await step(c, M1, "deposit", want("none", { online: 1 }), () => a.resend(pre.outerBytes), { consumesArm: true });
+  b.close();
+});
+// limits: the pair (1 per minute) and the addressee's coalescing (15 s); 10 per day and 30 per hour are not run
+await kase("F1.limit.pair", "a second message from the same A within the minute", async (c) => {
+  const { b, h } = await recipient(c, M1);
+  const a = await party(M1, "A");
+  const d1 = await deposit(c, M1, a, "deposit 1", b.id.did, "1");
+  await ask(c, M1, a, "request 1", b.id.did, [d1.predicted], isRung(h));
+  const d2 = await deposit(c, M1, a, "deposit 2", b.id.did, "2");
+  await ask(c, M1, a, "request 2", b.id.did, [d2.predicted], want("uniform", { rate_limited: 1 }));
+});
+await kase("F1.limit.coalesce", "a second sender for the same B within 15 s", async (c) => {
+  const { b, h } = await recipient(c, M1);
+  const a1 = await party(M1, "A"), a2 = await party(M1, "A");
+  const d1 = await deposit(c, M1, a1, "deposit 1", b.id.did, "1");
+  await ask(c, M1, a1, "request 1", b.id.did, [d1.predicted], isRung(h));
+  const d2 = await deposit(c, M1, a2, "deposit 2", b.id.did, "2");
+  await ask(c, M1, a2, "request 2", b.id.did, [d2.predicted], want("uniform", { coalesced: 1 }));
+});
+
+// ── F3 queue id ──────────────────────────────────────────────────────────────────────────────
+for (const mode of ["routed", "direct"]) await kase(`F3.ids.${mode}`, `wrong ids one by one, then the predicted one (${mode}, a carried sealed-envelope document)`, async (c) => {
+  const { b, h } = await recipient(c, M1);
+  const a = await party(M1, "A");
+  const seal = { rkid: "k1", epk: k.hex(crypto.getRandomValues(new Uint8Array(32))), nonce: "n", ciphertext: k.hex(crypto.getRandomValues(new Uint8Array(64))) };
+  const carried = await wrapSealed(seal, { issuer: a.id.did, recipient: b.id.did, since: Date.now() });
+  const text = new TextDecoder().decode(carried.bytes);
+  const dep = await deposit(c, M1, a, "deposit", b.id.did, text, mode);
+  const repacked = await a.deposit(b.id.did, text, mode, { send: false });
+  for (const [name, id] of [["hash of the binary bytes", dep.innerHash], ["id of a second packing", repacked.predicted], ["sealedEnvelopeId", carried.outerId]]) {
+    await ask(c, M1, a, name, b.id.did, [id], want("uniform", { armed: 1 }));
+  }
+  await ask(c, M1, a, "predicted id", b.id.did, [dep.predicted], isRung(h));
+  await collect(c, M1, b, a, dep.predicted);
+});
+
+// ── F3 proofs, in the mode the running mediator reports ──────────────────────────────────────
+const other = k.newDidKey();
+const old = new Date(Date.now() - 600_000);
+const proofs = {
+  valid: [{}, { set: "taken", request: "uniform" }],
+  none: [{ sign: null }, { set: { warn: "taken", enforce: "taken" }, request: "error:e.p.proofRequired" }],
+  wrongSig: [{ sign: { key: other.edSecret } }, { set: { warn: "taken", enforce: "e.p.proofInvalid" }, request: "error:e.p.proofInvalid" }],
+  assertionMethod: [{ sign: { purpose: "assertionMethod" } }, { set: { warn: "taken", enforce: "taken" }, request: "error:e.p.proofInvalid" }],
+  foreignIssuer: [{ issuer: other.did, sign: { vm: other.edVm, key: other.edSecret } }, { set: { warn: "taken", enforce: "e.p.identityMismatch" }, request: "error:e.p.identityMismatch" }],
+  expired: [{ issuedAt: old, sign: { created: old.toISOString().slice(0, 19) + "Z" } }, { set: { warn: "taken", enforce: "e.p.expired" }, request: "error:e.p.expired" }],
+};
+for (const [name, [opts, exp]] of Object.entries(proofs)) {
+  const setWant = typeof exp.set === "string" ? exp.set : exp.set[M1.mode];
+  await kase(`F3.proof.set.${name}`, `wake/set, ${M1.mode}, ${name}`, async (c) => {
+    if (!setWant) throw new Error(`no expectation for mode ${M1.mode}`);
+    const b = await party(M1, "B");
+    const doc = await k.taskDoc(k.T.set, { wakeHandle: { gateway: M1.R.did, handle: `h-${n}` } }, b.id, M1.did, opts);
+    const r = (await b.task(doc)).doc;
     b.close();
-    return { m: M1, answer: { type: r.doc?.type?.split("/spec/")[1] ?? r.doc?.type ?? "(none)", payload: r.doc?.payload, ms: r.ms } };
-  }, { wait: 300 });
-  await kase(`F3.proof.request.${name}`, `wake/request, ${mode}, proof ${name}`, async () => {
-    const { id } = await recipient(M1);
-    const a = await sender(M1);
-    return { m: M1, answer: await ask(a, M1, id.did, ["3".repeat(64)], opts) };
-  }, { wait: 300 });
+    c.note(`answer ${r?.type === "problem-report" ? r.payload.code : r?.type === SET_RESPONSE ? JSON.stringify(r.payload) : "none"}`);
+    c.fact(`answered ${setWant}`, setWant === "taken" ? r?.type === SET_RESPONSE && r.threadId === doc.id && JSON.stringify(r.payload) === '{"wakeCapable":true}' : r?.type === "problem-report" && r.payload.code === setWant);
+  });
+  await kase(`F3.proof.request.${name}`, `wake/request, ${M1.mode}, ${name}`, async (c) => {
+    const { b } = await recipient(c, M1);
+    await ask(c, M1, await party(M1, "A"), "request", b.id.did, ["3".repeat(64)], want(exp.request, exp.request === "uniform" ? { armed: 1 } : {}), opts);
+  });
 }
 
-// ── F6 several relationships and devices ───────────────────────────────────────────────────
-await kase("F6.one-handle-two-dids", "one device, two connection DIDs, one handle, both written to at once", async () => {
-  const h = `h-shared-${crypto.randomUUID().slice(0, 8)}`;
-  const set = async (id) => { const b = await new k.Party(`B${++n}`, id, M1.did).connect(); const r = await b.task(await k.taskDoc(k.T.set, { wakeHandle: { gateway: M1.R.did, handle: h } }, id, M1.did)); b.close(); return r.doc?.payload?.wakeCapable; };
-  const b1 = k.newDidKey(), b2 = k.newDidKey();
-  const caps = [await set(b1), await set(b2)];
-  const a1 = await sender(M1), a2 = await sender(M1);
-  const [d1, d2] = [await a1.deposit(b1.did, "1"), await a2.deposit(b2.did, "2")];
-  await sleep(300);
-  await Promise.all([ask(a1, M1, b1.did, [d1.predicted]), ask(a2, M1, b2.did, [d2.predicted])]);
-  return { m: M1, h, note: `wakeCapable ${caps.join("/")}` };
-}, { expect: { rings: 2 } });
-await kase("F6.two-devices-one-did", "two devices, the same connection DID, two handles", async () => {
-  const id = k.newDidKey();
-  const one = await recipient(M1, { id });
-  const two = await recipient(M1, { id });
-  const a = await sender(M1);
-  const dep = await a.deposit(id.did, "x"); await sleep(300);
-  await ask(a, M1, id.did, [dep.predicted]);
-  await sleep(1500);
-  const first = (await ringsFor(M1, one.h)).length;
-  if (first !== 0) throw new Error(`the first device's handle was rung ${first}×`);
-  return { m: M1, h: two.h, note: "rings for the first device's handle: 0" };
-}, { expect: { rings: 1 } });
-await kase("F6.change-clear-reset", "handle changed, cleared, set again after a new login", async () => {
-  const { b, id, h } = await recipient(M1);
-  await b.login(); await b.connect();
-  const h2 = `${h}-2`;
-  await b.task(await k.taskDoc(k.T.set, { wakeHandle: { gateway: M1.R.did, handle: h2 } }, id, M1.did));
-  await b.task(await k.taskDoc(k.T.set, {}, id, M1.did));
-  b.close();
-  const a = await sender(M1);
-  const d1 = await a.deposit(id.did, "1"); await sleep(300);
-  const cleared = await ask(a, M1, id.did, [d1.predicted]);
-  await sleep(1000);
-  const counts = [(await ringsFor(M1, h)).length, (await ringsFor(M1, h2)).length];
-  b.auth = null; await b.connect();
-  const h3 = `${h}-3`;
-  await b.task(await k.taskDoc(k.T.set, { wakeHandle: { gateway: M1.R.did, handle: h3 } }, id, M1.did));
-  b.close();
-  const a2 = await sender(M1);
-  const d2 = await a2.deposit(id.did, "2"); await sleep(300);
-  return { m: M1, h: h3, answer: await ask(a2, M1, id.did, [d2.predicted]), note: `after clearing: answer ${cleared.type}, rings h1/h2 ${counts.join("/")}` };
-}, { expect: { outcome: "rung", rings: 1 } });
-
-// ── F7 the test receiver away ────────────────────────────────────────────────────────────────
-await kase("F7.receiver-away", "R closed before the deposit, back after the ring", async () => {
-  M1.r.close();
-  const c = plain(M1);
-  const res = await c();
-  await sleep(1500);
-  const whileAway = (await ringsFor(M1, res.h)).length;
-  await M1.r.connect();
-  await sleep(1500);
-  const after = await ringsFor(M1, res.h);
-  // the stock client does not acknowledge an unthreaded mediator message: once more, then acknowledged
-  M1.r.close(); await M1.r.connect(); await sleep(1500);
-  const again = (await ringsFor(M1, res.h))[0]?.deliveries ?? 0;
-  if (after[0]) await M1.r.session._ackReceived([after[0].qid]);
-  await sleep(500); M1.r.close(); await M1.r.connect(); await sleep(1500);
-  const acked = (await ringsFor(M1, res.h))[0]?.deliveries ?? 0;
-  return { ...res, note: `rings while away: ${whileAway}; handed after return ${after[0]?.deliveries ?? 0}×, after a reconnect ${again}×, after an explicit ack and a reconnect ${acked}×` };
-}, { expect: { outcome: "rung", rings: 1 } });
-
-// ── F8 unwanted rings ────────────────────────────────────────────────────────────────────────
-await kase("F8.ack-wakes", "B's acknowledgement back to A, with a request as a deposit hook would send it", async () => {
-  const A = await recipient(M1);                 // A: account with a handle, offline after sending
-  const { id: bId } = await recipient(M1);
-  const a = await sender(M1, A.id);
-  const d = await a.deposit(bId.did, "doc"); await sleep(300); a.close();
-  const b = await sender(M1, bId);
-  b.peers.set(A.id.did, k.keysOf(A.id.did).edPub); await sleep(800);
-  const ack = await b.deposit(A.id.did, "ack"); await sleep(300);
-  const answer = await ask(b, M1, A.id.did, [ack.predicted]);
-  return { m: M1, h: A.h, answer, note: `B collected ${b.mail.length} (id ${b.mail[0]?.qid === d.predicted ? "=" : "≠"} predicted)` };
-}, { expect: { outcome: "rung", rings: 1 } });
-await kase("F8.repack", "the same content packed and deposited twice", async () => {
-  const { id, h } = await recipient(M1);
-  const a = await sender(M1);
-  const d1 = await a.deposit(id.did, "same"); const d2 = await a.deposit(id.did, "same"); await sleep(300);
-  const answers = [await ask(a, M1, id.did, [d1.predicted]), await ask(a, M1, id.did, [d2.predicted])];
-  return { m: M1, h, answer: answers[1], note: `two ids (${d1.predicted !== d2.predicted ? "different" : "SAME"})` };
-}, { expect: { outcome: "rate_limited", rings: 1 } });
-
-// ── F2 guest at a foreign mediator (M2), no relay between M1 and M2 ──────────────────────────
-async function exists(m, did) {           // the operator's view: no_account vs no_handle for a request naming `did`
-  const o = await sender(m); const before = await metrics(m);
-  await ask(o, m, did, ["4".repeat(64)]); await sleep(800); o.close();
-  const d = k.delta(before, await metrics(m));
-  return d["req:no_account"] ? "no account" : d["req:no_handle"] ? "account" : JSON.stringify(d);
-}
-if (M2) for (const form of ["peer2", "didkey"]) {
-  const guestId = async () => form === "peer2"
-    ? k.newPeer2([{ kind: "tsp-mediator", address: M1.did }])
-    : (await deriveWireIdentities(crypto.getRandomValues(new Uint8Array(32)), M2.did, crypto.getRandomValues(new Uint8Array(32)))).conn;
-  await kase(`F2.${form}.guest`, `A (${form}, home M1) as a guest at M2 deposits for B and asks M2`, async () => {
-    const raw = await guestId();
-    const aId = form === "peer2" ? raw : k.newDidKey(raw.edSecret);   // the carrier-derived connection DID, as a Party takes it
-    if (aId.did !== raw.did) throw new Error("the derived did:key and the Party's differ");
-    const home = await sender(M1, aId); home.close();
-    const { b, id, h } = await recipient(M2);
-    const pre = await exists(M2, aId.did);
-    const a = await sender(M2, aId);
-    await sleep(300);
-    const dep = await a.deposit(id.did, "guest mail");
-    await sleep(300);
-    const answer = await ask(a, M2, id.did, [dep.predicted]);
-    a.close();
-    await sleep(500);
-    return { m: M2, h, a, b, answer, predicted: dep.predicted, note: `A at M2 before login: ${pre}; after logout: ${await exists(M2, aId.did)}; A's DID ${aId.did.length} B` };
-  }, { expect: { outcome: "rung", rings: 1, answer: R } });
-}
-if (M2) await kase("F2.return", "B (home M2) answers as a guest at M1; A (home M1, handle at M1) is rung there", async () => {
-  const A = await recipient(M1);
-  const bId = k.newDidKey();
-  const bHome = await sender(M2, bId); bHome.close();
-  const b = await sender(M1, bId);
-  const dep = await b.deposit(A.id.did, "answer"); await sleep(300);
-  const answer = await ask(b, M1, A.id.did, [dep.predicted]);
-  return { m: M1, h: A.h, a: b, b: A.b, answer, predicted: dep.predicted };
-}, { expect: { outcome: "rung", rings: 1, answer: R } });
-if (M2) await kase("F2.foreign-post", "after the guest login, M2 accepts mail for A", async () => {
-  const aId = k.newDidKey();
-  (await sender(M2, aId)).close();
-  const o = await sender(M2);
-  const dep = await o.deposit(aId.did, "to the guest account"); await sleep(500);
-  const a = new k.Party("A", aId, M2.did); a.peers.set(o.id.did, k.keysOf(o.id.did).edPub); await a.connect(); await sleep(800); a.close();
-  return { m: M2, note: `A, logging in at M2 again, is handed ${a.mail.length} (id ${a.mail[0]?.qid === dep.predicted ? "=" : "≠"} predicted)` };
-});
-if (M2) await kase("F2.accountless", "a DID that never logged in at M2 asks M2 over DIDComm, and over TSP without a session", async () => {
-  const { id, h } = await recipient(M2);
-  const g = await sender(M2); const dep = await g.deposit(id.did, "x"); g.close(); await sleep(300);
-  const F = k.newPeer2([{ kind: "didcomm-service", address: M1.did }]);
-  const f = await sender(M1, F);                 // F's home is M1, where an answer would have to arrive
-  const before = await exists(M2, F.did);
-  const doc = await k.taskDoc(k.T.request, { addressee: id.did, msgIds: [dep.predicted] }, F, M2.did);
-  const med = k.keysOf(M2.did);
-  const url = new URL(M2.r.auth.mediator.restEndpoint + "/inbound");
-  if (url.hostname !== "127.0.0.1") throw new Error(`not local: ${url}`);
-  const packed = (await k.didcommTask(doc, F, M2.did)).jwe;
-  const t1 = performance.now();
-  const viaDidcomm = await fetch(url, { method: "POST", headers: { "content-type": "application/didcomm-encrypted+json" }, body: packed, redirect: "error" });
-  const didcommMs = performance.now() - t1;
-  const tsp = await tspPack(new TextEncoder().encode(JSON.stringify(await k.taskDoc(k.T.request, { addressee: id.did, msgIds: [dep.predicted] }, F, M2.did))), F.did, M2.did, { senderSigningKey: F.edSecret, receiverEncryptionKey: med.xPub });
-  const viaTsp = await fetch(url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: tsp.bytes, redirect: "error" });
-  await sleep(2000);
-  f.close();
-  return { m: M2, h, note: `DIDComm HTTP ${viaDidcomm.status} ${(await viaDidcomm.text()).slice(0, 120)} (${didcommMs.toFixed(0)} ms); TSP without session HTTP ${viaTsp.status} ${(await viaTsp.text()).slice(0, 160)}; answers F got at M1: ${f.mediatorMsgs.filter((x) => x.message.body?.type?.includes("wake/request")).length + f.answers.size}; F at M2 before ${before}, after ${await exists(M2, F.did)}` };
-});
-
-// ── LONG: windows of 120 s, 300 s and 600 s ──────────────────────────────────────────────────
-if (env.LONG === "1") {
-  await kase("LONG.stale-arm-ringexpiry", "after 610 s: stale id; armed request expired; ring stored while R away", async () => {
-    const { id, h } = await recipient(M1);
-    const a = await sender(M1);
-    const dep = await a.deposit(id.did, "old"); await sleep(300);
-    await ask(a, M1, id.did, ["5".repeat(64)]);   // armed, expires after 120 s
-    const away = await recipient(M1); M1.r.close();
-    const a2 = await sender(M1); const d2 = await a2.deposit(away.id.did, "x"); await sleep(300);
-    await ask(a2, M1, away.id.did, [d2.predicted]);
-    say("LONG: waiting 610 s");
-    await sleep(610_000);
-    await M1.r.connect(); await sleep(1500);
-    return { m: M1, h, answer: await ask(a, M1, id.did, [dep.predicted]), note: `ring stored for R while away, handed after 610 s: ${(await ringsFor(M1, away.h)).length}` };
-  }, { expect: { outcome: "stale", rings: 0 }, wait: 2000 });
-}
-
-const by = (o) => { const xs = timings.filter((t) => t.outcome === o).map((t) => t.ms).sort((x, y) => x - y); return xs.length ? `${o || "(none)"} n=${xs.length} min ${xs[0].toFixed(0)} median ${xs[xs.length >> 1].toFixed(0)} max ${xs.at(-1).toFixed(0)} ms` : ""; };
-say(`answer times by the outcome counted for the case: ${[...new Set(timings.map((t) => t.outcome))].map(by).join("; ")}`);
-say(failures.length ? `✗ ${failures.length} case(s) failed: ${failures.join(", ")}` : "✓ every case with an expectation held");
+// ── what the run says, and what it does not ──────────────────────────────────────────────────
+const byOutcome = {};
+for (const s of ledger.steps) if (s.answer?.ms !== undefined) (byOutcome[`${s.answer.kind}:${Object.keys(s.outcomes).join("+") || "-"}`] ??= []).push(s.answer.ms);
+say(`answer times per request, from the send to the answer's arrival: ${Object.entries(byOutcome).map(([o, xs]) => `${o} ${xs.map((x) => x.toFixed(0)).join("/")} ms`).join("; ")}`);
+const count = (s) => results.filter((r) => r.status === s).length;
+const ran = results.length - count("not run");
+say(`${ran} of ${results.length} cases run: ${count("pass")} pass, ${count("fail")} fail, ${count("open")} open, ${count("observed")} observed only, ${count("not run")} not run; window for what must not happen: ${QUIET} ms after the awaited events`);
 for (const m of [M1, M2]) m?.r.close();
-process.exit(failures.length ? 1 : 0);
+if (ran === 0) { console.error("live-wake-probe: CASES selects no case"); process.exit(2); }
+process.exit(count("fail") ? 1 : count("open") ? 3 : 0);

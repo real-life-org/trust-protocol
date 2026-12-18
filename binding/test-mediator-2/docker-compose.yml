@@ -1,5 +1,5 @@
-# A second local test mediator (M2) beside binding/test-mediator (M1), for the
-# guest case of live-wake-probe.mjs: the same image and settings, its own
+# A second local test mediator (M2) beside binding/test-mediator (M1), for a
+# shorter identity and the guest case of live-wake-probe.mjs: the same image and settings, its own
 # container, network and volume names, port 127.0.0.1:7038. No relay between
 # the two is configured or used. Setup: binding/README.md, "Waking".
 # Start: docker compose up -d      Stop and forget everything: docker compose down -v
