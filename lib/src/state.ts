@@ -1054,14 +1054,18 @@ export function sharedConnectOriginOf (state: Readonly<HolderState>, contact: Re
 
 /** The most code points a local name keeps. */
 export const PETNAME_MAX = 64
-/** A local name as it is kept: NFC, trimmed, 1 to PETNAME_MAX code points, no control or format characters
- *  (C0, C1, the bidi controls); null for anything else. The one place the rule is written: the act and the
- *  invariants both ask it. */
+/** A local name as it is kept: NFC, trimmed, 1 to PETNAME_MAX code points; no C0 or C1 control, no bidi
+ *  formatting character (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), no line or paragraph
+ *  separator; and at least one visible character (a letter, digit, punctuation or symbol), so a name of
+ *  zero-width or formatting characters alone cannot stand in front of a visible one. The joiner of an emoji
+ *  sequence (U+200D) stays. Null for anything else. The one place the rule is written: the acts and the codec
+ *  both ask it. */
 export function petnameOf (raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const n = raw.normalize('NFC').trim()
   const len = [...n].length
   if (len < 1 || len > PETNAME_MAX) return null
-  if (/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(n)) return null
+  if (/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/u.test(n)) return null
+  if (!/[\p{L}\p{N}\p{P}\p{S}]/u.test(n)) return null
   return n
 }
