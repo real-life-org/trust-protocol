@@ -146,6 +146,10 @@ if (await sc.checkIssue(issueInviter4, { issuerDid: inviter4.messaging.did, myDi
 // in 0.1, its acceptance, and its decline as the trust-task-error `declined`
 const decline = await sc.decline(inviter, propose, T('07'), await fixedId('decline'), 'Not now.')
 if (await sc.checkDecline(decline, propose, inviter.messaging.did, T('08')) !== null) fail('decline')
+// the answer to a proposal on a spent handle: a decline marked under RLTP's namespace (here for the same proposal, to
+// show the form; on the wire it answers a second proposal)
+const spentAnswer = await sc.decline(inviter, propose, T('07'), await fixedId('decline-spent'), sc.SPENT_REASON, { spent: true })
+if (await sc.checkDecline(spentAnswer, propose, inviter.messaging.did, T('08')) !== null || !sc.isSpentDecline(spentAnswer) || sc.isSpentDecline(decline)) fail('spent answer')
 const resigned = async (doc, payload, type = doc.type) => { const { proof, ...rest } = doc; return sc.signStep(inviter.messaging, { ...rest, type, payload }, rest.issuedAt) }
 const responseCases = [
   { name: 'acceptance without relationshipDid', doc: await resigned(accept, { accept: true }), check: 'accept', reason: 'payload' },
@@ -207,6 +211,7 @@ const out = {
   decline: {
     note: 'The inviter\'s decline of steps.propose: the propose 0.2 response with accept: false, no relationshipDid, no witnessed, and an optional reason of 1 to 1024 code points. A proposal on a handle already spent is answered the same way. `mustFail` lists response forms 0.2 forbids, with the reason the check returns.',
     document: decline,
+    spent: { note: 'An RLTP inviter answers a proposal on a handle already used with a decline marked {spent: true} under org.real-life.rltp: in the 0.2 response\'s ext, in the 0.1 error\'s details. A reader that does not know the mark takes it as a decline.', document: spentAnswer },
     mustFail: responseCases.map((c) => ({ name: c.name, document: c.doc, check: c.check, reason: c.reason })),
   },
   propose01: {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.47.0
+
+- shared-connect: the answer to a proposal on a code already used is marked `{ spent: true }` under
+  `org.real-life.rltp` (`RLTP_EXT`), in the propose 0.2 response's `ext` and in the 0.1 error's `details`, signed
+  with the document. `isSpentDecline(doc)` reads the mark; the flow's `declined` event carries `spent`; the view
+  `sharedConnect()` names the decline that ended an enactment, `decline: { spent, message }` (responder: the
+  inviter's, `spent` where marked; inviter: its own person's, `spent: false`), read from the stored document. So an
+  app can say that the code was used instead of naming a person who declined. A decline without the mark (another
+  app) reads as a person's decline. `vectors/shared-connect.json` shows the marked form in `decline.spent`.
+
 ## 0.46.0
 
 - shared-connect reads `vrc/relationships/propose/0.2` (registry #1624, after trustoverip/dtgwg-trust-tasks-spec#37)

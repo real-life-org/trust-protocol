@@ -33,7 +33,8 @@ export type Step = 'issue-inviter' | 'issue-responder'
 export type FlowEvent =
   | { kind: 'proposed', name: string | null, relationshipDid: string, proposeId: string }
   | { kind: 'accepted', relationshipDid: string }
-  | { kind: 'declined', message: string | null }
+  /** `spent`: the inviter's answer to a proposal on a handle already used, as an RLTP inviter marks it; false for a person's decline */
+  | { kind: 'declined', message: string | null, spent: boolean }
   /** the other side ended the enactment with a trust-task-error that is not a decline (a refused credential, say) */
   | { kind: 'failed', code: string, step: string, message: string | null }
   /** the counterpart's credential; `card`: its RLTP card from the issue's ext, verified, or null */
@@ -161,7 +162,7 @@ export class Inviter extends Machine<InviterSnapshot> {
       // decline in its version, so its sender learns the code is used; nothing of it is kept here
       const r = await sc.checkPropose(doc, { did: me, id: s.id, exp: s.exp }, nowMs)
       if (r) return result([], [{ kind: 'refused', type, reason: r }], this.finished)
-      const answer = await sc.decline(this.party, doc, nowMs, this.o.newId(), sc.SPENT_REASON)
+      const answer = await sc.decline(this.party, doc, nowMs, this.o.newId(), sc.SPENT_REASON, { spent: true })
       return result([answer], [{ kind: 'refused', type, reason: 'second-propose' }], this.finished)
     }
     if (s.propose && !sc.sameVid(doc.issuer, s.propose.issuer)) return result([], [{ kind: 'refused', type, reason: 'issuer' }])
@@ -263,7 +264,7 @@ export class Inviter extends Machine<InviterSnapshot> {
     if (!s.propose || s.accept || s.decline || s.failed) throw new Error('nothing to decline')
     const doc = await sc.decline(this.party, s.propose, nowMs, this.o.newId(), message)
     s.decline = doc; s.held = []
-    return result([doc], [{ kind: 'declined', message: message ?? null }], true)
+    return result([doc], [{ kind: 'declined', message: message ?? null, spent: false }], true)
   }
 }
 
@@ -373,7 +374,7 @@ export class Responder extends Machine<ResponderSnapshot> {
       if (s.accept || s.failed) return result([], [{ kind: 'ignored', type, why: 'after-decision' }], this.finished)
       if (s.decline) return result([], [{ kind: 'ignored', type, why: 'duplicate' }], true)
       s.decline = doc; s.held = []
-      return result([], [{ kind: 'declined', message: sc.declineMessage(doc) }], true)
+      return result([], [{ kind: 'declined', message: sc.declineMessage(doc), spent: sc.isSpentDecline(doc) }], true)
     }
     if (d !== 'not-a-decline') return result([], [{ kind: 'refused', type, reason: d }])
     return this.takeError(doc, { threadId: s.propose.id, enactment: s.link.id, issuerDid: s.link.from }, nowMs)

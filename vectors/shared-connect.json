@@ -701,6 +701,38 @@
         "proofValue": "z2rPgbbscgV3N13FbTNV4ca77pS7FzUBTszetfna5ZGMetKe1oETbiya7GRbG4VsgUyXYo9vyREytUJZbjpJSE6nd"
       }
     },
+    "spent": {
+      "note": "An RLTP inviter answers a proposal on a handle already used with a decline marked {spent: true} under org.real-life.rltp: in the 0.2 response's ext, in the 0.1 error's details. A reader that does not know the mark takes it as a decline.",
+      "document": {
+        "id": "d731zrjtXnux-5i5SU2yGg",
+        "threadId": "8PHy8_T19vf4-fr7_P3-_w",
+        "issuer": "did:peer:2.Vz6MksFb4ZWHKLUKRigDKitLhapbUHqEGKjkeaitbZKEruWCu.Az6MksFb4ZWHKLUKRigDKitLhapbUHqEGKjkeaitbZKEruWCu.Ez6LSd2MuaWu33o7eFdLQsk5392ETCPzPoH55yRQeNyEjinAN.SeyJ0IjoiVFNQVHJhbnNwb3J0IiwicyI6IndzczovL21lZGlhdG9yLndlYi1vZi10cnVzdC5kZSJ9.SeyJ0IjoiTm9zdHJSZWxheSIsInMiOiJ3c3M6Ly9ub3N0ci5teWNlbGkuYWwifQ",
+        "recipient": "did:peer:2.Vz6MkhioYmd2ACedBirZFN15xD4k7PqJskSy29fFm81txAQQE.Az6MkhioYmd2ACedBirZFN15xD4k7PqJskSy29fFm81txAQQE.Ez6LSf8sU62v5VMDnZc23mzwZRqR1PvVxwRZ1jMXtEw1hentL.SeyJ0IjoiVFNQVHJhbnNwb3J0IiwicyI6IndzczovL21lZGlhdG9yLndlYi1vZi10cnVzdC5kZSJ9",
+        "issuedAt": "2026-11-07T10:00:07Z",
+        "ceremony": {
+          "enactment": "AAECAwQFBgcICQoLDA0ODw",
+          "step": "propose"
+        },
+        "type": "https://trusttasks.org/spec/vrc/relationships/propose/0.2#response",
+        "payload": {
+          "accept": false,
+          "reason": "This code has already been used.",
+          "ext": {
+            "org.real-life.rltp": {
+              "spent": true
+            }
+          }
+        },
+        "proof": {
+          "type": "DataIntegrityProof",
+          "cryptosuite": "eddsa-jcs-2022",
+          "created": "2026-11-07T10:00:07Z",
+          "verificationMethod": "did:peer:2.Vz6MksFb4ZWHKLUKRigDKitLhapbUHqEGKjkeaitbZKEruWCu.Az6MksFb4ZWHKLUKRigDKitLhapbUHqEGKjkeaitbZKEruWCu.Ez6LSd2MuaWu33o7eFdLQsk5392ETCPzPoH55yRQeNyEjinAN.SeyJ0IjoiVFNQVHJhbnNwb3J0IiwicyI6IndzczovL21lZGlhdG9yLndlYi1vZi10cnVzdC5kZSJ9.SeyJ0IjoiTm9zdHJSZWxheSIsInMiOiJ3c3M6Ly9ub3N0ci5teWNlbGkuYWwifQ#key-1",
+          "proofPurpose": "authentication",
+          "proofValue": "zUgk2LY9XA5kXLprrtgek8x6qtB8VVEuJHWpQ9cqYHfVLHkzStK6hsKJikNEDisGCYaUzDsP2jSzT4QdV9vkxjtq"
+        }
+      }
+    },
     "mustFail": [
       {
         "name": "acceptance without relationshipDid",

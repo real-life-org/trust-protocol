@@ -352,6 +352,7 @@
   "sharedConnect.digestIn",
   "sharedConnect.isProposeResponseType",
   "sharedConnect.isProposeType",
+  "sharedConnect.isSpentDecline",
   "sharedConnect.issue",
   "sharedConnect.issueCard",
   "sharedConnect.linkCardChallenge",

@@ -533,6 +533,11 @@ export interface SharedConnectView {
    *  points, any characters, not filtered): an app shows it as plain text, never as markup. Kept as long as
    *  the enactment, 30 days after it closed. */
   failure: { code: string, step: string, message: string | null } | null
+  /** the decline that ended the enactment (`status: 'declined'`); null otherwise. Responder: the inviter's decline,
+   *  `spent` where it answered a proposal on a code already used (as an RLTP inviter marks it; a counterpart that
+   *  does not mark it reads as a person's decline), `message` its free text as sent (unverified, plain text).
+   *  Inviter: its own person's decline (`spent: false`). Read from the stored decline document. */
+  decline: { spent: boolean, message: string | null } | null
   /** the own documents to send again after a restart */
   outbox: JsonObject[]
   openedAt: Millis
@@ -562,6 +567,7 @@ export function sharedConnectView (state: Readonly<HolderState>): SharedConnectV
       channel: e.channel, theirChannel: theirChannelOf(e), met: metInEnactment(e), promptId: pending ? promptIdOf(e.id) : null, contactId: e.contactId,
       carrierNonce: canonicalCarrierNonce(state.register, idsOf(e.label).relId)?.nonce ?? null,
       failure: f.failed ? { code: f.failed.code, step: f.failed.step, message: f.failed.message } : null,
+      decline: f.decline ? { spent: e.role === 'responder' && sc.isSpentDecline(f.decline), message: sc.declineMessage(f.decline) } : null,
       theirCredential: f.issueTheirs?.payload?.vrc ?? null, myCredential: f.issueMine?.payload?.vrc ?? null, outbox: Machine.outboxOf(f) as JsonObject[], openedAt: e.openedAt, closedAt: e.closedAt,
     }
   })

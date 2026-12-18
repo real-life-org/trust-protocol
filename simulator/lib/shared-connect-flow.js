@@ -144,7 +144,7 @@ export class Inviter extends Machine {
             const r = await sc.checkPropose(doc, { did: me, id: s.id, exp: s.exp }, nowMs);
             if (r)
                 return result([], [{ kind: 'refused', type, reason: r }], this.finished);
-            const answer = await sc.decline(this.party, doc, nowMs, this.o.newId(), sc.SPENT_REASON);
+            const answer = await sc.decline(this.party, doc, nowMs, this.o.newId(), sc.SPENT_REASON, { spent: true });
             return result([answer], [{ kind: 'refused', type, reason: 'second-propose' }], this.finished);
         }
         if (s.propose && !sc.sameVid(doc.issuer, s.propose.issuer))
@@ -274,7 +274,7 @@ export class Inviter extends Machine {
         const doc = await sc.decline(this.party, s.propose, nowMs, this.o.newId(), message);
         s.decline = doc;
         s.held = [];
-        return result([doc], [{ kind: 'declined', message: message ?? null }], true);
+        return result([doc], [{ kind: 'declined', message: message ?? null, spent: false }], true);
     }
 }
 /** The responder: read the link, the person confirmed; `challenge` is its fresh 16-byte value (also the
@@ -412,7 +412,7 @@ export class Responder extends Machine {
                 return result([], [{ kind: 'ignored', type, why: 'duplicate' }], true);
             s.decline = doc;
             s.held = [];
-            return result([], [{ kind: 'declined', message: sc.declineMessage(doc) }], true);
+            return result([], [{ kind: 'declined', message: sc.declineMessage(doc), spent: sc.isSpentDecline(doc) }], true);
         }
         if (d !== 'not-a-decline')
             return result([], [{ kind: 'refused', type, reason: d }]);
