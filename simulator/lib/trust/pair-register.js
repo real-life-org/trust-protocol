@@ -27,7 +27,8 @@
 // as the clock has left it by the event's `now`, and `due` reads it so. A
 // `time` event is that and nothing more. Mappings are taken on only by an
 // event that changes the facts or brings a probe (`opened`, `probe`,
-// `mapping`, `delivered`, `upgraded`): `plan` names nothing for any other.
+// `mapping`, `delivered`, `upgraded`), or by `read`, the holder's word to
+// read the kept probes again: `plan` names nothing for any other.
 //
 // A hand-over is decided before it happens: `submit` is committed with the
 // document's reference in the transaction that gives the document to
@@ -140,6 +141,19 @@ function readEvent(e) {
             const on = x.on, listed = names(x.names);
             return str(on) && listed ? { kind, on, names: listed } : null;
         }
+        if (kind === 'read') {
+            const given = x.names;
+            if (given === null || typeof given !== 'object' || Array.isArray(given))
+                return null;
+            const read = {};
+            for (const on of Object.keys(given).sort()) {
+                const listed = names(given[on]);
+                if (!str(on) || !listed)
+                    return null;
+                read[on] = listed;
+            }
+            return { kind, names: read };
+        }
         if (kind === 'forgotten' || kind === 'life') {
             const on = x.on;
             return str(on) ? { kind, on } : null;
@@ -204,6 +218,16 @@ function advance(s, given, now, terms) {
                 if (!after.lapsed.includes(p) && pairs[p])
                     pairs[p] = { ...pairs[p], since: now, by: 'hit', wakeAt: null };
             r = after;
+        }
+        else if (e.kind === 'read') {
+            // names of tuples the register does not hold are no names of a kept probe: the event does not apply
+            if (Object.values(e.names).some((ns) => ns.some((n) => !f.tuples.includes(n))))
+                break ev;
+            const probes = { ...f.probes };
+            for (const on of Object.keys(e.names))
+                if (f.tuples.includes(on))
+                    probes[on] = e.names[on].filter((n) => n !== on);
+            f = { ...f, probes };
         }
         else if (e.kind === 'forgotten') {
             if (!own(f.probes, e.on))
@@ -321,11 +345,11 @@ function advance(s, given, now, terms) {
             break ev;
         applied = true;
     }
-    // the kept probes are read again where the event changed the facts, at the upgrade, and when a probe
-    // arrives (R5, R10); what they hit is taken on. The clock alone, and an event that does not apply or
+    // the kept probes are read again where the event changed the facts, at the upgrade, when a probe arrives
+    // and when the holder says so (`read`) (R5, R10); what they hit is taken on. The clock alone, and an event that does not apply or
     // changes nothing, read nothing: a hit that was left out for want of its bytes waits for the next such
     // event, and no term begins with a tick
-    const reads = !old && applied && (e.kind === 'probe' || e.kind === 'upgraded' || jcs(f) !== jcs(s.facts));
+    const reads = !old && applied && (e.kind === 'probe' || e.kind === 'read' || e.kind === 'upgraded' || jcs(f) !== jcs(s.facts));
     // a mapping the event itself took on (verified, or over a chained pair): it names `prior`
     for (const p of Object.keys(f.owed).sort()) {
         if (own(s.facts.owed, p))

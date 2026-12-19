@@ -196,7 +196,7 @@ import { OWN_LOG_VERSIONS } from './own-log/record.js'
 import { adoptedStands, triasOf } from './state.js'
 import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } from './state.js'
 import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, tuplesOf as pairTuples } from './trust/recognition.js'
-import { termsFor } from './trust/recognition-wire.js'
+import { RECOGNITION_DUTY, nextHandOver, termsFor } from './trust/recognition-wire.js'
 import { ADMISSION_BOUND, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
 import { classOfDuty, classOnId, hasArtifact, onFor, owedOn } from './trust/duties.js'
 import { CONTINUITY_MAPPING_TYPE, CONTINUITY_PROBE_TYPE, KEPT_PROBE_MS } from './trust/continuity.js'
@@ -442,8 +442,11 @@ export function stateViolations (state: Readonly<HolderState>): Violation[] {
  *     has its own anchor (the rank and the mapping need it)
  *   - a pair's record is open exactly while the rule still owes its
  *     mapping, resting or not
- * and, until the steps that bring them: the register names no kept probe
- * and no chain and is no start carried over.
+ *   - the register names what a kept probe lists only for a tuple that
+ *     keeps one
+ *   - a document a pair has under way is in the outbox
+ * and, until the steps that bring them: the register names no chain and is
+ * no start carried over.
  *
  * What only two states show (a group that split, a union no mapping
  * explains, a record whose end was rewritten, an anchor that changed) is
@@ -497,9 +500,19 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
   for (const [p, r] of Object.entries(rec.register.pairs)) {
     if ((r.closed === null) !== owes.has(p)) say(`${p}: its record is ${r.closed === null ? 'open' : 'closed'}, and the rule ${owes.has(p) ? 'still owes' : 'no longer owes'} its mapping`)
   }
+  // a document a pair has under way is one the outbox holds (a hand-over ends with its document)
+  for (const [p, r] of Object.entries(rec.register.pairs)) {
+    if (r.out.flight !== null && !Object.hasOwn(state.outbox, r.out.flight)) say(`${p}: the document it has under way is not in the outbox`)
+  }
   if (Object.keys(f.chained).length || f.chainHeads.length) say('the register names chained pairs or chain heads: no step carries a chain over yet')
   if (rec.register.old) say('the register is a start carried over: no step upgrades one yet')
-  if (Object.keys(f.probes).length) say(`the register names kept probes on ${jcs(Object.keys(f.probes).sort(cmp))}: no step names one yet`)
+  // the names the register holds are those of a probe the tuple keeps: no probe kept, no names (they go with it
+  // in the same commit), and none on a tuple whose keys are gone. Whether they are the names of the bytes kept
+  // only the keys say
+  for (const on of Object.keys(f.probes).sort(cmp)) {
+    const t = held.flatMap((r) => r.tuples).find((x) => x.ownPairLabel === on)
+    if (!t || t.probeIn.kept === null || f.gone.includes(on)) say(`the register names what the probe on ${on} lists, and ${on} keeps no probe`)
+  }
 }
 
 /** The register from one commit to the next: a state that keeps one keeps it; one begins only on a fresh state
@@ -508,7 +521,7 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
  *  stays so; a tuple that is new was opened with the
  *  heads the holder had before as its candidates (R1: read from the state before, not from the two lists the
  *  state after holds, which could be wrong alike); an own anchor once held stays; a record that ended keeps
- *  when and why. */
+ *  when and why; the duty stands where a mapping is to be handed over. */
 function recognitionTransition (v: Violation[], before: Readonly<HolderState>, after: Readonly<HolderState>): void {
   const say = (detail: string): void => { v.push({ invariant: 'recognition', detail }) }
   if (before.recognition !== undefined && after.recognition === undefined) { say('the register left the state'); return }
@@ -517,6 +530,11 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
     if ([before.relationships, before.contacts, before.outbox, before.effects, before.duties].some((x) => Object.keys(x).length > 0)) say('the register began on a state that was not fresh')
     return
   }
+  // where the register has a mapping to hand over, now or later, the duty that does it stands. A rule of the
+  // commit: a state the version before wrote holds a mapping taken on and no duty, and stays as it is until a
+  // commit writes the register or the tick takes it up; no commit makes such a state or ends the duty on one
+  const bare = (s: Readonly<HolderState>): boolean => nextHandOver(s, s.lastWhen) !== null && !Object.hasOwn(s.duties, RECOGNITION_DUTY)
+  if (bare(after) && !(bare(before) && jcs(before.recognition.register as never) === jcs(after.recognition.register as never))) say('the register has a mapping to hand over and no duty stands for it')
   const fb = before.recognition.register.facts, fa = after.recognition.register.facts
   const was = new Set(fb.tuples), now = new Set(fa.tuples)
   for (const t of was) if (!now.has(t)) say(`${t} left the register`)

@@ -57,6 +57,7 @@ import { unpack as tspUnpack } from "@openvtc/vti-tsp-js";
 import { MediatorCarrierAdapter, readBindingEnvelope } from "../lib/dist/adapters/vti-mediator.js";
 import { createVtiWire, deriveWireIdentities, peerKeys } from "./vti-wire.mjs";
 import { tally } from "./paging.mjs";
+import { awaitFull, handed, setting } from "./observe.mjs";
 import { seedKeys } from "../lib/dist/keys-seed.js";
 import { jcs } from "../lib/dist/core.js";
 import { sha } from "../lib/dist/crypto.js";
@@ -70,11 +71,12 @@ if (!MEDIATOR_DID) {
   console.error("live-http-release-probe: set MEDIATOR_DID to the local test mediator");
   process.exit(2);
 }
-const COUNT = Number(process.env.COUNT ?? 30);
-const WATCH_MS = Number(process.env.WATCH_MS ?? 3000);
-const HTTP_MS = Number(process.env.HTTP_MS ?? 8000);
-const WAIT_MS = Number(process.env.WAIT_MS ?? 8000);
-const PAST_MS = Number(process.env.PAST_MS ?? 120000);
+const settings = { COUNT: 30, WATCH_MS: 3000, HTTP_MS: 8000, WAIT_MS: 8000, PAST_MS: 120000 };
+for (const [name, fallback] of Object.entries(settings)) {
+  settings[name] = setting(process.env[name], fallback);
+  if (settings[name] === null) { console.error(`live-http-release-probe: ${name} is a number that is finite and not negative, not "${process.env[name]}"`); process.exit(2); }
+}
+const { COUNT, WATCH_MS, HTTP_MS, WAIT_MS, PAST_MS } = settings;
 const netPolicy = process.env.MEDIATOR_ALLOW_INSECURE ? { allowInsecure: true, allowPrivate: true } : undefined;
 
 const te = new TextEncoder();
@@ -156,11 +158,11 @@ async function watch (d) {
   }
   return { got, stood, samples, atEnd: d.wire.queueEmpty() };
 }
-/** A "no" is said only of a watch whose session stood at its end; how many of the samples found it standing is
- *  printed with it (the first second after an open never counts: the wire waits that long for pushed frames). */
-const watched = (w, docs) => (!w.atEnd
-  ? `no measurement: its session did not stand at the end of the watch (${w.stood} of ${w.samples} samples found it open with nothing pending)`
-  : `was handed ${docs.map((d, i) => `${i + 1}: ${w.got.some((g) => same(g, d)) ? "yes" : "no"}`).join(", ")} within ${WATCH_MS} ms (its session stood in ${w.stood} of ${w.samples} samples, and at the end)`);
+/** A document that was handed was handed, however the watch ended; "no" is said only of a watch whose session
+ *  stood at its end, and is "not determined" otherwise (observe.mjs). How many of the samples found the session
+ *  standing is printed with it (the first second after an open never counts: the wire waits that long for
+ *  pushed frames). */
+const watched = (w, docs) => `was handed ${docs.map((d, i) => `${i + 1}: ${handed(w.got.some((g) => same(g, d)), w.atEnd)}`).join(", ")} within ${WATCH_MS} ms (its session stood in ${w.stood} of ${w.samples} samples${w.atEnd ? ", and at the end" : ", and not at the end"})`;
 /** Concludes a collection and says whether its acknowledgements went out: a conclusion is local,
  *  and one whose acknowledgement fails stays pending without `conclude` or `settle` saying so. */
 async function conclude (d, c) {
@@ -256,23 +258,20 @@ const answer = (r) => (!r.ok ? `no measurement: the request failed (status ${r.s
  *  whether the mediator released (the answer may be lost), and says "not confirmed", never "not released". */
 const did = (r, id) => r.ok && r.released.includes(id);
 const undone = (what, r) => `no measurement of ${what}: the release it rests on was not confirmed (${answer(r)})`;
-/** Asks over HTTP, nothing released, until every one of `docs` is in a fetch or WAIT_MS passed. Three outcomes,
- *  kept apart: `all` (seen: a fetch that succeeded held them all, `ms` after the first request), `missing` (not
- *  seen: at least one fetch succeeded, and the last that did lacked one), and neither (undetermined: no fetch
- *  succeeded). `f` is the last fetch that succeeded, or the last one if none did; `asked`/`lost` count requests. */
+/** Asks over HTTP, nothing released, until a fetch holds every one of `docs`, within a window of WAIT_MS from
+ *  the first request on (observe.mjs: seen, missing, late, undetermined; an answer that comes back after the
+ *  window says nothing of it). `all`: seen inside the window. `f`: the fetch the outcome rests on. */
 async function awaits (dev, docs) {
-  const t0 = now(); let good = null, last = null, asked = 0, lost = 0;
-  for (;;) {
-    last = await dev.fetch(100); asked++;
-    if (last.ok) good = last; else lost++;
-    if (last.ok && docs.every((d) => has(last, d))) return { f: last, all: true, missing: false, ms: now() - t0, asked, lost };
-    if (now() - t0 > WAIT_MS) return { f: good ?? last, all: false, missing: good !== null, ms: now() - t0, asked, lost };
-    await sleep(100);
-  }
+  const r = await awaitFull({ ask: () => dev.fetch(100), full: (f) => docs.every((d) => has(f, d)), waitMs: WAIT_MS, now, sleep });
+  return { ...r, all: r.state === "seen" };
 }
-const arrived = (w, docs) => (w.all ? `there after ${w.ms} ms${w.lost ? ` (${w.lost} of ${w.asked} requests failed on the way)` : ""}`
-  : w.missing ? `not all there within ${WAIT_MS} ms: the last fetch that succeeded gave ${holds(w.f, docs)} (${w.lost} of ${w.asked} requests failed)`
-    : `not determined: none of ${w.asked} requests within ${WAIT_MS} ms succeeded (${failed(w.f)})`);
+const arrived = (w, docs) => {
+  const lost = w.lost ? `; ${w.lost} of ${w.asked} requests failed` : "";
+  if (w.state === "seen") return `there after ${w.ms} ms${lost}`;
+  if (w.state === "late") return `not shown to be there within ${WAIT_MS} ms: the first fetch that held them came back after ${w.ms} ms${lost}`;
+  if (w.state === "missing") return `not all there within ${WAIT_MS} ms: the last fetch that succeeded inside that time gave ${holds(w.f, docs)}${lost}`;
+  return `not determined: none of ${w.asked} request(s) succeeded within ${WAIT_MS} ms (the last: ${w.f.ok ? "an answer after that time" : `status ${w.f.status}: ${w.f.why}`})`;
+};
 
 /** A stand-in for the socket of a session that has none: it "opens" at once, never receives, and
  *  hands every TSP frame to the mediator's HTTP route `/inbound` under the session's bearer token.
@@ -319,7 +318,7 @@ if (process.env.PHASE !== undefined || process.env.TOKEN === "1") {
         note(8, `leave: the peer deposited two documents; asked over /fetch they were ${arrived(w, docs)}; nothing is released`);
         close(B);
         if (!w.all) { console.error("✗ no state written: there is nothing to return to"); process.exit(1); }
-        writeFileSync(STATE, JSON.stringify({ a: { root: hex(a.root), nonce: hex(a.nonce) }, b: { root: hex(b.root), nonce: hex(b.nonce) }, docs: docs.map(hex), ids: docs.map((d) => idOf(w.f, d)), at: now() }), { mode: 0o600 });
+        writeFileSync(STATE, JSON.stringify({ a: { root: hex(a.root), nonce: hex(a.nonce) }, b: { root: hex(b.root), nonce: hex(b.nonce) }, docs: docs.map(hex), ids: docs.map((d) => idOf(w.f, d)), at: now() }), { mode: 0o600, flag: "wx" });   // never over a state another run wrote
         say("  the device is gone. Restart the mediator now if that is to be measured, then run PHASE=return.");
       } else {
         const st = JSON.parse(readFileSync(STATE, "utf8"));
@@ -330,9 +329,13 @@ if (process.env.PHASE !== undefined || process.env.TOKEN === "1") {
         const f1 = await A.fetch(10);
         note(8, `return, ${Math.round((now() - st.at) / 1000)} s later, under a new authentication: a fetch gives ${size(f1)}, the two documents ${holds(f1, docs)}; their ids are the ones of the fetch before the device left: ${f1.ok ? (docs.every((d, i) => idOf(f1, d) === st.ids[i]) ? "yes" : "no") : failed(f1)}`);
         const r = await A.release([st.ids[0]]);
-        if (!did(r, st.ids[0])) note(8, undone("the fetch after the release", r));
-        else note(8, `return: /delete of the first, by the id fetched before the device left: ${answer(r)}; the next fetch: ${holds(await A.fetch(10), docs)}`);
-        rmSync(STATE);
+        if (!did(r, st.ids[0])) {
+          note(8, undone("the fetch after the release", r));
+          say(`  ${STATE} is kept: the release is not confirmed. Run PHASE=return again, or remove the file.`);
+        } else {
+          note(8, `return: /delete of the first, by the id fetched before the device left: ${answer(r)}; the next fetch: ${holds(await A.fetch(10), docs)}`);
+          rmSync(STATE);
+        }
       }
     } else {
       say("── live probe: the access token ends between a fetch and its release ──");
@@ -479,20 +482,23 @@ try {
     close(A1); close(B);
   }
   {
-    // (a, control) the same without the release: is the unconcluded document handed again at all?
+    // (a, control) the same in every step but the release: the second session authenticates and fetches the
+    // document too, and deletes nothing
     const { a, b } = await pair();
     const A1 = await socketDevice("A1 (socket)", a, b.id.did);
     const B = await socketDevice("B", b, a.id.did);
     ends.push(A1, B);
+    const A2 = await httpDevice("A2 (HTTP only)", a, b);
     const d1 = stand(64);
     await deposit(B, d1);
     const g1 = await waitsFor(A1, d1);
-    if (!g1) note(4, "no measurement of the control: the socket device did not get the document");
+    const w1 = await awaits(A2, [d1]);
+    if (!g1 || !w1.all) note(4, `no measurement of the control: the socket device ${g1 ? "collected" : "did not get"} the document; asked by the other session over /fetch it was ${arrived(w1, [d1])}`);
     else {
       close(A1);
       const back = await socketDevice("A1 (socket, again)", a, b.id.did);
       ends.push(back);
-      note(4, `(a, control) the same with no release by anyone: the socket device, closed and opened again, ${watched(await watch(back), [d1]).replace("1: ", "the unconcluded document: ")}`);
+      note(4, `(a, control) the same, the other session's fetch included, with no release by anyone: the socket device, closed and opened again, ${watched(await watch(back), [d1]).replace("1: ", "the unconcluded document: ")}`);
       close(back);
     }
     close(A1); close(B);

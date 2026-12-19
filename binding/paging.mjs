@@ -11,23 +11,25 @@
 //   acrossPages   entries whose id came on an earlier page (and not earlier on the same page)
 //   foreign       distinct entries that are no deposit
 //   inOrder       the raw sequence, with nothing removed, is strictly rising in the order of deposit: every
-//                 entry a deposit, none twice, none before an earlier one. An empty sequence is not in order:
-//                 there is nothing to say.
+//                 entry a deposit, none before an earlier one, and no id twice (whatever `rankOf` says of the
+//                 two entries). An empty sequence is not in order: there is nothing to say.
+// `rankOf` is asked once for every entry.
 export function tally (pages, rankOf) {
   const seen = new Set(), distinct = [];
-  let raw = 0, withinPage = 0, acrossPages = 0, inOrder = true, last = -1;
+  let raw = 0, withinPage = 0, acrossPages = 0, foreign = 0, inOrder = true, last = -1;
   for (const page of pages) {
     const here = new Set();
     for (const entry of page) {
-      raw++;
+      raw++; let first = false;
       if (here.has(entry.id)) withinPage++;
       else if (seen.has(entry.id)) acrossPages++;
-      else distinct.push(entry);
+      else first = true;
       here.add(entry.id);
       const rank = rankOf(entry);
+      if (first) { distinct.push(entry); if (rank === -1) foreign++; }
       if (rank === -1 || rank <= last) inOrder = false; else last = rank;
     }
     for (const id of here) seen.add(id);
   }
-  return { distinct, raw, withinPage, acrossPages, foreign: distinct.filter((e) => rankOf(e) === -1).length, inOrder: raw > 0 && inOrder };
+  return { distinct, raw, withinPage, acrossPages, foreign, inOrder: raw > 0 && inOrder && withinPage === 0 && acrossPages === 0 };
 }

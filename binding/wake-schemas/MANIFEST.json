@@ -1,0 +1,30 @@
+{
+  "note": "Fixed copies, not edited. registry/: trustoverip/dtgwg-trust-tasks-tf at the commit below, paths as there. mediator/: the bundles affinidi/affinidi-messaging-mediator v0.66.0 ships in crates/affinidi-messaging-mediator/trust-tasks/.",
+  "registry": {
+    "repository": "https://github.com/trustoverip/dtgwg-trust-tasks-tf",
+    "commit": "c0444b8020ce7e37a0e4eacdb3dbb8539cbf7203",
+    "sha256": {
+      "registry/specs/_framework/0.2/framework.schema.json": "81a3df2c5b7c20a19cb98603efb90d5b22caab53876c8d17df32fdc47e463d5c",
+      "registry/specs/_framework/0.4/framework.schema.json": "44988f8feb079acf35843cd0c8b0602cb533e3742400561970f33e2f8a3979ed",
+      "registry/specs/_framework/0.5/trust-task.schema.json": "dcea7553c043f8ee444f0249e46991c916296545f4d37116650c6c004e75ee38",
+      "registry/specs/_framework/0.6/trust-task.schema.json": "a0f8eef5acb2384674e5febd98b9b8e9eab51a9260fc180173457a073f52e71c",
+      "registry/specs/device/_shared/0.2/device-binding.schema.json": "b41b71be4dc260bca8fc570bc5ff5c950420a605455031e69e9ecf012975956a",
+      "registry/specs/messaging/wake/request/0.1/payload.invalid-examples.json": "d3fa932fdb1ccc3ba89b353135c1c59b9ffac4371f6ee2387d93af2318b9e41a",
+      "registry/specs/messaging/wake/request/0.1/payload.schema.json": "8946b00c305493991a10c7df2aa77d845323e393b71b5ca2b4910773ca307926",
+      "registry/specs/messaging/wake/set/0.1/payload.invalid-examples.json": "7308fa678004214a06dba492a30fbd76e236a9373e0710cb17b40a3b4512df4b",
+      "registry/specs/messaging/wake/set/0.1/payload.schema.json": "e436f5e9e7c082be2161e9a6330f3ee6c79d8cbec6c25df747f5a36f6ae0735e",
+      "registry/specs/push/wake/0.2/payload.invalid-examples.json": "5b09ecbdfd11f455b4efe0327d8ec511a005a537b44d90b6860fe88c5f281d13",
+      "registry/specs/push/wake/0.2/payload.schema.json": "c8297d6c739a199f2cf77b924bc68f099c8b6380c735f4226c0d6bee9f5378cc"
+    }
+  },
+  "mediator": {
+    "repository": "https://github.com/affinidi/affinidi-messaging-mediator",
+    "tag": "v0.66.0",
+    "commit": "a261b778db195be46bd7108b2c94120cb275294a",
+    "sha256": {
+      "mediator/messaging/wake/request/0.1.bundle.json": "a8dd02c3f927e56a06dbecdbc745e61787ca583b782003435e34cdf012ada5e9",
+      "mediator/messaging/wake/set/0.1.bundle.json": "30043f291722ed1099d38fa1c633485bfb8b1141530414b716905927ed193c27",
+      "mediator/push/wake/0.2.bundle.json": "b2c33a47931b2d178b38979885f6734153483593bb8788f4a034d21d87b883b5"
+    }
+  }
+}

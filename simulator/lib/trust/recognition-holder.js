@@ -12,8 +12,9 @@
 //
 // What a holder with the register does, and what it does not yet:
 //   - a tuple it opens is entered into the register in the commit that
-//     opens it (`withOpened`, called by openTuple): its candidates are the
-//     heads the register has at that moment (R1)
+//     opens it (trust/recognition-wire.ts `withOpened`, called by
+//     openTuple): its candidates are the heads the register has at that
+//     moment (R1)
 //   - the continuity mapping 0.1 is not a type it takes (unknown-type), and
 //     a completed probe of the counterpart is checked, assembled and kept
 //     as before but matched against nothing (trust/continuity.ts)
@@ -22,13 +23,18 @@
 //     (trust/recognition-wire.ts)
 //   - a departure is refused (trust/entries.ts): no tuple leaves the
 //     register yet
-//   - the register names no kept probe, so it takes no pair on by a hit and
-//     sends no mapping of its own accord: it recognises a counterpart that
-//     sends it a mapping, and holds its answer unsent
+//   - a probe that completes is named in the register in the commit that
+//     keeps it, a hit is taken on with the mapping 0.2 issued for it, and
+//     a tuple opened later is read against the kept probes by the duty
+//     (trust/recognition-wire.ts)
+//   - the duty hands every mapping that is due over as a document of the
+//     type 0.2, again after a failure and one gap; two holders with the
+//     register recognise each other. A pair whose term ran out rests: no
+//     sign of life wakes it yet
 // The invariants (invariants.ts, `recognitionViolations`,
 // `recognitionTransition`) hold the register against the relationships in
 // every state and every commit.
-import { commit, noRegister } from './pair-register.js';
+import { noRegister } from './pair-register.js';
 /** The term of a pair (`key-retention`, Delivery §7: P90D) and the least time between two hand-overs of one
  *  mapping. Fixed for the life of every register (pair-register.ts `Terms`). */
 export const RECOGNITION_RETENTION = 90 * 86_400_000;
@@ -54,25 +60,4 @@ export function begun(state) {
     if (held.some((x) => Object.keys(x).length > 0))
         return null;
     return withRecognition(state, { register: noRegister(), anchors: {} });
-}
-/** The state after the tuple `label`, just opened in it, is entered into the register (`opened`, R1), or the
- *  state as it is where it keeps none. The register names the tuple's candidates, the heads it has now; they
- *  are the labels the tuple was opened with (the active heads of the live relationships), or this throws: two
- *  lists that differ here are a holder whose relationships are not what its register says. */
-export function withOpened(state, label, when, terms) {
-    const rec = recognitionOf(state);
-    if (rec === null)
-        return state;
-    const out = commit(rec.register, { kind: 'opened', tuple: label, namedBy: [] }, when, terms, []);
-    if (!out.ok || !out.register.facts.tuples.includes(label) || rec.register.facts.tuples.includes(label))
-        throw new Error(`recognition: the register does not take the tuple ${label} as opened`);
-    let tuple;
-    for (const r of Object.values(state.relationships))
-        for (const t of r.tuples)
-            if (t.ownPairLabel === label)
-                tuple = t;
-    const named = out.register.facts.candidates[label] ?? [];
-    if (!tuple || JSON.stringify(tuple.candidates) !== JSON.stringify(named))
-        throw new Error(`recognition: the tuple ${label} was opened with other candidates than the heads the register has`);
-    return withRecognition(state, { ...rec, register: out.register });
 }

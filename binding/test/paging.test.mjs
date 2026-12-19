@@ -34,3 +34,11 @@ test("an entry that is no deposit is foreign and breaks the order", () => {
 test("nothing read is not in order", () => {
   assert.equal(run([]).inOrder, false); assert.equal(run().inOrder, false);
 });
+test("one id under two different deposits repeats and is never in order, whatever the ranks say", () => {
+  const ranks = [0, 1, 2]; let i = 0;
+  const t = tally([[{ id: "A" }, { id: "A" }, { id: "B" }]], () => ranks[i++]);
+  assert.deepEqual([t.withinPage, t.inOrder], [1, false]);
+  let j = 0;
+  const u = tally([[{ id: "A" }], [{ id: "A" }, { id: "B" }]], () => ranks[j++]);
+  assert.deepEqual([u.acrossPages, u.inOrder], [1, false]);
+});

@@ -1,7 +1,7 @@
 // GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
 // The continuity mapping 0.2 on a holder that keeps the recognition
-// register (trust-protocol#271, step 4b-3a-3a): its reception, and the
+// register (trust-protocol#271): its reception, its hand-over, and the
 // register projected onto the holder's relationships.
 //
 // A holder with the register takes `continuity-mapping/0.2` (one without
@@ -15,11 +15,25 @@
 // register now groups the tuples (`projected`). There is no state
 // "verified, not united" (2230).
 //
-// The answer is issued and kept, not sent: the register holds its bytes
-// and names the pair as due, and the duty that hands it over comes with
-// the next step, as do the names of kept probes. Until then a holder
-// with the register recognises a counterpart that sends it a mapping, and
-// does not answer.
+// Reading. The held tuples a counterpart's probe names are written into
+// the register in the commit that completes the probe (trust/continuity.ts
+// probeTask), and a hit the rule admits is taken on there with its mapping
+// issued: it names the entry of that probe (6840), never an own anchor in
+// clear. A step without keys (a tuple opened, a probe let go) answers what
+// the register asks for with null and owes a reading; the duty has the keys
+// and reads again.
+//
+// Handing over. A mapping, the answer or the one on a hit, is issued and
+// kept; the register holds its bytes and names the pair as due. The duty
+// `recognition` seals every mapping that is due as a document of the type
+// 0.2 on the tuple it travels on and writes the hand-over in the same
+// commit (`submit`). The verified acknowledgement proves the pair from
+// this side (`delivered`); a failure Delivery reports frees the pair
+// (`failed`), and so does a document the outbox let go: a hand-over ends
+// with its document. Between two hand-overs of one pair lies the gap. The
+// duty stands while a reading is owed or a mapping is to be handed over,
+// now or at a time it names, and only its handler ends it. A pair whose
+// term ran out rests, and nothing wakes it yet but a new probe that hits.
 //
 // Projection. The register is the truth about which tuples are one
 // relationship and which leads; the relationships are its projection.
@@ -39,11 +53,14 @@
 // tuples of the register first, and a rank asked for a tuple without one
 // throws.
 import { iso, jcs } from '../core.js';
+import { digestDoc } from '../crypto.js';
+import { seal } from '../delivery.js';
+import { entryOf } from './state.js';
 import { tupleByRkid } from '../receive.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
-import { checkMapping, issueMapping, mapping2FormOk } from '../continuity-mapping.js';
-import { checkInputOf, commit, plan } from './pair-register.js';
-import { groups, heads } from './recognition.js';
+import { checkMapping, hitEntry, issueMapping, keptNames, mapping2FormOk } from '../continuity-mapping.js';
+import { checkInputOf, commit, due, plan } from './pair-register.js';
+import { groups, heads, outstanding } from './recognition.js';
 import { RECOGNITION_GAP, RECOGNITION_RETENTION, recognitionOf, withRecognition } from './recognition-holder.js';
 import { probeDutyOf } from './continuity.js';
 import { pairShared } from './star.js';
@@ -145,6 +162,342 @@ export function projected(state, bound) {
     }
     return { state: next, events, renames, duties: [...opened].filter((id) => Object.hasOwn(next.duties, id)).map((id) => next.duties[id]) };
 }
+/**
+ * The mappings the register asks for (`plan`), issued with the keys (6840, 6880): an answer names its tuple in
+ * clear (`prior`); a mapping on a hit names the entry of the counterpart's kept probe on the tuple it travels on
+ * (`entry`, hitEntry), and where that probe does not carry the entry, or a key of the pair is not there, the
+ * want is answered with null: the register leaves the hit for the next reading. `blinded` gives the values of a
+ * probe that is not the tuple's kept one yet (the probe completing in this very preparation).
+ */
+export async function issuedFor(ctx, st, anchors, wants, when, blinded = {}) {
+    const held = tuplesByLabel(st), S = ctx.crypto.subtle;
+    const secrets = new Map();
+    const secretOf = async (t) => {
+        if (!secrets.has(t)) {
+            const x = held.get(t);
+            secrets.set(t, !x ? null : await pairShared(ctx, x.tuple));
+        }
+        return secrets.get(t);
+    };
+    const out = [];
+    for (const w of wants) {
+        const via = held.get(w.via), other = held.get(w.other);
+        const shVia = await secretOf(w.via), shOther = await secretOf(w.other);
+        const ownVia = anchors[w.via], ownOther = anchors[w.other];
+        const ready = via !== undefined && other !== undefined && shVia !== null && shOther !== null && ownVia !== undefined && ownOther !== undefined;
+        if (w.names === 'prior') {
+            if (!ready)
+                throw new Error(`recognition: the answer over ${w.pair} cannot be issued, a key of it is not there`);
+            const m = await issueMapping({ type: 'continuity-mapping@2', prior: ownOther, next: ownVia, to: via.tuple.counterpartAnchor, revision: '1', issuedAt: iso(when) }, shOther, shVia, S);
+            out.push({ ...w, artifact: jcs(m) });
+            continue;
+        }
+        const probe = Object.hasOwn(blinded, w.via) ? blinded[w.via] : via?.tuple.probeIn.kept?.blinded;
+        const entry = ready && probe ? await hitEntry(shVia, { own: ownVia, counterpart: via.tuple.counterpartAnchor }, other.tuple.counterpartAnchor, probe, S) : null;
+        if (!ready || entry === null) {
+            out.push({ ...w, artifact: null });
+            continue;
+        }
+        const m = await issueMapping({ type: 'continuity-mapping@2', entry, next: ownVia, to: via.tuple.counterpartAnchor, revision: '1', issuedAt: iso(when) }, shOther, shVia, S);
+        out.push({ ...w, artifact: jcs(m) });
+    }
+    return out;
+}
+/** The held tuples the probe on `on` names: those whose counterpart anchor it blinds (keptNames), among the
+ *  tuples of the register. Without the key of `on`, none. */
+export async function namesOn(ctx, st, rec, anchors, on, blinded) {
+    const held = tuplesByLabel(st), at = held.get(on), own = anchors[on];
+    const shared = at ? await pairShared(ctx, at.tuple) : null;
+    // without the key of the tuple its probe cannot be read: null, which is not "it names nothing"
+    if (!at || !shared || own === undefined)
+        return null;
+    const others = rec.register.facts.tuples.filter((t) => t !== on && held.has(t)).map((t) => ({ id: t, counterpart: held.get(t).tuple.counterpartAnchor }));
+    return keptNames(shared, { own, counterpart: at.tuple.counterpartAnchor }, others, blinded, ctx.crypto.subtle);
+}
+/**
+ * The state after an event of the register that a preparation with keys issued for: the anchors, the register,
+ * the relationships as it groups them, and the duty where a reading is owed. Null where the register does not
+ * acknowledge a mapping (the caller refuses the document). Throws where what was issued is not what the commit
+ * takes on: the engine binds a preparation to the state it read, so that is a fault.
+ */
+export function written(state, p, when, bound) {
+    const rec = recognitionOf(state);
+    if (rec === null)
+        return null;
+    const anchors = withAnchors(rec, p.anchors);
+    const out = commit(rec.register, p.event, when, termsFor(state, anchors), p.issued);
+    if (!out.ok)
+        throw new Error('recognition: what the preparation issued is not what the commit takes on, on the state it read');
+    if (p.event.kind === 'mapping' && !out.ack)
+        return null;
+    const p2 = projected(withRecognition(state, { register: out.register, anchors }), bound);
+    return { ...p2, state: withDuty(p2.state, when) };
+}
+/**
+ * An event of the register at a place without keys (a tuple opened, a kept probe let go): every mapping it asks
+ * for names an entry and is answered with null, and where it asked for one a reading is owed (the duty, which
+ * has the keys, reads again). An answer in clear cannot be asked for here: only a verified mapping and an
+ * upgrade take one on, and both have a preparation.
+ */
+export function writtenWithoutKeys(state, rec, event, when, terms) {
+    const wants = plan(rec.register, event, when, terms);
+    if (wants.some((w) => w.names !== 'entry'))
+        throw new Error('recognition: an answer in clear was asked for at a place without keys');
+    const out = commit(rec.register, event, when, terms, wants.map((w) => ({ ...w, artifact: null })));
+    if (!out.ok)
+        throw new Error('recognition: the register did not take its own plan');
+    const next = withRecognition(state, { ...rec, register: out.register });
+    return { state: withDuty(wants.length ? readOwed(next) : next, when), register: out.register };
+}
+/** The state after the tuple `label`, just opened in it, is entered into the register (`opened`, R1), or the
+ *  state as it is where it keeps none. The register names the tuple's candidates, the heads it has now; they
+ *  are the labels the tuple was opened with (the active heads of the live relationships), or this throws: two
+ *  lists that differ here are a holder whose relationships are not what its register says. The keys of the new
+ *  tuple are not there before this commit, so whether a kept probe names it is read afterwards: a reading is
+ *  owed (the duty). `before`: the state the tuple was opened on, for the rank of the tuples held then. */
+export function withOpened(state, before, label, when) {
+    const rec = recognitionOf(state);
+    if (rec === null)
+        return state;
+    if (rec.register.facts.tuples.includes(label))
+        throw new Error(`recognition: the register holds the tuple ${label} already`);
+    const out = writtenWithoutKeys(state, rec, { kind: 'opened', tuple: label, namedBy: [] }, when, termsFor(before, rec.anchors));
+    if (!out.register.facts.tuples.includes(label))
+        throw new Error(`recognition: the register does not take the tuple ${label} as opened`);
+    const tuple = tuplesByLabel(state).get(label)?.tuple;
+    const named = out.register.facts.candidates[label] ?? [];
+    if (!tuple || JSON.stringify(tuple.candidates) !== JSON.stringify(named))
+        throw new Error(`recognition: the tuple ${label} was opened with other candidates than the heads the register has`);
+    return readOwed(out.state);
+}
+/** A kept probe was let go (retainKept): the register forgets what it named, in the same state. */
+export function withForgotten(state, labels, when) {
+    let next = state;
+    for (const on of [...labels].sort(cmp)) {
+        const rec = recognitionOf(next);
+        if (rec === null || !Object.hasOwn(rec.register.facts.probes, on))
+            continue;
+        next = writtenWithoutKeys(next, rec, { kind: 'forgotten', on }, when, termsFor(next, rec.anchors)).state;
+    }
+    return next;
+}
+// ── the duty: reading and handing over ─────────────────────────────────
+/** The one duty of a holder with the register (trust-protocol#271). A kind the codec does not know and keeps as
+ *  it finds it; only its handler ends it. `read`: the kept probes are to be read again with the keys. It stands
+ *  while a reading is owed or the register has a mapping to hand over, now or at a time it names (`dueAt`). */
+export const RECOGNITION_DUTY = 'recognition';
+const dutyOfState = (state) => (Object.hasOwn(state.duties, RECOGNITION_DUTY) ? state.duties[RECOGNITION_DUTY] : undefined);
+/** The state with a reading owed, due at once: written by every place that leaves a hit unissued or opens a
+ *  tuple a kept probe may name. An owed reading is never taken back here; the handler ends it. */
+export function readOwed(state) {
+    if (recognitionOf(state) === null)
+        return state;
+    const cur = dutyOfState(state);
+    if (cur?.read === true && cur.dueAt === undefined)
+        return state;
+    return { ...state, duties: { ...state.duties, [RECOGNITION_DUTY]: { kind: RECOGNITION_DUTY, v: 1, id: RECOGNITION_DUTY, read: true } } };
+}
+/**
+ * When the register next has a mapping to hand over, as far as the state says: `when` for now, a later time, or
+ * null. A pair the rule owes and that does not rest, with no document of it under way: at once if it was never
+ * handed over, else one gap after the last time; and a later attempt a sign of life noted, at its time. A pair
+ * whose term ran out since the register was last written still counts here: the handler lets the clock act
+ * (`time`) and finds nothing to send, once.
+ */
+export function nextHandOver(state, when) {
+    const rec = recognitionOf(state);
+    if (rec === null)
+        return null;
+    const { facts: f, rest, pairs } = rec.register;
+    let at = null;
+    const sooner = (t) => { const x = Math.max(when, t); at = at === null ? x : Math.min(at, x); };
+    for (const p of outstanding(f, f.tuples, rest)) {
+        const r = Object.hasOwn(pairs, p) ? pairs[p] : undefined;
+        if (!r || r.out.flight !== null)
+            continue;
+        sooner(r.out.tried === null ? when : r.out.tried + RECOGNITION_GAP);
+    }
+    for (const r of Object.values(pairs))
+        if (r.wakeAt !== null)
+            sooner(r.wakeAt);
+    return at;
+}
+/** The duty the state asks for at `when`, or null: a reading owed (kept), or a hand-over now or later. */
+function dutyFor(state, when, read) {
+    const at = nextHandOver(state, when);
+    if (!read && at === null)
+        return null;
+    return { kind: RECOGNITION_DUTY, v: 1, id: RECOGNITION_DUTY, ...(read ? { read: true } : {}), ...(!read && at !== null && at > when ? { dueAt: at } : {}) };
+}
+/** The state with the duty it asks for after a write of the register. A duty that stands is never removed here
+ *  (only its handler ends it): where nothing is left to do it runs once more and ends. */
+export function withDuty(state, when) {
+    if (recognitionOf(state) === null)
+        return state;
+    const cur = dutyOfState(state);
+    const want = dutyFor(state, when, cur?.read === true);
+    if (want === null || (cur !== undefined && jcs(cur) === jcs(want)))
+        return state;
+    return { ...state, duties: { ...state.duties, [RECOGNITION_DUTY]: want } };
+}
+/** The clock acting on the register by `when`, with nothing else (`time`): what rests, rests. */
+const settled = (reg, when, terms) => {
+    const out = commit(reg, { kind: 'time' }, when, terms, []);
+    if (!out.ok)
+        throw new Error('recognition: the register did not let the time pass');
+    return out.register;
+};
+/**
+ * The duty's handler. One run is one package: the kept probes read again where a reading is owed (the names of
+ * every probe kept on a tuple whose keys are there, from its bytes, then `read` and the mappings it asks for),
+ * and every mapping that is due handed over as a document of the type 0.2 on the tuple it travels on, its
+ * hand-over written with it (`submit`, before it is known taken: a restart finds the attempt, 6845.10).
+ *
+ * The commit computes the same on the state it gets, with the same clock, and takes the package only whole: the
+ * kept probes are the ones the preparation read (their sequences), the wants the ones it issued for, every
+ * mapping still due with the bytes prepared, and after each `submit` the pair's document under way is the one
+ * sealed. An earlier duty of the same resume, or a give-up, may have changed the state; then nothing is written
+ * and nothing sent, and the duty is owed again at once. It answers Applied in every case, with the duty again
+ * where work is left: `not-due` would leave a due duty standing without a timer.
+ */
+export function recognitionDuty(bound) {
+    const keptOf = (st, rec) => {
+        const out = {};
+        // every probe kept on a tuple whose keys the register counts as there: also one the register holds no names
+        // for yet (kept by a version that did not name probes)
+        for (const [label, x] of tuplesByLabel(st))
+            if (x.tuple.probeIn.kept !== null && rec.register.facts.tuples.includes(label) && !rec.register.facts.gone.includes(label))
+                out[label] = x.tuple.probeIn.kept.probe;
+        return out;
+    };
+    const wantKey = (w) => jcs([w.pair, w.via, w.other, w.names]);
+    return {
+        v: 1,
+        async prepare(ctx, duty) {
+            const st = ctx.snapshot, rec = recognitionOf(st);
+            if (rec === null)
+                return null;
+            const anchors = withAnchors(rec, await missingAnchors(ctx, rec));
+            const terms = termsFor(st, anchors), held = tuplesByLabel(st), S = ctx.crypto.subtle;
+            let reg = settled(rec.register, ctx.when, terms);
+            let read = null;
+            if (duty.read === true) {
+                const probes = keptOf(st, rec);
+                const names = {};
+                for (const on of Object.keys(probes).sort(cmp)) {
+                    const listed = await namesOn(ctx, st, rec, anchors, on, held.get(on).tuple.probeIn.kept.blinded);
+                    if (listed !== null)
+                        names[on] = listed;
+                }
+                const event = { kind: 'read', names };
+                const issued = await issuedFor(ctx, st, anchors, plan(reg, event, ctx.when, terms), ctx.when);
+                const out = commit(reg, event, ctx.when, terms, issued);
+                if (!out.ok)
+                    throw new Error('recognition: the register did not take the reading it planned');
+                reg = out.register;
+                read = { event, issued, probes };
+            }
+            const sends = [];
+            for (const d of due(reg, ctx.when, terms)) {
+                const via = held.get(d.via), own = anchors[d.via];
+                if (!via || own === undefined)
+                    continue;
+                const threadId = ctx.entropy.id('thread.id');
+                const doc = { id: ctx.entropy.id('doc.id'), type: CONTINUITY_MAPPING_2_TYPE, issuer: own, recipient: via.tuple.counterpartAnchor, threadId, issuedAt: iso(ctx.when), payload: JSON.parse(d.artifact) };
+                const envelope = await seal(doc, via.tuple.counterpartKeyAgreement, { ephSeed: ctx.entropy.bytes('seal.eph', 32), nonce: ctx.entropy.bytes('seal.nonce', 12) }, S);
+                const digest = await digestDoc(doc, S);
+                sends.push({ pair: d.pair, artifact: d.artifact, outbound: { digest, envelope, type: CONTINUITY_MAPPING_2_TYPE, threadId, recipient: { contactId: entryOf(st, via.rel)?.id ?? via.rel.contactId, rkid: via.tuple.rkid, keyAgreement: via.tuple.counterpartKeyAgreement } } });
+            }
+            return { anchors, read, sends };
+        },
+        apply(state, duty, ctx, when) {
+            const rec = recognitionOf(state), p = ctx.prepared.value;
+            // a holder without the register: the duty ends
+            if (rec === null)
+                return { state: state };
+            const owes = duty.read === true;
+            const again = () => ({ state: state, duties: [{ kind: RECOGNITION_DUTY, v: 1, id: RECOGNITION_DUTY, ...(owes ? { read: true } : {}) }] });
+            if (p === null || (p.read !== null) !== owes)
+                return again();
+            const anchors = withAnchors(rec, p.anchors);
+            const terms = termsFor(state, anchors);
+            let reg = settled(rec.register, when, terms);
+            if (p.read !== null) {
+                if (jcs(keptOf(state, rec)) !== jcs(p.read.probes))
+                    return again();
+                if (jcs(plan(reg, p.read.event, when, terms).map(wantKey).sort()) !== jcs(p.read.issued.map(wantKey).sort()))
+                    return again();
+                const out = commit(reg, p.read.event, when, terms, p.read.issued);
+                if (!out.ok)
+                    return again();
+                reg = out.register;
+            }
+            const outbound = [];
+            for (const s of p.sends) {
+                const d = due(reg, when, terms).find((x) => x.pair === s.pair);
+                const via = tuplesByLabel(state).get(d?.via ?? '');
+                if (!d || d.artifact !== s.artifact || !via || via.tuple.rkid !== s.outbound.recipient.rkid)
+                    return again();
+                const out = commit(reg, { kind: 'submit', pair: s.pair, doc: s.outbound.digest }, when, terms, []);
+                // a hand-over the register does not take (a document it has seen before) answers ok without one under way
+                if (!out.ok || out.register.pairs[s.pair]?.out.flight !== s.outbound.digest)
+                    return again();
+                reg = out.register;
+                // the entry of the relationship as it stands now (a union may have moved it since the preparation)
+                outbound.push({ ...s.outbound, recipient: { ...s.outbound.recipient, contactId: entryOf(state, via.rel)?.id ?? via.rel.contactId } });
+            }
+            const next = projected(withRecognition(state, { register: reg, anchors }), bound);
+            // what is left: a mapping due that this run did not prepare, or one due later. The engine takes this duty
+            // out of the state it gets back, and the successor stands in `duties`
+            const { [RECOGNITION_DUTY]: _, ...others } = next.state.duties;
+            const rest = dutyFor({ ...next.state, duties: others }, when, false);
+            return { ...next, state: { ...next.state, duties: others }, outbound, duties: [...(next.duties ?? []).filter((d) => d.id !== RECOGNITION_DUTY), ...(rest ? [rest] : [])] };
+        },
+    };
+}
+// ── acknowledgement, failure, the end of a hand-over ───────────────────
+/** The own mapping was acknowledged (a verified delivery-ack of its document): `delivered`. The pair is proven
+ *  from this side and a kept probe may hit now (R10): a step without keys, so that reading is owed. Nothing
+ *  unites by it and no head moves: a head is an end of a pair with both tuples in its relationship, and in a
+ *  relationship the register put together every tuple is an end of a united pair already (R13). That changes
+ *  with the step that carries a chain over, which projects here. A second acknowledgement of the same document
+ *  changes nothing. */
+export const mapping2Ack = (state, ref, when) => {
+    const rec = recognitionOf(state);
+    if (rec === null)
+        return { state: state };
+    return { state: writtenWithoutKeys(state, rec, { kind: 'delivered', doc: ref }, when, termsFor(state, rec.anchors)).state };
+};
+/** Delivery gave the own mapping's document up (a failed report, the horizon): `failed`. The pair is free for
+ *  another hand-over, one gap after this one. */
+export const mapping2Failed = (state, ref, when) => {
+    const rec = recognitionOf(state);
+    if (rec === null)
+        return { state: state };
+    return { state: writtenWithoutKeys(state, rec, { kind: 'failed', doc: ref }, when, termsFor(state, rec.anchors)).state };
+};
+/**
+ * A hand-over ends with its document: where the document a pair has under way is no longer in the outbox (the
+ * tick let a terminal item go: one an adapter reported delivered whose verified acknowledgement never came, or
+ * one given up), the pair is free again (`failed`). Without this the pair would wait for an acknowledgement of
+ * a document nobody holds, and nothing could be handed over for it again. (An acknowledgement of a document the
+ * outbox no longer holds is not taken by the reception: there is nothing left to wait for.)
+ */
+export function withFlightsEnded(state, when) {
+    let next = state;
+    for (;;) {
+        const rec = recognitionOf(next);
+        if (rec === null)
+            return next;
+        const lost = Object.values(rec.register.pairs).map((r) => r.out.flight).find((d) => d !== null && !Object.hasOwn(next.outbox, d));
+        if (lost === undefined || lost === null)
+            return next;
+        const out = writtenWithoutKeys(next, rec, { kind: 'failed', doc: lost }, when, termsFor(next, rec.anchors));
+        if (out.register.pairs && Object.values(out.register.pairs).some((r) => r.out.flight === lost))
+            throw new Error('recognition: a hand-over without its document did not end');
+        next = out.state;
+    }
+}
 /** The task continuity-mapping/0.2 of a holder with the register (see the header). */
 export function mapping2Task(bound) {
     return {
@@ -190,37 +543,13 @@ export function mapping2Task(bound) {
             if (!res.ok)
                 return refuse('validation-failed', 'RLTP-TRU-6945');
             const event = { kind: 'mapping', other: res.other, arrival: label, revision: res.revision, body: res.body };
-            const issued = [];
-            for (const w of plan(rec.register, event, arrival.when, termsFor(st, anchors))) {
-                // the answer to a verified mapping names its tuple in clear (6840). A hit to take on would name an entry
-                // of a kept probe, and this step names no probe
-                if (w.names !== 'prior')
-                    throw new Error('recognition: a mapping on a hit was asked for, and no kept probe is named yet');
-                const via = held.get(w.via), other = held.get(w.other);
-                const shVia = await secretOf(w.via), shOther = await secretOf(w.other);
-                if (!via || !other || !shVia || !shOther)
-                    throw new Error(`recognition: the answer over ${w.pair} cannot be issued, a key of it is not there`);
-                const m = await issueMapping({
-                    type: 'continuity-mapping@2', prior: anchors[w.other], next: anchors[w.via], to: via.tuple.counterpartAnchor, revision: '1', issuedAt: iso(arrival.when),
-                }, shOther, shVia, ctx.crypto.subtle);
-                issued.push({ ...w, artifact: jcs(m) });
-            }
+            const issued = await issuedFor(ctx, st, anchors, plan(rec.register, event, arrival.when, termsFor(st, anchors)), arrival.when);
             return { anchors, event, issued };
         },
         apply(state, prepared, _doc, arrival) {
-            const rec = recognitionOf(state);
-            if (rec === null)
-                return refuse('validation-failed', 'RLTP-TRU-6945');
-            const p = prepared.value;
-            const anchors = withAnchors(rec, p.anchors);
-            const out = commit(rec.register, p.event, arrival.when, termsFor(state, anchors), p.issued);
-            if (!out.ok)
-                throw new Error('recognition: what the preparation issued is not what the commit takes on, on the state it read');
             // the register decides once more against what it holds now (6280): a lower revision, another body under
             // the held one, a pair it cannot verify over. Refused like every other, nothing written
-            if (!out.ack)
-                return refuse('validation-failed', 'RLTP-TRU-6945');
-            return projected(withRecognition(state, { register: out.register, anchors }), bound);
+            return written(state, prepared.value, arrival.when, bound) ?? refuse('validation-failed', 'RLTP-TRU-6945');
         },
     };
 }
