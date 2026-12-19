@@ -2,10 +2,11 @@
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
 // continuity-mapping@2 — the mapping of the set model (Trust 0.32 inventory
 // 6840, 6880, 6940–6970, 6280; F-2 (ii)): issued and checked as pure
-// functions over raw X25519 shared secrets. Nothing registers this yet:
-// the task continuity-mapping/0.2 stays unknown to the engine until the
-// holder takes it up in one change with Codec 10 (trust-protocol#271,
-// step 4c). Vectors: vectors/continuity-mapping-2.json.
+// functions over raw X25519 shared secrets. A holder takes the task
+// continuity-mapping/0.2 only where its state carries the recognition
+// register (trust/recognition-wire.ts, trust-protocol#271); for every
+// other holder the type is unknown. Vectors:
+// vectors/continuity-mapping-2.json.
 //
 //   body  = { type: "continuity-mapping@2", entry | prior, next, to, revision, issuedAt }
 //   entry = HMAC(k_p, a): the entry of the receiver's own probe on the
