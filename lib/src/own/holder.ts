@@ -222,7 +222,7 @@ export interface OwnBinding { record: string, contactId: string, threadId: strin
  *  one sent record is assigned to it (own-log `relate`), its envelope is in
  *  the stock under the hash the record names and sealed to the key it
  *  names, and the channel is one of the holder's (message `sentChannel`).
- *  A document adopted before codec 12 (`legacy`) is bound to no record.
+ *  A document adopted before codec 13 (`legacy`) is bound to no record.
  *  The one rule for the view and the events. */
 export function ownBindings (state: Readonly<HolderState>): Map<string, OwnBinding> {
   const own = state.own
@@ -401,7 +401,7 @@ export interface OwnSentView {
      *  an unacknowledged message is one whose lifetime has passed */
     expiresAt: Millis
   }>
-  /** documents adopted before codec 12, with the status of the outbox item while it stands: no record is matched to them */
+  /** documents adopted before codec 13, with the status of the outbox item while it stands: no record is matched to them */
   legacy: Array<{ digest: string, status: OutboxStatus | null }>
   /** records of a version this library does not read: kept, grounding nothing */
   unread: number

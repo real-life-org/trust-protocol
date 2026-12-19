@@ -19,11 +19,12 @@ export const OWN_LIMITS = Object.freeze({
     /** records, and envelopes, in one call */
     perCall: 64,
 });
-/** The limits of the acknowledgement facts. `perRef`: facts alive of one
- *  document a sent record names. `unnamed`: facts alive, per own receive
- *  key id, of documents no sent record names; `unnamedMs`: how long such a
- *  fact waits for its record. */
-export const ACK_LIMITS = Object.freeze({ perRef: 8, unnamed: 8, unnamedMs: 30 * 24 * 60 * 60 * 1000 });
+/** The limits of the acknowledgement facts, each of one own receive key
+ *  id (the channel a fact arrived on). `waiting`: facts alive that no sent
+ *  record names on that channel; `waitMs`: how long such a fact waits for
+ *  its record. `perDocument`: facts alive of one document a sent record
+ *  names on that channel. */
+export const ACK_LIMITS = Object.freeze({ waiting: 8, perDocument: 8, waitMs: 30 * 24 * 60 * 60 * 1000 });
 const te = new TextEncoder();
 const bytesOf = (s) => te.encode(s).length;
 const no = (code) => ({ ok: false, code });
@@ -113,16 +114,39 @@ function standingOf(records) {
     }
     return out;
 }
+const readings = new WeakMap();
+const nameKey = (digest, rkid) => jcs([digest, rkid]);
+function readingOf(records) {
+    const known = readings.get(records);
+    if (known !== undefined)
+        return known;
+    const standing = standingOf(records);
+    const names = new Map();
+    let admitted = false;
+    for (const [key, r] of standing) {
+        if (r.kind === 'device.admit')
+            admitted = true;
+        if (r.kind !== 'message.sent')
+            continue;
+        const k = nameKey(r.body.digest, r.body.rkid), at = records[key].at, was = names.get(k);
+        if (was === undefined || at < was)
+            names.set(k, at);
+    }
+    const reading = { standing, rel: relate(standing), names, admitted };
+    readings.set(records, reading);
+    return reading;
+}
 /** The bindings of a state, by document digest: a pure function of the
  *  stock and of the channels the holder holds. A document is bound where
  *  one sent record is assigned to it (own-log `relate`), its envelope is in
  *  the stock under the hash the record names and sealed to the key it
  *  names, and the channel is one of the holder's (message `sentChannel`).
- *  A document adopted before codec 12 (`legacy`) is bound to no record.
+ *  A document adopted before codec 13 (`legacy`) is bound to no record.
  *  The one rule for the view and the events. */
-export function ownBindings(state, own = state.own) {
+export function ownBindings(state) {
+    const own = state.own;
     const out = new Map();
-    for (const s of relate(standingOf(own.records)).sent) {
+    for (const s of readingOf(own.records).rel.sent) {
         const b = s.body;
         if (own.legacy.includes(b.digest))
             continue;
@@ -136,70 +160,58 @@ export function ownBindings(state, own = state.own) {
     }
     return out;
 }
-/** Per document digest, when the stock first took a sent record naming it
- *  (however that record stands). */
-function namedAt(records) {
-    const out = new Map();
-    for (const [key, r] of standingOf(records)) {
-        if (r.kind !== 'message.sent')
-            continue;
-        const at = records[key].at, was = out.get(r.body.digest);
-        if (was === undefined || at < was)
-            out.set(r.body.digest, at);
-    }
-    return out;
-}
-/** A fact a sent record names in time: it stays, and it counts. */
+/** The key a fact is kept under: what it was judged on. */
+export const ackFactKey = (f) => jcs([f.ref, f.threadId, f.rkid, f.keyAgreement, f.issuer]);
+/** A fact a sent record names in time, on the channel it arrived on: it stays, and it counts. */
 const named = (f, names) => {
-    const at = names.get(f.ref);
-    return at !== undefined && at <= f.at + ACK_LIMITS.unnamedMs;
+    const at = names.get(nameKey(f.ref, f.rkid));
+    return at !== undefined && at <= f.at + ACK_LIMITS.waitMs;
 };
 /** A fact no record names in time, still waiting for one at `when`. */
-const waiting = (f, names, when) => !named(f, names) && f.at + ACK_LIMITS.unnamedMs >= when;
+const waiting = (f, names, when) => !named(f, names) && f.at + ACK_LIMITS.waitMs >= when;
 /** Whether a fact is alive at `when` in a stock (the header): the one rule
  *  for the view, the limits, retention and the invariants. */
 export const ackAlive = (own, f, when) => {
-    const names = namedAt(own.records);
+    const { names } = readingOf(own.records);
     return named(f, names) || waiting(f, names, when);
 };
 /** The acknowledgements of documents this holder has no outbox item of
  *  (engine.ts ElsewhereAcks). */
 const elsewhere = {
     admits(state, ref) {
-        if (state.own.legacy.includes(ref))
-            return false;
         // (an admission that stands by itself, however it stands among the others: records never leave, so this never turns back)
-        for (const r of standingOf(state.own.records).values())
-            if (r.kind === 'device.admit')
-                return true;
-        return false;
+        return !state.own.legacy.includes(ref) && readingOf(state.own.records).admitted;
     },
-    keep(state, fact, digest, when) {
+    keep(state, fact, when) {
         const own = state.own;
-        const names = namedAt(own.records);
-        const alive = Object.values(own.acks).filter((f) => named(f, names) || waiting(f, names, when));
-        // one alive that was judged on the same says the same: nothing new is kept (so also the same
-        // acknowledgement again, after its cache entry was retained: a fact is alive at least as long)
-        if (alive.some((f) => f.ref === fact.ref && f.threadId === fact.threadId && f.rkid === fact.rkid && f.keyAgreement === fact.keyAgreement && f.issuer === fact.issuer))
-            return { state: state };
-        const isNamed = names.has(fact.ref);
-        const full = isNamed
-            ? alive.filter((f) => f.ref === fact.ref).length >= ACK_LIMITS.perRef
-            : alive.filter((f) => f.rkid === fact.rkid && !named(f, names)).length >= ACK_LIMITS.unnamed;
-        if (full)
-            return 'full';
-        return { state: { ...state, own: { ...own, acks: { ...own.acks, [digest]: { ...fact, form: 'mac', at: when } } } } };
+        const { names } = readingOf(own.records);
+        const key = ackFactKey(fact);
+        const now = { ref: fact.ref, threadId: fact.threadId, rkid: fact.rkid, issuer: fact.issuer, keyAgreement: fact.keyAgreement, at: when };
+        const held = Object.hasOwn(own.acks, key) ? own.acks[key] : undefined;
+        // judged on the same as one that is alive: the same fact, now of this time
+        if (held === undefined || !(named(held, names) || waiting(held, names, when))) {
+            // a new one: both limits are of the channel it arrived on, so no other counterpart's
+            // acknowledgements take its room; and since at most `waiting` wait on a channel, no more
+            // than that become named at once when their record comes
+            const alive = Object.values(own.acks).filter((f) => f.rkid === fact.rkid && (named(f, names) || waiting(f, names, when)));
+            const full = named(now, names)
+                ? alive.filter((f) => f.ref === fact.ref && named(f, names)).length >= ACK_LIMITS.perDocument
+                : alive.filter((f) => !named(f, names)).length >= ACK_LIMITS.waiting;
+            if (full)
+                return 'full';
+        }
+        return { state: { ...state, own: { ...own, acks: { ...own.acks, [key]: now } } } };
     },
 };
 /** tick: the facts that are not alive go (the header). */
 function retainAcks(state, when) {
-    const names = namedAt(state.own.records);
+    const { names } = readingOf(state.own.records);
     const keep = Object.entries(state.own.acks).filter(([, f]) => named(f, names) || waiting(f, names, when));
     return keep.length === Object.keys(state.own.acks).length ? state : { ...state, own: { ...state.own, acks: Object.fromEntries(keep) } };
 }
 function ackDeadlines(state) {
-    const names = namedAt(state.own.records);
-    return Object.values(state.own.acks).filter((f) => !named(f, names)).map((f) => f.at + ACK_LIMITS.unnamedMs + 1);
+    const { names } = readingOf(state.own.records);
+    return Object.values(state.own.acks).filter((f) => !named(f, names)).map((f) => f.at + ACK_LIMITS.waitMs + 1);
 }
 const takeDef = {
     human: false,
@@ -331,10 +343,8 @@ const takeDef = {
     },
 };
 export function ownSentView(state) {
-    const standing = standingOf(state.own.records);
-    const { verdicts, devices } = relate(standing);
+    const { standing, rel: { verdicts, devices }, names } = readingOf(state.own.records);
     const bindings = ownBindings(state);
-    const names = namedAt(state.own.records);
     const facts = Object.values(state.own.acks).filter((f) => named(f, names));
     const standsOf = (v) => v.status === 'valid' ? 'assigned' : v.status === 'held' ? 'waiting' : v.status === 'conflict' ? 'contradicted' : 'without-ground';
     const sent = [];

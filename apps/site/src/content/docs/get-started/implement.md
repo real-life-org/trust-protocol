@@ -50,9 +50,21 @@ envelope are in the stock and the channel is one this holder holds for the
 contact. Once the stock holds an admission, the holder judges an
 acknowledgement of a document it has no outbox item of against the channel
 it arrived on and keeps it as a fact; before that, such an acknowledgement is
-refused. `ownSent` shows what the stock says: per message whether it is bound
-and whether the counterpart acknowledged it. The library still exchanges
-nothing between the two holders: the app carries the records.
+refused. The fact is what the acknowledgement was judged on and nothing else
+(`{ ref, threadId, rkid, issuer, keyAgreement, at }`); the acknowledgement
+document is not kept. `ACK_LIMITS` (`{ waiting, perDocument, waitMs }`) counts
+per own receive key id, so what one counterpart acknowledges takes no room of
+another's. Three limits are stated: an acknowledgement that arrives before the
+stock holds an admission is refused; one that arrives when its channel is gone
+is refused, while one that came before stays a fact; and a document this
+holder sent itself is acknowledged through its own outbox item. `ownSent`
+shows what the stock says: per message whether it is bound and whether the
+counterpart acknowledged it. The event `own.assignment` says what a commit
+changed for one sent record, also where only the outbox changed (a delivery, a
+retention). The stock is part of the state from codec 13 on; codec 12 added
+the optional recognition register, which no path of the library writes yet
+and which a holder of this version does not open. The library still
+exchanges nothing between the two holders: the app carries the records.
 
 ```ts
 import { createHolder, seedKeys } from '@real-life/trust-protocol'

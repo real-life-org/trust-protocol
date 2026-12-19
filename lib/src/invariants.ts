@@ -942,7 +942,7 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
   // an acknowledgement enters the stock, or is of a later time, only by the receive that verified one
   if (fresh.length && !(op.kind === 'receive' && op.disposition === 'unique' && fresh.length === 1 && op.ref !== undefined && after.own.acks[fresh[0]].ref === op.ref)) v.push({ invariant: 'own', detail: `${jcs(fresh)} entered the acknowledgements by ${op.kind}` })
   for (const [key, f] of Object.entries(after.own.acks)) if (key !== ackFactKey(f)) v.push({ invariant: 'own', detail: `${key}: an acknowledgement not under what it was judged on` })
-  // the documents adopted before codec 12 stay named, and every adopted item is one of them
+  // the documents adopted before codec 13 stay named, and every adopted item is one of them
   if (jcs(after.own.legacy) !== jcs(before.own.legacy)) v.push({ invariant: 'own', detail: 'the documents adopted before the stock changed' })
   for (const [d, it] of Object.entries(after.outbox)) if (it.adopted === true && !after.own.legacy.includes(d)) v.push({ invariant: 'own', detail: `${d}: an adopted item the stock does not name` })
   // no act names an adopted item among the documents it issued: a repeated
