@@ -191,7 +191,8 @@
 //     and an open assembly lies above both
 import { MESSAGE_LIFETIME_MS } from './message.js'
 import { jcs } from './core.js'
-import { ackAlive, ackFactKey } from './own/holder.js'
+import { ackAlive, ackFactKey, uncheckedVersionOf } from './own/holder.js'
+import { OWN_LOG_VERSIONS } from './own-log/record.js'
 import { adoptedStands, triasOf } from './state.js'
 import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } from './state.js'
 import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, tuplesOf as pairTuples } from './trust/recognition.js'
@@ -210,8 +211,8 @@ import { goesOn as loginsGoOn, violations as loginViolations } from './login/sta
 
 /** What a commit was: the operation that produced it. */
 export type CommitOp =
-  /** events: what the act announces (the engine passes them) */
-  | { kind: 'act', command: string, events?: readonly HolderEvent[] }
+  /** events: what the act announces; detail: what it answers besides (the engine passes both) */
+  | { kind: 'act', command: string, events?: readonly HolderEvent[], detail?: unknown }
   | { kind: 'tick' }
   /** fulfilled: the duties whose handler returned Applied in this commit */
   | { kind: 'resume', fulfilled?: readonly string[] }
@@ -219,6 +220,10 @@ export type CommitOp =
   /** type: the received document's; ref: the acknowledged outbox digest of
    *  a delivery-ack; rkid: the own key the document arrived on */
   | { kind: 'receive', disposition?: string, digest?: string, type?: string, ref?: string, rkid?: string }
+
+/** why an unchecked piece of the own devices' stock is no record (own/holder.ts: its form, its community, its
+ *  signature, who signed an admission) */
+const NO_RECORD: readonly string[] = ['malformed', 'oversize', 'other-group', 'signature', 'not-the-founder']
 
 /** One broken invariant: its name (as in the header) and what broke it. */
 export interface Violation { invariant: string, detail: string }
@@ -1059,8 +1064,19 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
   // the own devices' stock holds facts: a record's bytes and an envelope stay as they came, and
   // none leaves; an acknowledgement stays as it came, and leaves only when it is not alive
   // (own/holder.ts: named by no sent record in time, its waiting over)
+  // (what the stock holds unchecked, under raw:, is no record yet. Such a piece leaves only by the
+  // own.take that read it and says what it found: no record; or a record, whose original is then
+  // in the stock under the id named, unchanged. A piece of a version this library does not read,
+  // and one the act says nothing of, stays)
+  const reread = op.kind === 'act' && op.command === 'own.take' ? ((op.detail as { reread?: unknown } | undefined)?.reread) : undefined
+  const found = new Map<string, { outcome?: unknown, key?: unknown }>()
+  if (Array.isArray(reread)) for (const x of reread as Array<{ raw?: unknown, outcome?: unknown, key?: unknown }>) if (typeof x?.raw === 'string') found.set(x.raw, x)
   for (const [key, was] of Object.entries(before.own.records)) {
-    if (!Object.hasOwn(after.own.records, key) || jcs(after.own.records[key]) !== jcs(was)) v.push({ invariant: 'own', detail: `${key}: a record of the stock left it or changed` })
+    if (Object.hasOwn(after.own.records, key)) { if (jcs(after.own.records[key]) !== jcs(was)) v.push({ invariant: 'own', detail: `${key}: a record of the stock changed` }); continue }
+    const said = key.startsWith('raw:') && OWN_LOG_VERSIONS.includes(uncheckedVersionOf(was.raw) ?? '') ? found.get(key) : undefined
+    const under = typeof said?.key === 'string' && said.key.startsWith('own:') && Object.hasOwn(after.own.records, said.key) ? after.own.records[said.key] : undefined
+    const accounted = said !== undefined && ((said.outcome === 'invalid' && typeof (said as { why?: unknown }).why === 'string' && NO_RECORD.includes((said as { why: string }).why)) || ((said.outcome === 'kept' || said.outcome === 'duplicate') && under?.raw === was.raw))
+    if (!accounted) v.push({ invariant: 'own', detail: `${key}: a record of the stock left it` })
   }
   for (const [key, was] of Object.entries(before.own.envelopes)) {
     if (!Object.hasOwn(after.own.envelopes, key) || jcs(after.own.envelopes[key]) !== jcs(was)) v.push({ invariant: 'own', detail: `${key}: an envelope of the stock left it or changed` })

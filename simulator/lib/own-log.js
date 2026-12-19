@@ -6,5 +6,5 @@
 // the records the devices of one person keep for each other and how a set
 // of them is judged. A holder keeps such records in its own stock
 // (Holder.takeOwn, own/holder.ts) and derives from it each time it is asked.
-export { OWN_LOG, OWN_RECORD_BOUND, signingInput, recordId, signRecord, envelopeHash, read, formOf, standsAlone, relate, judge } from './own-log/record.js';
+export { OWN_LOG, OWN_LOG_2, OWN_LOG_VERSIONS, OWN_RECORD_BOUND, signingInput, recordId, signRecord, wireOf, envelopeHash, read, formOf, standsAlone, relate, judge } from './own-log/record.js';
 export { ownRootOf } from './own-log/root.js';
