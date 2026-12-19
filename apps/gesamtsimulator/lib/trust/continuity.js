@@ -279,8 +279,9 @@ import { emptyTuple } from '../state-builder.js';
 import { ADMISSION_BOUND, activeTuple, entryOf, liveRel, tupleByLabel } from './state.js';
 import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared } from './star.js';
 import { unite } from './unite.js';
-import { begun, recognitionOf, withOpened } from './recognition-holder.js';
-import { CONTINUITY_MAPPING_2_TYPE, mapping2Task, recognitionKeys, termsFor } from './recognition-wire.js';
+import { begun, recognitionOf } from './recognition-holder.js';
+import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withForgotten, withOpened, written } from './recognition-wire.js';
+import { plan } from './pair-register.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
 /** The registered task types of 6a (Delivery §4.4, 6810). */
 export const CONTINUITY_PROBE_TYPE = TASK_NAMESPACE + 'continuity-probe/0.1';
@@ -430,7 +431,6 @@ export function openTuple(state, i, rkid, when) {
         settings: { star: 'default', groupStar: 'default', anchorMapping: 'default', sealedGroupStar: 'default', profile: 'default' }, groupSettings: {},
     };
     const duty = probeDutyOf(i.ownPairLabel, i.relId);
-    const rec = recognitionOf(state);
     return {
         // a holder that keeps the recognition register enters the tuple there in this commit (R1)
         state: withOpened({
@@ -440,7 +440,7 @@ export function openTuple(state, i, rkid, when) {
             contacts: { ...state.contacts, [i.contactId]: contact },
             relationships: { ...state.relationships, [i.relId]: rel },
             entryOrder: { ...state.entryOrder, heads: [...state.entryOrder.heads, i.relId] },
-        }, i.ownPairLabel, when, termsFor(state, rec?.anchors ?? {})),
+        }, state, i.ownPairLabel, when),
         events: [{ type: 'contact.added', contactId: i.contactId }],
         duties: [duty],
     };
@@ -913,12 +913,20 @@ function probeTask(bound, limit) {
             if (union.length !== Number(step.last) * PROBE_CHUNK || !strictlyAscending(union))
                 return { kind: 'discard', label, probe: body.probe, reason: 'rejected', ref: 'RLTP-TRU-6760' };
             // 6800: the counterpart anchors of the own prior-candidate set, never the fresh tuple's
+            // a holder that keeps the recognition register: the probe is kept as it completed (apply), and what it hits
+            // is the rule's to say over the register. Here, with the keys: the held tuples the probe names, the event
+            // `probe`, and the mapping 0.2 for every hit the register takes on by it. No choice, no report and no
+            // mapping 0.1 follows
+            const rec = recognitionOf(st);
+            if (rec !== null) {
+                const anchors = { ...rec.anchors, ...(await missingAnchors(ctx, rec)) };
+                const event = { kind: 'probe', on: label, names: await namesOn(ctx, st, rec, anchors, label, union) };
+                const issued = await issuedFor(ctx, st, anchors, plan(rec.register, event, arrival.when, termsFor(st, anchors)), arrival.when, { [label]: union });
+                return { kind: 'complete', label, probe: body.probe, blinded: union, matches: [], record: false, issues: [], recognition: { anchors, event, issued } };
+            }
             const inUnion = new Set(union);
             const matches = [];
-            // a holder that keeps the recognition register matches nothing here: the probe is kept as it completed
-            // (apply), and what it hits is read by the rule over the register, with the step that takes the mapping
-            // 0.2. No choice, no report and no mapping 0.1 ever follows from it
-            for (const pc of recognitionOf(st) !== null ? [] : t.priorCandidates) {
+            for (const pc of t.priorCandidates) {
                 if (pc.ownPairLabel === label || pc.counterpartAnchor === t.counterpartAnchor)
                     continue;
                 for (const a of standsFor(pc)) {
@@ -961,6 +969,13 @@ function probeTask(bound, limit) {
             // 6690: the highest completed probe, in the completing chunk's commit, and kept as it arrived:
             // what it blinds is looked up today against the candidates of this moment and never again
             const next = withTuple(state, p.label, (t) => ({ ...t, probeIn: { ...t.probeIn, hwm: p.probe, assembly: null, kept: { probe: p.probe, blinded: p.blinded, at: arrival.when } } }));
+            // with the register: the names of the probe that is kept from this commit on, and what it hits, in this commit
+            if (p.recognition !== undefined) {
+                const out = written(next, p.recognition, arrival.when, bound);
+                if (out === null)
+                    throw new Error('recognition: the register did not take a completed probe');
+                return out;
+            }
             if (!p.matches.length)
                 return { state: next }; // 6260: honestly a new relationship
             const t = tupleByLabel(next, p.label).tuple;
@@ -1094,7 +1109,11 @@ export function retainKept(state, when) {
         relationships ??= { ...state.relationships };
         relationships[rel.id] = { ...rel, tuples: rel.tuples.map((t) => (over(t) ? { ...t, probeIn: { ...t.probeIn, kept: null } } : t)) };
     }
-    return relationships === null ? state : { ...state, relationships };
+    if (relationships === null)
+        return state;
+    // a holder that keeps the recognition register forgets what a probe named with the probe, in the same state
+    const gone = Object.values(state.relationships).flatMap((r) => r.tuples.filter(over).map((t) => t.ownPairLabel));
+    return withForgotten({ ...state, relationships }, gone, when);
 }
 /** When retainKept lets a probe go (the timer contract). */
 export function keptDeadlines(state) {
@@ -1114,7 +1133,7 @@ export function continuityParts(bound, limit) {
         ownRetries: [CONTINUITY_PROBE_TYPE],
         keepKeys: continuityKeys,
         tasks: { [CONTINUITY_PROBE_TYPE]: probeTask(bound, limit), [CONTINUITY_MAPPING_TYPE]: mappingTask(bound), [CONTINUITY_MAPPING_2_TYPE]: mapping2Task(bound) },
-        duties: { continuity: continuityDuty(bound) },
+        duties: { continuity: continuityDuty(bound), [RECOGNITION_DUTY]: recognitionDuty(bound) },
         acks: { [CONTINUITY_PROBE_TYPE]: probeAck, [CONTINUITY_MAPPING_TYPE]: mappingAck },
         failures: { [CONTINUITY_PROBE_TYPE]: probeFailed, [CONTINUITY_MAPPING_TYPE]: mappingFailed },
     };
