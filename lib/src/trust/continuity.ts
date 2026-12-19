@@ -286,6 +286,7 @@ import { emptyTuple } from '../state-builder.js'
 import { ADMISSION_BOUND, activeTuple, entryOf, liveRel, tupleByLabel } from './state.js'
 import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared } from './star.js'
 import { unite } from './unite.js'
+import { begun, recognitionOf, withOpened } from './recognition-holder.js'
 import type { Chained } from './unite.js'
 import { TASK_NAMESPACE } from '../task-uri.js'
 
@@ -299,6 +300,8 @@ export const KEPT_PROBE_MS = 90 * 86_400_000
 
 /** The testing module's command (./testing). */
 export const NEW_TUPLE = 'continuity.newTuple'
+/** The testing module's command that makes a holder keep the recognition register (./testing). */
+export const RECOGNITION_BEGIN = 'recognition.begin'
 
 const inc = (d: Dec): Dec => (BigInt(d) + 1n).toString()
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
@@ -351,6 +354,10 @@ const flowOpen = (t: Readonly<Tuple>): boolean =>
  *  an open flow still names (2300, 6200): their keys verify mac1 (6970)
  *  and issue it, so tick keeps them (engine keepKeys). */
 export function continuityKeys (state: Readonly<HolderState>): string[] {
+  // a holder that keeps the recognition register has no deactivated tuple yet (nothing unites), and no flow of
+  // 0.31 that names one: this names nothing for it. Which keys the rule needs is trust/recognition-keys.ts,
+  // with the step that first deactivates a tuple of such a holder
+  if (recognitionOf(state) !== null) return []
   const out = new Set<string>()
   let byLabel: Map<string, Tuple> | null = null       // every tuple by its own label, once per call
   for (const rel of Object.values(state.relationships)) {
@@ -446,14 +453,15 @@ export function openTuple (state: Readonly<HolderState>, i: NewTupleInput, rkid:
   }
   const duty: ContinuityDuty = { kind: 'continuity', v: 1, id: probeDutyId(i.ownPairLabel), relId: i.relId, tuple: i.ownPairLabel, step: 'probe' }
   return {
-    state: {
+    // a holder that keeps the recognition register enters the tuple there in this commit (R1)
+    state: withOpened({
       ...state,
       register: i.nonce === undefined ? withLabel(state.register, i.ownPairLabel) : withPairNonce(state.register, i.ownPairLabel, i.nonce),
       addresses: { ...state.addresses, keys: { ...state.addresses.keys, [rkid]: { label: i.ownPairLabel, lastShown: when } } },
       contacts: { ...state.contacts, [i.contactId]: contact },
       relationships: { ...state.relationships, [i.relId]: rel },
       entryOrder: { ...state.entryOrder, heads: [...state.entryOrder.heads, i.relId] },
-    },
+    }, i.ownPairLabel, when),
     events: [{ type: 'contact.added', contactId: i.contactId }],
     duties: [duty],
   }
@@ -915,7 +923,10 @@ function probeTask (bound: bigint, limit: number): TaskHandler<ProbeChunk, Probe
       // 6800: the counterpart anchors of the own prior-candidate set, never the fresh tuple's
       const inUnion = new Set(union)
       const matches: string[] = []
-      for (const pc of t.priorCandidates) {
+      // a holder that keeps the recognition register matches nothing here: the probe is kept as it completed
+      // (apply), and what it hits is read by the rule over the register, with the step that takes the mapping
+      // 0.2. No choice, no report and no mapping 0.1 ever follows from it
+      for (const pc of recognitionOf(st) !== null ? [] : t.priorCandidates) {
         if (pc.ownPairLabel === label || pc.counterpartAnchor === t.counterpartAnchor) continue
         for (const a of standsFor(pc)) {
           if (inUnion.has(await blindPrior(k, a, S))) { matches.push(pc.ownPairLabel); break }
@@ -979,6 +990,8 @@ interface MappingPlan {
 function mappingTask (bound: bigint): TaskHandler<ContinuityMapping, MappingPlan> {
   return {
     proof: 'absent',
+    // a holder that keeps the recognition register does not take the mapping 0.1: an unknown type, no ack
+    applies: (state) => recognitionOf(state) === null,
     // step 1 (6940): the schema and a calendar-valid issuedAt
     decode: (payload) => (continuityMappingOk(payload) ? payload as ContinuityMapping : refuse('malformed', 'RLTP-TRU-6940')),
     async prepare (ctx, doc, arrival) {
@@ -1123,5 +1136,15 @@ export const continuityTestModule: HolderModule = Object.freeze({
       },
       apply: (state: Readonly<HolderState>, prepared: { value: string }, input: NewTupleInput, when: Millis) => openTuple(state, input, prepared.value, when),
     } satisfies CommandDef<NewTupleInput, string>,
+    // the holder begins to keep the recognition register (trust/recognition-holder.ts `begun`): only on a fresh
+    // state; a state that keeps one already is left as it is
+    [RECOGNITION_BEGIN]: {
+      human: false,
+      apply: (state: Readonly<HolderState>): Applied => {
+        const next = begun(state)
+        if (next === null) throw new Error(`${RECOGNITION_BEGIN}: the state holds no register and is not a fresh one (a relationship, a contact, an outbox item, an effect or a duty)`)
+        return { state: next }
+      },
+    } satisfies CommandDef<unknown>,
   }),
 })
