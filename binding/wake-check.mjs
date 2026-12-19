@@ -101,7 +101,7 @@ async function check(doc, { task, answer = false, issuer, recipient, threadId })
 export const ENVELOPE = "https://trusttasks.org/binding/didcomm/0.1/envelope";
 /** Every reason a DIDComm message R was handed (with the DID that authenticated it and the
  *  unix second it arrived) is not a valid ring: the outer message (sender, `to` = R alone, type,
- *  `expires_time` after its arrival) and the document inside. */
+ *  a message id, `expires_time` after its arrival) and the document inside. */
 export async function checkRing({ from, message }, { mediatorDid, receiverDid, arrived }) {
   const why = [];
   if (!isObject(message)) return ["not a message"];
@@ -109,6 +109,7 @@ export async function checkRing({ from, message }, { mediatorDid, receiverDid, a
   if (message.from !== mediatorDid) why.push("from is not the mediator");
   if (!Array.isArray(message.to) || message.to.length !== 1 || message.to[0] !== receiverDid) why.push(`to ${show(message.to)}`);
   if (message.type !== ENVELOPE) why.push(`type ${show(message.type)}`);
+  if (typeof message.id !== "string" || message.id.length === 0) why.push("no message id");
   if (!Number.isInteger(message.expires_time) || message.expires_time <= arrived) why.push(`expires_time ${show(message.expires_time)}`);
   return [...why, ...(await checkDocument(message.body, { task: "ring", issuer: mediatorDid, recipient: receiverDid }))];
 }

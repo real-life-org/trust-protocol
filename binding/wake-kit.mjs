@@ -170,7 +170,7 @@ export class Party {
     const tap = {
       in: (data) => this.note({ kind: "in", qid: frameIdIn(data) }),
       out: (data) => this.note({ kind: "out", qid: frameIdOut(data) }),
-      httpOut: (url, body) => this.note({ kind: "http-out", url, qid: body == null ? null : frameIdOut(body) }),
+      httpOut: (url, body) => this.note({ kind: "http-out", url, qid: body == null ? null : frameIdOut(body), body: body == null ? null : typeof body === "string" ? body : b64uOf(new Uint8Array(body)) }),
       httpIn: (url, status) => this.note({ kind: "http-in", url, status }),
     };
     this.transport = localTransport(origin, { tap, ...(fetch ? { fetch } : {}), ...(W ? { WebSocket: W } : {}) });

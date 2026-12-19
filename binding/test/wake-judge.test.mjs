@@ -6,8 +6,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pack as tspPack } from "@openvtc/vti-tsp-js";
 import { pack as didcommPack, jwk } from "@openvtc/vti-didcomm-js";
-import { Party, newDidKey, newPeer2, signAuthentication, queueIdOf, T, until } from "../wake-kit.mjs";
-import { judgeQueueId, judgeRings, judgeOutcome } from "../wake-judge.mjs";
+import { Party, newDidKey, newPeer2, signAuthentication, queueIdOf, didHash, T, until } from "../wake-kit.mjs";
+import { judgeQueueId, judgeRings, judgeOutcome, settle, summary } from "../wake-judge.mjs";
 import { b64uOf } from "../../lib/dist/crypto.js";
 
 const seed = (n) => new Uint8Array(32).fill(n);
@@ -32,7 +32,8 @@ async function party(name, id) {
   await p.connect();
   return p;
 }
-const read = (p) => until(() => p.log.filter((e) => e.kind === "in").every((e) => p.log.some((x) => ["tsp", "didcomm", "unopened", "error"].includes(x.kind) && x.qid === e.qid)), 2000, 5);
+const readN = (p, q) => p.log.filter((x) => ["tsp", "didcomm", "unopened", "error"].includes(x.kind) && x.qid === q).length;
+const read = (p) => until(() => p.log.filter((e) => e.kind === "in").every((e) => readN(p, e.qid) >= p.log.filter((x) => x.kind === "in" && x.qid === e.qid).length), 2000, 5);
 /** Hand a frame in at the socket and wait until the library has read it. */
 async function handIn(p, text) { p.session.ws.onmessage({ data: text }); await read(p); }
 const tspFrom = async (sender, to, payload) => b64uOf((await tspPack(te.encode(payload), sender.did, to.did, { senderSigningKey: sender.edSecret, receiverEncryptionKey: to.xPub })).bytes);
@@ -68,6 +69,7 @@ test("outcome: what contradicts it fails", async () => {
     "an answer where a refusal is expected": { after: [tspAnswer({})], want: { refusal: "e.p.proofInvalid" } },
     "another code": { after: [(q) => refusal(q, "e.p.expired")], want: { refusal: "e.p.proofInvalid" } },
     "a refusal where an answer is expected": { after: [(q) => refusal(q, "e.p.proofInvalid")] },
+    "the answer's id is its request's": { after: [tspAnswer({}, { id: "urn:uuid:q1" })] },
     "its id used by another document": { after: [tspAnswer({}), async (q) => tspFrom(MED, A_ID, JSON.stringify(await answerTo(await request("urn:uuid:q2"), {}, { id: `urn:uuid:ans-${q.id}` })))] },
   };
   for (const [what, f] of Object.entries(faults)) {
@@ -107,6 +109,7 @@ test("rings: a pickup status and a ring as the mediator sends them pass", async 
 test("rings: each departure fails", async () => {
   const faults = {
     "to names another DID": ringMsg({ outer: { to: [A_ID.did] } }),
+    "no message id": ringMsg({ outer: { id: undefined } }),
     "expires_time long past": ringMsg({ outer: { expires_time: 1 } }),
     "payload.ext": ringMsg({ doc: { ...RING, payload: { ...RING.payload, ext: { "org.example": { sender: A_ID.did } } } } }),
     "payload.count": ringMsg({ doc: { ...RING, payload: { ...RING.payload, count: 2 } } }),
@@ -127,8 +130,8 @@ test("rings: two different rings with one document id fail", async () => {
   assert.equal(v.status, "fail", v.lines.join(" | "));
 });
 
-test("rings: no ring, or a frame that was never read, is open", async () => {
-  assert.equal((await rings([STATUS])).status, "open");
+test("rings: how many rings came is not judged; a frame that was never read is open", async () => {
+  assert.equal((await rings([STATUS])).status, "pass", "no ring: the count is an observation");
   assert.equal((await rings([ringMsg()], ["{\"not\":\"a jwe\"}"])).status, "open");
 });
 
@@ -139,13 +142,15 @@ async function queueId({ readings, mail = 1, other = false } = {}) {
   const B = await party("B", B_ID);
   B.peers.set(A_ID.did, (await import("../wake-kit.mjs")).keysOf(A_ID.did).edPub);
   if (mail) await handIn(B, other ? await tspFrom(A_ID, B_ID, "carried") : b64uOf(inner.bytes));
-  readings ??= [{ key: `MSG:${predicted}:b`, state: "present" }];
-  return judgeQueueId({ readings, log: B.log, sender: A_ID.did, predicted });
+  const key = `MSG:${predicted}:${await didHash(B_ID.did)}`;
+  readings = typeof readings === "function" ? readings(key) : readings ?? [{ key, state: "present" }];
+  return judgeQueueId({ readings, log: B.log, sender: A_ID.did, recipient: B_ID.did, predicted });
 }
 
 test("queue id: in the store and handed under the predicted id passes; contradictions fail; gaps are open", async () => {
   assert.equal((await queueId()).status, "pass");
-  assert.equal((await queueId({ readings: [{ key: "k", state: "absent" }] })).status, "fail", "not in the store");
+  assert.equal((await queueId({ readings: (key) => [{ key, state: "absent" }] })).status, "fail", "not in the store");
+  assert.equal((await queueId({ readings: (key) => [{ key: key.replace(/:[0-9a-f]+$/, ":" + "0".repeat(64)), state: "present" }] })).status, "fail", "another key read");
   assert.equal((await queueId({ other: true })).status, "fail", "handed under another id");
   assert.equal((await queueId({ readings: [{ key: "k", state: "failed", why: "x" }] })).status, "open", "reading failed");
   assert.equal((await queueId({ readings: [{ key: "k", state: "present" }, { key: "k", state: "absent" }] })).status, "open", "read twice");
@@ -171,5 +176,26 @@ test("rings: a frame handed over but not yet read when judged is open", async ()
   R.session.ws.onmessage({ data: await didcommFrom(R_ID, await ringMsg({ doc: { ...RING, id: "urn:uuid:r2" } })) });
   const v = await judgeRings({ log: R.log, logs: logsOf(R), mediatorDid: MED.did, receiverDid: R_ID.did });
   assert.equal(v.status, "open", v.lines.join(" | "));
-  assert.ok(v.lines.some((l) => l.includes("never read")));
+  assert.ok(v.lines.some((l) => /came in 1×, read 0×/.test(l)), v.lines.join(" | "));
+});
+
+test("rings: each arrival is checked at its own time: the same frame again after its expires_time fails", async () => {
+  const R = await party("R", R_ID);
+  const frame = await didcommFrom(R_ID, await ringMsg({ outer: { expires_time: Math.floor(Date.now() / 1000) + 1 } }));
+  await handIn(R, frame);
+  await new Promise((r) => setTimeout(r, 2100));
+  await handIn(R, frame);
+  const v = await judgeRings({ log: R.log, logs: logsOf(R), mediatorDid: MED.did, receiverDid: R_ID.did });
+  assert.equal(v.status, "fail", v.lines.join(" | "));
+});
+
+test("a case's statements: announced and not reached is open, judged and not announced fails, and the exit says so", () => {
+  const pass = { status: "pass", lines: [] };
+  assert.deepEqual(settle(["a", "b"], new Map([["a", pass]]), "it stopped").map((v) => v.status), ["pass", "open"]);
+  assert.deepEqual(settle(["a"], new Map(), null).map((v) => v.status), ["open"]);
+  assert.deepEqual(settle(["a"], new Map([["a", pass], ["x", pass]]), null).map((v) => v.status), ["pass", "fail"]);
+  assert.equal(summary(["pass", "open"]).exit, 3);
+  assert.equal(summary(["pass", "fail", "open"]).exit, 1);
+  assert.equal(summary(["pass"]).exit, 0);
+  assert.equal(summary([]).exit, 2);
 });

@@ -392,7 +392,7 @@ evidence is missing or ambiguous):
 | Statement | Cases | Evidence |
 |---|---|---|
 | The queue id A computes before sending, `hex(SHA-256(UTF-8(base64url(inner TSP bytes))))`, is the key the mediator stores the message under for B, and B is handed the message under that id. | `qid.routed`, `qid.direct` (M1), `qid.routed.M2` | one reading of `MSG:<id>:<hash of B>` in the mediator's Redis (present, absent, or a failed reading), and B's record |
-| Every DIDComm message R is handed is a valid ring or a valid pickup status. A ring is valid in its outer message (authenticated sender the mediator, `to` R alone, the envelope type, `expires_time` after its arrival) and in its document. Nothing R was handed went unread. | the same | R's record |
+| Every DIDComm message R is handed, at each arrival, either passes the ring checks or passes the status checks, and every arrival was read. Ring checks: the outer message (authenticated sender the mediator, `from` the mediator, `to` R alone, the envelope type, a message id, `expires_time` after that arrival) and the document (schema, profile, proof, parties). Status checks, for a message of the pickup status type: authenticated sender the mediator, a body with no member beyond the status members, `recipient_did` R, `live_delivery` a boolean. They show no more than that. | the same | R's record |
 | Each proof case's request, written to the socket once, has exactly one answer, arrived after the write, which is the answer document or the refusal code expected. | `proof.set.*`, `proof.request.*` | the requester's record |
 
 **Observed, with limits, not judged:**
@@ -404,8 +404,9 @@ evidence is missing or ambiguous):
   can fall into the next one's range; the receiver's record starts when the
   frame reaches its socket; the client library drops a TSP frame it has
   already handed over before our code sees it again.
-- The mediator's counters, its answers to the wrong ids, the pickup status
-  of every connection.
+- How many rings R received, and the content of each pickup status beyond
+  the status checks (for instance its counts). Also the mediator's counters
+  and its answers to the wrong ids.
 - That no relay was observed. Relaying is not switched off: both composes
   keep `ENABLE_INTER_MEDIATOR_RELAY` as in production.
 
@@ -487,7 +488,7 @@ the running mediator's log.
 | Statement | Case | Result |
 |---|---|---|
 | queue id | `qid.routed`, `qid.direct`, `qid.routed.M2` | pass |
-| rings | `qid.routed`, `qid.direct`, `qid.routed.M2` | pass; one ring per case, and the pickup statuses, all valid |
+| rings | `qid.routed`, `qid.direct`, `qid.routed.M2` | pass: every arrival at R passed the ring checks or the status checks |
 | outcome | `proof.request.valid` | answered `{}` |
 | outcome | `proof.request.none` | refused `e.p.proofRequired` |
 | outcome | `proof.request.wrongSig`, `.assertionMethod` | refused `e.p.proofInvalid` |
@@ -497,6 +498,8 @@ the running mediator's log.
 | outcome | `proof.set.*` in `enforce` | refused: a wrong signature, another issuer, an old document, with the same codes; answered: no proof, `assertionMethod` |
 
 **Observed, not judged.** In each run and each of the three `qid` cases:
+
+- one ring at R in all;
 
 - no ring in the ranges of the three wrong ids, and one ring for B's handle
   in the range of the predicted id;
@@ -586,9 +589,12 @@ In `guest.accountless`, G deposits for B at M2. F is a `did:peer:2` that is
 not G and has no login at M2 on record. F names G's queue id in a request
 without a session, first over TSP, while the id is still unspent, then as
 authcrypted DIDComm: a second request naming the same queue id, with a
-document id and proof of its own. Both go to M2's `/inbound`, and sender, receiver,
-document id and queue id are recorded as written. Judged: B's queue id, and
-the validity of every message R is handed.
+document id and proof of its own. Both go to M2's `/inbound`. The transport
+logs each body exactly as sent. Sender and receiver are read from that body
+(the TSP envelope; the JWE's sender and recipient key ids). Document id and
+queue id are sealed inside it: they are details of the generated request.
+Judged: B's queue id, and that every message R is handed passes the ring or
+status checks.
 
 Results, 18 December 2026, two full runs on restarted mediators:
 
@@ -597,8 +603,13 @@ Results, 18 December 2026, two full runs on restarted mediators:
 | `guest.peer2`, `guest.didkey` | queue id pass, rings pass | the same DID at both logins; A had no account at M2 before its login and has one after (role 0, `ACLS 0x159`, the compose's `GLOBAL_DEFAULT_ACL`); no ring for the three wrong ids, one ring for B's handle for the predicted id |
 | `guest.accountless` | queue id pass, rings pass | over TSP: HTTP 401 and no ring in its range; over DIDComm: HTTP 200 and one ring for B's handle; F has no account at M2 afterwards; the answer to F's DIDComm request is not observed, because no receiving path is set up |
 
-So a party that did not deposit a TSP message rang for it by naming its
-queue id. Holding the id is the binding (rule 3 above).
+What was observed: one ring for B's handle in the range after F's DIDComm
+request, and none in the range after its TSP request. That holding a TSP
+message's queue id is enough to ring for it is the mediator's source
+([`request.rs`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-mediator/src/wake/request.rs#L290-L294):
+a stored envelope that names no sender binds by the id alone,
+[lines 352–362](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-mediator/src/wake/request.rs#L352-L362)).
+It is not a judged result of this bench.
 
 That the wire carries the guest case does not mean the app can: the
 delivery adapter wants one carrier for both sides
