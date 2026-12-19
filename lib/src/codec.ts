@@ -550,6 +550,13 @@ const pairLabel: V = (x, p) => {
   const s = x as string
   if (s.length === 0 || s in Object.prototype || s.includes('+')) fail(p, RG + 'a pair label expected: non-empty, no "+", no name a plain object inherits')
 }
+/** a document as the register names it (pair-register.ts `str`): non-empty, no name a plain object inherits. Its
+ *  events find a document by this name; one they cannot read would stay with Delivery for ever */
+const docName: V = (x, p) => {
+  str(x, p)
+  const s = x as string
+  if (s.length === 0 || s in Object.prototype) fail(p, RG + 'a document name expected: non-empty, no name a plain object inherits')
+}
 /** a non-empty string */
 const filledStr: V = (x, p) => { str(x, p); if ((x as string).length === 0) fail(p, 'a non-empty string expected') }
 /** a non-empty array used as a sorted set of strings */
@@ -559,7 +566,7 @@ const pairRecord = obj({
   by: lit('hit', 'verified', 'carried'),
   held: nullable(obj({ revision: (x, p) => { if (typeof x !== 'string' || !/^[1-9][0-9]{0,17}$/.test(x)) fail(p, 'a revision expected (1 to 18 digits, no leading zero)') }, body: str })),
   answered: nullable(millis),
-  out: obj({ artifact: filledStr, docs: set(str), flight: nullable(str), tried: nullable(millis) }),
+  out: obj({ artifact: filledStr, docs: set(docName), flight: nullable(str), tried: nullable(millis) }),
   redeliver: lit('none', 'union', 'head-change'),
   woke: nullable(millis),
   wakeAt: nullable(millis),
