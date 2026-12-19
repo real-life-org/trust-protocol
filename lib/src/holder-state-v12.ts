@@ -144,7 +144,7 @@ export type HolderStateV12 = {
   logins: {
     services: Record<string, LoginServiceV12>
   }
-  /** EXPERIMENTAL. The stock of the person's own devices' records (own/holder.ts): records by id (or raw:<digest> for a version this library does not read), original envelopes by their hash, acknowledgements by their digest. Nothing here is a judgement: how the records stand to each other is derived from the stock. */
+  /** EXPERIMENTAL. The stock of the person's own devices' records (own/holder.ts): records by id (or raw:<digest> for a version this library does not read), original envelopes by their hash, acknowledgements by their digest, and why each adopted outbox item stands. Nothing here is a judgement: how the records stand to each other, and which document is bound to which act, is derived from the stock. */
   own: {
     records: Record<string, OwnStoredV12>
     envelopes: Record<string, {
@@ -152,6 +152,7 @@ export type HolderStateV12 = {
       at: MillisV12
     }>
     acks: Record<string, OwnAckV12>
+    adoptions: Record<string, OwnAdoptionV12>
   }
 }
 
@@ -767,6 +768,7 @@ export type EventV12 = ({
   digest: string
   record: string
   assigned: boolean
+  adopted: boolean
 }) | ({
   type: "group.joining"
   eventId: string
@@ -1098,19 +1100,28 @@ export type LoginServiceV12 = {
   identity: LoginIdentityV12
 }
 
-/** one record of the profile x-own-log as it was handed in: the whole signed original in its canonical form (raw), its profile version, when it came, and, for a sent record, when this holder adopted the document it names (filed; once) */
+/** one record of the profile x-own-log as it was handed in: the whole signed original in its canonical form (raw), its profile version, and when it came. Kept under its id where it stands by itself, or under raw:<digest of raw> where it is of a version this library does not read (it then grounds nothing) */
 export type OwnStoredV12 = {
   raw: string
   v: string
   at: MillisV12
-  filed?: MillisV12
 }
 
-/** a verified acknowledgement of the counterpart for a document a stored sent record names; the fact stays whatever becomes of the document's assignment to an act */
+/** a verified acknowledgement of the counterpart for a document this holder had adopted from the stock; the fact stays whatever becomes of the document's assignment to an act. It names what it was judged on (the document ref, the thread, the own receive key id, the issuer, the counterpart key, the form of its proof) and keeps the document itself */
 export type OwnAckV12 = {
   ref: string
   threadId: string
   rkid: string
   issuer: string
+  keyAgreement: string
+  form: "mac" | "signed"
   at: MillisV12
+  doc: { [k: string]: Json }
 }
+
+/** why an adopted outbox item stands, by the document's digest: the sent record of the stock it was adopted for, or legacy: adopted before the holder kept a stock (codec 10, 11), never matched to a record. An entry whose outbox item is gone says the holder finished with the document */
+export type OwnAdoptionV12 = ({
+  record: string
+}) | ({
+  legacy: true
+})

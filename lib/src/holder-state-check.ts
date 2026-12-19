@@ -37,7 +37,7 @@ export type ContactMembersMatch = SameKeys<ContactOf<HolderState>, ContactOf<Hol
 const contacts: ContactMembersMatch = true
 void contacts
 
-// The same for a stored record of the own devices' stock (codec 12), whose `filed` is optional.
+// The same for a stored record of the own devices' stock (codec 12).
 type OwnStoredOf<S> = S extends { own: { records: Record<string, infer R> } } ? R : never
 export type OwnStoredMembersMatch = SameKeys<OwnStoredOf<HolderState>, OwnStoredOf<HolderStateV12>>
 const stored: OwnStoredMembersMatch = true

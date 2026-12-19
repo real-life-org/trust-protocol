@@ -95,11 +95,12 @@ export type HolderEvent = EventBase & (
   /** a message accepted into the inbox (4.5), by its inbox id; the contact
    *  of the relationship it arrived on */
   | { type: 'message.received', contactId: string, inboxId: string }
-  /** the own devices' stock (own/holder.ts; experimental): the document a
-   *  sent record names is assigned to an act of an admitted device and
-   *  adopted (`assigned: true`), or an assignment that held lost its
-   *  ground (a contradicting record or admission arrived) and is withdrawn */
-  | { type: 'own.assignment', digest: string, record: string, assigned: boolean }
+  /** the own devices' stock (own/holder.ts; experimental): how a sent
+   *  record stands changed. `assigned`: the stock assigns its document to
+   *  one act of an admitted device, or no longer (a contradicting record or
+   *  admission arrived, or one that resolved a contradiction); `adopted`:
+   *  an adopted outbox item stands for it now */
+  | { type: 'own.assignment', digest: string, record: string, assigned: boolean, adopted: boolean }
   // ── shared-connect 0.1 (shared-connect-holder.ts): one enactment by its id (the link handle) ──
   /** the code this side shows is written: the inviter's link, under whose `did` it listens; or, after
    *  `sharedconnect.back`, the responder's back-code (in `link`) */

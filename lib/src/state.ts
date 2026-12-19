@@ -951,21 +951,32 @@ export function heldOf (item: Readonly<OutboxItem>): boolean {
  *  signed original in its canonical form. Kept where it stands by itself
  *  (form, community, signature), under its id; or, of a version this
  *  library does not read, under `raw:<digest of raw>`: such a one grounds
- *  nothing. `filed`: when this holder adopted the document a sent record
- *  names, once; a document is filed once, also after its outbox item is
- *  retained away. */
-export interface OwnStored { raw: string, v: string, at: Millis, filed?: Millis }
-/** A verified acknowledgement of the counterpart for a document a stored
- *  sent record names: the fact stays, whatever becomes of the assignment
- *  of that document to an act. By the acknowledgement's digest. */
-export interface OwnAck { ref: string, threadId: string, rkid: string, issuer: string, at: Millis }
+ *  nothing. */
+export interface OwnStored { raw: string, v: string, at: Millis }
+/** A verified acknowledgement of the counterpart for a document this
+ *  holder had adopted from the stock: the fact stays, whatever becomes of
+ *  the assignment of that document to an act. By the acknowledgement's
+ *  digest. It names what it was judged on: the document (`ref`), the
+ *  thread, the own receive key id, the issuer, the counterpart key and the
+ *  form of its proof, and it keeps the document itself. */
+export interface OwnAck { ref: string, threadId: string, rkid: string, issuer: string, keyAgreement: string, form: 'mac' | 'signed', at: Millis, doc: JsonObject }
+/** Why an adopted outbox item stands, by the document's digest: the sent
+ *  record of the stock it was adopted for, or `legacy`: adopted before the
+ *  holder kept a stock (codec 10, 11), with no record, and never matched to
+ *  one. Every adopted outbox item has an entry. An entry of a record whose
+ *  outbox item is gone says the holder finished with that document (it
+ *  retained the terminal item away): it is not filed again while that
+ *  record grounds it. An adoption that loses its ground loses its entry. */
+export type OwnAdoption = { record: string } | { legacy: true }
 /** The stock: records and original envelopes (by `envelopeHash`) stay as
  *  they came; nothing here is a judgement. How the records stand to each
- *  other is derived from the stock whenever it is asked (own-log `relate`). */
+ *  other, and which document is bound to which act, is derived from the
+ *  stock whenever it is asked (own-log `relate`, own/holder.ts `ownBindings`). */
 export interface OwnState {
   records: Record<string, OwnStored>
   envelopes: Record<string, { envelope: Envelope, at: Millis }>
   acks: Record<string, OwnAck>
+  adoptions: Record<string, OwnAdoption>
 }
 
 /** Whether an adopted item (OutboxItem.adopted) stands as one can: it was
@@ -1008,7 +1019,7 @@ export function emptyState (codec: number): HolderState {
     encounter: { challenges: {}, records: {}, introductions: {}, offers: {}, designators: {}, declarations: {} },
     sharedConnect: { enactments: {} },
     logins: { services: {} },
-    own: { records: {}, envelopes: {}, acks: {} },
+    own: { records: {}, envelopes: {}, acks: {}, adoptions: {} },
     joining: { preludes: {}, invites: {}, surfaced: [], declined: [] },
     messages: { blocked: [], rates: {}, ready: [], records: {}, inbox: {} },
   }

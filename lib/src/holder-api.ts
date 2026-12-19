@@ -128,7 +128,7 @@ import { MEMBERSHIP_COMMANDS, localAccess, membershipModule } from './membership
 import { provenanceOf } from './membership/replica.js'
 import { INTRODUCTION_COMMANDS, introductionModule } from './introduction/holder.js'
 import { MESSAGE_COMMANDS, messageModule } from './message/holder.js'
-import { ownModule, ownSentView, OWN_COMMANDS, type OwnSentView } from './own/holder.js'
+import { boundPieces, ownModule, ownSentView, OWN_COMMANDS, type OwnSentView } from './own/holder.js'
 import type { Json } from './core.js'
 import { b64uOf } from './core.js'
 import { contactView, contactsView, deliveryStatusView, groupsView, inboxView, pendingJoinsView, profileView, promptsView } from './views.js'
@@ -463,7 +463,12 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
     sendMessage: (contactId: string, text: string, o: HumanActOptions & { replyTo?: string }) =>
       human(MESSAGE_COMMANDS.send, o?.replyTo === undefined ? { contactId, text } : { contactId, text, replyTo: o.replyTo }, o),
     takeMessages: (ids: string[], o: { when: Millis }) => engine.act(MESSAGE_COMMANDS.take, { ids }, o?.when as Millis),
-    takeOwn: (pieces: { records?: readonly unknown[], envelopes?: readonly unknown[] }, o: { when: Millis }) => engine.act(OWN_COMMANDS.take, pieces, o?.when as Millis),
+    takeOwn: (pieces: { records?: readonly unknown[], envelopes?: readonly unknown[] }, o: { when: Millis }) => {
+      // bound here, piece by piece and before the engine reads the whole: one bad piece is that piece's
+      let bound: ReturnType<typeof boundPieces>
+      try { bound = boundPieces(pieces) } catch (e) { return Promise.reject(e) }
+      return bound === 'own-too-many' ? Promise.resolve({ ok: false as const, code: 'own-too-many' as const }) : engine.act(OWN_COMMANDS.take, bound, o?.when as Millis)
+    },
     ownSent: async () => ownSentView(await read()),
     block: (contactId: string, o: ContactActOptions) => human(MESSAGE_COMMANDS.block, { contactId, blocked: true, ...mark(o) }, o),
     unblock: (contactId: string, o: ContactActOptions) => human(MESSAGE_COMMANDS.block, { contactId, blocked: false, ...mark(o) }, o),

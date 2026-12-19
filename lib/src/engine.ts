@@ -355,8 +355,10 @@ export interface Applied {
   outbound?: OutboundDraft[]
   /** documents another device of the same person sealed and handed out:
    *  the engine files each in the outbox as `adopted` (state.ts) and never
-   *  hands it out, in this result or later. Not journaled with the act. */
-  adopted?: OutboundDraft[]
+   *  hands it out, in this result or later. Not journaled with the act.
+   *  `acknowledged`: the counterpart's acknowledgement of it is held as a
+   *  fact already; the item is filed as delivered. */
+  adopted?: Array<OutboundDraft & { acknowledged?: true }>
   /** adopted documents whose ground is gone (own/holder.ts): the engine
    *  takes each out of the outbox, whatever its state. Only an adopted item
    *  can be named; an own document never leaves this way. */
@@ -1415,7 +1417,8 @@ class HolderEngine implements Engine {
         if (o.expiresAt !== undefined && (!Number.isSafeInteger(o.expiresAt) || o.expiresAt <= at)) throw new Error(`engine: adopted ${o.digest} expires at ${o.expiresAt}, not after ${at}`)
         outbox[o.digest] = {
           type: o.type, threadId: o.threadId, recipient: o.recipient, envelope: o.envelope, attempt: 1,
-          history: [{ status: 'submitted', at, attempt: 1 }],
+          // (one whose acknowledgement the holder holds as a fact already is filed as delivered)
+          history: [{ status: 'submitted', at, attempt: 1 }, ...(o.acknowledged === true ? [{ status: 'delivered' as const, at, late: false }] : [])],
           ...(o.expiresAt !== undefined ? { expiresAt: o.expiresAt } : {}),
           adopted: true,
         }

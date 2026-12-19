@@ -671,7 +671,7 @@
     },
     "own": {
       "type": "object",
-      "description": "EXPERIMENTAL. The stock of the person's own devices' records (own/holder.ts): records by id (or raw:<digest> for a version this library does not read), original envelopes by their hash, acknowledgements by their digest. Nothing here is a judgement: how the records stand to each other is derived from the stock.",
+      "description": "EXPERIMENTAL. The stock of the person's own devices' records (own/holder.ts): records by id (or raw:<digest> for a version this library does not read), original envelopes by their hash, acknowledgements by their digest, and why each adopted outbox item stands. Nothing here is a judgement: how the records stand to each other, and which document is bound to which act, is derived from the stock.",
       "properties": {
         "records": {
           "type": "object",
@@ -703,12 +703,19 @@
           "additionalProperties": {
             "$ref": "#/$defs/OwnAck"
           }
+        },
+        "adoptions": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/OwnAdoption"
+          }
         }
       },
       "required": [
         "records",
         "envelopes",
-        "acks"
+        "acks",
+        "adoptions"
       ],
       "additionalProperties": false
     }
@@ -3749,6 +3756,9 @@
             },
             "assigned": {
               "type": "boolean"
+            },
+            "adopted": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -3757,7 +3767,8 @@
             "commitSeq",
             "digest",
             "record",
-            "assigned"
+            "assigned",
+            "adopted"
           ],
           "additionalProperties": false
         },
@@ -5301,7 +5312,7 @@
     },
     "OwnStored": {
       "type": "object",
-      "description": "one record of the profile x-own-log as it was handed in: the whole signed original in its canonical form (raw), its profile version, when it came, and, for a sent record, when this holder adopted the document it names (filed; once)",
+      "description": "one record of the profile x-own-log as it was handed in: the whole signed original in its canonical form (raw), its profile version, and when it came. Kept under its id where it stands by itself, or under raw:<digest of raw> where it is of a version this library does not read (it then grounds nothing)",
       "properties": {
         "raw": {
           "type": "string"
@@ -5310,9 +5321,6 @@
           "type": "string"
         },
         "at": {
-          "$ref": "#/$defs/Millis"
-        },
-        "filed": {
           "$ref": "#/$defs/Millis"
         }
       },
@@ -5325,7 +5333,7 @@
     },
     "OwnAck": {
       "type": "object",
-      "description": "a verified acknowledgement of the counterpart for a document a stored sent record names; the fact stays whatever becomes of the document's assignment to an act",
+      "description": "a verified acknowledgement of the counterpart for a document this holder had adopted from the stock; the fact stays whatever becomes of the document's assignment to an act. It names what it was judged on (the document ref, the thread, the own receive key id, the issuer, the counterpart key, the form of its proof) and keeps the document itself",
       "properties": {
         "ref": {
           "type": "string"
@@ -5339,8 +5347,20 @@
         "issuer": {
           "type": "string"
         },
+        "keyAgreement": {
+          "type": "string"
+        },
+        "form": {
+          "enum": [
+            "mac",
+            "signed"
+          ]
+        },
         "at": {
           "$ref": "#/$defs/Millis"
+        },
+        "doc": {
+          "type": "object"
         }
       },
       "required": [
@@ -5348,9 +5368,41 @@
         "threadId",
         "rkid",
         "issuer",
-        "at"
+        "keyAgreement",
+        "form",
+        "at",
+        "doc"
       ],
       "additionalProperties": false
+    },
+    "OwnAdoption": {
+      "description": "why an adopted outbox item stands, by the document's digest: the sent record of the stock it was adopted for, or legacy: adopted before the holder kept a stock (codec 10, 11), never matched to a record. An entry whose outbox item is gone says the holder finished with the document",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "record": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "record"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "legacy": {
+              "const": true
+            }
+          },
+          "required": [
+            "legacy"
+          ],
+          "additionalProperties": false
+        }
+      ]
     }
   }
 }
