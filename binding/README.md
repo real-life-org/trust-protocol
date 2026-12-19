@@ -585,7 +585,8 @@ M2 are observed. There are two identity forms:
 In `guest.accountless`, G deposits for B at M2. F is a `did:peer:2` that is
 not G and has no login at M2 on record. F names G's queue id in a request
 without a session, first over TSP, while the id is still unspent, then as
-authcrypted DIDComm. Both go to M2's `/inbound`, and sender, receiver,
+authcrypted DIDComm: a second request naming the same queue id, with a
+document id and proof of its own. Both go to M2's `/inbound`, and sender, receiver,
 document id and queue id are recorded as written. Judged: B's queue id, and
 the validity of every message R is handed.
 
