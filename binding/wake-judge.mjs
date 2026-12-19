@@ -22,6 +22,37 @@ const verdict = (fails, opens, lines = []) => ({ status: fails.length ? "fail" :
 const ingressOf = (log, qid) => log.filter((e) => e.kind === "in" && e.qid === qid);
 const READ = new Set(["tsp", "didcomm", "unopened", "error"]);
 
+/**
+ * The one pairing of arrivals and readings: the n-th reading of a frame belongs to its n-th
+ * arrival at the socket. `arrivalOf(e)` is a reading's own arrival (or none on record);
+ * `unread` lists the frames that came in more often than they were read, with `read` the number
+ * of readings (0: never read, its content unknown; more: the same bytes again, which the client
+ * library hands over only once for a TSP frame).
+ */
+export function pairing(log) {
+  const count = new Map(), arrival = new Map();
+  for (const e of log) {
+    if (!READ.has(e.kind) || e.qid === undefined) continue;
+    const n = count.get(e.qid) ?? 0;
+    count.set(e.qid, n + 1);
+    arrival.set(e, ingressOf(log, e.qid)[n] ?? null);
+  }
+  const unread = [];
+  for (const q of new Set(log.filter((x) => x.kind === "in").map((x) => x.qid))) {
+    const came = ingressOf(log, q).length, read = count.get(q) ?? 0;
+    if (came > read) unread.push({ qid: q, came, read });
+  }
+  return { arrivalOf: (e) => arrival.get(e) ?? null, unread };
+}
+/** Frames of a party that came in and were never read: their content is unknown, so a judgement that
+ *  rests on that party's record stays open. Repeats of bytes already read are only reported. */
+function unreadOpens(log, opens, lines) {
+  for (const u of pairing(log).unread) {
+    if (u.read === 0) opens.push(`frame ${u.qid.slice(0, 12)} came in ${u.came}× and was never read`);
+    else lines.push(`frame ${u.qid.slice(0, 12)} came in ${u.came}×, read ${u.read}× (the same bytes again)`);
+  }
+}
+
 /** Every document id that two different documents of the case use, sent or received. */
 export function reusedIds(logs) {
   const byId = new Map();
@@ -50,7 +81,9 @@ export async function judgeQueueId({ readings, log: live, sender, recipient, pre
   if (qids.some((q) => q !== predicted)) fails.push(`B was handed A's mail under ${show(qids)}, predicted ${predicted}`);
   else if (qids.length === 0) opens.push("B was not seen handed A's mail");
   else if (ingressOf(log, predicted).length === 0) opens.push("B's socket did not record the frame it read");
-  return verdict(fails, opens);
+  const lines = [];
+  unreadOpens(log, opens, lines);
+  return verdict(fails, opens, lines);
 }
 
 /** A pickup status as the mediator writes it (message_pickup.rs): from it, for this receiver, nothing else. */
@@ -69,12 +102,10 @@ export async function judgeRings({ log: live, logs: all, mediatorDid, receiverDi
   const { log, logs } = snapshot(live, all);
   const fails = [], opens = [], lines = [];
   const reused = reusedIds(logs);
-  const reads = new Map();   // the n-th reading of a frame belongs to the n-th time it came in
+  const pairs = pairing(log);
   for (const e of log.filter((x) => READ.has(x.kind))) {
     if (e.kind !== "didcomm") { opens.push(`${e.kind} at the receiver: ${show(e.why ?? e.message)}`); continue; }
-    const n = reads.get(e.qid) ?? 0;
-    reads.set(e.qid, n + 1);
-    const arrived = ingressOf(log, e.qid)[n];
+    const arrived = pairs.arrivalOf(e);
     if (!arrived) { opens.push(`message ${e.qid.slice(0, 12)} read without its frame on record`); continue; }
     if (e.message?.type === PICKUP_STATUS) {
       const why = checkStatus(e, { mediatorDid, receiverDid });
@@ -85,28 +116,28 @@ export async function judgeRings({ log: live, logs: all, mediatorDid, receiverDi
     if (reused.has(e.message?.body?.id)) why.push("its document id is used by another document");
     if (why.length) fails.push(`ring ${show(e.message?.body?.id)}: ${why.join("; ")}`);
   }
-  // each arrival is read once: a frame that came in more often than it was read is open
-  for (const q of new Set(log.filter((x) => x.kind === "in").map((x) => x.qid))) {
-    const came = ingressOf(log, q).length, readN = log.filter((x) => READ.has(x.kind) && x.qid === q).length;
-    if (came > readN) opens.push(`frame ${q.slice(0, 12)} came in ${came}×, read ${readN}×`);
-  }
+  // a ring is checked at each arrival (its expiry depends on it), and every DIDComm arrival is
+  // read: any arrival without its reading is open
+  for (const u of pairs.unread) opens.push(`frame ${u.qid.slice(0, 12)} came in ${u.came}×, read ${u.read}×`);
   return verdict(fails, opens, lines);
 }
 
 /** `want`: "uniform" (#response, {}), { set: boolean } (#response), or { refusal: code }. */
 export async function judgeOutcome({ log: live, logs: all, request, want, mediatorDid }) {
   const { log, logs } = snapshot(live, all);
-  const fails = [], opens = [];
+  const fails = [], opens = [], lines = [];
+  // the verdict on an answer waits for every frame the requester was handed: one never read may be another answer
+  unreadOpens(log, opens, lines);
   const sent = log.filter((e) => e.kind === "sent" && e.docId === request.id);
   if (sent.length !== 1) return verdict(sent.length ? [`the request was sent ${sent.length}×`] : [], sent.length ? [] : ["the request was not seen sent"]);
   const out = log.filter((e) => e.kind === "out" && e.qid === sent[0].frame);
   if (out.length !== 1) return verdict(out.length > 1 ? [`its frame was written ${out.length}×`] : [], out.length ? [] : ["its frame was not seen written"]);
   const answers = log.filter((e) => (e.kind === "tsp" && e.doc?.threadId === request.id) || (e.kind === "didcomm" && e.message?.pthid === request.id));
   const distinct = [...new Map(answers.map((e) => [e.qid, e])).values()];
-  if (distinct.length === 0) return verdict([], ["no answer seen"]);
-  if (distinct.length > 1) return verdict([`${distinct.length} different answers`], []);
+  if (distinct.length === 0) return verdict([], [...opens, "no answer seen"], lines);
+  if (distinct.length > 1) return verdict([`${distinct.length} different answers`], opens, lines);
   const [a] = distinct;
-  const arrived = ingressOf(log, a.qid)[0];
+  const arrived = pairing(log).arrivalOf(a);
   if (!arrived) opens.push("the answer's frame is not on record");
   else if (arrived.seq < out[0].seq) fails.push("the answer arrived before the request was written");
   if (reusedIds(logs).has(a.doc?.id ?? a.message?.id)) fails.push("the answer's id is used by another document");
@@ -124,7 +155,7 @@ export async function judgeOutcome({ log: live, logs: all, request, want, mediat
     if (task === "set" && a.doc.payload?.wakeCapable !== want.set) why.push(`wakeCapable ${show(a.doc.payload?.wakeCapable)}`);
     if (why.length) fails.push(why.join("; "));
   }
-  return verdict(fails, opens, [`answered ${(arrived ? arrived.t - out[0].t : NaN).toFixed(0)} ms after the write`]);
+  return verdict(fails, opens, [...lines, `answered ${(arrived ? arrived.t - out[0].t : NaN).toFixed(0)} ms after the write`]);
 }
 
 /**

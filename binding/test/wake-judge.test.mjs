@@ -199,3 +199,16 @@ test("a case's statements: announced and not reached is open, judged and not ann
   assert.equal(summary(["pass"]).exit, 0);
   assert.equal(summary([]).exit, 2);
 });
+
+test("outcome: a second, different answer handed in and not yet read keeps the verdict open; once read it fails", async () => {
+  const q = await request();
+  const A = await party("A", A_ID);
+  await A.send(q);
+  await handIn(A, await tspFrom(MED, A_ID, JSON.stringify(await answerTo(q))));
+  A.session.ws.onmessage({ data: await tspFrom(MED, A_ID, JSON.stringify(await answerTo(q, {}, { id: "urn:uuid:other" }))) });
+  const early = await judgeOutcome({ log: A.log, logs: logsOf(A), request: q, want: "uniform", mediatorDid: MED.did });
+  assert.equal(early.status, "open", early.lines.join(" | "));
+  await read(A);
+  const late = await judgeOutcome({ log: A.log, logs: logsOf(A), request: q, want: "uniform", mediatorDid: MED.did });
+  assert.equal(late.status, "fail", late.lines.join(" | "));
+});
