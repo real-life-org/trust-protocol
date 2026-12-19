@@ -250,22 +250,28 @@ const one = (f, doc) => holds(f, [doc]).replace("1: ", "");
 const size = (f) => (f.ok ? `${f.items.length} message(s)` : failed(f));
 const idOf = (f, doc) => f.items.find((x) => x.payload && same(x.payload, doc))?.id;
 const answer = (r) => (!r.ok ? `no measurement: the request failed (status ${r.status}: ${r.why})` : `status 200, released ${r.released.length}${r.failed.length ? `, failed ${r.failed.length} (${[...new Set(r.failed.map((x) => x.err))].join(", ")})` : ""}`);
-/** A release counts as done only where the mediator named the id as released. What depends on a release is
- *  measured only then; otherwise the step says that its ground is missing. */
+/** A release counts as confirmed only where the probe read an answer in which the mediator names the id as
+ *  released. What depends on a release is measured only then. Without that answer the probe does not know
+ *  whether the mediator released (the answer may be lost), and says "not confirmed", never "not released". */
 const did = (r, id) => r.ok && r.released.includes(id);
-const undone = (what, r) => `no measurement of ${what}: the release it rests on did not happen (${answer(r)})`;
-/** Asks over HTTP, nothing released, until every one of `docs` is in a fetch or WAIT_MS passed.
- *  `all`: they were; `ms`: when, from the first request on. */
+const undone = (what, r) => `no measurement of ${what}: the release it rests on was not confirmed (${answer(r)})`;
+/** Asks over HTTP, nothing released, until every one of `docs` is in a fetch or WAIT_MS passed. Three outcomes,
+ *  kept apart: `all` (seen: a fetch that succeeded held them all, `ms` after the first request), `missing` (not
+ *  seen: at least one fetch succeeded, and the last that did lacked one), and neither (undetermined: no fetch
+ *  succeeded). `f` is the last fetch that succeeded, or the last one if none did; `asked`/`lost` count requests. */
 async function awaits (dev, docs) {
-  const t0 = now();
+  const t0 = now(); let good = null, last = null, asked = 0, lost = 0;
   for (;;) {
-    const f = await dev.fetch(100);
-    if (docs.every((d) => has(f, d))) return { f, all: true, ms: now() - t0 };
-    if (now() - t0 > WAIT_MS) return { f, all: false, ms: now() - t0 };
+    last = await dev.fetch(100); asked++;
+    if (last.ok) good = last; else lost++;
+    if (last.ok && docs.every((d) => has(last, d))) return { f: last, all: true, missing: false, ms: now() - t0, asked, lost };
+    if (now() - t0 > WAIT_MS) return { f: good ?? last, all: false, missing: good !== null, ms: now() - t0, asked, lost };
     await sleep(100);
   }
 }
-const arrived = (w, docs) => (w.all ? `there after ${w.ms} ms` : `not all there within ${WAIT_MS} ms (${holds(w.f, docs)})`);
+const arrived = (w, docs) => (w.all ? `there after ${w.ms} ms${w.lost ? ` (${w.lost} of ${w.asked} requests failed on the way)` : ""}`
+  : w.missing ? `not all there within ${WAIT_MS} ms: the last fetch that succeeded gave ${holds(w.f, docs)} (${w.lost} of ${w.asked} requests failed)`
+    : `not determined: none of ${w.asked} requests within ${WAIT_MS} ms succeeded (${failed(w.f)})`);
 
 /** A stand-in for the socket of a session that has none: it "opens" at once, never receives, and
  *  hands every TSP frame to the mediator's HTTP route `/inbound` under the session's bearer token.
@@ -343,9 +349,10 @@ if (process.env.PHASE !== undefined || process.env.TOKEN === "1") {
         say(`  the token ends in ${Math.round((A.tokenEndsAt - now()) / 1000)} s; waiting ${Math.round(wait / 1000)} s`);
         await sleep(wait);
         const [id1, id2] = [idOf(w.f, docs[0]), idOf(w.f, docs[1])];
-        const late = await A.fetch(10);
-        const lateRelease = await A.release([id2]);
-        note(9, `${Math.round((now() - A.tokenEndsAt) / 1000)} s after the end the mediator named for the token, under that token: a fetch: ${late.ok ? `status 200, ${holds(late, docs)}` : `status ${late.status} (${late.why})`}; a /delete of the second: ${lateRelease.ok ? answer(lateRelease) : `status ${lateRelease.status} (${lateRelease.why})`}`);
+        const past = () => `${Math.round((now() - A.tokenEndsAt) / 1000)} s`;
+        const at1 = past(); const late = await A.fetch(10);
+        const at2 = past(); const lateRelease = await A.release([id2]);
+        note(9, `under the old token, counted from the end the mediator named for it: a fetch sent ${at1} after: ${late.ok ? `status 200, ${holds(late, docs)}` : `status ${late.status} (${late.why})`}; a /delete of the second sent ${at2} after: ${lateRelease.ok ? answer(lateRelease) : `status ${lateRelease.status} (${lateRelease.why})`}`);
         const A2 = await httpDevice("A (HTTP only, authenticated anew)", a, b);
         const f1 = await A2.fetch(10);
         note(9, `authenticated anew: a fetch gives ${holds(f1, docs)}`);
@@ -384,7 +391,7 @@ try {
     const again = [await A.fetch(10), await A.fetch(10), await A.fetch(10)];
     note(1, `three more fetches without a release in between: ${again.map((f) => holds(f, docs)).join(" | ")}`);
     const id1 = idOf(f1, docs[0]);
-    if (!id1) note(1, "no measurement of /delete: the first document was not in the fetch above");
+    if (!id1) note(1, `no measurement of /delete: ${f1.ok ? "the first document was not in the fetch above" : "no fetch gave an id to release"}`);
     else {
       const r = await A.release([id1]);
       note(1, `/delete of an id the mediator never held: ${answer(await A.release([hex(rand(32))]))}`);

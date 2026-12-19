@@ -228,10 +228,11 @@ devices that share a DID change places faster.
   against the local test mediator (mediator 0.66.0), three runs, and the
   step with waiting documents also with `COUNT=99` (three runs) and
   `COUNT=120` (two runs); the same each time but for the times and for
-  how often the mediator repeated a report. A request that fails prints
-  "no measurement", never a count, and what rests on a release is
-  measured only where the mediator named the id as released. What was
-  seen:
+  how often the mediator repeated a report. The probe keeps apart what
+  it saw, what it saw to be absent and what it could not determine: a
+  failed request is named as such where its result would be read, and
+  what rests on a release is measured only where an answer named the id
+  as released. What was seen:
   - A device authenticated and never opened a socket; the peer then
     deposited two documents. Asked for over `/fetch` (policy
     `DoNotDelete`) both were there, as the bytes the peer deposited, and
