@@ -186,10 +186,11 @@ export async function issuedFor (ctx: PrepareCtx, st: Readonly<HolderState>, anc
 
 /** The held tuples the probe on `on` names: those whose counterpart anchor it blinds (keptNames), among the
  *  tuples of the register. Without the key of `on`, none. */
-export async function namesOn (ctx: PrepareCtx, st: Readonly<HolderState>, rec: Readonly<RecognitionState>, anchors: Readonly<Record<string, string>>, on: string, blinded: readonly string[]): Promise<string[]> {
+export async function namesOn (ctx: PrepareCtx, st: Readonly<HolderState>, rec: Readonly<RecognitionState>, anchors: Readonly<Record<string, string>>, on: string, blinded: readonly string[]): Promise<string[] | null> {
   const held = tuplesByLabel(st), at = held.get(on), own = anchors[on]
   const shared = at ? await pairShared(ctx, at.tuple) : null
-  if (!at || !shared || own === undefined) return []
+  // without the key of the tuple its probe cannot be read: null, which is not "it names nothing"
+  if (!at || !shared || own === undefined) return null
   const others = rec.register.facts.tuples.filter((t) => t !== on && held.has(t)).map((t) => ({ id: t, counterpart: held.get(t)!.tuple.counterpartAnchor }))
   return keptNames(shared, { own, counterpart: at.tuple.counterpartAnchor }, others, blinded, ctx.crypto.subtle)
 }
@@ -287,7 +288,9 @@ interface ReadPrep extends RegisterPrep { probes: Record<string, string> }
 export function recognitionDuty (bound: bigint): DutyHandler<ReadPrep | null> {
   const keptOf = (st: Readonly<HolderState>, rec: Readonly<RecognitionState>): Record<string, string> => {
     const out: Record<string, string> = {}
-    for (const [label, x] of tuplesByLabel(st)) if (x.tuple.probeIn.kept !== null && Object.hasOwn(rec.register.facts.probes, label)) out[label] = x.tuple.probeIn.kept.probe
+    // every probe kept on a tuple whose keys the register counts as there: also one the register holds no names
+    // for yet (kept by a version that did not name probes)
+    for (const [label, x] of tuplesByLabel(st)) if (x.tuple.probeIn.kept !== null && rec.register.facts.tuples.includes(label) && !rec.register.facts.gone.includes(label)) out[label] = x.tuple.probeIn.kept.probe
     return out
   }
   return {
@@ -298,7 +301,10 @@ export function recognitionDuty (bound: bigint): DutyHandler<ReadPrep | null> {
       const anchors = withAnchors(rec, await missingAnchors(ctx, rec))
       const held = tuplesByLabel(st), probes = keptOf(st, rec)
       const names: Record<string, string[]> = {}
-      for (const on of Object.keys(probes).sort(cmp)) names[on] = await namesOn(ctx, st, rec, anchors, on, held.get(on)!.tuple.probeIn.kept!.blinded)
+      for (const on of Object.keys(probes).sort(cmp)) {
+        const listed = await namesOn(ctx, st, rec, anchors, on, held.get(on)!.tuple.probeIn.kept!.blinded)
+        if (listed !== null) names[on] = listed
+      }
       const event: RegisterEvent = { kind: 'read', names }
       const issued = await issuedFor(ctx, st, anchors, plan(rec.register, event, ctx.when, termsFor(st, anchors)), ctx.when)
       return { anchors, event, issued, probes }

@@ -8,8 +8,9 @@
   that probe, never an own anchor in clear. A tuple opened later owes a reading: the duty `recognition` (a kind the
   codec keeps as it finds it) reads the kept probes again with the new tuple's keys, across a restart, and ends when
   it has. A kept probe let go after 90 days takes the register's names of it with it, in the same commit. The pair
-  register has the event `read` for this: it replaces the names of probes it holds an entry for, reads, begins no term
-  anew and brings no lapsed pair back. The mapping is not sent yet; a holder without the register does what it did.
+  register has the event `read` for this: the names the holder gives for a tuple replace what the register held for it
+  (also where it held none: a probe kept by 0.50.0 or 0.51.0, which named none), then it reads; no term begins anew
+  and no lapsed pair comes back. The mapping is not sent yet; a holder without the register does what it did.
 
 ## 0.51.0
 

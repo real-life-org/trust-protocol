@@ -115,9 +115,10 @@ export type RegisterEvent =
   | { kind: 'probe', on: string, names: readonly string[] }
   /** the kept probes are read again, with the tuples each names now: `names` per tuple that keeps a probe. For
    *  the holder to say after a step that could not issue (a tuple opened, an acknowledgement: no keys there),
-   *  or when a kept probe names a tuple it did not name before (the tuple was opened since). It replaces the
-   *  names of probes the register holds an entry for and makes none: a probe arrives by `probe`. No term begins
-   *  anew by it and no lapsed pair comes back (that is a probe that arrives, R14) */
+   *  or when a kept probe names a tuple it did not name before (the tuple was opened since). The names of each
+   *  tuple given replace what the register held for it, also where it held none: the holder names only tuples
+   *  that keep a probe (the register does not see the bytes), among them one it kept before the register named
+   *  probes at all. No term begins anew by it and no lapsed pair comes back (that is a probe that arrives, R14) */
   | { kind: 'read', names: Readonly<Record<string, readonly string[]>> }
   /** the probe kept on `on` is dropped */
   | { kind: 'forgotten', on: string }
@@ -310,7 +311,7 @@ function advance (s: Register, given: unknown, now: number, terms: Terms): Step 
     // names of tuples the register does not hold are no names of a kept probe: the event does not apply
     if (Object.values(e.names).some((ns) => ns.some((n) => !f.tuples.includes(n)))) break ev
     const probes = { ...f.probes }
-    for (const on of Object.keys(e.names)) if (own(probes, on)) probes[on] = e.names[on]!.filter((n) => n !== on)
+    for (const on of Object.keys(e.names)) if (f.tuples.includes(on)) probes[on] = e.names[on]!.filter((n) => n !== on)
     f = { ...f, probes }
   } else if (e.kind === 'forgotten') {
     if (!own(f.probes, e.on)) break ev

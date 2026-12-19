@@ -225,7 +225,7 @@ function advance(s, given, now, terms) {
                 break ev;
             const probes = { ...f.probes };
             for (const on of Object.keys(e.names))
-                if (own(probes, on))
+                if (f.tuples.includes(on))
                     probes[on] = e.names[on].filter((n) => n !== on);
             f = { ...f, probes };
         }

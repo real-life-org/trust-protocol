@@ -933,7 +933,8 @@ function probeTask (bound: bigint, limit: number): TaskHandler<ProbeChunk, Probe
       const rec = recognitionOf(st)
       if (rec !== null) {
         const anchors = { ...rec.anchors, ...(await missingAnchors(ctx, rec)) }
-        const event = { kind: 'probe' as const, on: label, names: await namesOn(ctx, st, rec, anchors, label, union) }
+        // (the secret of this tuple was agreed above for the chunk's MAC: its names can be read)
+        const event = { kind: 'probe' as const, on: label, names: (await namesOn(ctx, st, rec, anchors, label, union)) ?? [] }
         const issued = await issuedFor(ctx, st, anchors, plan(rec.register, event, arrival.when, termsFor(st, anchors)), arrival.when, { [label]: union })
         return { kind: 'complete', label, probe: body.probe, blinded: union, matches: [], record: false, issues: [], recognition: { anchors, event, issued } }
       }
