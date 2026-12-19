@@ -99,6 +99,13 @@ an app brings its own store, which passes the `storeContract` suite. The
 holder decodes the stored state once per version token, so a store never
 reuses a token.
 
+The name a contact is shown under ranks the person's own local name for it
+(`rename`, kept on this device's holder and never sent), then the name of
+the contact's verified profile, then the name it stated when it was met, a
+stand-in until its profile arrives. `petnameOf` is the rule a name must meet,
+so an app checks its input field the same way. Another app's party, which
+opens no contact, is named with `sharedConnectRename`.
+
 The holder also runs the shared connection ceremony across apps
 (`interop/ceremonies/shared-connect.ceremony.json`): `sharedConnectShow`
 gives the trigger link to display, `sharedConnectPropose` reads one, and

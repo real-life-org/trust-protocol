@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.49.0
 
 - **Codec 11:** a contact may carry `petname`, the name this holder's person gives it: local, never sent, never a
   claim about the contact. `MIGRATIONS[10]` only sets the version; codec-10 states decode as before. Fixtures
