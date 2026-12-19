@@ -19,7 +19,7 @@
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { WebSocket } from "ws";
 import { createHash } from "node:crypto";
-import { authenticateToMediator, MediatorSession, multibase, didKey, didPeer, jwk } from "@openvtc/vti-didcomm-js";
+import { authenticateToMediator, MediatorSession, multibase, didKey, didPeer, jwk, pack as didcommPack } from "@openvtc/vti-didcomm-js";
 import { pack as tspPack, unpack as tspUnpack, packRouted, decodeEnvelope } from "@openvtc/vti-tsp-js";
 import { jcs } from "../lib/dist/core.js";
 import { sha, base58, fromBase58, b64uOf, rand, cat } from "../lib/dist/crypto.js";
@@ -97,6 +97,13 @@ export async function taskDoc(type, payload, id, mediatorDid, { sign = {}, issue
   return sign === null ? doc : signAuthentication(doc, id, sign);
 }
 
+/** `doc` in the Trust Tasks DIDComm envelope, authcrypted from `id` to the mediator (the message id and the JWE). */
+export async function didcommTask(doc, id, mediatorDid) {
+  const med = keysOf(mediatorDid);
+  const message = { id: crypto.randomUUID(), type: "https://trusttasks.org/binding/didcomm/0.1/envelope", from: id.did, to: [mediatorDid], created_time: Math.floor(Date.now() / 1000), body: doc };
+  return { id: message.id, jwe: await didcommPack({ message, sender: { kid: id.xKid, privateJwk: jwk.privateJwk("X25519", id.xSecret, id.xPub) }, recipient: { kid: med.xKid, publicJwk: jwk.publicJwk("X25519", med.xPub) } }) };
+}
+
 /**
  * Network ways bound to one origin (host:port) before any contact: a fetch and a WebSocket
  * class that refuse every other target without calling the real ones. `tap` sees every frame
@@ -166,7 +173,7 @@ export class Party {
     const tap = {
       in: (data) => this.note({ kind: "in", qid: frameIdIn(data) }),
       out: (data) => this.note({ kind: "out", qid: frameIdOut(data) }),
-      httpOut: (url, body) => this.note({ kind: "http-out", url, qid: body == null ? null : frameIdOut(body) }),
+      httpOut: (url, body) => this.note({ kind: "http-out", url, qid: body == null ? null : frameIdOut(body), body: body == null ? null : typeof body === "string" ? body : b64uOf(new Uint8Array(body)) }),
       httpIn: (url, status) => this.note({ kind: "http-in", url, status }),
     };
     this.transport = localTransport(origin, { tap, ...(fetch ? { fetch } : {}), ...(W ? { WebSocket: W } : {}) });
@@ -240,6 +247,12 @@ export class Party {
     return { predicted, innerHash: hex(await sha(inner.bytes)), outerBytes: out };
   }
   resend(bytes, predicted) { this.note({ kind: "sent", via: "deposit", predicted, frame: frameIdOut(bytes) }); this.session.sendBinary(bytes); }
+  /** POST a request over HTTP without a session; `sent` names the document it carries (id and
+   *  content key) and the body the transport then logs as `http-out`. */
+  async post(url, body, type, doc) {
+    this.note({ kind: "sent", via: "http", docId: doc?.id, docKey: docKey(doc), frame: frameIdOut(body) });
+    return this.transport.fetch(url, { method: "POST", headers: { "content-type": type }, body, redirect: "error" });
+  }
 }
 
 /** wake_requests_total / wake_rings_total by outcome and messages_forwarded_total, read inside the container (the metrics endpoint answers 127.0.0.1 only). */
@@ -276,6 +289,18 @@ export async function stored(redisContainer, msgId, toDid, docker = DOCKER()) {
   const key = `MSG:${msgId}:${await didHash(toDid)}`;
   const r = await redisInt(redisContainer, ["EXISTS", key], docker);
   return { key, state: typeof r === "number" ? (r === 1 ? "present" : "absent") : "failed", ...(typeof r === "number" ? {} : { why: r.failed }) };
+}
+/** The account the store holds for `did`: present (with its role and ACL bits), absent, or failed. */
+export async function account(redisContainer, did, docker = DOCKER()) {
+  const key = `DID:${await didHash(did)}`;
+  const r = await redisInt(redisContainer, ["EXISTS", key], docker);
+  if (typeof r !== "number") return { key, state: "failed", why: r.failed };
+  if (r === 0) return { key, state: "absent" };
+  const { execFileSync } = await import("node:child_process");
+  try {
+    const [role, acls] = execFileSync(docker[0], [...docker.slice(1), "exec", redisContainer, "redis-cli", "HMGET", key, "ROLE_TYPE", "ACLS"], { encoding: "utf8" }).split("\n");
+    return { key, state: "present", role, acls };
+  } catch (e) { return { key, state: "failed", why: e.message.slice(0, 120) }; }
 }
 /** Wait until `fn()` gives something truthy, at most `timeoutMs`; its value, or null. */
 export async function until(fn, timeoutMs, everyMs = 20) {

@@ -380,7 +380,8 @@ enactment in six seconds.
 predicts, the proofs, and the ring as a gateway receives it. A test receiver
 R stands in for the push gateway. R is a DIDComm account at the mediator
 whose `did:peer:2` names the mediator as its `DIDCommMessaging` service, and
-`wake/set` takes it as gateway. The probe is a protocol: three statements
+`wake/set` takes it as gateway. The guest at a foreign mediator is in its own section below. The
+probe is a protocol: three statements
 are judged, and everything else it sees is printed with its sequence number
 and time and judged by nobody. Its last line says how many statements were
 judged and how many observations were printed, never that everything passed.
@@ -564,3 +565,52 @@ observations:
   commit `263394f`, historical): a sealed `delivery-ack` rang its sender,
   and the same content packed twice was stored twice, with the second
   request `rate_limited`.
+
+### The guest at a foreign mediator
+
+Two local mediators, with no relay configured between them and none
+observed. A's home is M1; B's is M2.
+
+In `guest.peer2` and `guest.didkey`, A logs in at M1 and then at M2 under
+the same connection DID. These are two recorded parties, `A@M1` and `A`,
+each with its login, mediator and DID on record. A deposits for B at M2 and
+asks M2. The same two statements as in the `qid` cases are judged at M2:
+queue id and rings. The wrong ids, the rings per range and A's account at
+M2 are observed. There are two identity forms:
+
+- **`did:peer:2`**: the shared-connect form, 844 bytes, with a
+  `tsp-mediator` service naming M1.
+- **`did:key`**: derived from a carrier context for M2
+  (`seedKeys(…).carrierContext(nonce, M2)`). The probe uses this same
+  `did:key` at M1 as well. It does not show the library deriving a
+  relationship for two different carriers.
+
+In `guest.accountless`, G deposits for B at M2. F is a `did:peer:2` that is
+not G and has no login at M2 on record. F names G's queue id in a request
+without a session, first over TSP, while the id is still unspent, then as
+authcrypted DIDComm: a second request naming the same queue id, with a
+document id and proof of its own. Both go to M2's `/inbound`. The transport
+logs each body exactly as sent. Sender and receiver are read from that body
+(the TSP envelope; the JWE's sender and recipient key ids). Document id and
+queue id are sealed inside it: they are details of the generated request.
+Judged: B's queue id, and that every message R is handed passes the ring or
+status checks.
+
+Results, 18 December 2026, two full runs on restarted mediators:
+
+| Case | Judged | Observed, not judged |
+|---|---|---|
+| `guest.peer2`, `guest.didkey` | queue id pass, rings pass | the same DID at both logins; A had no account at M2 before its login and has one after (role 0, `ACLS 0x159`, the compose's `GLOBAL_DEFAULT_ACL`); no ring for the three wrong ids, one ring for B's handle for the predicted id |
+| `guest.accountless` | queue id pass, rings pass | over TSP: HTTP 401 and no ring in its range; over DIDComm: HTTP 200 and one ring for B's handle; F has no account at M2 afterwards; the answer to F's DIDComm request is not observed, because no receiving path is set up |
+
+What was observed: one ring for B's handle in the range after F's DIDComm
+request, and none in the range after its TSP request. That holding a TSP
+message's queue id is enough to ring for it is the mediator's source
+([`request.rs`](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-mediator/src/wake/request.rs#L290-L294):
+a stored envelope that names no sender binds by the id alone,
+[lines 352–362](https://github.com/affinidi/affinidi-messaging-mediator/blob/v0.66.0/crates/affinidi-messaging-mediator/src/wake/request.rs#L352-L362)).
+It is not a judged result of this bench.
+
+That the wire carries the guest case does not mean the app can: the
+delivery adapter wants one carrier for both sides
+(`lib/src/adapters/vti-mediator.ts`).
