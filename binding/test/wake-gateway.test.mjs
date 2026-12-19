@@ -8,7 +8,7 @@ import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { unpack, jwk, multibase } from "@openvtc/vti-didcomm-js";
 import { pack as tspPack } from "@openvtc/vti-tsp-js";
 import { Party, newPeer2, newDidKey, keysOf, gatewayIdentity, docKey, signAuthentication, until, echoReport, T } from "../wake-kit.mjs";
-import { judgeEffect, judgeSetIssued, judgeAnswer } from "../wake-judge.mjs";
+import { judgeEffect, judgeSetIssued, judgeAnswer, judgeNotAllowed } from "../wake-judge.mjs";
 import { checkAnswer, ERROR } from "../wake-check.mjs";
 import { b64uOf } from "../../lib/dist/crypto.js";
 
@@ -296,4 +296,32 @@ test("answer: a contradiction fails, a gap is open", async () => {
   assert.equal((await answered(WAKE, () => okWake, { posted: { ...WAKE, payload: { handle: "h2", v: 1 } } })).status, "open", "the body posted is another document");
   assert.equal((await answered(WAKE, () => okWake, { twice: true })).status, "open", "posted twice");
   assert.equal((await answered(WAKE, "not json")).status, "open", "no answer readable");
+});
+
+// ── G3: refused, after a provision for that handle with C alone took effect ─────────────────────
+const O_ID = newDidKey(seed(31));
+const PROV_C = { ...PROVISION, recipient: GW.did };
+const WAKE_O = { id: "urn:uuid:wo", type: T.pushWake, issuer: O_ID.did, recipient: GW.did, payload: { handle: "h", v: 1 } };
+async function notAllowed({ provision = PROV_C, provAnswer = (d) => gwAnswer(d, { handle: d.payload.handle, policy: d.payload.policy }), status = 200, order = ["provision", "wake"] } = {}) {
+  const fetch = async (u, init) => { const d = JSON.parse(init.body); return d.type === T.provision ? new Response(JSON.stringify(provAnswer(d)), { status }) : new Response(JSON.stringify(gwError(d, "permissionDenied")), { status: 200 }); };
+  const Ch = new Party("C", C_ID, MED.did, { origin: "127.0.0.1:8300", fetch, bodies: true });
+  for (const step of order) { const d = step === "provision" ? provision : WAKE_O; await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(d), "application/json", d); }
+  return judgeNotAllowed({ logs: { C: Ch.log }, http: "C", provision, request: WAKE_O, gatewayDid: GW.did });
+}
+
+test("G3: refused after the provision of that handle for C alone passes; without that evidence it is open", async () => {
+  assert.equal((await notAllowed()).status, "pass");
+  const gaps = {
+    "the provision answered 429": { status: 429 },
+    "the provision refused": { provAnswer: (d) => gwError(d, "taskFailed") },
+    "the provision for another handle": { provision: { ...PROV_C, payload: { handle: "h2", policy: { allowedTriggers: [C_ID.did] } } } },
+    "the provision does not list C alone": { provision: { ...PROV_C, payload: { handle: "h", policy: { allowedTriggers: [C_ID.did, O_ID.did] } } } },
+    "the provision is not the controller's": { provision: { ...PROV_C, issuer: O_ID.did } },
+    "the wake before the provision": { order: ["wake", "provision"] },
+    "no provision": { order: ["wake"] },
+  };
+  for (const [what, f] of Object.entries(gaps)) {
+    const v = await notAllowed(f);
+    assert.equal(v.status, "open", `${what}: ${v.lines.join(" | ")}`);
+  }
 });

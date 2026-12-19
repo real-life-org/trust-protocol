@@ -281,6 +281,25 @@ async function answerFor({ logs, http, request, want, gatewayDid }) {
   return verdict(fails, opens, lines);
 }
 
+/** G3: `request` (a wake from a DID not allowed) is refused with permissionDenied, after the
+ *  controller's provision of that handle with the controller alone took effect (its answer in the
+ *  profile, posted before the wake). Without that evidence the statement is open. */
+async function notAllowed({ logs, http, provision, request, gatewayDid }) {
+  const opens = [];
+  const p = posted(logs[http], provision, opens);
+  const triggers = provision.payload?.policy?.allowedTriggers;
+  if (p) {
+    if (p.status !== 200 || (await checkAnswer(p.a, { request: provision, gatewayDid, want: "success" })).length) opens.push("the provision did not take effect on record");
+    const w = logs[http].find((e) => e.kind === "http-out" && docKey(parse(e.body)) === docKey(request));
+    if (w && w.seq < p.seq) opens.push("the wake was posted before the provision");
+  }
+  if (provision.payload?.handle !== request.payload?.handle) opens.push("the provision is for another handle");
+  if (!Array.isArray(triggers) || triggers.length !== 1 || triggers[0] !== provision.issuer || provision.issuer === request.issuer) opens.push("the provision does not allow its controller alone");
+  const v = await answerFor({ logs, http, request, want: { error: "permissionDenied" }, gatewayDid });
+  if (v.status === "fail" || !opens.length) return { ...v, lines: [...opens, ...v.lines] };
+  return { status: "open", lines: [...opens, ...v.lines] };
+}
+
 /** Every judge works on a deep copy of its input, taken when it is called, before it first waits
  *  (rule 6): a record or document changed meanwhile changes nothing in the verdict. This is the
  *  one place the copy is made. */
@@ -291,6 +310,7 @@ export const judgeOutcome = judge(outcome);
 export const judgeEffect = judge(effect);
 export const judgeSetIssued = judge(setIssued);
 export const judgeAnswer = judge(answerFor);
+export const judgeNotAllowed = judge(notAllowed);
 
 /**
  * A case's statements, settled. `announced`: the names the case gave before it began;

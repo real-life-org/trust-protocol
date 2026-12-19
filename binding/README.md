@@ -876,9 +876,12 @@ apart:
   type.
 - **Both:** members `id`, `type`, `threadId` (the request's id),
   `issuedAt`, `payload`, and no others. In particular there is no `proof`:
-  trust-tasks-rs 0.41.2 writes unsigned answers. `issuer` (the gateway's
-  DID) and `recipient` (the requester) appear exactly when the request
-  named an issuer, and the answer's id is not the request's.
+  trust-tasks-rs 0.41.2 writes unsigned answers. It sets `issuer` (the
+  gateway's DID) and `recipient` (the request's issuer) each on its own
+  (`respond_with`, `reject_with`). The profile allows them only when the
+  request named an issuer, and requires both then. That they come
+  together holds for the requests chosen here, each of which names an
+  issuer or none. The answer's id is not the request's.
 - **Results:** a registration names the gateway's DID; a provision returns
   the handle and the allowlist as asked, duplicates removed in order; a
   wake is `delivered`.
@@ -895,7 +898,7 @@ the registry is refused.
 | G2 | `push/provision` by another DID | error `permissionDenied` |
 | G2 | `push/wake` by an allowed trigger | success, `delivered` |
 | G2 | `push/wake` without a proof | error `proofRequired` |
-| G3 | `push/wake`, validly signed by a DID not on the allowlist | error `permissionDenied` |
+| G3 | `push/wake`, validly signed by a DID not on the allowlist, after the provision of that handle for C alone took effect (its answer in the profile, posted before; otherwise open) | error `permissionDenied` |
 
 That nothing is handed over after the refusal in G3 is observed: the echo
 lines after the request was written are printed, with the limits of

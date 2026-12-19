@@ -25,7 +25,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import * as k from "./wake-kit.mjs";
-import { judgeEffect, judgeSetIssued, judgeAnswer, settle, summary } from "./wake-judge.mjs";
+import { judgeEffect, judgeSetIssued, judgeAnswer, judgeNotAllowed, settle, summary } from "./wake-judge.mjs";
 
 if (process.env.RLTP_LIVE_MEDIATOR !== "1") { console.log("live-wake-gateway-probe: skipped (set RLTP_LIVE_MEDIATOR=1)"); process.exit(0); }
 const env = process.env;
@@ -188,16 +188,17 @@ await kase("gw.answers", "the gateway's answers to C's own requests, success and
   await ask(G2_CASES[5], await k.taskDoc(k.T.pushWake, { handle, v: 1 }, C.id, GW.did, { sign: null }), { error: "proofRequired" });
 });
 
-const G3 = "G3: a validly signed direct push/wake from a DID not on the handle's allowlist is refused (permissionDenied), the answer in the profile";
+const G3 = "G3: after the provision of the handle for C alone took effect, a validly signed direct push/wake from another DID is refused (permissionDenied), the answer in the profile";
 await kase("gw.notallowed", "a handle provisioned for C alone; O, not on its allowlist, asks the gateway to wake it", [G3], async (c) => {
   const C = (c.parties.C = new k.Party("C", k.newDidKey(), MG.did, { origin: GW.origin, bodies: true }));
   const O = k.newDidKey(), post = posting(c, C);
   const handle = (await post(regDoc(C, token())))?.payload?.wakeHandle?.handle;
   if (typeof handle !== "string") throw new Error("no handle in the register answer");
-  await post(await k.taskDoc(k.T.provision, { handle, policy: { allowedTriggers: [C.id.did] } }, C.id, GW.did));
+  const provision = await k.taskDoc(k.T.provision, { handle, policy: { allowedTriggers: [C.id.did] } }, C.id, GW.did);
+  await post(provision);
   const request = await k.taskDoc(k.T.pushWake, { handle, v: 1 }, O, GW.did);
   await post(request);
-  c.judge(G3, (logs) => judgeAnswer({ logs, http: "C", request, want: { error: "permissionDenied" }, gatewayDid: GW.did }));
+  c.judge(G3, (logs) => judgeNotAllowed({ logs, http: "C", provision, request, gatewayDid: GW.did }));
   // observed: echo lines after O's request was written (none expected; the echo names no handle)
   const at = C.log.find((e) => e.kind === "http-out" && e.body === JSON.stringify(request))?.at;
   await sleep(QUIET);
