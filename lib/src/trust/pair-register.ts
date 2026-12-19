@@ -64,6 +64,10 @@ export interface PairRecord {
   /** when a sign of life last permitted a sending, and one later attempt noted */
   woke: number | null
   wakeAt: number | null
+  /** the latest time a document that gave the pair a permission, or noted an attempt for it, says it was
+   *  issued: the counterpart's clock, kept apart from `woke` (this holder's). No document issued at or
+   *  before it is a sign of life for the pair again */
+  sign: number | null
   /** when and why the duty ended for good, the first reason standing:
    *  acknowledged, settled by a path of proven pairs, or a key gone */
   closed: { at: number, why: 'acknowledged' | 'path' | 'key' } | null
@@ -132,7 +136,8 @@ export type RegisterEvent =
   | { kind: 'failed', doc: string }
   /** a sign of life of the counterpart on tuple `on`, judged fresh by the reception; `issued`: when the
    *  document says it was issued. A pair is not woken, and no attempt noted for it, by a document issued no
-   *  later than its last permission: one document, or any number issued before, wakes a pair once */
+   *  later than the one that last did either (`sign`): one document, or any number issued before, wakes a
+   *  pair once, whatever the two clocks say of each other */
   | { kind: 'life', on: string, issued?: number }
   /** the keys of a tuple are gone */
   | { kind: 'gone', tuple: string }
@@ -375,9 +380,10 @@ function advance (s: Register, given: unknown, now: number, terms: Terms): Step 
     for (const p of strs([...r.dormant, ...r.lapsed])) {
       const rec = pairs[p]
       if (!rec || !tuplesOf(p).some((x) => mine.includes(x)) || !wakes(f, r, p)) continue
-      if (e.issued !== undefined && rec.woke !== null && e.issued <= rec.woke) continue
-      if (rec.woke !== null && now < rec.woke + t.gap) pairs[p] = { ...rec, wakeAt: rec.wakeAt ?? rec.woke + t.gap }
-      else { r = woken(r, p); pairs[p] = { ...rec, woke: now, wakeAt: null } }
+      if (e.issued !== undefined && rec.sign !== null && e.issued <= rec.sign) continue
+      const sign = e.issued ?? rec.sign
+      if (rec.woke !== null && now < rec.woke + t.gap) pairs[p] = { ...rec, wakeAt: rec.wakeAt ?? rec.woke + t.gap, sign }
+      else { r = woken(r, p); pairs[p] = { ...rec, woke: now, wakeAt: null, sign } }
     }
   } else if (e.kind === 'gone') {
     if (!f.tuples.includes(e.tuple) || f.gone.includes(e.tuple)) break ev
@@ -473,7 +479,7 @@ export function commit (s: Register, e: RegisterEvent, now: number, t: Terms, is
     // hit again at the next reading
     if (artifact === null) continue
     owed[w.pair] = [w.via]
-    pairs[w.pair] = { since: now, by: a.by, held: a.held, answered: a.held ? now : null, out: { artifact, docs: [], flight: null, tried: null }, redeliver: a.redeliver, woke: null, wakeAt: null, closed: null }
+    pairs[w.pair] = { since: now, by: a.by, held: a.held, answered: a.held ? now : null, out: { artifact, docs: [], flight: null, tried: null }, redeliver: a.redeliver, woke: null, wakeAt: null, sign: null, closed: null }
   }
   // a duty that ended for good (acknowledged, a path, a key gone) says when and why, once: nothing brings
   // it back, it rests no more and no later attempt stays noted. This is the one place a duty ends

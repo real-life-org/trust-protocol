@@ -312,13 +312,14 @@ function advance(s, given, now, terms) {
                 const rec = pairs[p];
                 if (!rec || !tuplesOf(p).some((x) => mine.includes(x)) || !wakes(f, r, p))
                     continue;
-                if (e.issued !== undefined && rec.woke !== null && e.issued <= rec.woke)
+                if (e.issued !== undefined && rec.sign !== null && e.issued <= rec.sign)
                     continue;
+                const sign = e.issued ?? rec.sign;
                 if (rec.woke !== null && now < rec.woke + t.gap)
-                    pairs[p] = { ...rec, wakeAt: rec.wakeAt ?? rec.woke + t.gap };
+                    pairs[p] = { ...rec, wakeAt: rec.wakeAt ?? rec.woke + t.gap, sign };
                 else {
                     r = woken(r, p);
-                    pairs[p] = { ...rec, woke: now, wakeAt: null };
+                    pairs[p] = { ...rec, woke: now, wakeAt: null, sign };
                 }
             }
         }
@@ -439,7 +440,7 @@ export function commit(s, e, now, t, issued = []) {
         if (artifact === null)
             continue;
         owed[w.pair] = [w.via];
-        pairs[w.pair] = { since: now, by: a.by, held: a.held, answered: a.held ? now : null, out: { artifact, docs: [], flight: null, tried: null }, redeliver: a.redeliver, woke: null, wakeAt: null, closed: null };
+        pairs[w.pair] = { since: now, by: a.by, held: a.held, answered: a.held ? now : null, out: { artifact, docs: [], flight: null, tried: null }, redeliver: a.redeliver, woke: null, wakeAt: null, sign: null, closed: null };
     }
     // a duty that ended for good (acknowledged, a path, a key gone) says when and why, once: nothing brings
     // it back, it rests no more and no later attempt stays noted. This is the one place a duty ends

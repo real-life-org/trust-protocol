@@ -6,8 +6,10 @@
   (trust-protocol#271, step 4b-3b-1): a task it took as `unique`, or a verified acknowledgement of an own document,
   on a tuple of the register. A pair that rests and has a tuple in the relationship of that tuple is handed over
   once more, at once or one day after the permission before; a duplicate and a refused document are no sign of
-  life, and neither is a document issued no later than the pair's last permission (the event `life` of the pair
-  register takes `issued` for this). So two holders whose mappings were lost for longer than a pair's term, on both
+  life, and neither is a document issued no later than the one that last woke the pair or noted an attempt for it:
+  the pair record keeps that document's time as `sign` (codec 14), apart from the holder's own clock, and the
+  event `life` of the pair register takes `issued`. One document wakes a pair once, whatever the two clocks say of
+  each other. So two holders whose mappings were lost for longer than a pair's term, on both
   sides or on one, unite when one of them next hears from the other, without meeting again. A task that arrives on
   a tuple the holder no longer leads is refused as before and wakes nothing.
 
@@ -78,7 +80,8 @@
   takes a **checked** sent record naming it within that wait. A piece kept unchecked extends nothing: a record read
   again counts from the time it was checked, so an acknowledgement whose wait had passed by then has gone or goes,
   whether or not `tick` ran in between.
-- `MIGRATIONS[13]` only sets the version. Codec 14 reads under a record id records of 0.1 and 0.2 (codec 13: of 0.1
+- `MIGRATIONS[13]` sets the version and gives every pair record of the recognition register `sign`, null. Codec 14
+  reads under a record id records of 0.1 and 0.2 (codec 13: of 0.1
   alone), and under `raw:` canonical JSON within the bound of a record naming a version of the profile other than
   0.1, as codec 13 does, whether or not this library reads that version. Fixtures `test/fixtures/state-v14*.json`
   (the transport fixture holds records of both versions, a piece of 0.3 and an assignment of the new form) and
