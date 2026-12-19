@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Codec 12:** the state may carry `recognition`, the pair register of `trust/pair-register.ts` with the own pair
+  anchor of each tuple it holds (`RecognitionState`). No path of the library writes or reads it yet
+  (trust-protocol#271); `recognitionOf` and `withRecognition` (`./internal`) read and set it. The codec checks its
+  form closed: every field of the facts, the rest and a pair's record, the sets sorted, a pair two different held
+  tuples in canonical order, the lists naming held tuples and pairs taken on, a start carried over in the form of
+  `carriedOver`, and the record's bookkeeping (what rests has an open record, a later waking only on a resting pair,
+  a document once in the register, `tried`, `answered` and `held` together with what they belong to); `closed` and
+  `flight` together are valid. `MIGRATIONS[11]` only sets the version; codec-11 states decode as before. Fixtures
+  `test/fixtures/state-v12*.json`, schema `schemas/holder-state-v12.schema.json`.
+- A holder of this version does not open a state that carries `recognition`: `createHolder` refuses it with
+  `StateCodecError` code `recognition-unsupported` (new). The codec reads and writes such a state; a later version
+  opens it.
 - The engine reads a store snapshot's version first: under the token it decoded last, the snapshot's state is not
   read at all, so a store that forms the state on access (a getter, `ports.ts`) parses nothing on such a read.
 - After its own commit the engine takes the state it wrote under the new token, from the canonical text it
