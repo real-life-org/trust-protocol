@@ -36,7 +36,10 @@ export const T = {
   set: "https://trusttasks.org/spec/messaging/wake/set/0.1",
   request: "https://trusttasks.org/spec/messaging/wake/request/0.1",
   pushWake: "https://trusttasks.org/spec/push/wake/0.2",
+  register: "https://trusttasks.org/spec/push/register/0.2",
+  provision: "https://trusttasks.org/spec/push/provision/0.2",
 };
+
 /** Only the local instances: http/ws on 127.0.0.1, nothing else (vti-didcomm-js net-guard). */
 export const LOCAL_ONLY = Object.freeze({ allowInsecure: true, allowPrivate: true, allowHosts: ["127.0.0.1"] });
 
@@ -62,6 +65,16 @@ export function newDidKey(edSecret = rand(32)) {
 /** A fresh did:peer:2 `.V<ed>.E<x>` plus one `.S` per relay, rendered by the library (shared-connect). */
 export function newPeer2(relays = [], { edSecret = rand(32), xSecret = rand(32) } = {}) {
   return identityOf(peer2Of(ed25519.getPublicKey(edSecret), x25519.getPublicKey(xSecret), relays, { assertion: false }), edSecret, xSecret);
+}
+
+/** A gateway identity for vti-push-gateway's GATEWAY_IDENTITY_FILE (its src/identity.rs): a
+ *  did:peer:2 whose DIDCommMessaging service names `mediatorDid`, its two secrets as multibase
+ *  multicodec private keys (ed25519-priv 0x1300, x25519-priv 0x1302) under the ids its DID
+ *  document gives them. `id`: the identity (fresh by default). */
+export function gatewayIdentity(mediatorDid, id = newPeer2([{ kind: "didcomm-service", address: mediatorDid }])) {
+  const priv = (code, secret) => "z" + multibase.base58btcEncode(cat(new Uint8Array(code), secret));
+  const file = { did: id.did, signing: { id: id.edVm, privateKeyMultibase: priv([0x80, 0x26], id.edSecret) }, keyAgreement: { id: id.xKid, privateKeyMultibase: priv([0x82, 0x26], id.xSecret) }, mediator: mediatorDid };
+  return { did: id.did, id, json: JSON.stringify(file, null, 2) + "\n" };
 }
 
 /** Test-bench signer: eddsa-jcs-2022 under `purpose` (default authentication). */
@@ -118,7 +131,7 @@ export function localTransport(origin, { fetch: f = globalThis.fetch, WebSocket:
       if (!allowed(u?.url ?? u, ["http:"])) throw new Error(`transport: ${u} is not at ${origin}`);
       tap?.httpOut?.(String(u?.url ?? u), init?.body);
       const res = await f(u, init);
-      tap?.httpIn?.(String(u?.url ?? u), res.status);
+      tap?.httpIn?.(String(u?.url ?? u), res.status, tap.bodies ? await res.clone().text() : undefined);
       return res;
     },
     WebSocketImpl: class extends W {
@@ -164,8 +177,9 @@ export const currentSeq = () => seq;
  * Nothing is overwritten or dropped; a frame handed twice is logged twice.
  */
 export class Party {
-  /** `fetch`, `WebSocket`: seams for the offline tests, passed to localTransport. */
-  constructor(name, id, mediatorDid, { origin, fetch, WebSocket: W } = {}) {
+  /** `fetch`, `WebSocket`: seams for the offline tests, passed to localTransport. `bodies`: also
+   *  record each HTTP response's body as received (for a party that talks to the gateway). */
+  constructor(name, id, mediatorDid, { origin, fetch, WebSocket: W, bodies = false } = {}) {
     if (!origin) throw new Error("Party: the mediator's origin is required");
     Object.assign(this, { name, id, mediatorDid, origin, log: [] });
     // the socket's own record: every frame in and out, synchronously, before the library's
@@ -174,7 +188,8 @@ export class Party {
       in: (data) => this.note({ kind: "in", qid: frameIdIn(data) }),
       out: (data) => this.note({ kind: "out", qid: frameIdOut(data) }),
       httpOut: (url, body) => this.note({ kind: "http-out", url, qid: body == null ? null : frameIdOut(body), body: body == null ? null : typeof body === "string" ? body : b64uOf(new Uint8Array(body)) }),
-      httpIn: (url, status) => this.note({ kind: "http-in", url, status }),
+      httpIn: (url, status, body) => this.note({ kind: "http-in", url, status, ...(body === undefined ? {} : { body }) }),
+      bodies,
     };
     this.transport = localTransport(origin, { tap, ...(fetch ? { fetch } : {}), ...(W ? { WebSocket: W } : {}) });
     this.peers = new Map();     // did → Ed25519 public key of a counterpart whose mail this party opens
@@ -231,7 +246,7 @@ export class Party {
    *  then records as `out`. */
   async send(doc) {
     const m = await tspPack(te.encode(JSON.stringify(doc)), this.id.did, this.mediatorDid, { senderSigningKey: this.id.edSecret, receiverEncryptionKey: this.auth.mediator.x25519Pub });
-    this.note({ kind: "sent", via: "tsp", docId: doc.id, docKey: docKey(doc), frame: frameIdOut(m.bytes) });
+    this.note({ kind: "sent", via: "tsp", docId: doc.id, docKey: docKey(doc), type: doc.type, frame: frameIdOut(m.bytes) });
     this.session.sendBinary(m.bytes);
   }
   /** Deposit `text` for `peerDid` as vti-wire.mjs does; the queue id is predicted from the inner bytes before the send
@@ -246,28 +261,43 @@ export class Party {
     if (send) this.resend(out, predicted);
     return { predicted, innerHash: hex(await sha(inner.bytes)), outerBytes: out };
   }
+  /** A Trust Task `doc` in the DIDComm envelope, authcrypted from this party to `toDid` and written
+   *  on this party's socket as it is (no forward): the mediator delivers it to its local account
+   *  `toDid`. `sent` names the document (id, content key, type) and the frame the socket then
+   *  records as `out`. */
+  async task(toDid, doc) {
+    const to = keysOf(toDid);
+    const message = { id: crypto.randomUUID(), type: "https://trusttasks.org/binding/didcomm/0.1/envelope", from: this.id.did, to: [toDid], created_time: Math.floor(Date.now() / 1000), body: doc };
+    const frame = await didcommPack({ message, sender: { kid: this.id.xKid, privateJwk: jwk.privateJwk("X25519", this.id.xSecret, this.id.xPub) }, recipient: { kid: to.xKid, publicJwk: jwk.publicJwk("X25519", to.xPub) } });
+    this.note({ kind: "sent", via: "didcomm", docId: doc.id, docKey: docKey(doc), type: doc.type, msgId: message.id, to: toDid, frame: frameIdOut(frame) });
+    this.session.send(frame);
+    return message;
+  }
   resend(bytes, predicted) { this.note({ kind: "sent", via: "deposit", predicted, frame: frameIdOut(bytes) }); this.session.sendBinary(bytes); }
   /** POST a request over HTTP without a session; `sent` names the document it carries (id and
    *  content key) and the body the transport then logs as `http-out`. */
   async post(url, body, type, doc) {
-    this.note({ kind: "sent", via: "http", docId: doc?.id, docKey: docKey(doc), frame: frameIdOut(body) });
+    this.note({ kind: "sent", via: "http", docId: doc?.id, docKey: docKey(doc), type: doc?.type, frame: frameIdOut(body) });
     return this.transport.fetch(url, { method: "POST", headers: { "content-type": type }, body, redirect: "error" });
   }
 }
 
-/** wake_requests_total / wake_rings_total by outcome and messages_forwarded_total, read inside the container (the metrics endpoint answers 127.0.0.1 only). */
-export async function metrics(container, docker = (process.env.DOCKER ?? "docker").split(" ")) {
+/** A metrics page read inside `container` from 127.0.0.1:`port` (neither the mediator's nor the
+ *  gateway's answers anyone else). A reading that is not a 200 is retried, never taken for an empty
+ *  one (the mediator answers at most 5 requests a second, 429 beyond). */
+export async function scrape(container, port, path, docker = (process.env.DOCKER ?? "docker").split(" ")) {
   const { execFileSync } = await import("node:child_process");
-  const script = 'exec 3<>/dev/tcp/127.0.0.1/7037; printf "GET /mediator/v1/metrics HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n" >&3; cat <&3';
-  // the endpoint answers at most 5 requests a second (429 beyond): a reading that is not a 200
-  // is never taken for an empty one
-  let out = "";
+  const script = `exec 3<>/dev/tcp/127.0.0.1/${Number(port)}; printf "GET ${path} HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n" >&3; cat <&3`;
   for (let i = 0; ; i++) {
-    out = execFileSync(docker[0], [...docker.slice(1), "exec", container, "bash", "-c", script], { encoding: "utf8" });
-    if (/^HTTP\/1\.[01] 200/.test(out)) break;
+    const out = execFileSync(docker[0], [...docker.slice(1), "exec", container, "bash", "-c", script], { encoding: "utf8" });
+    if (/^HTTP\/1\.[01] 200/.test(out)) return out;
     if (i === 10) throw new Error(`metrics: ${out.split("\n")[0]}`);
     await new Promise((r) => setTimeout(r, 400));
   }
+}
+/** wake_requests_total / wake_rings_total by outcome and messages_forwarded_total of the mediator in `container`, listening on `port`. */
+export async function metrics(container, docker = (process.env.DOCKER ?? "docker").split(" "), port = 7037) {
+  const out = await scrape(container, port, "/mediator/v1/metrics", docker);
   const m = {};
   for (const [, name, outcome, n] of out.matchAll(/^(wake_requests_total|wake_rings_total)\{outcome="([^"]+)"\} (\d+)/gm)) m[`${name === "wake_rings_total" ? "ring" : "req"}:${outcome}`] = Number(n);
   for (const [, n] of out.matchAll(/^messages_forwarded_total (\d+)/gm)) m.forwarded = Number(n);

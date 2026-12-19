@@ -614,3 +614,105 @@ It is not a judged result of this bench.
 That the wire carries the guest case does not mean the app can: the
 delivery adapter wants one carrier for both sides
 (`lib/src/adapters/vti-mediator.ts`).
+
+## Waking, part 2: the gateway (dev only)
+
+`live-wake-gateway-probe.mjs` puts the real push gateway in place of the
+test receiver R: `OpenVTC/vti-push-gateway` at commit
+`a29632ade0a5467ee46479e56d9ff2964d869e61`, unchanged, built with
+`cargo build --locked --release` in `rust:1.95-bookworm` and run on
+`debian:bookworm-slim` (both pinned by digest, `test-gateway/Dockerfile`).
+It runs with the dev echo sender (`GATEWAY_DEV_ECHO_SENDER=1`), no platform
+credentials, and in open mode (`GATEWAY_ALLOWED_CONTROLLERS=*`). This is
+part A of three: the setup, the gateway's login and reception, and the
+echo, observed. Direct answers and their profile come in part B; the life
+of a registration, restarts and the open mode in part C.
+
+**Setup.** `test-gateway/docker-compose.yml` takes the mediator and Redis
+of `test-mediator/` (same image and settings) under its own names, with
+its own identity, and starts the gateway in the mediator's network
+namespace. The mediator's DID names `http://127.1:7039` and it listens on
+7039, so the same address reaches it from the gateway and from the host;
+`127.1` in a separate gateway container would reach only that container.
+Ports are bound to `127.0.0.1` only: 7039 (mediator) and 8300 (the
+gateway's `POST /trust-tasks`). The gateway's metrics stay on its
+management port `127.0.0.1:9300` inside the namespace. Like the other
+composes, this one keeps an `edge` network, needed to publish the ports:
+outbound traffic is not blocked by the setup. The probe makes none, the
+echo sender sends nothing, and the DIDs involved resolve offline.
+
+```sh
+cd binding/test-gateway
+# the setup of "A local test mediator" above, with
+#   --public-url "http://127.1:7039/mediator/v1"
+node identity.mjs "$(sed -n 's/^MEDIATOR_DID=//p' .env)" secrets/gateway-identity.json
+docker compose up -d            # builds the gateway image the first time
+cd ..
+RLTP_LIVE_MEDIATOR=1 MEDIATOR_DID="$(sed -n 's/^MEDIATOR_DID=//p' test-gateway/.env)" \
+  node live-wake-gateway-probe.mjs   # DOCKER names docker if needed
+docker compose -f test-gateway/docker-compose.yml down -v
+```
+
+`identity.mjs` writes the gateway's `GATEWAY_IDENTITY_FILE` (its
+`src/identity.rs`): a `did:peer:2` whose `DIDCommMessaging` service names
+the mediator's DID, with its Ed25519 and X25519 secrets as multibase
+multicodec private keys (`ed25519-priv`, `x25519-priv`) under the ids its
+DID document gives them. `test/wake-gateway.test.mjs` checks that the
+secrets are the keys the DID names.
+
+**Identities.**
+
+| Identity | Size |
+|---|---|
+| the mediator MG, `did:peer:2`, `http://127.1:7039/mediator/v1` | 506 bytes, under the gateway's 512 for `allowedTriggers` entries and the `mediator` field |
+| the gateway, `did:peer:2` with MG as its DIDComm service | 828 bytes (no limit applies to it) |
+| the controller C, `did:key` | 56 bytes, under the 512 for `controllerVtaDid` |
+
+**Judged** (`wake-judge.mjs`):
+
+| Statement | Case | Evidence |
+|---|---|---|
+| The gateway is logged in at MG and acts on DIDComm it takes from there: a `push/provision` that C writes to the gateway's DID over its own socket at MG (and sends no other way) takes effect. C's `push/wake` posted over HTTP before it is refused with `permissionDenied`; one posted after it is delivered. | `gw.login` | C's two records: as `C@MG` the DIDComm frame written, as `C` each HTTP request with the answer's body as received (`judgeEffect`) |
+| B's `wake/set` naming the gateway's DID and the handle it issued has one answer after it: `wakeCapable: true`. | `gw.echo` | B's record (`judgeOutcome`, as in part 1) |
+
+The provision is the evidence because only the gateway can open it (its
+X25519 secret) and it reaches the gateway only through its queue at MG. A
+started listener is not evidence. The probe waits for the gateway's
+provision counter to rise before the second wake; that counter is
+diagnostic and not part of the judgement.
+
+**Observed, with limits, not judged.** In `gw.echo`, C registers a
+handle over HTTP (`fcm`, a made-up token), provisions it for MG, and B
+sets it at MG. A deposits for B and asks MG to wake B. The probe then
+reads the gateway's log for lines of the echo sender, from A's request
+on, until one appears and for a quiet period after that.
+
+- The echo logs only `platform`, `mediator` and `count`, with `count` 0
+  when absent. It logs no handle, no `v` and no document id, and it reports
+  every wake as delivered (`src/sender.rs`). Which handle a line belongs to
+  cannot be seen. What a device would get is derived from the source, not
+  observed: the gateway passes on `v`, `mediator`, and `count` and
+  `urgency` when the ring carries them (`src/api.rs`). MG puts `urgency` in
+  the ring when the request names it and never writes `count`.
+- The window starts when A's request is written and is bounded by the
+  probe's waiting. A ring of another case cannot fall into it in this
+  setup, because each case uses fresh parties and handles.
+- MG's ring counters and the gateway's counters are printed per case.
+- MG's log is read for deliveries it refused because the recipient does
+  not accept forwarded messages. The setting is the one in production:
+  `GLOBAL_DEFAULT_ACL` grants no `RECEIVE_FORWARDED`. The gateway answers
+  over DIDComm, in a forward, and the parties of this bench cannot receive
+  that answer. That is why no trust ping is used to show reception.
+
+**Results**, 19 December 2026, one run on freshly started containers:
+
+| Case | Judged | Observed, not judged |
+|---|---|---|
+| `gw.login` | effect pass | register answered with a handle and the gateway's DID; the wake before the provision `trust-task-error/0.6` `permissionDenied`, after it `push/wake/0.2#response` `delivered`; no answer carries a proof; MG logged one refused forward (the gateway's answer to C, by its time); the gateway's account at MG present with the compose's default ACL |
+| `gw.echo` | set pass | no echo line before A's request; one after it (+61 ms): `platform fcm`, `mediator` MG's DID, `count 0`; MG counted the request `rung` and the ring `sent`, not `answered`; the gateway counted one wake `delivered`; MG logged one refused forward in the window |
+
+What the last row suggests and does not yet show: the gateway's answer to
+the ring does not reach MG under the production ACL. In that case MG
+never learns `tokenUnregistered` or `permissionDenied`, which the model
+counts on. The refusal is matched to the answer only by its time, and MG
+does not log the next hop. Part C measures this (B4).

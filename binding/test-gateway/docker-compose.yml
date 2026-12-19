@@ -1,0 +1,57 @@
+# The push gateway beside a local test mediator, for the wake test bench
+# (binding/README.md, "Waking, part 2: the gateway"). The mediator is the one of
+# binding/test-mediator (same image and settings, taken from there), with its
+# own identity, names and port: its DID names http://127.1:7039, it listens on
+# 7039, and the gateway runs in the mediator's network namespace, so 127.1:7039
+# reaches the mediator from both sides and from the host. The gateway is
+# vti-push-gateway a29632a, unchanged (Dockerfile): echo sender, no platform
+# credentials, open mode. Ports on 127.0.0.1 only; the gateway's metrics stay on
+# its management port inside the namespace.
+# Setup: binding/README.md. Stop and forget everything: docker compose down -v
+name: mediator-gw
+
+services:
+  redis:
+    extends: { file: ../test-mediator/docker-compose.yml, service: redis }
+    container_name: mediator-gw-redis
+
+  mediator:
+    extends: { file: ../test-mediator/docker-compose.yml, service: mediator }
+    container_name: mediator-gw
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports: !override
+      - "127.0.0.1:7039:7039"   # the mediator
+      - "127.0.0.1:8300:8300"   # the gateway's POST /trust-tasks
+    volumes: !override
+      - ./secrets/secrets.json:/etc/mediator/secrets.json:ro
+    environment:
+      LISTEN_ADDRESS: 0.0.0.0:7039
+      LOCAL_ENDPOINTS: http://127.0.0.1:7039
+
+  gateway:
+    image: rltp-test-gateway:a29632a
+    build: .
+    container_name: mediator-gw-gateway
+    user: "${MEDIATOR_UID}:${MEDIATOR_GID}"
+    depends_on: [mediator]
+    network_mode: service:mediator
+    volumes:
+      - ./secrets/gateway-identity.json:/etc/gateway/identity.json:ro
+    environment:
+      GATEWAY_IDENTITY_FILE: /etc/gateway/identity.json
+      GATEWAY_BIND: 0.0.0.0:8300
+      GATEWAY_METRICS_BIND: 127.0.0.1:9300
+      GATEWAY_DEV_ECHO_SENDER: "1"
+      GATEWAY_ALLOWED_CONTROLLERS: "*"
+      GATEWAY_STRICT_KEY_PERMS: "1"
+      RUST_LOG: ${GATEWAY_RUST_LOG:-vti_push_gateway=info}
+    labels: ["com.centurylinklabs.watchtower.enable=false"]
+
+networks:
+  edge:
+    name: mediator-gw-edge
+  internal:
+    name: mediator-gw-internal
+    internal: true

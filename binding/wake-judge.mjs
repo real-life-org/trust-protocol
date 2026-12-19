@@ -9,6 +9,11 @@
 //                  not part of it: that is printed as an observation
 //   judgeOutcome   a request that was written to the socket once has exactly one answer, which
 //                  arrived after it and is the one expected (an answer document or a refusal code)
+//   judgeEffect    a push/provision sent to the gateway over DIDComm through the mediator, and by
+//                  no other way, takes effect: a wake for the handle posted over HTTP before it
+//                  was written is refused (permissionDenied), one posted after it is delivered.
+//                  The gateway can act on it only if it opened it (its key-agreement secret) and
+//                  took it from its queue at the mediator: logged in and receiving
 //
 // Each gives pass, fail (an observation contradicts it) or open (evidence missing or ambiguous).
 // Everything else the bench sees (no ring for a wrong id, exactly one ring, accounts, HTTP
@@ -164,6 +169,39 @@ export async function judgeOutcome({ log: live, logs: all, request, want, mediat
     if (why.length) fails.push(why.join("; "));
   }
   return verdict(fails, opens, [...lines, `answered ${(arrived ? arrived.t - out[0].t : NaN).toFixed(0)} ms after the write`]);
+}
+
+/** The one HTTP answer to document `doc` in `log`: its request written once, the first answer
+ *  after it, parsed. Every reason it is not that is a gap (open). */
+function httpAnswer(log, doc, opens) {
+  const sent = log.filter((e) => e.kind === "sent" && e.via === "http" && e.docId === doc.id);
+  const out = sent.length === 1 ? log.filter((e) => e.kind === "http-out" && e.qid === sent[0].frame) : [];
+  if (out.length !== 1) { opens.push(`${show(doc.id)} was not seen posted once`); return null; }
+  const back = log.find((e) => e.kind === "http-in" && e.seq > out[0].seq);
+  let a = null;
+  try { a = JSON.parse(back?.body); } catch { /* no body */ }
+  if (a?.threadId !== doc.id) { opens.push(`no answer to ${show(doc.id)} on record`); return null; }
+  return { seq: out[0].seq, a };
+}
+const refusedWith = (a, code) => typeof a?.type === "string" && a.type.startsWith("https://trusttasks.org/spec/trust-task-error/") && a.payload?.code === code;
+const deliveredBy = (a) => a?.type === "https://trusttasks.org/spec/push/wake/0.2#response" && a.payload?.status === "delivered";
+
+export async function judgeEffect({ logs: all, http, didcomm, provision, before, after }) {
+  const { logs } = snapshot([], all);
+  const fails = [], opens = [], lines = [];
+  for (const name of [http, didcomm]) unreadOpens(logs[name], opens, lines);
+  const viaDidcomm = logs[didcomm].filter((e) => e.kind === "sent" && e.via === "didcomm" && e.docId === provision.id);
+  const written = viaDidcomm.length === 1 ? logs[didcomm].filter((e) => e.kind === "out" && e.qid === viaDidcomm[0].frame) : [];
+  if (written.length !== 1) opens.push("the provision was not seen written once over DIDComm");
+  const otherWays = Object.values(logs).flat().filter((e) => e.kind === "sent" && e.type === provision.type && e.via !== "didcomm");
+  if (otherWays.length) opens.push(`a provision was also sent ${otherWays.map((e) => e.via).join(", ")}`);
+  const b = httpAnswer(logs[http], before, opens), a = httpAnswer(logs[http], after, opens);
+  if (b && written[0] && b.seq > written[0].seq) opens.push("the first wake was posted after the provision was written");
+  if (a && written[0] && a.seq < written[0].seq) opens.push("the second wake was posted before the provision was written");
+  if (b && deliveredBy(b.a)) fails.push("the wake before the provision was delivered");
+  else if (b && !refusedWith(b.a, "permissionDenied")) opens.push(`the wake before the provision: ${show(b.a?.payload)}`);
+  if (a && !deliveredBy(a.a)) opens.push(`the wake after the provision was not delivered: ${show(a.a?.payload)}`);
+  return verdict(fails, opens, lines);
 }
 
 /**
