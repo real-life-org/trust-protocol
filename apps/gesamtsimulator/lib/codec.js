@@ -13,6 +13,12 @@
 // versions and the codec are independent; a migration never re-issues
 // stored documents, outbound or acks.
 //
+// Codec 11 is the format of 0.49.0: codec 10 plus the optional `petname`
+// of a contact and of a shared-connect enactment (the person's own local name, never sent).
+// MIGRATIONS[10] only sets the version. Its fixtures are
+// lib/test/fixtures/state-v11*.json (test/fixtures/gen-state-v11.mjs);
+// those of codec 10 are kept as written and decode through the migration.
+//
 // Codec 10 is the format of 0.44.0: codec 9 plus the feature `adopted`
 // of an outbox item (a document another device of the same person sealed
 // and handed out, held here to judge the counterpart's acknowledgement and
@@ -46,10 +52,10 @@
 // lib/test/fixtures/state-v3-lib-0.8.json).
 import { jcs } from './core.js';
 import { TASK_NAMESPACE } from './task-uri.js';
-import { adoptedStands } from './state.js';
+import { adoptedStands, petnameOf } from './state.js';
 import { serviceViolations } from './login/state.js';
 /** The codec this library writes. */
-export const CODEC = 10;
+export const CODEC = 11;
 /**
  * Migrations keyed by the codec they read: MIGRATIONS[n] maps a valid
  * codec-n state to a codec-(n+1) state. Pure, never async, never keys.
@@ -62,6 +68,7 @@ export const CODEC = 10;
  * (candidatesBefore9), and `probeIn.kept: null`: a probe completed before
  * was matched and dropped, and no migration brings it back.
  * 9 → 10 is the version alone: codec 10 only adds an optional field.
+ * 10 → 11 is the version alone: codec 11 only adds an optional field.
  */
 export const MIGRATIONS = Object.freeze({
     3: (state) => ({ ...state, codec: 4 }),
@@ -81,6 +88,8 @@ export const MIGRATIONS = Object.freeze({
     7: (state) => ({ ...state, codec: 8 }),
     // codec 10 (lib 0.44.0): an outbox item may be `adopted` (sealed and sent by another device of the person); the version alone
     9: (state) => ({ ...state, codec: 10 }),
+    // codec 11: a contact and a shared-connect enactment may carry `petname`, the person's local name; the version alone
+    10: (state) => ({ ...state, codec: 11 }),
     // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
     8: (state) => {
         // the labels of the held tuples by counterpart anchor, built once
@@ -282,12 +291,16 @@ const relationshipOf = (n) => obj({
     memory: rec(json), provenance: obj({ kind: lit('ceremony', 'introduced'), at: millis }, { via: str, viaPin: str }),
     chainedInto: nullable(str), firstVerified: nullable(dec),
 });
-const contact = obj({
+/** a local name as `petnameOf` keeps it, and nothing else (codec 11) */
+const petname = (x, p) => { if (typeof x !== 'string' || petnameOf(x) !== x)
+    fail(p, 'a local name as petnameOf keeps it'); };
+/** a contact of codec n: from codec 11 on it may carry `petname` */
+const contactOf = (n) => obj({
     id: str, pos: nullable(dec), status: lit('none', 'admitted', 'pending'), aliases: set(str), relIds: set(str),
     anchorHead: nullable(str),
     settings: obj({ star: setting, groupStar: setting, anchorMapping: setting, sealedGroupStar: setting, profile: setting }),
     groupSettings: rec(setting),
-});
+}, n >= 11 ? { petname } : {});
 const REFUSAL_CODES = ['malformedRequest', 'unsupportedType', 'unsupportedVersion', 'proofRequired', 'proofInvalid', 'permissionDenied', 'wrongRecipient', 'identityMismatch', 'cancelled', 'taskFailed'];
 /** an outbox step of codec n: from codec 4 on, `accepted` may carry
  *  `held: true` (Delivery RLTP-DEL-6140), and a refusal may carry the
@@ -402,6 +415,7 @@ const EVENT_FIELDS = {
     'group.admitted': [{ groupId: str, member: str }],
     'group.vouched': [{ groupId: str, member: str }],
     'contact.blocked': [{ contactId: str, blocked: bool }],
+    'contact.renamed': [{ contactId: str }],
     'message.sent': [{ contactId: str, mid: str, digest: str }],
     'message.received': [{ contactId: str, inboxId: str }],
     'sharedconnect.shown': [{ id: str, link: str, did: str }],
@@ -410,6 +424,7 @@ const EVENT_FIELDS = {
     'sharedconnect.pending': [{ id: str, promptId: str, name: nullable(str) }],
     'sharedconnect.accepted': [{ id: str }],
     'sharedconnect.declined': [{ id: str }],
+    'sharedconnect.renamed': [{ id: str }],
     'sharedconnect.credential': [{ id: str, step: lit('issue-inviter', 'issue-responder') }],
     'sharedconnect.complete': [{ id: str, contactId: nullable(str) }],
     'sharedconnect.failed': [{ id: str, code: str }],
@@ -512,7 +527,7 @@ const receivedInvite = (x, p) => {
     if ((i.contactId === undefined) !== (i.rkid === undefined))
         fail(`${p}.rkid`, 'present exactly with contactId');
 };
-/** the HolderState of codec n (3 to 9): codec 4 adds `held` on an
+/** the HolderState of codec n (3 to 11): codec 4 adds `held` on an
  *  accepted outbox step and on its delivery.status event; the later
  *  codecs' additions are marked where they apply */
 const codecShape = (n) => obj({
@@ -527,7 +542,7 @@ const codecShape = (n) => obj({
         lineage: arr(anyObj),
     }),
     addresses: obj({ keys: rec(obj({ label: str, lastShown: millis }, { retiredAt: millis })), tombstones: set(str) }),
-    contacts: keyed(contact, 'id'),
+    contacts: keyed(contactOf(n), 'id'),
     relationships: keyed(relationshipOf(n), 'id'),
     entryOrder: obj({ nextPos: dec, heads: set(str) }),
     groups: keyed(n >= 5 ? group5 : group, 'id'),
@@ -563,7 +578,7 @@ const codecShape = (n) => obj({
         inbox: keyed(obj({ id: str, tuple: str, mid: str, body: anyObj, receivedAt: millis, displayAt: millis }), 'id'),
     }),
     // codec 6: the shared-connect enactments (shared-connect-holder.ts)
-    ...(n >= 6 ? { sharedConnect: obj({ enactments: keyed(sharedConnectEnactment, 'id') }) } : {}),
+    ...(n >= 6 ? { sharedConnect: obj({ enactments: keyed(sharedConnectEnactmentOf(n), 'id') }) } : {}),
     // codec 7: the services the person logged into, keyed by SCID, which the value does not repeat (login/state.ts)
     ...(n >= 7 ? { logins: obj({ services: loginServices }) } : {}),
 });
@@ -586,14 +601,15 @@ const loginServices = (x, p) => {
             fail(`${p}.${scid}`, `login service: ${broken}`);
     }
 };
-const sharedConnectEnactment = obj({
+/** an enactment of codec n: from codec 11 on it may carry `petname` */
+const sharedConnectEnactmentOf = (n) => obj({
     id: str, role: lit('inviter', 'responder'), label: str, did: str,
     relays: arr(obj({ kind: str, address: str }, { multiaddrs: arr(str) })),
     link: obj({ from: str, id: str, exp: natural, label: nullable(str) }),
     channel: lit('scan', 'displayed', 'link', 'sent'), openedAt: millis, closedAt: nullable(millis),
     status: lit('open', 'complete', 'declined', 'failed'), flow: anyObj,
     contactId: nullable(str), theirPair: nullable(str), name: nullable(str),
-});
+}, n >= 11 ? { petname } : {});
 /** Structural validators per codec version; every readable codec has one. */
 const codec3 = codecShape(3);
 const codec4 = codecShape(4);
@@ -603,7 +619,8 @@ const codec7 = codecShape(7);
 const codec8 = codecShape(8);
 const codec9 = codecShape(9);
 const codec10 = codecShape(10);
-/** codec 10: no act names an adopted item among the documents it issued.
+const codec11 = codecShape(11);
+/** codec 10 on: no act names an adopted item among the documents it issued.
  *  An act's documents are handed out again when the act is repeated; an
  *  adopted one was issued by no act of this holder. */
 function adoptedNotJournaled(raw, path) {
@@ -623,6 +640,7 @@ export const VALIDATORS = Object.freeze({
     8: (raw) => codec8(raw, '$'),
     9: (raw) => codec9(raw, '$'),
     10: (raw) => { codec10(raw, '$'); adoptedNotJournaled(raw, '$'); },
+    11: (raw) => { codec11(raw, '$'); adoptedNotJournaled(raw, '$'); },
 });
 // ── the codec ──────────────────────────────────────────────────────────
 /** Canonical JSON text of a JSON-pure value, or not-json. */

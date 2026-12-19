@@ -7,6 +7,37 @@
 - After its own commit the engine takes the state it wrote under the new token, from the canonical text it
   encoded (`decodeEncoded`, internal), instead of decoding the stored copy again on the next read.
 
+## 0.49.0
+
+- **Codec 11:** a contact may carry `petname`, the name this holder's person gives it: local, never sent, never a
+  claim about the contact. `MIGRATIONS[10]` only sets the version; codec-10 states decode as before. Fixtures
+  `test/fixtures/state-v11*.json`, schema `schemas/holder-state-v11.schema.json`.
+- New act `trust.rename` (`holder.rename(contactId, name | null, opts)`, human): sets or clears the name; event
+  `contact.renamed`; refused `bad-name` for a name `petnameOf` does not keep (NFC, trimmed, 1 to `PETNAME_MAX` = 64
+  code points, no C0/C1 control, bidi formatting character (U+061C included) or line separator, and at least one
+  visible character), `unknown-contact` otherwise. The same name again records
+  nothing. `petnameOf` and `PETNAME_MAX` are exported, so an app checks its input field by the same rule.
+- The contact view ranks the name it shows: `displayName` is the own name, else the verified profile's, else
+  `statedName`, an unverified name from the ceremony card or from the introduction (the introducer's name for the
+  contact, not the contact's own words), a stand-in until its profile arrives; `petname`, `profileName` and
+  `statedName` name each source. An app does not present `statedName` as the contact's own statement.
+- A merge keeps the survivor's name, else the first named entry's; a split leaves it with the remaining entry.
+- Another app's party, which opens no contact (its credentials stay in the shared-connect enactment), is named the
+  same way: `sharedconnect.rename` (`holder.sharedConnectRename(id, name | null, opts)`, human), the enactment's
+  `petname` (codec 11), the view's `petname`, event `sharedconnect.renamed`; refused `has-contact` for an enactment
+  that opened a contact (rename the contact), `not-complete` before it completed, `bad-name`, `enactment-unknown`.
+
+## 0.48.0
+
+- A responder that scanned the smaller rendering of an invitation (`compactLink`, no card) and then the full one
+  of the same invitation takes its card: `sharedconnect.back` takes `link`, read with the library's reader (the card
+  verified and bound to identity, handle and expiry), and `Responder.takeCard(read)` keeps it where the identity,
+  handle and expiry are this enactment's and no card is held yet. The back-code then shows, and the contact opens
+  without a carrier as with the full code scanned first. The card of another invitation, a card that does not
+  verify, and the smaller rendering again take nothing (`no-card`). The card must agree with what the step
+  machine already received (the acceptance names its anchor, an issue's card its key), and `takeCard` runs in the
+  same queue as `receive`. The proposal stays as sent.
+
 ## 0.47.0
 
 - `sharedConnect.compactLink(link, nowS?)`: the same invitation without the card, about a third shorter, so an app

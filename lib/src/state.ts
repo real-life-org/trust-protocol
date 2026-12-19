@@ -99,6 +99,9 @@ export interface SharedConnectEnactment {
   contactId: string | null
   theirPair: string | null
   name: string | null
+  /** the person's own local name for the counterpart of an enactment that opened no contact (another app's party,
+   *  whose credentials stay here), codec 11: as `Contact.petname`, local and never sent */
+  petname?: string
 }
 export interface SharedConnectState { enactments: Record<string, SharedConnectEnactment> }
 
@@ -229,6 +232,9 @@ export interface Contact {
   settings: Record<TrustClass, Setting>
   /** sealed group star per group genesis (2830) */
   groupSettings: Record<string, Setting>
+  /** the name this holder's person gives the contact (codec 11): local, never sent, never a claim about the
+   *  contact; absent when none was given. 1 to 64 code points in NFC, no control characters (`petnameOf`) */
+  petname?: string
 }
 
 /** Two orders, kept apart. */
@@ -1044,4 +1050,22 @@ export function sharedConnectOriginOf (state: Readonly<HolderState>, contact: Re
   const oldest = [...own].sort((a, b) => (a.openedAt - b.openedAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0]
   const met = other || own.some(metInEnactment)
   return { enactmentId: oldest.id, channel: oldest.channel, theirChannel: theirChannelOf(oldest), met }
+}
+
+/** The most code points a local name keeps. */
+export const PETNAME_MAX = 64
+/** A local name as it is kept: NFC, trimmed, 1 to PETNAME_MAX code points; no C0 or C1 control, no bidi
+ *  formatting character (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), no line or paragraph
+ *  separator; and at least one visible character (a letter, digit, punctuation or symbol), so a name of
+ *  zero-width or formatting characters alone cannot stand in front of a visible one. The joiner of an emoji
+ *  sequence (U+200D) stays. Null for anything else. The one place the rule is written: the acts and the codec
+ *  both ask it. */
+export function petnameOf (raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const n = raw.normalize('NFC').trim()
+  const len = [...n].length
+  if (len < 1 || len > PETNAME_MAX) return null
+  if (/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/u.test(n)) return null
+  if (!/[\p{L}\p{N}\p{P}\p{S}]/u.test(n)) return null
+  return n
 }
