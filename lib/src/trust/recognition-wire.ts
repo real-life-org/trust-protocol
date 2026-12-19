@@ -483,7 +483,8 @@ export function withFlightsEnded (state: Readonly<HolderState>, when: Millis): H
  * its handler applied, or a verified acknowledgement of an own document). A duplicate is answered from the cache
  * and a refusal commits nothing, and neither comes here; a document taken a second time after its cache entry
  * went is held back by the time it says it was issued, which must be later than that of the document that last
- * woke the pair or noted an attempt for it (`sign`, the counterpart's clock, kept apart from this holder's). A
+ * woke the pair or noted an attempt for it (`sign`, the counterpart's clock, kept apart from this holder's), and
+ * not more than one gap ahead of this holder's clock. A
  * pair that rests with a tuple in the relationship of the arrival tuple may be handed over once more (`life`):
  * at once, or one gap after the permission before. Run after the handler of the document itself, so a mapping
  * verified or acknowledged in this commit has already ended or brought back its pair. Nothing unites by it and

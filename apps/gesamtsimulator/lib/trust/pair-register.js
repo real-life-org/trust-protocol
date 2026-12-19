@@ -315,6 +315,11 @@ function advance(s, given, now, terms) {
                     continue;
                 if (e.issued !== undefined && rec.sign !== null && e.issued <= rec.sign)
                     continue;
+                // a document that says it was issued more than one gap after now is no sign of life: the time kept
+                // (`sign`) is never further ahead of this holder's clock than that, so a counterpart whose clock was
+                // ahead and is set right counts again after one gap at most
+                if (e.issued !== undefined && e.issued > now + t.gap)
+                    continue;
                 const sign = e.issued ?? rec.sign;
                 if (rec.woke !== null && now < rec.woke + t.gap)
                     pairs[p] = { ...rec, wakeAt: rec.wakeAt ?? rec.woke + t.gap, sign };

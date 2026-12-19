@@ -9,7 +9,8 @@
   life, and neither is a document issued no later than the one that last woke the pair or noted an attempt for it:
   the pair record keeps that document's time as `sign` (codec 14), apart from the holder's own clock, and the
   event `life` of the pair register takes `issued`. One document wakes a pair once, whatever the two clocks say of
-  each other. So two holders whose mappings were lost for longer than a pair's term, on both
+  each other; a document issued more than a day ahead of the holder's clock is no sign of life, so the time kept
+  is never further ahead than that. So two holders whose mappings were lost for longer than a pair's term, on both
   sides or on one, unite when one of them next hears from the other, without meeting again. A task that arrives on
   a tuple the holder no longer leads is refused as before and wakes nothing.
 
@@ -80,7 +81,8 @@
   takes a **checked** sent record naming it within that wait. A piece kept unchecked extends nothing: a record read
   again counts from the time it was checked, so an acknowledgement whose wait had passed by then has gone or goes,
   whether or not `tick` ran in between.
-- `MIGRATIONS[13]` sets the version and gives every pair record of the recognition register `sign`, null. Codec 14
+- `MIGRATIONS[13]` sets the version and gives every pair record of the recognition register `sign`, null. A codec-14
+  state with a pair record written by a build before this field (none was released) is not read. Codec 14
   reads under a record id records of 0.1 and 0.2 (codec 13: of 0.1
   alone), and under `raw:` canonical JSON within the bound of a record naming a version of the profile other than
   0.1, as codec 13 does, whether or not this library reads that version. Fixtures `test/fixtures/state-v14*.json`

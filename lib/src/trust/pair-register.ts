@@ -137,7 +137,7 @@ export type RegisterEvent =
   /** a sign of life of the counterpart on tuple `on`, judged fresh by the reception; `issued`: when the
    *  document says it was issued. A pair is not woken, and no attempt noted for it, by a document issued no
    *  later than the one that last did either (`sign`): one document, or any number issued before, wakes a
-   *  pair once, whatever the two clocks say of each other */
+   *  pair once, whatever the two clocks say of each other; nor by one issued more than one gap after now */
   | { kind: 'life', on: string, issued?: number }
   /** the keys of a tuple are gone */
   | { kind: 'gone', tuple: string }
@@ -382,6 +382,10 @@ function advance (s: Register, given: unknown, now: number, terms: Terms): Step 
       const rec = pairs[p]
       if (!rec || !tuplesOf(p).some((x) => mine.includes(x)) || !wakes(f, r, p)) continue
       if (e.issued !== undefined && rec.sign !== null && e.issued <= rec.sign) continue
+      // a document that says it was issued more than one gap after now is no sign of life: the time kept
+      // (`sign`) is never further ahead of this holder's clock than that, so a counterpart whose clock was
+      // ahead and is set right counts again after one gap at most
+      if (e.issued !== undefined && e.issued > now + t.gap) continue
       const sign = e.issued ?? rec.sign
       if (rec.woke !== null && now < rec.woke + t.gap) pairs[p] = { ...rec, wakeAt: rec.wakeAt ?? rec.woke + t.gap, sign }
       else { r = woken(r, p); pairs[p] = { ...rec, woke: now, wakeAt: null, sign } }
