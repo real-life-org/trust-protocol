@@ -9,8 +9,10 @@
   verified acknowledgement proves the pair; a failure Delivery reports, or a document the outbox let go, frees the
   pair for another hand-over, one day after the last at the earliest. The duty stands while a reading is owed or a
   mapping is to be handed over, with the time where that is later (`dueAt`), and ends when neither is. A pair not
-  acknowledged within 90 days rests; nothing wakes it yet but a new encounter of the two. New state rules: a document
-  a pair has under way is in the outbox, and the duty stands where a mapping is to be handed over.
+  acknowledged within 90 days rests; nothing wakes it yet but a new encounter of the two, and where only one side's
+  mapping arrived in that time, that side stays united and the other does not. A state of 0.51.0 that took a hit on
+  and handed nothing over is taken up by the tick, which sets the duty. New rules: a document a pair has under way is
+  in the outbox (state), and no commit leaves a mapping to hand over without the duty.
 
 - A holder that keeps the recognition register reads the probes it keeps (trust-protocol#271, step 4b-3a-3b-1). The
   held tuples a counterpart's probe names are written into the register in the commit that completes the probe; a hit

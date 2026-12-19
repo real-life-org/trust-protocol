@@ -488,8 +488,7 @@ export function stateViolations(state) {
  *     mapping, resting or not
  *   - the register names what a kept probe lists only for a tuple that
  *     keeps one
- *   - a document a pair has under way is in the outbox, and the duty stands
- *     where a mapping is to be handed over
+ *   - a document a pair has under way is in the outbox
  * and, until the steps that bring them: the register names no chain and is
  * no start carried over.
  *
@@ -562,14 +561,11 @@ function recognitionViolations(v, state) {
         if ((r.closed === null) !== owes.has(p))
             say(`${p}: its record is ${r.closed === null ? 'open' : 'closed'}, and the rule ${owes.has(p) ? 'still owes' : 'no longer owes'} its mapping`);
     }
-    // a document a pair has under way is one the outbox holds (a hand-over ends with its document), and where the
-    // register has a mapping to hand over, now or later, the duty that does it stands
+    // a document a pair has under way is one the outbox holds (a hand-over ends with its document)
     for (const [p, r] of Object.entries(rec.register.pairs)) {
         if (r.out.flight !== null && !Object.hasOwn(state.outbox, r.out.flight))
             say(`${p}: the document it has under way is not in the outbox`);
     }
-    if (nextHandOver(state, state.lastWhen) !== null && !Object.hasOwn(state.duties, RECOGNITION_DUTY))
-        say('the register has a mapping to hand over and no duty stands for it');
     if (Object.keys(f.chained).length || f.chainHeads.length)
         say('the register names chained pairs or chain heads: no step carries a chain over yet');
     if (rec.register.old)
@@ -589,7 +585,7 @@ function recognitionViolations(v, state) {
  *  stays so; a tuple that is new was opened with the
  *  heads the holder had before as its candidates (R1: read from the state before, not from the two lists the
  *  state after holds, which could be wrong alike); an own anchor once held stays; a record that ended keeps
- *  when and why. */
+ *  when and why; the duty stands where a mapping is to be handed over. */
 function recognitionTransition(v, before, after) {
     const say = (detail) => { v.push({ invariant: 'recognition', detail }); };
     if (before.recognition !== undefined && after.recognition === undefined) {
@@ -603,6 +599,12 @@ function recognitionTransition(v, before, after) {
             say('the register began on a state that was not fresh');
         return;
     }
+    // where the register has a mapping to hand over, now or later, the duty that does it stands. A rule of the
+    // commit: a state the version before wrote holds a mapping taken on and no duty, and stays as it is until a
+    // commit writes the register or the tick takes it up; no commit makes such a state or ends the duty on one
+    const bare = (s) => nextHandOver(s, s.lastWhen) !== null && !Object.hasOwn(s.duties, RECOGNITION_DUTY);
+    if (bare(after) && !(bare(before) && jcs(before.recognition.register) === jcs(after.recognition.register)))
+        say('the register has a mapping to hand over and no duty stands for it');
     const fb = before.recognition.register.facts, fa = after.recognition.register.facts;
     const was = new Set(fb.tuples), now = new Set(fa.tuples);
     for (const t of was)

@@ -439,9 +439,9 @@ export function recognitionDuty(bound) {
                 if (!d || d.artifact !== s.artifact || !via || via.tuple.rkid !== s.outbound.recipient.rkid)
                     return again();
                 const out = commit(reg, { kind: 'submit', pair: s.pair, doc: s.outbound.digest }, when, terms, []);
-                // (the mapping was due on this register a line above: the hand-over takes)
+                // a hand-over the register does not take (a document it has seen before) answers ok without one under way
                 if (!out.ok || out.register.pairs[s.pair]?.out.flight !== s.outbound.digest)
-                    throw new Error('recognition: a mapping that was due was not handed over');
+                    return again();
                 reg = out.register;
                 // the entry of the relationship as it stands now (a union may have moved it since the preparation)
                 outbound.push({ ...s.outbound, recipient: { ...s.outbound.recipient, contactId: entryOf(state, via.rel)?.id ?? via.rel.contactId } });
