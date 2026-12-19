@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.51.0
 
 - `Holder.views()`: every view from one read of the store, all at one commit (`HolderViews`, a new type export).
   Its methods (`contacts`, `contact`, `prompts`, `inbox`, `profile`, `sharedConnect`, `groups`, `pendingJoins`,

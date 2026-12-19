@@ -338,7 +338,7 @@ journal, and acting anew is the human's decision. Custody:
 ## What the root exports
 
 - `createHolder` and its types (`Holder`, `HolderOptions`, `HumanActOptions`, `ContactActOptions`, `CarrierOffer`,
-  `HolderSnapshot`).
+  `HolderSnapshot`, `HolderViews`).
 - The ports: `Store`, `KeyProvider`, `Entropy`, `Log`, `Access`,
   `RetryPolicy`, `DeliveryReport`, `Outbound`; `seedKeys(seed)` is the
   default KeyProvider, `randomEntropy` the default Entropy.
