@@ -13,7 +13,9 @@ import type { VerifiedService } from './login/service.js'
 
 /** A deep, independent snapshot. `state` is raw stored JSON (or null for
  *  an empty store) — the engine decodes it (decodeState), the store
- *  never migrates. `version` is an opaque token, null for an empty store. */
+ *  never migrates. `version` is an opaque token, null for an empty store.
+ *  The engine reads `state` only when `version` is not the token it decoded
+ *  last, so a store may form it on access (a getter) and spare the parse. */
 export interface StoreSnapshot { state: unknown, version: string | null }
 
 export type CommitResult = { ok: true, version: string } | { ok: false, reason: 'conflict' }

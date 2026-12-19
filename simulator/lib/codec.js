@@ -740,6 +740,17 @@ export function decodeState(raw) {
     refuseEarlierTypeUris(s, '$');
     return s;
 }
+/**
+ * The state `decodeState` returns for a state stored from `text`, the output of
+ * `encodeState`: canonical JSON of a state that passed the current codec's
+ * validation, so canonicalizing and validating it again changes nothing; only
+ * the refusal of earlier type URIs is run. Throws as decodeState does.
+ */
+export function decodeEncoded(text) {
+    const s = JSON.parse(text);
+    refuseEarlierTypeUris(s, '$');
+    return s;
+}
 /** Serialize a state for storage: canonical JSON, validated first. */
 export function encodeState(state) {
     const text = canonical(state);
