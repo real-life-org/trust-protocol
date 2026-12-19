@@ -1295,12 +1295,13 @@ class HolderEngine {
                 // what a module holds about a tuple whose key just became a tombstone leaves with it, in this commit
                 if (fell.length) {
                     const rkids = Object.freeze([...fell]);
-                    // neither is the hook's to write: frozen, so a write in place fails as one that replaces them does
-                    freezeDeep(next.addresses);
-                    freezeDeep(next.effects);
+                    // neither is the hook's to write. Both are frozen, so a write in place fails; the state handed to a
+                    // hook is frozen, so a member of it cannot be set; and what a hook returns is held against the two
+                    // the tick made, not against what the hook was handed
+                    const addresses = freezeDeep(next.addresses), effects = freezeDeep(next.effects);
                     for (const r of releasers()) {
-                        const after = r(next, rkids, when);
-                        if (after.addresses !== next.addresses || after.effects !== next.effects)
+                        const after = r(Object.freeze(next), rkids, when);
+                        if (after.addresses !== addresses || after.effects !== effects)
                             throw new Error('engine: a module\'s released wrote the addresses or the effect cache');
                         next = after;
                     }
