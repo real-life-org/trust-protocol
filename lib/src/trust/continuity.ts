@@ -287,7 +287,7 @@ import { ADMISSION_BOUND, activeTuple, entryOf, liveRel, tupleByLabel } from './
 import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared } from './star.js'
 import { unite } from './unite.js'
 import { begun, recognitionOf } from './recognition-holder.js'
-import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withForgotten, withOpened, written } from './recognition-wire.js'
+import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withFlightsEnded, withForgotten, withOpened, written } from './recognition-wire.js'
 import type { RegisterPrep } from './recognition-wire.js'
 import { plan } from './pair-register.js'
 import type { Chained } from './unite.js'
@@ -1128,14 +1128,15 @@ export function keptDeadlines (state: Readonly<HolderState>): Millis[] {
 /** What trustModule registers for continuity. */
 export function continuityParts (bound: bigint, limit: number): Pick<HolderModule, 'tasks' | 'duties' | 'acks' | 'failures' | 'ownRetries' | 'keepKeys' | 'retain' | 'deadlines'> {
   return {
-    retain: retainKept,
+    // the kept probes, then (a holder with the register) the hand-overs whose document the outbox let go
+    retain: (state, when) => withFlightsEnded(retainKept(state, when), when),
     deadlines: keptDeadlines,
     ownRetries: [CONTINUITY_PROBE_TYPE],
     keepKeys: continuityKeys,
     tasks: { [CONTINUITY_PROBE_TYPE]: probeTask(bound, limit), [CONTINUITY_MAPPING_TYPE]: mappingTask(bound), [CONTINUITY_MAPPING_2_TYPE]: mapping2Task(bound) },
     duties: { continuity: continuityDuty(bound), [RECOGNITION_DUTY]: recognitionDuty(bound) },
-    acks: { [CONTINUITY_PROBE_TYPE]: probeAck, [CONTINUITY_MAPPING_TYPE]: mappingAck },
-    failures: { [CONTINUITY_PROBE_TYPE]: probeFailed, [CONTINUITY_MAPPING_TYPE]: mappingFailed },
+    acks: { [CONTINUITY_PROBE_TYPE]: probeAck, [CONTINUITY_MAPPING_TYPE]: mappingAck, [CONTINUITY_MAPPING_2_TYPE]: mapping2Ack },
+    failures: { [CONTINUITY_PROBE_TYPE]: probeFailed, [CONTINUITY_MAPPING_TYPE]: mappingFailed, [CONTINUITY_MAPPING_2_TYPE]: mapping2Failed },
   }
 }
 

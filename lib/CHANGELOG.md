@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- A holder that keeps the recognition register hands its mapping over (trust-protocol#271, step 4b-3a-3b-2): two such
+  holders that met twice end with one relationship and one contact on both sides, led by the tuple of the same
+  encounter, in whatever order each booked the encounters. The duty `recognition` seals every mapping that is due as
+  a document `continuity-mapping/0.2` on the tuple it travels on and writes the hand-over in the same commit; the
+  verified acknowledgement proves the pair; a failure Delivery reports, or a document the outbox let go, frees the
+  pair for another hand-over, one day after the last at the earliest. The duty stands while a reading is owed or a
+  mapping is to be handed over, with the time where that is later (`dueAt`), and ends when neither is. A pair not
+  acknowledged within 90 days rests; nothing wakes it yet but a new encounter of the two. New state rules: a document
+  a pair has under way is in the outbox, and the duty stands where a mapping is to be handed over.
+
 - A holder that keeps the recognition register reads the probes it keeps (trust-protocol#271, step 4b-3a-3b-1). The
   held tuples a counterpart's probe names are written into the register in the commit that completes the probe; a hit
   the rule admits is taken on there, with the holder's `continuity-mapping/0.2` issued and kept: it names the entry of
@@ -10,7 +20,7 @@
   it has. A kept probe let go after 90 days takes the register's names of it with it, in the same commit. The pair
   register has the event `read` for this: the names the holder gives for a tuple replace what the register held for it
   (also where it held none: a probe kept by 0.50.0 or 0.51.0, which named none), then it reads; no term begins anew
-  and no lapsed pair comes back. The mapping is not sent yet; a holder without the register does what it did.
+  and no lapsed pair comes back. A holder without the register does what it did.
 
 - A holder that keeps the recognition register takes `continuity-mapping/0.2` (`trust/recognition-wire.ts`;
   trust-protocol#271, step 4b-3a-3a). The mapping is checked by `checkMapping` against what the register holds; every
@@ -18,8 +28,7 @@
   the register, the own anchors the preparation found missing, the own mapping in answer, and the relationships as the
   register groups the tuples, the one opened first staying, led by the tuple of the highest rank among the ends of
   proven pairs (the order of record anchors). The mapping may arrive on a tuple that does not lead. The answer is
-  issued and kept, not sent yet; the names of kept probes and the sending come with the next step, so two holders
-  with the register do not yet recognise each other by themselves. Such a holder keeps the address key of every tuple
+  issued and kept. Such a holder keeps the address key of every tuple
   its register counts as there, and of the requests of one relationship only the newest can be confirmed
   (`standingRequest`), on the tuple of its record, leading or not. A holder without the register answers
   `unknown-type` as before.

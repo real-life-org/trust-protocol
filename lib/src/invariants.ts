@@ -196,7 +196,7 @@ import { OWN_LOG_VERSIONS } from './own-log/record.js'
 import { adoptedStands, triasOf } from './state.js'
 import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } from './state.js'
 import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, tuplesOf as pairTuples } from './trust/recognition.js'
-import { termsFor } from './trust/recognition-wire.js'
+import { RECOGNITION_DUTY, nextHandOver, termsFor } from './trust/recognition-wire.js'
 import { ADMISSION_BOUND, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
 import { classOfDuty, classOnId, hasArtifact, onFor, owedOn } from './trust/duties.js'
 import { CONTINUITY_MAPPING_TYPE, CONTINUITY_PROBE_TYPE, KEPT_PROBE_MS } from './trust/continuity.js'
@@ -444,6 +444,8 @@ export function stateViolations (state: Readonly<HolderState>): Violation[] {
  *     mapping, resting or not
  *   - the register names what a kept probe lists only for a tuple that
  *     keeps one
+ *   - a document a pair has under way is in the outbox, and the duty stands
+ *     where a mapping is to be handed over
  * and, until the steps that bring them: the register names no chain and is
  * no start carried over.
  *
@@ -499,6 +501,12 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
   for (const [p, r] of Object.entries(rec.register.pairs)) {
     if ((r.closed === null) !== owes.has(p)) say(`${p}: its record is ${r.closed === null ? 'open' : 'closed'}, and the rule ${owes.has(p) ? 'still owes' : 'no longer owes'} its mapping`)
   }
+  // a document a pair has under way is one the outbox holds (a hand-over ends with its document), and where the
+  // register has a mapping to hand over, now or later, the duty that does it stands
+  for (const [p, r] of Object.entries(rec.register.pairs)) {
+    if (r.out.flight !== null && !Object.hasOwn(state.outbox, r.out.flight)) say(`${p}: the document it has under way is not in the outbox`)
+  }
+  if (nextHandOver(state, state.lastWhen) !== null && !Object.hasOwn(state.duties, RECOGNITION_DUTY)) say('the register has a mapping to hand over and no duty stands for it')
   if (Object.keys(f.chained).length || f.chainHeads.length) say('the register names chained pairs or chain heads: no step carries a chain over yet')
   if (rec.register.old) say('the register is a start carried over: no step upgrades one yet')
   // the names the register holds are those of a probe the tuple keeps: no probe kept, no names (they go with it
