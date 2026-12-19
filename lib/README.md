@@ -241,7 +241,15 @@ devices and original envelopes go into the holder's stock, see
 Reads: `contacts`, `contact`, `groups`, `pendingJoins`, `groupProvenance`,
 `profile`,
 `prompts`, `inbox`, `deliveryStatus`, `deviceKey`, `ownSent`, `replay`, `snapshot`,
-`subscribe`.
+`subscribe`, `views`.
+
+**Several views at one commit.** Each read above takes its own snapshot of
+the store. `views()` reads the store once and returns a `HolderViews`: the
+same views as methods (`groupProvenance` asynchronous), all at its
+`commitSeq`, evaluated when called, without another read. It stays at that
+commit after later ones and keeps the whole state alive, so a caller that
+needs several views together holds it only while it computes. The object
+and its answers are deep-frozen.
 
 **Who a member is.** `groups()` lists each group's members by member
 anchor. A member carries a `contactId` where the holder knows which

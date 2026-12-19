@@ -75,7 +75,8 @@
 // Reading: the views (views.ts) over one snapshot each, carrying its
 // commitSeq. `subscribe` announces every commit with its commitSeq and
 // events; the app re-reads the views it shows, and a view read after the
-// announcement is at that commitSeq or later.
+// announcement is at that commitSeq or later. `views()` reads the store
+// once and answers every view from that one commit (HolderViews).
 //
 // Delivery: `receive(env, when)` runs Delivery §6.2 in the core and
 // dispatches through the task register (receive.ts); `report` takes the
@@ -103,6 +104,7 @@
 // authorizes anything; the next opening is a new createHolder over the
 // same store, resumed first.
 import { createEngine } from './engine.js'
+import { freezeDeep } from './util-freeze.js'
 import { loginEntry, loginGateOf, loginsView, readLoginPorts } from './login/holder.js'
 import type { HolderLogin, LoginPorts, LoginView } from './login/holder.js'
 import type { CommitListener, EnginePorts, HolderModule, TransportEntry, TransportRefusal, TransportView } from './engine.js'
@@ -133,6 +135,54 @@ import type { Json } from './core.js'
 import { b64uOf } from './core.js'
 import { contactView, contactsView, deliveryStatusView, groupsView, inboxView, pendingJoinsView, profileView, promptsView } from './views.js'
 import type { ContactView, DeliveryStatusView, GroupView, InboxMessageView, PendingJoinView, ProfileView, PromptView } from './views.js'
+
+/** All views over one committed state, read from the store once (`Holder.views()`).
+ *  Each method evaluates its view on that state when called; no call reads the
+ *  store again, groupProvenance included. Bound to its commit: after later
+ *  commits every method still answers the state at `commitSeq`. It keeps that
+ *  whole state alive, so a caller holds it only while it computes. The object
+ *  and every answer are deep-frozen. */
+export interface HolderViews {
+  readonly commitSeq: Dec
+  sharedConnect (): readonly SharedConnectView[]
+  contacts (): readonly ContactView[]
+  /** by entry id or alias */
+  contact (id: string): ContactView | undefined
+  groups (): readonly GroupView[]
+  pendingJoins (): readonly PendingJoinView[]
+  /** as `Holder.groupProvenance`; asynchronous for WebCrypto, still at `commitSeq` */
+  groupProvenance (groupId: string): Promise<Readonly<Record<string, readonly string[]>> | undefined>
+  profile (): ProfileView
+  prompts (): readonly PromptView[]
+  inbox (): readonly InboxMessageView[]
+  /** by document digest or threadId */
+  deliveryStatus (digestOrThreadId: string): DeliveryStatusView
+  logins (): readonly LoginView[]
+  /** as `Holder.ownSent` (experimental) */
+  ownSent (): OwnSentView
+}
+
+/** The views over `state`, each evaluated when called. */
+function viewsAt (state: Readonly<HolderState>, subtle: SubtleCrypto): HolderViews {
+  return Object.freeze({
+    commitSeq: state.commitSeq,
+    sharedConnect: () => freezeDeep(sharedConnectView(state)),
+    contacts: () => freezeDeep(contactsView(state)),
+    contact: (id: string) => freezeDeep(contactView(state, id)),
+    groups: () => freezeDeep(groupsView(state)),
+    pendingJoins: () => freezeDeep(pendingJoinsView(state)),
+    groupProvenance: async (groupId: string) => {
+      const g = typeof groupId === 'string' && Object.hasOwn(state.groups, groupId) ? state.groups[groupId] : undefined
+      return g ? freezeDeep(await provenanceOf(g, subtle)) ?? undefined : undefined
+    },
+    profile: () => freezeDeep(profileView(state)),
+    prompts: () => freezeDeep(promptsView(state)),
+    inbox: () => freezeDeep(inboxView(state)),
+    deliveryStatus: (x: string) => freezeDeep(deliveryStatusView(state, x)),
+    logins: () => freezeDeep(loginsView(state)),
+    ownSent: () => freezeDeep(ownSentView(state)),
+  })
+}
 
 /** The committed state and its commitSeq; the state is opaque (note §4.5):
  *  apps read the views, store tooling may persist it. */
@@ -339,6 +389,9 @@ export interface Holder {
   /** after every commit: its commitSeq and events, the cue to re-read the views */
   subscribe (listener: CommitListener): () => void
   snapshot (): Promise<HolderSnapshot>
+  /** every view from one read of the store, all at one commit (HolderViews): for a caller that needs
+   *  several views together */
+  views (): Promise<HolderViews>
   /** the shared-connect enactments: open confirmations, documents to resend, held credentials */
   sharedConnect (): Promise<SharedConnectView[]>
   contacts (): Promise<ContactView[]>
@@ -483,6 +536,7 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
       const s = await engine.snapshot()
       return Object.freeze({ commitSeq: s.commitSeq, state: toOpaque(s.state) })
     },
+    views: async (): Promise<HolderViews> => viewsAt((await engine.snapshot()).state, engine.crypto.subtle),
     sharedConnect: async () => sharedConnectView(await read()),
     contacts: async () => contactsView(await read()),
     contact: async (id: string) => contactView(await read(), id),
