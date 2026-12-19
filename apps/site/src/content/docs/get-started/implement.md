@@ -101,8 +101,10 @@ reuses a token.
 
 The name a contact is shown under ranks the person's own local name for it
 (`rename`, kept on this device's holder and never sent), then the name of
-the contact's verified profile, then the name it stated when it was met, a
-stand-in until its profile arrives. `petnameOf` is the rule a name must meet,
+the contact's verified profile, then an unverified name from the ceremony
+card or from the introduction (for an introduced contact the introducer's
+name for it, not the contact's own words), a stand-in until its profile
+arrives. `petnameOf` is the rule a name must meet,
 so an app checks its input field the same way. Another app's party, which
 opens no contact, is named with `sharedConnectRename`.
 

@@ -10,9 +10,10 @@
   code points, no C0/C1 control, bidi formatting character (U+061C included) or line separator, and at least one
   visible character), `unknown-contact` otherwise. The same name again records
   nothing. `petnameOf` and `PETNAME_MAX` are exported, so an app checks its input field by the same rule.
-- The contact view ranks the name it shows: `displayName` is the own name, else the verified profile's, else the one
-  the contact stated when it was met (a stand-in until its profile arrives); `petname`, `profileName` and
-  `statedName` name each source, so an app can show "calls themselves …" where the own name differs.
+- The contact view ranks the name it shows: `displayName` is the own name, else the verified profile's, else
+  `statedName`, an unverified name from the ceremony card or from the introduction (the introducer's name for the
+  contact, not the contact's own words), a stand-in until its profile arrives; `petname`, `profileName` and
+  `statedName` name each source. An app does not present `statedName` as the contact's own statement.
 - A merge keeps the survivor's name, else the first named entry's; a split leaves it with the remaining entry.
 - Another app's party, which opens no contact (its credentials stay in the shared-connect enactment), is named the
   same way: `sharedconnect.rename` (`holder.sharedConnectRename(id, name | null, opts)`, human), the enactment's
