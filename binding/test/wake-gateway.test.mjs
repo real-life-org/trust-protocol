@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
-import { pack as didcommPack, unpack, jwk, multibase } from "@openvtc/vti-didcomm-js";
+import { unpack, jwk, multibase } from "@openvtc/vti-didcomm-js";
 import { Party, newPeer2, newDidKey, keysOf, gatewayIdentity, docKey, T } from "../wake-kit.mjs";
 import { judgeEffect } from "../wake-judge.mjs";
 
@@ -49,7 +49,6 @@ async function party(name, id) {
   return p;
 }
 const priv = (id) => ({ kid: id.xKid, privateJwk: jwk.privateJwk("X25519", id.xSecret, id.xPub) });
-const pub = (id) => ({ kid: id.xKid, publicJwk: jwk.publicJwk("X25519", id.xPub) });
 
 test("task: the frame written is a Trust Task envelope authcrypted from the party to the gateway alone, carrying the document as sent (no forward)", async () => {
   const C = await party("C@MG", C_ID);
