@@ -636,7 +636,10 @@ const recognition = (x, p) => {
             fail(at, RG + 'exactly the keys of facts.tuples expected');
     };
     keysOfTuples(f.candidates, `${fp}.candidates`);
-    keysOfTuples(anchors, `${p}.anchors`);
+    // the own anchor of a tuple is written by the first step that has its keys: a tuple may have none yet
+    for (const t of Object.keys(anchors))
+        if (!known.has(t))
+            fail(`${p}.anchors.${t}`, RG + 'a tuple of facts.tuples expected');
     /** a held tuple */
     const held = (t, at) => { if (!known.has(t))
         fail(at, RG + 'a tuple of facts.tuples expected'); };

@@ -175,8 +175,7 @@ export interface CodecChain {
   validators: Readonly<Record<number, StateValidator>>
 }
 
-/** 'recognition-unsupported': a valid state this version of the holder does not open (engine.ts, `openable`) */
-export type StateCodecErrorCode = 'not-json' | 'codec-unknown' | 'codec-newer' | 'shape' | 'codec-type-uri' | 'recognition-unsupported'
+export type StateCodecErrorCode = 'not-json' | 'codec-unknown' | 'codec-newer' | 'shape' | 'codec-type-uri'
 
 /** A stored state the library will not load (or a state it will not write). */
 export class StateCodecError extends Error {
@@ -623,7 +622,8 @@ const recognition: V = (x, p) => {
     if (ks.length !== tuples.length || ks.some((k, i) => k !== tuples[i])) fail(at, RG + 'exactly the keys of facts.tuples expected')
   }
   keysOfTuples(f.candidates, `${fp}.candidates`)
-  keysOfTuples(anchors, `${p}.anchors`)
+  // the own anchor of a tuple is written by the first step that has its keys: a tuple may have none yet
+  for (const t of Object.keys(anchors)) if (!known.has(t)) fail(`${p}.anchors.${t}`, RG + 'a tuple of facts.tuples expected')
   /** a held tuple */
   const held = (t: string, at: string): void => { if (!known.has(t)) fail(at, RG + 'a tuple of facts.tuples expected') }
   /** a held tuple other than `t` */

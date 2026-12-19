@@ -248,6 +248,8 @@ export interface TaskEntry {
   channel? (state: Readonly<HolderState>, doc: ReceivedDocument, rkid: string): Channel | TaskRefusal
   /** may arrive on a deactivated tuple an act pinned (engine TaskHandler) */
   pinned?: true
+  /** whether this holder takes the type on this state (engine TaskHandler); absent: always */
+  applies? (state: Readonly<HolderState>): boolean
   prepare? (ctx: PrepareCtx, doc: ReceivedDocument, arrival: Arrival): Promise<unknown>
 }
 
@@ -338,7 +340,7 @@ export async function prepareReceive (ctx: PrepareCtx, env: unknown, tasks: Read
   }
   // 6 — the task register, by the full type URI (no prefix, no fallback)
   const h = tasks.get(doc.type as string)
-  if (!h) return failed('unknown-type', 6, { digest })
+  if (!h || (h.applies !== undefined && !h.applies(state))) return failed('unknown-type', 6, { digest })
   if ((h.proof === 'absent') !== (doc.proof === undefined)) return failed('validation-failed', 6, { digest })
   // 7–8 — decode, the closed acceptance binding, the handler's preparation
   const payload = h.decode(doc.payload)

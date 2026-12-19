@@ -94,6 +94,7 @@
 // links; so a relationship rotating up to a head another entry's lineage
 // extends opens no merge, while the same relationships arriving the other
 // way round can (test/trust-ported.test.mjs, "the other direction").
+import { recognitionOf } from './recognition-holder.js';
 import { blockedRel, withBlocked, withoutRelationships } from '../message/holder.js';
 import { petnameOf } from '../state.js';
 import { CLASSES, anchorSet, classOnToward, conflicts, entryOf, entryRelationships, feeding, findContact, husksOf, joins, lags, liveRel, newestHeads, newestOf, supersededIn, } from './state.js';
@@ -787,6 +788,10 @@ export function entryCommands(bound) {
                     throw new TypeError('trust.depart: contactId must be a non-empty string');
                 if (i.relationshipId !== undefined && (typeof i.relationshipId !== 'string' || i.relationshipId === ''))
                     throw new TypeError('trust.depart: relationshipId must be a non-empty string');
+                // a holder that keeps the recognition register has no rule yet for a tuple that leaves it
+                // (trust-protocol#271): the departure is refused, nothing is removed
+                if (recognitionOf(state) !== null)
+                    return { ok: false, code: 'recognition-held' };
                 return depart(state, i, bound);
             },
         },

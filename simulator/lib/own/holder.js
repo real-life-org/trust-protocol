@@ -34,18 +34,28 @@ const no = (code) => ({ ok: false, code });
  *  in more than a call takes is read at all. Synchronous. */
 export function boundPieces(pieces) {
     const p = pieces;
-    const list = (x) => {
-        if (x === undefined)
-            return [];
+    if (p === null || typeof p !== 'object')
+        throw new TypeError('takeOwn needs {records?: unknown[], envelopes?: unknown[]}');
+    // both lists and their lengths first, each read once: nothing of a piece is read before both
+    // counts are known to fit, and no more places are read than were counted then
+    const lists = [];
+    for (const x of [p.records, p.envelopes]) {
+        if (x === undefined) {
+            lists.push({ list: [], n: 0 });
+            continue;
+        }
         if (!Array.isArray(x))
             throw new TypeError('takeOwn needs {records?: unknown[], envelopes?: unknown[]}');
-        if (x.length > OWN_LIMITS.perCall)
-            return 'own-too-many';
+        lists.push({ list: x, n: x.length });
+    }
+    if (lists.some((l) => l.n > OWN_LIMITS.perCall))
+        return 'own-too-many';
+    const copy = ({ list, n }) => {
         const out = [];
         // (each piece is read from the list once)
-        for (let i = 0; i < x.length; i++) {
+        for (let i = 0; i < n; i++) {
             try {
-                const piece = x[i];
+                const piece = list[i];
                 out.push(JSON.parse(jcs(piece === undefined ? null : piece)));
             }
             catch {
@@ -54,15 +64,7 @@ export function boundPieces(pieces) {
         }
         return out;
     };
-    if (p === null || typeof p !== 'object')
-        throw new TypeError('takeOwn needs {records?: unknown[], envelopes?: unknown[]}');
-    const records = list(p.records);
-    if (records === 'own-too-many')
-        return records;
-    const envelopes = list(p.envelopes);
-    if (envelopes === 'own-too-many')
-        return envelopes;
-    return { records, envelopes };
+    return { records: copy(lists[0]), envelopes: copy(lists[1]) };
 }
 /** A copy of the four members of something handed in as an envelope, each read once, or null. */
 function envelopeCopy(e) {
