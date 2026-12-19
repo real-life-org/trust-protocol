@@ -100,6 +100,7 @@
 //   - no automatic optical switch (5690 RECOMMENDS ack-wait as its
 //     trigger): the app shows the sent card (encounter.scanned) when it
 //     sees the bundle undelivered (deliveryStatus)
+import { recognitionOf } from '../trust/recognition-holder.js';
 import { b64uOf, fromB64u, iso, jcs, makeValidator, sameDigest } from '../core.js';
 import { diSignWith, diVerify, digestBytes, digestDoc } from '../crypto.js';
 import { seal } from '../delivery.js';
@@ -444,7 +445,15 @@ async function counterDoc(ctx, r, issuer, credential, threadId) {
  *  not shown. */
 function counterTuple(state, r) {
     const at = tupleByLabel(state, r.label);
-    return at && !at.tuple.deactivated ? at : null;
+    if (!at)
+        return null;
+    // a holder that keeps the recognition register: its relationships are sets, the tuple of the newest encounter
+    // need not lead and a tuple that led before can lead again, so the tuple says nothing. The one request of the
+    // relationship that holds the record's tuple today stands (standingRequest), and it is issued on the record's
+    // own tuple, leading or not: the counterpart binds the credential to that tuple and takes it there (pinned)
+    if (recognitionOf(state) !== null)
+        return standingRequest(state, at.rel.id)?.own === r.own ? at : null;
+    return !at.tuple.deactivated ? at : null;
 }
 /**
  * The one request of a relationship that stays open to a confirmation once

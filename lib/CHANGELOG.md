@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- A holder that keeps the recognition register takes `continuity-mapping/0.2` (`trust/recognition-wire.ts`;
+  trust-protocol#271, step 4b-3a-3a). The mapping is checked by `checkMapping` against what the register holds; every
+  refusal is one (`validation-failed`, RLTP-TRU-6945, no acknowledgement). One that verifies unites: the commit writes
+  the register, the own anchors the preparation found missing, the own mapping in answer, and the relationships as the
+  register groups the tuples, the one opened first staying, led by the tuple of the highest rank among the ends of
+  proven pairs (the order of record anchors). The mapping may arrive on a tuple that does not lead. The answer is
+  issued and kept, not sent yet; the names of kept probes and the sending come with the next step, so two holders
+  with the register do not yet recognise each other by themselves. Such a holder keeps the address key of every tuple
+  its register counts as there, and of the requests of one relationship only the newest can be confirmed
+  (`standingRequest`), on the tuple of its record, leading or not. A holder without the register answers
+  `unknown-type` as before.
 - **Codec 12:** the state may carry `recognition`, the pair register of `trust/pair-register.ts` with the own pair
   anchor of each tuple it holds (`RecognitionState`). No path of the library writes or reads it yet
   (trust-protocol#271); `recognitionOf` and `withRecognition` (`./internal`) read and set it. The codec checks its

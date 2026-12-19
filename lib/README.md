@@ -989,8 +989,9 @@ the state as opaque JSON and gives it back; the library decodes it
   `withRecognition` (`./internal`) read and set it. No act of a holder
   writes the field; a holder whose state carries it (the testing command
   `recognition.begin`) enters the tuples it opens into the register, takes
-  no `continuity-mapping/0.1`, chains nothing and refuses a departure
-  (`trust/recognition-holder.ts`). Codec 11 is read through a migration
+  no `continuity-mapping/0.1`, takes `continuity-mapping/0.2` and unites
+  the relationships its register groups, and refuses a departure
+  (`trust/recognition-holder.ts`, `trust/recognition-wire.ts`). Codec 11 is read through a migration
   that changes the version alone.
 - **Codec 11** (lib 0.49.0): codec 10, and a contact
   and a shared-connect enactment may carry `petname`, the person's own local

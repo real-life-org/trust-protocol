@@ -280,6 +280,7 @@ import { ADMISSION_BOUND, activeTuple, entryOf, liveRel, tupleByLabel } from './
 import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared } from './star.js';
 import { unite } from './unite.js';
 import { begun, recognitionOf, withOpened } from './recognition-holder.js';
+import { CONTINUITY_MAPPING_2_TYPE, mapping2Task, recognitionKeys, termsFor } from './recognition-wire.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
 /** The registered task types of 6a (Delivery §4.4, 6810). */
 export const CONTINUITY_PROBE_TYPE = TASK_NAMESPACE + 'continuity-probe/0.1';
@@ -295,6 +296,9 @@ const inc = (d) => (BigInt(d) + 1n).toString();
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const refuse = (reason, ref) => ({ ok: false, reason, ...(ref ? { ref } : {}) });
 const probeDutyId = (label) => `continuity:probe:${label}`;
+/** The probe duty of the tuple `label` of relationship `relId`: owed from its creation (6820), and again by a
+ *  tuple that comes to lead without a completed probe (trust/recognition-wire.ts). */
+export const probeDutyOf = (label, relId) => ({ kind: 'continuity', v: 1, id: probeDutyId(label), relId, tuple: label, step: 'probe' });
 const mappingDutyId = (label) => `continuity:mapping:${label}`;
 // ── reads ──────────────────────────────────────────────────────────────
 /** The tuple `label` if it is the active head of a live relationship. */
@@ -336,11 +340,10 @@ const flowOpen = (t) => !t.continuityOut.aligned && (t.continuityOut.chosen !== 
  *  an open flow still names (2300, 6200): their keys verify mac1 (6970)
  *  and issue it, so tick keeps them (engine keepKeys). */
 export function continuityKeys(state) {
-    // a holder that keeps the recognition register has no deactivated tuple yet (nothing unites), and no flow of
-    // 0.31 that names one: this names nothing for it. Which keys the rule needs is trust/recognition-keys.ts,
-    // with the step that first deactivates a tuple of such a holder
+    // a holder that keeps the recognition register keeps the keys its register counts as there
+    // (trust/recognition-wire.ts): no flow of 0.31 runs on it
     if (recognitionOf(state) !== null)
-        return [];
+        return recognitionKeys(state);
     const out = new Set();
     let byLabel = null; // every tuple by its own label, once per call
     for (const rel of Object.values(state.relationships)) {
@@ -426,7 +429,8 @@ export function openTuple(state, i, rkid, when) {
         id: i.contactId, pos: null, status: 'none', aliases: [], relIds: [i.relId], anchorHead: null,
         settings: { star: 'default', groupStar: 'default', anchorMapping: 'default', sealedGroupStar: 'default', profile: 'default' }, groupSettings: {},
     };
-    const duty = { kind: 'continuity', v: 1, id: probeDutyId(i.ownPairLabel), relId: i.relId, tuple: i.ownPairLabel, step: 'probe' };
+    const duty = probeDutyOf(i.ownPairLabel, i.relId);
+    const rec = recognitionOf(state);
     return {
         // a holder that keeps the recognition register enters the tuple there in this commit (R1)
         state: withOpened({
@@ -436,7 +440,7 @@ export function openTuple(state, i, rkid, when) {
             contacts: { ...state.contacts, [i.contactId]: contact },
             relationships: { ...state.relationships, [i.relId]: rel },
             entryOrder: { ...state.entryOrder, heads: [...state.entryOrder.heads, i.relId] },
-        }, i.ownPairLabel, when),
+        }, i.ownPairLabel, when, termsFor(state, rec?.anchors ?? {})),
         events: [{ type: 'contact.added', contactId: i.contactId }],
         duties: [duty],
     };
@@ -1109,7 +1113,7 @@ export function continuityParts(bound, limit) {
         deadlines: keptDeadlines,
         ownRetries: [CONTINUITY_PROBE_TYPE],
         keepKeys: continuityKeys,
-        tasks: { [CONTINUITY_PROBE_TYPE]: probeTask(bound, limit), [CONTINUITY_MAPPING_TYPE]: mappingTask(bound) },
+        tasks: { [CONTINUITY_PROBE_TYPE]: probeTask(bound, limit), [CONTINUITY_MAPPING_TYPE]: mappingTask(bound), [CONTINUITY_MAPPING_2_TYPE]: mapping2Task(bound) },
         duties: { continuity: continuityDuty(bound) },
         acks: { [CONTINUITY_PROBE_TYPE]: probeAck, [CONTINUITY_MAPPING_TYPE]: mappingAck },
         failures: { [CONTINUITY_PROBE_TYPE]: probeFailed, [CONTINUITY_MAPPING_TYPE]: mappingFailed },
