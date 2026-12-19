@@ -221,6 +221,10 @@ export type CommitOp =
    *  a delivery-ack; rkid: the own key the document arrived on */
   | { kind: 'receive', disposition?: string, digest?: string, type?: string, ref?: string, rkid?: string }
 
+/** why an unchecked piece of the own devices' stock is no record (own/holder.ts: its form, its community, its
+ *  signature, who signed an admission) */
+const NO_RECORD: readonly string[] = ['malformed', 'oversize', 'other-group', 'signature', 'not-the-founder']
+
 /** One broken invariant: its name (as in the header) and what broke it. */
 export interface Violation { invariant: string, detail: string }
 
@@ -1071,7 +1075,7 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     if (Object.hasOwn(after.own.records, key)) { if (jcs(after.own.records[key]) !== jcs(was)) v.push({ invariant: 'own', detail: `${key}: a record of the stock changed` }); continue }
     const said = key.startsWith('raw:') && OWN_LOG_VERSIONS.includes(uncheckedVersionOf(was.raw) ?? '') ? found.get(key) : undefined
     const under = typeof said?.key === 'string' && said.key.startsWith('own:') && Object.hasOwn(after.own.records, said.key) ? after.own.records[said.key] : undefined
-    const accounted = said !== undefined && (said.outcome === 'invalid' || ((said.outcome === 'kept' || said.outcome === 'duplicate') && under?.raw === was.raw))
+    const accounted = said !== undefined && ((said.outcome === 'invalid' && typeof (said as { why?: unknown }).why === 'string' && NO_RECORD.includes((said as { why: string }).why)) || ((said.outcome === 'kept' || said.outcome === 'duplicate') && under?.raw === was.raw))
     if (!accounted) v.push({ invariant: 'own', detail: `${key}: a record of the stock left it` })
   }
   for (const [key, was] of Object.entries(before.own.envelopes)) {

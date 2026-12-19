@@ -208,6 +208,9 @@ import { communityLabel } from './identity.js';
 import { challengeAged } from './encounter.js';
 import { ACT_EXPIRY, ACT_SKEW } from './introduction.js';
 import { goesOn as loginsGoOn, violations as loginViolations } from './login/state.js';
+/** why an unchecked piece of the own devices' stock is no record (own/holder.ts: its form, its community, its
+ *  signature, who signed an admission) */
+const NO_RECORD = ['malformed', 'oversize', 'other-group', 'signature', 'not-the-founder'];
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const big = (d) => BigInt(d);
 const isHusk = (r) => r.chainedInto !== null;
@@ -1289,7 +1292,7 @@ export function transitionViolations(before, after, op) {
         }
         const said = key.startsWith('raw:') && OWN_LOG_VERSIONS.includes(uncheckedVersionOf(was.raw) ?? '') ? found.get(key) : undefined;
         const under = typeof said?.key === 'string' && said.key.startsWith('own:') && Object.hasOwn(after.own.records, said.key) ? after.own.records[said.key] : undefined;
-        const accounted = said !== undefined && (said.outcome === 'invalid' || ((said.outcome === 'kept' || said.outcome === 'duplicate') && under?.raw === was.raw));
+        const accounted = said !== undefined && ((said.outcome === 'invalid' && typeof said.why === 'string' && NO_RECORD.includes(said.why)) || ((said.outcome === 'kept' || said.outcome === 'duplicate') && under?.raw === was.raw));
         if (!accounted)
             v.push({ invariant: 'own', detail: `${key}: a record of the stock left it` });
     }
