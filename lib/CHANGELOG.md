@@ -11,9 +11,17 @@
   a document once in the register, `tried`, `answered` and `held` together with what they belong to); `closed` and
   `flight` together are valid. `MIGRATIONS[11]` only sets the version; codec-11 states decode as before. Fixtures
   `test/fixtures/state-v12*.json`, schema `schemas/holder-state-v12.schema.json`.
-- A holder of this version does not open a state that carries `recognition`: `createHolder` refuses it with
-  `StateCodecError` code `recognition-unsupported` (new). The codec reads and writes such a state; a later version
-  opens it.
+- A holder whose state carries `recognition` keeps the register (`trust/recognition-holder.ts`; trust-protocol#271,
+  step 4b-3a-2b). Nothing but the testing command `recognition.begin` (`./testing`, on a state without relationships)
+  writes the field, so no holder an app runs is touched. Such a holder enters every tuple it opens into the register
+  in the commit that opens it, with the heads it has then as the tuple's candidates. It does not take
+  `continuity-mapping/0.1` (failed `unknown-type` at stage 6, no acknowledgement, through the new `applies` of a task
+  handler), matches a completed probe against nothing, issues no mapping and chains nothing: it recognises nobody yet,
+  every relationship keeps the tuple it opened with. `trust.depart` is refused as `recognition-held` (new). The
+  invariants hold the register against the relationships in every state and every commit. The refusal to open a
+  state with the field (`recognition-unsupported`) is gone with this; that code was in no release.
+- Codec 12: a tuple of the register may have no anchor yet (`anchors` names tuples of the register, not every one);
+  the first step that has a tuple's keys writes it.
 - The engine reads a store snapshot's version first: under the token it decoded last, the snapshot's state is not
   read at all, so a store that forms the state on access (a getter, `ports.ts`) parses nothing on such a read.
 - After its own commit the engine takes the state it wrote under the new token, from the canonical text it

@@ -772,6 +772,7 @@
   "InMemoryStore",
   "NEW_TUPLE",
   "OPEN_PROMPT",
+  "RECOGNITION_BEGIN",
   "SCHEMAS",
   "commitViolations",
   "continuityTestModule",

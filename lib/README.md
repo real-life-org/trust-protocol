@@ -984,13 +984,14 @@ the state as opaque JSON and gives it back; the library decodes it
 
 - **Codec 12** is the format this library writes: codec 11, and the
   state may carry `recognition`, the pair register (`trust/pair-register.ts`)
-  with the own pair anchor of each tuple it holds. No path of the library
-  writes or reads it yet (trust-protocol#271); `recognitionOf` and
-  `withRecognition` (`./internal`) read and set it. A holder of this version
-  does not open a state that carries it: `createHolder` refuses it as
-  `recognition-unsupported`, while `decodeState` and the codec read and
-  write it. Codec 11 is read through a migration that changes the version
-  alone.
+  with the own pair anchor of each tuple it holds. It is the state of
+  recognition as a rule over facts (trust-protocol#271); `recognitionOf` and
+  `withRecognition` (`./internal`) read and set it. No act of a holder
+  writes the field; a holder whose state carries it (the testing command
+  `recognition.begin`) enters the tuples it opens into the register, takes
+  no `continuity-mapping/0.1`, chains nothing and refuses a departure
+  (`trust/recognition-holder.ts`). Codec 11 is read through a migration
+  that changes the version alone.
 - **Codec 11** (lib 0.49.0): codec 10, and a contact
   and a shared-connect enactment may carry `petname`, the person's own local
   name (`rename`, `sharedConnectRename`; checked with `petnameOf`, never
@@ -1063,9 +1064,7 @@ the state as opaque JSON and gives it back; the library decodes it
   (lib 0.4.0, 0.5.0) never held a rolled-out app's state: a state of
   either is `codec-unknown`.
 - A newer codec is refused as `codec-newer`, a codec without a validator
-  as `codec-unknown`; nothing is read best-effort. A valid state this
-  version of the holder does not open is refused when the holder loads it,
-  with its own code (`recognition-unsupported`, above).
+  as `codec-unknown`; nothing is read best-effort.
 - A codec-3 state written by lib 0.8 names its Trust Task types without
   the `/spec/` segment of Delivery RLTP-DEL-3010 and is refused as
   `codec-type-uri`: a clean cut, no migration. Only the places that hold

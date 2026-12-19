@@ -193,6 +193,7 @@ import { MESSAGE_LIFETIME_MS } from './message.js'
 import { jcs } from './core.js'
 import { adoptedStands, triasOf } from './state.js'
 import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } from './state.js'
+import { groups as recognitionGroups } from './trust/recognition.js'
 import { ADMISSION_BOUND, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
 import { classOfDuty, classOnId, hasArtifact, onFor, owedOn } from './trust/duties.js'
 import { CONTINUITY_MAPPING_TYPE, CONTINUITY_PROBE_TYPE, KEPT_PROBE_MS } from './trust/continuity.js'
@@ -343,6 +344,7 @@ function socialViolations (v: Violation[], state: Readonly<HolderState>): void {
 export function stateViolations (state: Readonly<HolderState>): Violation[] {
   const v: Violation[] = []
   registerViolations(v, state)
+  recognitionViolations(v, state)
   // a block names a relationship the holder holds (Message Tasks 6010)
   for (const r of state.messages.blocked) if (!Object.hasOwn(state.relationships, r)) v.push({ invariant: 'messages', detail: `blocked ${r} names no relationship` })
   socialViolations(v, state)
@@ -415,6 +417,79 @@ export function stateViolations (state: Readonly<HolderState>): Violation[] {
     }
   }
   return v
+}
+
+/**
+ * The recognition register against the rest of the holder, for a state
+ * that keeps one (trust/recognition-holder.ts; trust-protocol#271):
+ *   - its tuples are the tuples of the relationships, each relationship's
+ *     tuples one group of the register (R9, R12), and the relationship's
+ *     active head the head the register names for that group, the only
+ *     tuple of it that is not deactivated
+ *   - a tuple's candidates as opened are those the register holds for it
+ *   - the tuples whose keys the register counts as gone are those whose
+ *     address key is a tombstone
+ * and, until the step that takes the continuity mapping 0.2: a
+ * relationship has one tuple (nothing unites yet, so no head is chosen by
+ * rank), the register names no kept probe, takes no pair on, holds no
+ * anchor and is no start carried over.
+ */
+function recognitionViolations (v: Violation[], state: Readonly<HolderState>): void {
+  const rec = state.recognition
+  if (rec === undefined) return
+  const say = (detail: string): void => { v.push({ invariant: 'recognition', detail }) }
+  const f = rec.register.facts
+  const held = Object.values(state.relationships).filter((r) => r.tuples.length > 0)
+  const labels = held.flatMap((r) => r.tuples.map((t) => t.ownPairLabel)).sort(cmp)
+  if (jcs(labels) !== jcs(f.tuples)) say(`the register holds ${jcs(f.tuples)}, the relationships ${jcs(labels)}`)
+  const groupsOf = jcs(recognitionGroups(f).map((g) => [...g].sort(cmp)).sort((a, b) => cmp(a[0]!, b[0]!)))
+  const sets = jcs(held.map((r) => r.tuples.map((t) => t.ownPairLabel).sort(cmp)).sort((a, b) => cmp(a[0]!, b[0]!)))
+  if (groupsOf !== sets) say(`the register groups its tuples as ${groupsOf}, the relationships as ${sets}`)
+  for (const r of held) {
+    if (r.tuples.length > 1) { say(`${r.id} holds ${r.tuples.length} tuples: nothing unites two tuples yet`); continue }
+    const t = r.tuples[0]!
+    if (r.activeHead !== t.ownPairLabel || t.deactivated) say(`${r.id}: its one tuple ${t.ownPairLabel} does not lead it`)
+  }
+  for (const r of held) {
+    for (const t of r.tuples) {
+      const named = Object.hasOwn(f.candidates, t.ownPairLabel) ? f.candidates[t.ownPairLabel] : undefined
+      if (jcs(t.candidates) !== jcs(named ?? null)) say(`${t.ownPairLabel}: opened with the candidates ${jcs(t.candidates)}, the register holds ${jcs(named ?? null)}`)
+    }
+  }
+  const retired = held.flatMap((r) => r.tuples).filter((t) => state.addresses.tombstones.includes(t.rkid)).map((t) => t.ownPairLabel).sort(cmp)
+  if (jcs(retired) !== jcs(f.gone)) say(`the register counts the keys of ${jcs(f.gone)} as gone, the tombstones name ${jcs(retired)}`)
+  if (rec.register.old) say('the register is a start carried over: no step upgrades one yet')
+  if (Object.keys(f.probes).length) say(`the register names kept probes on ${jcs(Object.keys(f.probes).sort(cmp))}: no step names one yet`)
+  if (Object.keys(f.owed).length) say(`the register took on ${jcs(Object.keys(f.owed).sort(cmp))}: no step takes a pair on yet`)
+  if (Object.keys(rec.anchors).length) say(`the register holds anchors of ${jcs(Object.keys(rec.anchors).sort(cmp))}: no step writes one yet`)
+}
+
+/** The register from one commit to the next: a state that keeps one keeps it; one begins only on a state that
+ *  holds no relationship; no tuple leaves it; a relationship keeps the tuples it had; and a tuple that is new
+ *  was opened with the heads the holder had before as its candidates (R1: read from the state before, not
+ *  from the two lists the state after holds, which could be wrong alike). */
+function recognitionTransition (v: Violation[], before: Readonly<HolderState>, after: Readonly<HolderState>): void {
+  const say = (detail: string): void => { v.push({ invariant: 'recognition', detail }) }
+  if (before.recognition !== undefined && after.recognition === undefined) { say('the register left the state'); return }
+  if (after.recognition === undefined) return
+  if (before.recognition === undefined) {
+    if (Object.keys(before.relationships).length) say('the register began on a state that held relationships')
+    return
+  }
+  const was = new Set(before.recognition.register.facts.tuples), now = new Set(after.recognition.register.facts.tuples)
+  for (const t of was) if (!now.has(t)) say(`${t} left the register`)
+  for (const [id, r] of Object.entries(before.relationships)) {
+    const a = Object.hasOwn(after.relationships, id) ? after.relationships[id] : undefined
+    if (!a || jcs(a.tuples.map((t) => t.ownPairLabel)) !== jcs(r.tuples.map((t) => t.ownPairLabel))) say(`${id}: its tuples changed, and nothing unites or removes one yet`)
+  }
+  const heads = Object.values(before.relationships).filter(liveRel).map((r) => r.activeHead).sort(cmp)
+  for (const r of Object.values(after.relationships)) {
+    for (const t of r.tuples) {
+      if (was.has(t.ownPairLabel)) continue
+      if (jcs(t.candidates) !== jcs(heads)) say(`${t.ownPairLabel}: opened with the candidates ${jcs(t.candidates)}, the heads before were ${jcs(heads)}`)
+    }
+  }
+  for (const [t, a] of Object.entries(before.recognition.anchors)) if (after.recognition.anchors[t] !== a) say(`the own anchor of ${t} changed`)
 }
 
 /** The relationships that stand behind more than one entry (2145). */
@@ -726,6 +801,7 @@ function seqInTransition (v: Violation[], where: string, b: Readonly<{ hwm: stri
 /** The invariants of one commit from `before` to `after` by `op` (see the header). */
 export function transitionViolations (before: Readonly<HolderState>, after: Readonly<HolderState>, op: CommitOp): Violation[] {
   const v: Violation[] = []
+  recognitionTransition(v, before, after)
   // 6560 behind a relationship two entries share (2145): an anchor head set in this commit is a newest head of
   // the entry's relationships (the state rule does not read these entries, see headViolations)
   {

@@ -21,6 +21,8 @@ export type ActError =
   /** sharedconnect.back: the back-code would not fit one QR code (`BACK_BUDGET`; a long name in the proposal) */
   | 'code-too-long'
   | 'unknown-contact'
+  /** trust.depart on a holder that keeps the recognition register: no tuple leaves the register yet (trust-protocol#271) */
+  | 'recognition-held'
   /** a lifting contact act with `ifJoined`: an entry or a relationship was joined into the contact since the caller read it */
   | 'contact-joined'
   | 'no-own-channel'
