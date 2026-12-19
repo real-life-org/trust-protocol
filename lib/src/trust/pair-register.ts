@@ -25,7 +25,8 @@
 // as the clock has left it by the event's `now`, and `due` reads it so. A
 // `time` event is that and nothing more. Mappings are taken on only by an
 // event that changes the facts or brings a probe (`opened`, `probe`,
-// `mapping`, `delivered`, `upgraded`): `plan` names nothing for any other.
+// `mapping`, `delivered`, `upgraded`), or by `read`, the holder's word to
+// read the kept probes again: `plan` names nothing for any other.
 //
 // A hand-over is decided before it happens: `submit` is committed with the
 // document's reference in the transaction that gives the document to
@@ -112,6 +113,13 @@ export type RegisterEvent =
   | { kind: 'opened', tuple: string, namedBy: readonly string[] }
   /** a complete probe of a new sequence arrived on `on`, naming these held tuples */
   | { kind: 'probe', on: string, names: readonly string[] }
+  /** the kept probes are read again, with the tuples each names now: `names` per tuple that keeps a probe. For
+   *  the holder to say after a step that could not issue (a tuple opened, an acknowledgement: no keys there),
+   *  or when a kept probe names a tuple it did not name before (the tuple was opened since). The names of each
+   *  tuple given replace what the register held for it, also where it held none: the holder names only tuples
+   *  that keep a probe (the register does not see the bytes), among them one it kept before the register named
+   *  probes at all. No term begins anew by it and no lapsed pair comes back (that is a probe that arrives, R14) */
+  | { kind: 'read', names: Readonly<Record<string, readonly string[]>> }
   /** the probe kept on `on` is dropped */
   | { kind: 'forgotten', on: string }
   /** a counterpart mapping over `other` and `arrival` passed `checkMapping` in this delivery */
@@ -235,6 +243,17 @@ function readEvent (e: unknown): RegisterEvent | null {
     if (kind === 'time' || kind === 'upgraded') return { kind }
     if (kind === 'opened') { const tuple = x.tuple, namedBy = names(x.namedBy); return str(tuple) && !tuple.includes('+') && namedBy ? { kind, tuple, namedBy } : null }
     if (kind === 'probe') { const on = x.on, listed = names(x.names); return str(on) && listed ? { kind, on, names: listed } : null }
+    if (kind === 'read') {
+      const given = x.names
+      if (given === null || typeof given !== 'object' || Array.isArray(given)) return null
+      const read: Record<string, string[]> = {}
+      for (const on of Object.keys(given).sort()) {
+        const listed = names((given as Record<string, unknown>)[on])
+        if (!str(on) || !listed) return null
+        read[on] = listed
+      }
+      return { kind, names: read }
+    }
     if (kind === 'forgotten' || kind === 'life') { const on = x.on; return str(on) ? { kind, on } : null }
     if (kind === 'gone' || kind === 'unaccepted') { const tuple = x.tuple; return str(tuple) ? { kind, tuple } : null }
     if (kind === 'delivered' || kind === 'failed') { const doc = x.doc; return str(doc) ? { kind, doc } : null }
@@ -288,6 +307,12 @@ function advance (s: Register, given: unknown, now: number, terms: Terms): Step 
     const after = afterFreshProbe(f, r, t.above, e.on)
     for (const p of r.lapsed) if (!after.lapsed.includes(p) && pairs[p]) pairs[p] = { ...pairs[p]!, since: now, by: 'hit', wakeAt: null }
     r = after
+  } else if (e.kind === 'read') {
+    // names of tuples the register does not hold are no names of a kept probe: the event does not apply
+    if (Object.values(e.names).some((ns) => ns.some((n) => !f.tuples.includes(n)))) break ev
+    const probes = { ...f.probes }
+    for (const on of Object.keys(e.names)) if (f.tuples.includes(on)) probes[on] = e.names[on]!.filter((n) => n !== on)
+    f = { ...f, probes }
   } else if (e.kind === 'forgotten') {
     if (!own(f.probes, e.on)) break ev
     const probes = { ...f.probes }
@@ -369,11 +394,11 @@ function advance (s: Register, given: unknown, now: number, terms: Terms): Step 
   applied = true
   }
 
-  // the kept probes are read again where the event changed the facts, at the upgrade, and when a probe
-  // arrives (R5, R10); what they hit is taken on. The clock alone, and an event that does not apply or
+  // the kept probes are read again where the event changed the facts, at the upgrade, when a probe arrives
+  // and when the holder says so (`read`) (R5, R10); what they hit is taken on. The clock alone, and an event that does not apply or
   // changes nothing, read nothing: a hit that was left out for want of its bytes waits for the next such
   // event, and no term begins with a tick
-  const reads = !old && applied && (e!.kind === 'probe' || e!.kind === 'upgraded' || jcs(f) !== jcs(s.facts))
+  const reads = !old && applied && (e!.kind === 'probe' || e!.kind === 'read' || e!.kind === 'upgraded' || jcs(f) !== jcs(s.facts))
   // a mapping the event itself took on (verified, or over a chained pair): it names `prior`
   for (const p of Object.keys(f.owed).sort()) {
     if (own(s.facts.owed, p)) continue

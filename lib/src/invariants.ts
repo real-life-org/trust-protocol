@@ -442,8 +442,10 @@ export function stateViolations (state: Readonly<HolderState>): Violation[] {
  *     has its own anchor (the rank and the mapping need it)
  *   - a pair's record is open exactly while the rule still owes its
  *     mapping, resting or not
- * and, until the steps that bring them: the register names no kept probe
- * and no chain and is no start carried over.
+ *   - the register names what a kept probe lists only for a tuple that
+ *     keeps one
+ * and, until the steps that bring them: the register names no chain and is
+ * no start carried over.
  *
  * What only two states show (a group that split, a union no mapping
  * explains, a record whose end was rewritten, an anchor that changed) is
@@ -499,7 +501,13 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
   }
   if (Object.keys(f.chained).length || f.chainHeads.length) say('the register names chained pairs or chain heads: no step carries a chain over yet')
   if (rec.register.old) say('the register is a start carried over: no step upgrades one yet')
-  if (Object.keys(f.probes).length) say(`the register names kept probes on ${jcs(Object.keys(f.probes).sort(cmp))}: no step names one yet`)
+  // the names the register holds are those of a probe the tuple keeps: no probe kept, no names (they go with it
+  // in the same commit), and none on a tuple whose keys are gone. Whether they are the names of the bytes kept
+  // only the keys say
+  for (const on of Object.keys(f.probes).sort(cmp)) {
+    const t = held.flatMap((r) => r.tuples).find((x) => x.ownPairLabel === on)
+    if (!t || t.probeIn.kept === null || f.gone.includes(on)) say(`the register names what the probe on ${on} lists, and ${on} keeps no probe`)
+  }
 }
 
 /** The register from one commit to the next: a state that keeps one keeps it; one begins only on a fresh state

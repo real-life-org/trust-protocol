@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- A holder that keeps the recognition register reads the probes it keeps (trust-protocol#271, step 4b-3a-3b-1). The
+  held tuples a counterpart's probe names are written into the register in the commit that completes the probe; a hit
+  the rule admits is taken on there, with the holder's `continuity-mapping/0.2` issued and kept: it names the entry of
+  that probe, never an own anchor in clear. A tuple opened later owes a reading: the duty `recognition` (a kind the
+  codec keeps as it finds it) reads the kept probes again with the new tuple's keys, across a restart, and ends when
+  it has. A kept probe let go after 90 days takes the register's names of it with it, in the same commit. The pair
+  register has the event `read` for this: the names the holder gives for a tuple replace what the register held for it
+  (also where it held none: a probe kept by 0.50.0 or 0.51.0, which named none), then it reads; no term begins anew
+  and no lapsed pair comes back. The mapping is not sent yet; a holder without the register does what it did.
+
 - A holder that keeps the recognition register takes `continuity-mapping/0.2` (`trust/recognition-wire.ts`;
   trust-protocol#271, step 4b-3a-3a). The mapping is checked by `checkMapping` against what the register holds; every
   refusal is one (`validation-failed`, RLTP-TRU-6945, no acknowledgement). One that verifies unites: the commit writes
