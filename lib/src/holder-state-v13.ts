@@ -154,7 +154,7 @@ export type HolderStateV13 = {
     acks: Record<string, OwnAckV13>
     legacy: string[]
   }
-  /** the recognition register (codec 12): no path of the library writes or reads it yet, and a holder of this version does not open a state that carries it */
+  /** the recognition register (codec 12, trust/recognition-holder.ts): only the testing command recognition.begin writes the field, on a fresh state, so no holder an app runs carries it; a holder whose state carries it opens the state and keeps the register */
   recognition?: RecognitionStateV13
 }
 

@@ -25,8 +25,9 @@
 //
 // Codec 12 is codec 11 plus the
 // optional `recognition` of the state (the pair register of trust/pair-register.ts and the own anchor of each
-// tuple it holds), its form checked closed here (`recognition`). No path of the library writes or reads it yet,
-// and a holder of this version does not open a state that carries it (engine.ts, trust-protocol#271).
+// tuple it holds), its form checked closed here (`recognition`). Only the testing command `recognition.begin` writes
+// the field, on a fresh state; a holder whose state carries it opens the state and keeps the register
+// (trust/recognition-holder.ts, trust-protocol#271).
 // MIGRATIONS[11] only sets the version. Its fixtures are lib/test/fixtures/state-v12*.json
 // (test/fixtures/gen-state-v12.mjs); those of codec 11 are kept as written and decode through the migration.
 //

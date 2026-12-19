@@ -3,8 +3,8 @@
 ## 0.50.0
 
 - **Codec 12:** the state may carry `recognition`, the pair register of `trust/pair-register.ts` with the own pair
-  anchor of each tuple it holds (`RecognitionState`). No path of the library writes or reads it yet
-  (trust-protocol#271); `recognitionOf` and `withRecognition` (`./internal`) read and set it. The codec checks its
+  anchor of each tuple it holds (`RecognitionState`). No act an app runs writes it yet (trust-protocol#271;
+  the next entry says what a holder does with a state that carries it); `recognitionOf` and `withRecognition` (`./internal`) read and set it. The codec checks its
   form closed: every field of the facts, the rest and a pair's record, the sets sorted, a pair two different held
   tuples in canonical order, the lists naming held tuples and pairs taken on, a start carried over in the form of
   `carriedOver`, and the record's bookkeeping (what rests has an open record, a later waking only on a resting pair,

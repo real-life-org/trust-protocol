@@ -81,8 +81,9 @@ export interface HolderState {
   logins: LoginsState
   /** the stock of the person's own devices' records (own/holder.ts; experimental) */
   own: OwnState
-  /** the recognition register (codec 12, trust/recognition-holder.ts): no path of the library writes or reads it
-   *  yet, and a holder of this version does not open a state that carries it (engine.ts, trust-protocol#271) */
+  /** the recognition register (codec 12, trust/recognition-holder.ts): only the testing command
+   *  `recognition.begin` writes the field, on a fresh state, so no holder an app runs carries it; a holder whose
+   *  state carries it opens the state and keeps the register (trust-protocol#271) */
   recognition?: RecognitionState
 }
 
