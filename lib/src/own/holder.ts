@@ -4,8 +4,8 @@
 // The holder keeps facts only:
 //   1. the records of the own devices' log, as they came;
 //   2. the original envelopes of what those devices sent;
-//   3. the counterpart's verified acknowledgements of documents this holder
-//      has no outbox item of (state.own.acks).
+//   3. that the counterpart acknowledged a document this holder has no
+//      outbox item of, and on what that was judged (state.own.acks).
 // Nothing derived from them is stored. What the stock binds a document to
 // (`ownBindings`: one sent record of an admitted device, with its thread,
 // its channel and its envelope), how the records stand to each other, and
@@ -28,28 +28,45 @@
 // outbox holds an item under the acknowledged digest, that item decides
 // alone, as ever. Where it holds none, and the stock holds an admission of
 // a device (one that stands by itself; before that the holder receives as
-// one without other devices does), a MAC-form acknowledgement is judged against the arrival tuple (issuer
-// its counterpart anchor, MAC under the channel key of the arrival rkid and
-// the tuple's counterpart key): it is a document of the counterpart
-// accepted on that tuple, whether or not a sent record names its document
-// yet. It is kept as a fact with what it was judged on, in the commit that
-// completes it; where it cannot be kept (ACK_LIMITS) nothing completes and
-// the receive answers failed(rate-limited): the carrier keeps it.
+// one without other devices does), a MAC-form acknowledgement is judged
+// against the arrival tuple (issuer its counterpart anchor, MAC under the
+// channel key of the arrival rkid and the tuple's counterpart key): it is a
+// document of the counterpart accepted on that tuple, whether or not a sent
+// record names its document yet.
 //
-// A fact is alive while a sent record of the stock names its document, the
-// record taken no later than ACK_LIMITS.unnamedMs after the fact; or, named
-// by none, until that time has passed. Only a fact alive counts, in the
-// view and in the limits; tick lets the others go. So when retention runs
-// changes nothing that can be asked.
+// The fact kept of it is what it was judged on, and nothing else: the
+// document it acknowledges, the thread, the own receive key id it arrived
+// on, the tuple's counterpart key and the issuer, with the time of the
+// last acknowledgement judged on exactly that. Two acknowledgements judged
+// on the same are one fact, whichever came first; the acknowledgement
+// document itself is not kept. The fact is kept in the commit that
+// completes the receive; where it cannot be kept (ACK_LIMITS) nothing
+// completes and the receive answers failed(rate-limited): the carrier
+// keeps it.
+//
+// A fact is alive while a sent record of the stock names its document on
+// the channel it arrived on (the record's own receive key id), the record
+// taken no later than ACK_LIMITS.waitMs after the fact; or, named by none,
+// until that time has passed. Only a fact alive counts, in the view and in
+// the limits; tick lets the others go. So when retention runs changes
+// nothing that can be asked. Both limits are of one channel: what one
+// counterpart acknowledges takes no room of another's.
 //
 // What is equal whatever the order in which the same pieces and the same
 // acknowledgements arrive, within the limits and the time above: the
-// stock, the facts, the bindings and the view. What is not: events already
-// given, and times. One order is left out: a document this holder sent
-// itself (an outbox item of its own under the digest) that a sent record of
-// another device also claims. While the item stands the acknowledgement is
-// the item's; the view counts a delivered item of that channel, but once it
-// is retained the delivery is no longer known here.
+// stock, the facts but for their times, the bindings and the view. What is
+// not: events already given, and times. Left out:
+//   - an acknowledgement that arrives when its channel is gone (the contact
+//     left) is refused, as any document on a tuple the holder no longer
+//     holds; one that arrived before stays a fact;
+//   - a document this holder sent itself (an outbox item of its own under
+//     the digest) that a sent record of another device also claims: while
+//     the item stands the acknowledgement is the item's; the view counts a
+//     delivered item of that channel, but once it is retained the delivery
+//     is no longer known here.
+// An acknowledgement whose cache entry the holder retained (Delivery 6.2
+// stage 4) completes again when it comes again: the same fact, of the later
+// time.
 //
 // Limits (OWN_LIMITS, ACK_LIMITS), stated and not yet measured against use.
 // A piece over a limit is not kept and says so in the result; the sender
@@ -83,11 +100,12 @@ export const OWN_LIMITS = Object.freeze({
   perCall: 64,
 })
 
-/** The limits of the acknowledgement facts. `perRef`: facts alive of one
- *  document a sent record names. `unnamed`: facts alive, per own receive
- *  key id, of documents no sent record names; `unnamedMs`: how long such a
- *  fact waits for its record. */
-export const ACK_LIMITS = Object.freeze({ perRef: 8, unnamed: 8, unnamedMs: 30 * 24 * 60 * 60 * 1000 })
+/** The limits of the acknowledgement facts, each of one own receive key
+ *  id (the channel a fact arrived on). `waiting`: facts alive that no sent
+ *  record names on that channel; `waitMs`: how long such a fact waits for
+ *  its record. `perDocument`: facts alive of one document a sent record
+ *  names on that channel. */
+export const ACK_LIMITS = Object.freeze({ waiting: 8, perDocument: 8, waitMs: 30 * 24 * 60 * 60 * 1000 })
 
 export interface TakeInput { records?: readonly unknown[], envelopes?: readonly unknown[] }
 /** What became of one thing handed in. */
@@ -168,6 +186,32 @@ function standingOf (records: OwnState['records']): Map<string, OwnRecord> {
   return out
 }
 
+/** What is read of a stock's records, once per stock: the records of a
+ *  version this library reads, how they stand to each other, and per
+ *  document and own receive key id when the stock first took a sent record
+ *  naming both (however that record stands). The stored records are never
+ *  changed in place, so this is remembered by the object that holds them;
+ *  nothing of it is stored. */
+interface Reading { standing: Map<string, OwnRecord>, rel: ReturnType<typeof relate>, names: Map<string, Millis>, admitted: boolean }
+const readings = new WeakMap<OwnState['records'], Reading>()
+const nameKey = (digest: string, rkid: string): string => jcs([digest, rkid])
+function readingOf (records: OwnState['records']): Reading {
+  const known = readings.get(records)
+  if (known !== undefined) return known
+  const standing = standingOf(records)
+  const names = new Map<string, Millis>()
+  let admitted = false
+  for (const [key, r] of standing) {
+    if (r.kind === 'device.admit') admitted = true
+    if (r.kind !== 'message.sent') continue
+    const k = nameKey(r.body.digest, r.body.rkid), at = records[key].at, was = names.get(k)
+    if (was === undefined || at < was) names.set(k, at)
+  }
+  const reading = { standing, rel: relate(standing), names, admitted }
+  readings.set(records, reading)
+  return reading
+}
+
 /** What the stock binds a document to: the one sent record assigned to an
  *  act of an admitted device, with everything the counterpart's
  *  acknowledgement is judged on. */
@@ -180,9 +224,10 @@ export interface OwnBinding { record: string, contactId: string, threadId: strin
  *  names, and the channel is one of the holder's (message `sentChannel`).
  *  A document adopted before codec 12 (`legacy`) is bound to no record.
  *  The one rule for the view and the events. */
-export function ownBindings (state: Readonly<HolderState>, own: OwnState = state.own): Map<string, OwnBinding> {
+export function ownBindings (state: Readonly<HolderState>): Map<string, OwnBinding> {
+  const own = state.own
   const out = new Map<string, OwnBinding>()
-  for (const s of relate(standingOf(own.records)).sent) {
+  for (const s of readingOf(own.records).rel.sent) {
     const b = s.body
     if (own.legacy.includes(b.digest)) continue
     const env = Object.hasOwn(own.envelopes, b.envelope) ? own.envelopes[b.envelope].envelope : undefined
@@ -194,30 +239,22 @@ export function ownBindings (state: Readonly<HolderState>, own: OwnState = state
   return out
 }
 
-/** Per document digest, when the stock first took a sent record naming it
- *  (however that record stands). */
-function namedAt (records: OwnState['records']): Map<string, Millis> {
-  const out = new Map<string, Millis>()
-  for (const [key, r] of standingOf(records)) {
-    if (r.kind !== 'message.sent') continue
-    const at = records[key].at, was = out.get(r.body.digest)
-    if (was === undefined || at < was) out.set(r.body.digest, at)
-  }
-  return out
-}
-/** A fact a sent record names in time: it stays, and it counts. */
+/** The key a fact is kept under: what it was judged on. */
+export const ackFactKey = (f: Pick<OwnAck, 'ref' | 'threadId' | 'rkid' | 'issuer' | 'keyAgreement'>): string => jcs([f.ref, f.threadId, f.rkid, f.keyAgreement, f.issuer])
+
+/** A fact a sent record names in time, on the channel it arrived on: it stays, and it counts. */
 const named = (f: Readonly<OwnAck>, names: ReadonlyMap<string, Millis>): boolean => {
-  const at = names.get(f.ref)
-  return at !== undefined && at <= f.at + ACK_LIMITS.unnamedMs
+  const at = names.get(nameKey(f.ref, f.rkid))
+  return at !== undefined && at <= f.at + ACK_LIMITS.waitMs
 }
 /** A fact no record names in time, still waiting for one at `when`. */
 const waiting = (f: Readonly<OwnAck>, names: ReadonlyMap<string, Millis>, when: Millis): boolean =>
-  !named(f, names) && f.at + ACK_LIMITS.unnamedMs >= when
+  !named(f, names) && f.at + ACK_LIMITS.waitMs >= when
 
 /** Whether a fact is alive at `when` in a stock (the header): the one rule
  *  for the view, the limits, retention and the invariants. */
 export const ackAlive = (own: OwnState, f: Readonly<OwnAck>, when: Millis): boolean => {
-  const names = namedAt(own.records)
+  const { names } = readingOf(own.records)
   return named(f, names) || waiting(f, names, when)
 }
 
@@ -225,36 +262,39 @@ export const ackAlive = (own: OwnState, f: Readonly<OwnAck>, when: Millis): bool
  *  (engine.ts ElsewhereAcks). */
 const elsewhere: ElsewhereAcks = {
   admits (state, ref) {
-    if (state.own.legacy.includes(ref)) return false
     // (an admission that stands by itself, however it stands among the others: records never leave, so this never turns back)
-    for (const r of standingOf(state.own.records).values()) if (r.kind === 'device.admit') return true
-    return false
+    return !state.own.legacy.includes(ref) && readingOf(state.own.records).admitted
   },
-  keep (state, fact, digest, when) {
+  keep (state, fact, when) {
     const own = state.own
-    const names = namedAt(own.records)
-    const alive = Object.values(own.acks).filter((f) => named(f, names) || waiting(f, names, when))
-    // one alive that was judged on the same says the same: nothing new is kept (so also the same
-    // acknowledgement again, after its cache entry was retained: a fact is alive at least as long)
-    if (alive.some((f) => f.ref === fact.ref && f.threadId === fact.threadId && f.rkid === fact.rkid && f.keyAgreement === fact.keyAgreement && f.issuer === fact.issuer)) return { state: state as HolderState }
-    const isNamed = names.has(fact.ref)
-    const full = isNamed
-      ? alive.filter((f) => f.ref === fact.ref).length >= ACK_LIMITS.perRef
-      : alive.filter((f) => f.rkid === fact.rkid && !named(f, names)).length >= ACK_LIMITS.unnamed
-    if (full) return 'full'
-    return { state: { ...state, own: { ...own, acks: { ...own.acks, [digest]: { ...fact, form: 'mac', at: when } } } } }
+    const { names } = readingOf(own.records)
+    const key = ackFactKey(fact)
+    const now: OwnAck = { ref: fact.ref, threadId: fact.threadId, rkid: fact.rkid, issuer: fact.issuer, keyAgreement: fact.keyAgreement, at: when }
+    const held = Object.hasOwn(own.acks, key) ? own.acks[key] : undefined
+    // judged on the same as one that is alive: the same fact, now of this time
+    if (held === undefined || !(named(held, names) || waiting(held, names, when))) {
+      // a new one: both limits are of the channel it arrived on, so no other counterpart's
+      // acknowledgements take its room; and since at most `waiting` wait on a channel, no more
+      // than that become named at once when their record comes
+      const alive = Object.values(own.acks).filter((f) => f.rkid === fact.rkid && (named(f, names) || waiting(f, names, when)))
+      const full = named(now, names)
+        ? alive.filter((f) => f.ref === fact.ref && named(f, names)).length >= ACK_LIMITS.perDocument
+        : alive.filter((f) => !named(f, names)).length >= ACK_LIMITS.waiting
+      if (full) return 'full'
+    }
+    return { state: { ...state, own: { ...own, acks: { ...own.acks, [key]: now } } } }
   },
 }
 
 /** tick: the facts that are not alive go (the header). */
 function retainAcks (state: Readonly<HolderState>, when: Millis): HolderState {
-  const names = namedAt(state.own.records)
+  const { names } = readingOf(state.own.records)
   const keep = Object.entries(state.own.acks).filter(([, f]) => named(f, names) || waiting(f, names, when))
   return keep.length === Object.keys(state.own.acks).length ? state as HolderState : { ...state, own: { ...state.own, acks: Object.fromEntries(keep) } }
 }
 function ackDeadlines (state: Readonly<HolderState>): Millis[] {
-  const names = namedAt(state.own.records)
-  return Object.values(state.own.acks).filter((f) => !named(f, names)).map((f) => f.at + ACK_LIMITS.unnamedMs + 1)
+  const { names } = readingOf(state.own.records)
+  return Object.values(state.own.acks).filter((f) => !named(f, names)).map((f) => f.at + ACK_LIMITS.waitMs + 1)
 }
 
 type PreparedRecord =
@@ -368,10 +408,8 @@ export interface OwnSentView {
 }
 
 export function ownSentView (state: Readonly<HolderState>): OwnSentView {
-  const standing = standingOf(state.own.records)
-  const { verdicts, devices } = relate(standing)
+  const { standing, rel: { verdicts, devices }, names } = readingOf(state.own.records)
   const bindings = ownBindings(state)
-  const names = namedAt(state.own.records)
   const facts = Object.values(state.own.acks).filter((f) => named(f, names))
   const standsOf = (v: Verdict): OwnSentView['sent'][number]['stands'] => v.status === 'valid' ? 'assigned' : v.status === 'held' ? 'waiting' : v.status === 'conflict' ? 'contradicted' : 'without-ground'
   const sent: OwnSentView['sent'] = []

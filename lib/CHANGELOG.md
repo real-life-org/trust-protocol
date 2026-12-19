@@ -3,12 +3,12 @@
 ## 0.50.0
 
 - **Codec 12:** the holder keeps the own devices' stock, `state.own`: the records of the profile `x-own-log` as they
-  came (`records`), the original envelopes (`envelopes`), the counterpart's verified acknowledgements of documents
-  this holder has no outbox item of, as facts (`acks`), and the digests of the outbox items adopted before this codec
+  came (`records`), the original envelopes (`envelopes`), that the counterpart acknowledged a document this holder has
+  no outbox item of, as facts under what each acknowledgement was judged on (`acks`), and the digests of the outbox items adopted before this codec
   (`legacy`). Nothing derived from the stock is stored. `MIGRATIONS[11]` adds the empty stock and names every adopted
   outbox item of codec 10 or 11 in `legacy`; the item stays as it is, and no record is ever matched to it. The codec
   loads a stock only where it reads: a stored record is a record of the version it names in its canonical form (of
-  this profile under its id, of another version under `raw:`), and `legacy` is sorted and names every adopted item.
+  this profile under its id, of another version under `raw:`), an acknowledgement fact is kept under what it was judged on, and `legacy` is sorted and names every adopted item.
   Fixtures `test/fixtures/state-v12*.json` (the transport fixture holds a stock made by a run), schema
   `schemas/holder-state-v12.schema.json`.
 - New act `takeOwn` (`own.take`, not human, experimental): takes records and envelopes in any order and any number
@@ -25,14 +25,17 @@
   decides alone, as before. Where it holds none and the stock holds an admission of a device, a MAC-form
   acknowledgement is judged against the arrival tuple (issuer the tuple's counterpart anchor, MAC under the channel
   key of the arrival key and the tuple's counterpart key). It is then a document of the counterpart accepted on that
-  tuple (the tuple is ready from it, as from any), whether or not a sent record names its document yet, and it is
-  kept as a fact with what it was judged on, in the commit that completes it. Where it cannot be kept the receive
-  answers `failed(rate-limited)` at stage 9 and nothing completes. Before the stock holds an admission a holder
-  receives as before.
-- `ACK_LIMITS`: a fact counts while a sent record of the stock names its document, the record taken no later than
-  30 days after the fact; named by none, it waits 30 days and then goes (tick). Eight facts wait per own receive key
-  id; eight are kept per document a record names; a further acknowledgement judged on the same as one kept is
-  accepted and adds nothing.
+  tuple (the tuple is ready from it, as from any), whether or not a sent record names its document yet. Before the
+  stock holds an admission a holder receives as before.
+- The fact kept of it is what it was judged on and nothing else: the document, the thread, the own receive key id
+  it arrived on, the tuple's counterpart key and the issuer, with the time of the last acknowledgement judged on
+  exactly that. Two acknowledgements judged on the same are one fact, whichever came first; the acknowledgement
+  document is not kept. The fact is kept in the commit that completes the receive; where it cannot be kept the
+  receive answers `failed(rate-limited)` at stage 9 and nothing completes.
+- `ACK_LIMITS`, each of one own receive key id, so that what one counterpart acknowledges takes no room of
+  another's: a fact counts while a sent record of the stock names its document on the channel it arrived on, the
+  record taken no later than 30 days after the fact; named by none, it waits 30 days and then goes (tick). Eight
+  facts wait per channel; eight are kept per document a record names on that channel.
 - `OWN_LIMITS` bounds the stock: records and their bytes, records of another version and their bytes, sent records
   whose admission is not in the stock (`pending`), envelopes and their bytes, envelopes no sent record names
   (`loose`), and the pieces of one call. A piece over a limit is not kept and says so; nothing is dropped to make
@@ -45,17 +48,21 @@
   version.
 - Event `own.assignment` (`stands`, `bound`, `acknowledged`): what a commit changed for one sent record, said by
   every act or receive that changes the stock, the contacts or the relationships (taking pieces, an
-  acknowledgement, a merge, a departure). Each can change back.
+  acknowledgement, a merge, a departure) or the outbox as the transition leaves it (a delivery, a retention). Each
+  can change back.
 - `own-log` exports `standsAlone` (one record by itself) and `relate` (how the records of a stock stand to each
   other).
 - Removed, experimental surface of 0.44.0 and of `own-log`: `adoptSentMessage` (`message.adopt`, type
   `AdoptInput`) and `adoptJudged`. No outbox item is adopted any more; `OutboxItem.adopted` stays readable for the
   items a state of codec 10 or 11 holds, which are never handed out and end as any item does.
 - What is equal whatever the order in which the same pieces and the same acknowledgements arrive, within the limits
-  and the 30 days: the stock, the facts, and everything `ownSent()` answers; also across a change of the contacts in
-  between. Stated limits: an acknowledgement that arrives before the stock holds any admission is refused as
-  before; and a document this holder sent itself that a sent record of another device also claims is acknowledged
-  through its own outbox item, which the view counts while that item stands.
+  and the 30 days: the stock, the facts but for their times, and everything `ownSent()` answers; also across a
+  change of the contacts in between. Stated limits: an acknowledgement that arrives before the stock holds any
+  admission is refused as before; one that arrives when its channel is gone (the contact left) is refused, while
+  one that came before stays a fact; and a document this holder sent itself that a sent record of another device
+  also claims is acknowledged through its own outbox item, which the view counts while that item stands. An
+  acknowledgement whose cache entry the holder retained completes again when it comes again, as the same fact of
+  the later time.
 
 - The engine reads a store snapshot's version first: under the token it decoded last, the snapshot's state is not
   read at all, so a store that forms the state on access (a getter, `ports.ts`) parses nothing on such a read.

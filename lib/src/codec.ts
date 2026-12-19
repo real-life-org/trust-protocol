@@ -62,9 +62,9 @@
 // lib/test/fixtures/state-v3-lib-0.8.json).
 import { jcs } from './core.js'
 import { TASK_NAMESPACE } from './task-uri.js'
-import type { Duty, HolderState, KnownDuty, LoginService, OutboxItem } from './state.js'
+import type { Duty, HolderState, KnownDuty, LoginService, OutboxItem, OwnAck } from './state.js'
 import { adoptedStands, petnameOf } from './state.js'
-import { ownRecordOf, unreadVersionOf } from './own/holder.js'
+import { ackFactKey, ownRecordOf, unreadVersionOf } from './own/holder.js'
 import { serviceViolations } from './login/state.js'
 import type { HolderEventType } from './events.js'
 
@@ -596,7 +596,7 @@ const codecShape = (n: number): V => obj({
   ...(n >= 12 ? { own: obj({
     records: rec(obj({ raw: str, v: str, at: millis })),
     envelopes: rec(obj({ envelope, at: millis })),
-    acks: rec(obj({ ref: str, threadId: str, rkid: str, issuer: str, keyAgreement: str, form: lit('mac'), at: millis, doc: anyObj })),
+    acks: rec(obj({ ref: str, threadId: str, rkid: str, issuer: str, keyAgreement: str, at: millis })),
     legacy: arr(str),
   }) } : {}),
 })
@@ -650,10 +650,11 @@ function adoptedNotJournaled (raw: unknown, path: string): void {
 /** codec 12: the own devices' stock reads. What it holds under a record id
  *  is a record of the profile in its canonical form, of the version it
  *  says; what it holds under `raw:` is JSON of another version of the
- *  profile. `legacy` is sorted, names nothing twice, and names every
- *  adopted outbox item. (That an id is the digest of its record, a hash
- *  that of its envelope, and a key of `acks` that of its document, is
- *  checked where they are written: the digest is asynchronous.) A stock
+ *  profile. An acknowledgement fact is kept under what it was judged on.
+ *  `legacy` is sorted, names nothing twice, and names every adopted outbox
+ *  item. (That an id is the digest of its record, and a hash that of its
+ *  envelope, is checked where they are written: the digest is
+ *  asynchronous.) A stock
  *  that does not read is not loaded: nothing later has to guard it. */
 function ownStockReads (raw: unknown, path: string): void {
   const s = raw as { outbox: Record<string, { adopted?: true }>, own: { records: Record<string, { raw: string, v: string }>, legacy: string[] } }
@@ -663,6 +664,9 @@ function ownStockReads (raw: unknown, path: string): void {
       if (unreadVersionOf(r.raw) !== r.v) fail(`${at}.raw`, 'no record of another version of the profile, or not of the version named')
     } else if (!key.startsWith('own:') || ownRecordOf(r.raw) === null) fail(`${at}.raw`, 'no record of the profile in its canonical form')
     else if (ownRecordOf(r.raw)!.v !== r.v) fail(`${at}.v`, 'not the version of the record')
+  }
+  for (const [key, f] of Object.entries((raw as { own: { acks: Record<string, OwnAck> } }).own.acks)) {
+    if (key !== ackFactKey(f)) fail(`${path}.own.acks.${key}`, 'not under what it was judged on')
   }
   const l = s.own.legacy
   for (let i = 1; i < l.length; i++) if (!(l[i - 1] < l[i])) fail(`${path}.own.legacy`, 'sorted, each digest once')

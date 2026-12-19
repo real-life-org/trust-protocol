@@ -282,7 +282,6 @@
 //     queue. The check is this engine's, as with handOver: one opening per
 //     store at a time is the app's to keep
 import { jcs, b64uOf } from './core.js'
-import type { JsonObject } from './core.js'
 import { CODEC, decodeEncoded, decodeState, encodeState } from './codec.js'
 import { emptyState, heldOf, toOpaque, triasOf } from './state.js'
 import type { ActRecord, Dec, Duty, Effect, HolderState, Millis, OutboxItem, OutboxStep, Prompt, PromptChoice, PromptKind, StoredAck } from './state.js'
@@ -556,8 +555,9 @@ export interface HolderModule {
   /** the acknowledgements of documents this holder holds no outbox item
    *  of; at most one module */
   elsewhere?: ElsewhereAcks
-  /** run on every commit of an act or a receive that changes the stock of
-   *  the own devices, the contacts or the relationships, with the state
+  /** run on every commit that changes the stock of the own devices, the
+   *  contacts, the relationships or the outbox as the transition left it
+   *  (a delivery, a retention; not a document the commit issues), with the state
    *  before and the state the transition left: the events of what the
    *  module derives from them. Pure and synchronous; it stores nothing */
   changed?: (before: Readonly<HolderState>, after: Readonly<HolderState>) => EventDraft[]
@@ -567,13 +567,14 @@ export interface HolderModule {
  *  another device of the same person sent (own/holder.ts). `admits`: on the
  *  preparation's snapshot, whether an acknowledgement of `ref`, of which the
  *  outbox holds no item, is judged at all. `keep`: in the transaction, the
- *  state with the verified acknowledgement kept (the same state where it
- *  says nothing new); `full` where it cannot be kept, and then nothing
- *  completes. Pure and synchronous; it must not
+ *  state with the verified acknowledgement kept; `full` where it cannot be
+ *  kept, and then nothing completes. Such an acknowledgement completes
+ *  again when it comes again after its cache entry was retained: the
+ *  accepted hooks run again, so they are idempotent. Pure and synchronous; it must not
  *  write the effect cache or the outbox. */
 export interface ElsewhereAcks {
   admits (state: Readonly<HolderState>, ref: string): boolean
-  keep (state: Readonly<HolderState>, fact: { ref: string, threadId: string, rkid: string, issuer: string, keyAgreement: string, doc: JsonObject }, digest: string, when: Millis): { state: HolderState } | 'full'
+  keep (state: Readonly<HolderState>, fact: { ref: string, threadId: string, rkid: string, issuer: string, keyAgreement: string }, when: Millis): { state: HolderState } | 'full'
 }
 
 /** The ports of a holder (note §3); retry fields fall back to ENGINE_DEFAULTS. */
@@ -1405,7 +1406,7 @@ class HolderEngine implements Engine {
       const drafts = r.outbound ?? []
       // what the commit changes in what a module derives (HolderModule.changed), said with it
       const eventDrafts = [...(r.events ?? [])]
-      if (r.state.own !== state.own || r.state.contacts !== state.contacts || r.state.relationships !== state.relationships) for (const f of this.#changed) eventDrafts.push(...f(state, r.state))
+      if (r.state.own !== state.own || r.state.contacts !== state.contacts || r.state.relationships !== state.relationships || r.state.outbox !== state.outbox) for (const f of this.#changed) eventDrafts.push(...f(state, r.state))
       const newDuties = r.duties ?? []
       const emit = r.emit ?? []
       const release = r.release ?? []
@@ -2009,8 +2010,7 @@ class HolderEngine implements Engine {
               if (plan.elsewhere === undefined || keeper === null || Object.hasOwn(state.outbox, plan.ref)) throw new Error('engine: the acknowledgement was judged against a state that is not this one')
               const kept = keeper.keep(state, {
                 ref: plan.ref, threadId: plan.arrival.threadId, rkid: plan.arrival.rkid, issuer: plan.doc.issuer, keyAgreement: plan.elsewhere.keyAgreement,
-                doc: JSON.parse(jcs(plan.doc)) as JsonObject,
-              }, plan.digest, when)
+              }, when)
               // it cannot be kept: no effect, no cache entry; the carrier keeps it (as a document beyond a bound, RLTP-DEL-5820)
               if (kept === 'full') return { halt: true, detail: { disposition: 'failed', reason: 'rate-limited', stage: 9, digest: plan.digest } }
               let next = kept.state

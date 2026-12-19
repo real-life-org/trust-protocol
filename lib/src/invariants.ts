@@ -191,7 +191,7 @@
 //     and an open assembly lies above both
 import { MESSAGE_LIFETIME_MS } from './message.js'
 import { jcs } from './core.js'
-import { ackAlive } from './own/holder.js'
+import { ackAlive, ackFactKey } from './own/holder.js'
 import { adoptedStands, triasOf } from './state.js'
 import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } from './state.js'
 import { ADMISSION_BOUND, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
@@ -930,12 +930,18 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
   for (const [key, was] of Object.entries(before.own.envelopes)) {
     if (!Object.hasOwn(after.own.envelopes, key) || jcs(after.own.envelopes[key]) !== jcs(was)) v.push({ invariant: 'own', detail: `${key}: an envelope of the stock left it or changed` })
   }
+  // (a fact changes only in its time, forward, by the receive that judged another acknowledgement on the same)
+  const fresh = Object.keys(after.own.acks).filter((k) => !Object.hasOwn(before.own.acks, k))
   for (const [key, was] of Object.entries(before.own.acks)) {
-    if (!Object.hasOwn(after.own.acks, key)) { if (ackAlive(after.own, was, after.lastWhen)) v.push({ invariant: 'own', detail: `${key}: an acknowledgement of the stock left it alive` }) } else if (jcs(after.own.acks[key]) !== jcs(was)) v.push({ invariant: 'own', detail: `${key}: an acknowledgement of the stock changed` })
+    if (!Object.hasOwn(after.own.acks, key)) { if (ackAlive(after.own, was, after.lastWhen)) v.push({ invariant: 'own', detail: `${key}: an acknowledgement of the stock left it alive` }); continue }
+    const now = after.own.acks[key]
+    if (jcs(now) === jcs(was)) continue
+    if (jcs({ ...now, at: 0 }) !== jcs({ ...was, at: 0 }) || now.at < was.at) v.push({ invariant: 'own', detail: `${key}: an acknowledgement of the stock changed` })
+    fresh.push(key)
   }
-  // an acknowledgement enters the stock only by the receive that verified it
-  const acked = Object.keys(after.own.acks).filter((k) => !Object.hasOwn(before.own.acks, k))
-  if (acked.length && !(op.kind === 'receive' && op.disposition === 'unique' && acked.length === 1 && (op.digest === undefined || acked[0] === op.digest))) v.push({ invariant: 'own', detail: `${jcs(acked)} entered the acknowledgements by ${op.kind}` })
+  // an acknowledgement enters the stock, or is of a later time, only by the receive that verified one
+  if (fresh.length && !(op.kind === 'receive' && op.disposition === 'unique' && fresh.length === 1 && op.ref !== undefined && after.own.acks[fresh[0]].ref === op.ref)) v.push({ invariant: 'own', detail: `${jcs(fresh)} entered the acknowledgements by ${op.kind}` })
+  for (const [key, f] of Object.entries(after.own.acks)) if (key !== ackFactKey(f)) v.push({ invariant: 'own', detail: `${key}: an acknowledgement not under what it was judged on` })
   // the documents adopted before codec 12 stay named, and every adopted item is one of them
   if (jcs(after.own.legacy) !== jcs(before.own.legacy)) v.push({ invariant: 'own', detail: 'the documents adopted before the stock changed' })
   for (const [d, it] of Object.entries(after.outbox)) if (it.adopted === true && !after.own.legacy.includes(d)) v.push({ invariant: 'own', detail: `${d}: an adopted item the stock does not name` })

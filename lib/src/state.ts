@@ -952,14 +952,15 @@ export function heldOf (item: Readonly<OutboxItem>): boolean {
  *  library does not read, under `raw:<digest of raw>`: such a one grounds
  *  nothing. */
 export interface OwnStored { raw: string, v: string, at: Millis }
-/** A verified acknowledgement of the counterpart for a document this
- *  holder has no outbox item of: a fact, by the acknowledgement's digest.
- *  It names what it was judged on: the document (`ref`), the thread, the
- *  own receive key id it arrived on, the issuer, the counterpart key of
- *  that tuple and the form of its proof, and it keeps the document itself.
- *  Which sent record it speaks of is asked of the stock each time
- *  (own/holder.ts); nothing here says. */
-export interface OwnAck { ref: string, threadId: string, rkid: string, issuer: string, keyAgreement: string, form: 'mac', at: Millis, doc: JsonObject }
+/** That the counterpart acknowledged a document this holder has no outbox
+ *  item of, verified: a fact, and all of it is what the acknowledgement was
+ *  judged on: the document (`ref`), the thread, the own receive key id it
+ *  arrived on, the issuer and the counterpart key of that tuple; `at`, when
+ *  the last acknowledgement judged on exactly that was accepted. Kept under
+ *  those five (own/holder.ts ackFactKey), so two acknowledgements judged on
+ *  the same are one fact. Which sent record it speaks of is asked of the
+ *  stock each time; nothing here says. */
+export interface OwnAck { ref: string, threadId: string, rkid: string, issuer: string, keyAgreement: string, at: Millis }
 /** The stock: records and original envelopes (by `envelopeHash`) stay as
  *  they came, and the acknowledgements are facts; nothing here is a
  *  judgement, and nothing derived is stored. How the records stand to each
