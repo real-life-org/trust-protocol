@@ -25,7 +25,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import * as k from "./wake-kit.mjs";
-import { judgeEffect, judgeSetIssued, settle, summary } from "./wake-judge.mjs";
+import { judgeEffect, judgeSetIssued, judgeAnswer, judgeNotAllowed, settle, summary } from "./wake-judge.mjs";
 
 if (process.env.RLTP_LIVE_MEDIATOR !== "1") { console.log("live-wake-gateway-probe: skipped (set RLTP_LIVE_MEDIATOR=1)"); process.exit(0); }
 const env = process.env;
@@ -167,6 +167,42 @@ await kase("gw.echo", "a handle registered, provisioned for MG and set at MG; A'
   await sleep(QUIET);
   for (const n of k.echoReport(await k.readLog(GW.container, c.since, docker), at, { [MG.did]: "MG's DID" })) c.note(n);
   c.note(`MG refused delivering a forwarded message (its log, since the request was written): ${Number.isFinite(at) ? await refusals(new Date(at).toISOString()) : "no window"}`);
+});
+
+// ── G2: the gateway's answers to direct POST /trust-tasks; G3: a wake from a DID not allowed ────
+const G2 = (what) => `G2 ${what}: the gateway's one answer, as received, is in its answer profile`;
+const G2_CASES = [G2("register"), G2("register with a malformed token (malformedRequest)"), G2("provision by the controller"), G2("provision by another DID (permissionDenied)"), G2("wake by an allowed trigger (delivered)"), G2("wake without a proof (proofRequired)")];
+/** C's documents for the gateway: a registration, and signed (or unsigned) tasks to its DID. */
+const regDoc = (C, token) => ({ id: `urn:uuid:${crypto.randomUUID()}`, type: k.T.register, payload: { registration: { platform: "fcm", token }, controllerVtaDid: C.id.did } });
+await kase("gw.answers", "the gateway's answers to C's own requests, success and refusal, each against its answer profile", G2_CASES, async (c) => {
+  const C = (c.parties.C = new k.Party("C", k.newDidKey(), MG.did, { origin: GW.origin, bodies: true }));
+  const O = k.newDidKey(), post = posting(c, C);
+  const ask = async (name, request, want) => { await post(request); c.judge(name, (logs) => judgeAnswer({ logs, http: "C", request, want, gatewayDid: GW.did })); return C.log.filter((e) => e.kind === "http-in").at(-1)?.body; };
+  const reg = regDoc(C, token());
+  const handle = JSON.parse(await ask(G2_CASES[0], reg, "success") ?? "null")?.payload?.wakeHandle?.handle;
+  await ask(G2_CASES[1], regDoc(C, "not a token!"), { error: "malformedRequest" });
+  if (typeof handle !== "string") throw new Error("no handle in the register answer");
+  await ask(G2_CASES[2], await k.taskDoc(k.T.provision, { handle, policy: { allowedTriggers: [C.id.did, C.id.did] } }, C.id, GW.did), "success");
+  await ask(G2_CASES[3], await k.taskDoc(k.T.provision, { handle, policy: { allowedTriggers: [O.did] } }, O, GW.did), { error: "permissionDenied" });
+  await ask(G2_CASES[4], await k.taskDoc(k.T.pushWake, { handle, v: 1 }, C.id, GW.did), "success");
+  await ask(G2_CASES[5], await k.taskDoc(k.T.pushWake, { handle, v: 1 }, C.id, GW.did, { sign: null }), { error: "proofRequired" });
+});
+
+const G3 = "G3: after the provision of the handle for C alone took effect, a validly signed direct push/wake from another DID is refused (permissionDenied), the answer in the profile";
+await kase("gw.notallowed", "a handle provisioned for C alone; O, not on its allowlist, asks the gateway to wake it", [G3], async (c) => {
+  const C = (c.parties.C = new k.Party("C", k.newDidKey(), MG.did, { origin: GW.origin, bodies: true }));
+  const O = k.newDidKey(), post = posting(c, C);
+  const handle = (await post(regDoc(C, token())))?.payload?.wakeHandle?.handle;
+  if (typeof handle !== "string") throw new Error("no handle in the register answer");
+  const provision = await k.taskDoc(k.T.provision, { handle, policy: { allowedTriggers: [C.id.did] } }, C.id, GW.did);
+  await post(provision);
+  const request = await k.taskDoc(k.T.pushWake, { handle, v: 1 }, O, GW.did);
+  await post(request);
+  c.judge(G3, (logs) => judgeNotAllowed({ logs, http: "C", provision, request, gatewayDid: GW.did }));
+  // observed: echo lines after O's request was written (none expected; the echo names no handle)
+  const at = C.log.find((e) => e.kind === "http-out" && e.body === JSON.stringify(request))?.at;
+  await sleep(QUIET);
+  for (const n of k.echoReport(await k.readLog(GW.container, c.since, docker), at, { [MG.did]: "MG's DID" })) c.note(n);
 });
 
 const tally = summary(judged);

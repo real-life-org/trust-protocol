@@ -18,7 +18,7 @@
 // Each gives pass, fail (an observation contradicts it) or open (evidence missing or ambiguous).
 // Everything else the bench sees (no ring for a wrong id, exactly one ring, accounts, HTTP
 // statuses, relays) is printed as an observation and never judged.
-import { checkDocument, checkRing, checkRefusal, show } from "./wake-check.mjs";
+import { checkDocument, checkRing, checkRefusal, checkAnswer, show } from "./wake-check.mjs";
 import { didHash, docKey } from "./wake-kit.mjs";
 
 const PICKUP_STATUS = "https://didcomm.org/messagepickup/3.0/status";
@@ -60,6 +60,7 @@ function unreadOpens(log, opens, lines) {
   }
 }
 
+const parse = (text) => { try { return JSON.parse(text); } catch { return undefined; } };
 /** Every document id that two different documents of the case carry, sent or received: different
  *  by their canonical content (docKey), not by the frame or envelope they came in. The same
  *  document again, in another envelope, is a repeat and no conflict. */
@@ -68,7 +69,8 @@ export function reusedIds(logs) {
   const add = (id, key) => { if (typeof id === "string") byId.set(id, new Set([...(byId.get(id) ?? []), key])); };
   for (const log of Object.values(logs)) for (const e of log) {
     if (e.kind === "sent" && e.docId !== undefined) { add(e.docId, e.docKey); continue; }
-    const doc = e.kind === "tsp" ? e.doc : e.kind === "didcomm" ? e.message?.body : null;
+    const http = e.kind === "http-out" || e.kind === "http-in" ? parse(e.body) : null; // documents in HTTP bodies count too
+    const doc = e.kind === "tsp" ? e.doc : e.kind === "didcomm" ? e.message?.body : http && typeof http.type === "string" ? http : null;
     if (doc && typeof doc === "object") add(doc.id, docKey(doc));
   }
   return new Set([...byId].filter(([, keys]) => keys.size > 1).map(([id]) => id));
@@ -172,16 +174,20 @@ async function outcome({ log: live, logs: all, request, want, mediatorDid }) {
   return verdict(fails, opens, [...lines, `answered ${(arrived ? arrived.t - out[0].t : NaN).toFixed(0)} ms after the write`]);
 }
 
-const parse = (text) => { try { return JSON.parse(text); } catch { return undefined; } };
-/** The one HTTP exchange for document `doc` in `log`, read from the bodies as written: exactly one
- *  request body is `doc` (by its JCS key), and the first answer after it is threaded to it.
- *  Every reason it is not that is a gap (open). */
-function posted(log, doc, opens) {
+/** The one HTTP exchange for document `doc` posted by party `http`, read from the bodies as
+ *  written: exactly one request body is `doc` (by its JCS key), the first answer after it is
+ *  threaded to it, and it is the only answer threaded to `doc` in the whole case. Every reason it
+ *  is not that is a gap (open). */
+function posted(logs, http, doc, opens) {
+  const log = logs[http];
   const out = log.filter((e) => e.kind === "http-out" && docKey(parse(e.body)) === docKey(doc));
   if (out.length !== 1) { opens.push(`${show(doc?.id)} was not seen posted once`); return null; }
-  const a = parse(log.find((e) => e.kind === "http-in" && e.seq > out[0].seq)?.body);
+  const back = log.find((e) => e.kind === "http-in" && e.seq > out[0].seq);
+  const a = parse(back?.body);
   if (a?.threadId !== doc.id) { opens.push(`no answer to ${show(doc.id)} on record`); return null; }
-  return { seq: out[0].seq, a };
+  const threaded = Object.values(logs).flat().filter((e) => e.kind === "http-in" && parse(e.body)?.threadId === doc.id);
+  if (threaded.length !== 1) { opens.push(`${threaded.length} answers threaded to ${show(doc.id)} in the case`); return null; }
+  return { seq: out[0].seq, a, status: back.status };
 }
 /** The mediator's own logins, the only requests a judge does not read: at its origin, these paths. */
 const LOGINS = new Set(["/mediator/v1/authenticate/challenge", "/mediator/v1/authenticate"]);
@@ -202,27 +208,20 @@ function sentOfType(logs, type, mediatorOrigin, opens) {
   }
   return found;
 }
-/** The handle the gateway issued for `register` (its answer as received over HTTP, naming
- *  `gatewayDid`), and the controller the registration named; null and a gap otherwise. The one
- *  place both gateway statements bind a handle to the gateway that issued it. */
-function issued(log, register, gatewayDid, opens) {
-  const r = posted(log, register, opens);
-  if (!r) return null;
-  const wh = r.a.payload?.wakeHandle;
-  if (r.a.type !== "https://trusttasks.org/spec/push/register/0.2#response" || typeof wh?.handle !== "string" || wh.gateway !== gatewayDid) {
-    opens.push(`the register answer names no handle of this gateway: ${show(r.a.payload)}`);
-    return null;
-  }
-  return { handle: wh.handle, controller: register.payload?.controllerVtaDid };
+/** The handle the gateway issued for `register` and the controller the registration named, only
+ *  when G2 passes for that registration (its answer names the gateway's DID); null and a gap
+ *  otherwise. The one place the gateway statements bind a handle to the gateway that issued it. */
+async function issued(logs, http, register, gatewayDid, opens) {
+  const r = await exchange({ logs, http, request: register, want: "success", gatewayDid });
+  if (r.v.status !== "pass") { opens.push(`the registration: ${r.v.lines.join("; ")}`); return null; }
+  return { handle: r.a.payload.wakeHandle.handle, controller: register.payload?.controllerVtaDid };
 }
-const refusedWith = (a, code) => typeof a?.type === "string" && a.type.startsWith("https://trusttasks.org/spec/trust-task-error/") && a.payload?.code === code;
-const deliveredBy = (a) => a?.type === "https://trusttasks.org/spec/push/wake/0.2#response" && a.payload?.status === "delivered";
 
 async function effect({ logs: all, http, didcomm, gatewayDid, mediatorOrigin, register, provision, before, after }) {
   const { logs } = snapshot([], all);
   const fails = [], opens = [], lines = [];
   for (const name of [http, didcomm]) unreadOpens(logs[name], opens, lines);
-  const iss = issued(logs[http], register, gatewayDid, opens);
+  const iss = await issued(logs, http, register, gatewayDid, opens);
   // the provision, read from the bytes: sent once in all, over DIDComm, as judged, by the
   // controller, to this gateway, for the issued handle, allowing the controller
   const provisions = sentOfType(logs, provision.type, mediatorOrigin, opens);
@@ -242,12 +241,16 @@ async function effect({ logs: all, http, didcomm, gatewayDid, mediatorOrigin, re
   for (const [what, w] of [["first", before], ["second", after]]) {
     if (!iss || w.payload?.handle !== iss.handle || w.issuer !== iss.controller || w.recipient !== gatewayDid) opens.push(`the ${what} wake is not the controller's, for the issued handle, to this gateway`);
   }
-  const b = posted(logs[http], before, opens), a = posted(logs[http], after, opens);
-  if (b && written[0] && b.seq > written[0].seq) opens.push("the first wake was posted after the provision was written");
-  if (a && written[0] && a.seq < written[0].seq) opens.push("the second wake was posted before the provision was written");
-  if (b && deliveredBy(b.a)) fails.push("the wake before the provision was delivered");
-  else if (b && !refusedWith(b.a, "permissionDenied")) opens.push(`the wake before the provision: ${show(b.a?.payload)}`);
-  if (a && !deliveredBy(a.a)) opens.push(`the wake after the provision was not delivered: ${show(a.a?.payload)}`);
+  // each wake judged by G2's one rule (exchange): the first refused, the second delivered
+  const b = await exchange({ logs, http, request: before, want: { error: "permissionDenied" }, gatewayDid });
+  const a = await exchange({ logs, http, request: after, want: "success", gatewayDid });
+  if (b.seq && written[0] && b.seq > written[0].seq) opens.push("the first wake was posted after the provision was written");
+  if (a.seq && written[0] && a.seq < written[0].seq) opens.push("the second wake was posted before the provision was written");
+  if (b.v.status !== "pass") {
+    if ((await exchange({ logs, http, request: before, want: "success", gatewayDid })).v.status === "pass") fails.push("the wake before the provision was delivered");
+    else opens.push(`the wake before the provision: ${b.v.lines.join("; ")}`);
+  }
+  if (a.v.status !== "pass") opens.push(`the wake after the provision: ${a.v.lines.join("; ")}`);
   return verdict(fails, opens, lines);
 }
 
@@ -256,10 +259,45 @@ async function effect({ logs: all, http, didcomm, gatewayDid, mediatorOrigin, re
 async function setIssued({ log, logs, http, register, set, gatewayDid, mediatorDid }) {
   const v = await outcome({ log, logs, request: set, want: { set: true }, mediatorDid });
   const opens = [];
-  const iss = issued(snapshot([], logs).logs[http], register, gatewayDid, opens);
+  const iss = await issued(logs, http, register, gatewayDid, opens);
   const wh = set.payload?.wakeHandle;
   if (iss && (wh?.handle !== iss.handle || wh?.gateway !== gatewayDid)) opens.push("the set names another handle or gateway than the one issued");
   if (v.status === "fail" || !opens.length) return { ...v, lines: [...v.lines, ...opens] };
+  return { status: "open", lines: [...opens, ...v.lines] };
+}
+
+/** G2: the gateway's one answer to `request`, posted directly by party `http` (read from the bytes:
+ *  the request body as posted, the answer body as received), is in its answer profile
+ *  (checkAnswer) with HTTP 200, and its id is no other document's. */
+async function exchange({ logs, http, request, want, gatewayDid }) {
+  const fails = [], opens = [], lines = [];
+  unreadOpens(logs[http], opens, lines);
+  const r = posted(logs, http, request, opens);
+  if (r) {
+    if (r.status !== 200) fails.push(`HTTP ${r.status}`);
+    const why = await checkAnswer(r.a, { request, gatewayDid, want });
+    if (why.length) fails.push(why.join("; "));
+    if (reusedIds(logs).has(r.a.id)) fails.push("its id is used by another document");
+  }
+  return { v: verdict(fails, opens, lines), a: r?.a, seq: r?.seq };
+}
+const answerFor = async (o) => (await exchange(o)).v;
+
+/** G3: `request` (a wake from a DID not allowed) is refused with permissionDenied, after the
+ *  controller's provision of that handle with the controller alone took effect (its answer in the
+ *  profile, posted before the wake). Without that evidence the statement is open. */
+async function notAllowed({ logs, http, provision, request, gatewayDid }) {
+  const opens = [];
+  // the prerequisite is G2's own verdict on the provision, nothing judged a second way
+  const p = await exchange({ logs, http, request: provision, want: "success", gatewayDid });
+  const w = await exchange({ logs, http, request, want: { error: "permissionDenied" }, gatewayDid });
+  const triggers = provision.payload?.policy?.allowedTriggers;
+  if (p.v.status !== "pass") opens.push(`the provision did not take effect on record: ${p.v.lines.join("; ")}`);
+  if (p.seq && w.seq && w.seq < p.seq) opens.push("the wake was posted before the provision");
+  if (provision.payload?.handle !== request.payload?.handle) opens.push("the provision is for another handle");
+  if (!Array.isArray(triggers) || triggers.length !== 1 || triggers[0] !== provision.issuer || provision.issuer === request.issuer) opens.push("the provision does not allow its controller alone");
+  const v = w.v;
+  if (v.status === "fail" || !opens.length) return { ...v, lines: [...opens, ...v.lines] };
   return { status: "open", lines: [...opens, ...v.lines] };
 }
 
@@ -272,6 +310,8 @@ export const judgeRings = judge(rings);
 export const judgeOutcome = judge(outcome);
 export const judgeEffect = judge(effect);
 export const judgeSetIssued = judge(setIssued);
+export const judgeAnswer = judge(answerFor);
+export const judgeNotAllowed = judge(notAllowed);
 
 /**
  * A case's statements, settled. `announced`: the names the case gave before it began;

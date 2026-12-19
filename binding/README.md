@@ -856,3 +856,71 @@ answer only by its time; MG does not log the next hop. Part C measures
 the way back (B4). In `gw.login` the refused forward is the gateway's
 answer to C, whose account has no `RECEIVE_FORWARDED` under the
 compose's default ACL.
+
+### Part B: the gateway's own answers (G2, G3)
+
+`gw.answers` and `gw.notallowed` post C's requests straight to the
+gateway's `POST /trust-tasks` and judge each answer as received
+(`judgeAnswer`). The judge reads the request from the body as posted and
+the answer from the body as received. The answer has to be the one answer
+threaded to the request, and the only answer with that thread in the
+case. It needs HTTP 200, and its id may not be used by another document
+of the case. The same rule judges every gateway answer that another
+statement rests on: the registration a handle comes from, the provision
+G3 needs, and the two wakes of `gw.login`. It is checked against the gateway's answer
+profile (`checkAnswer` in `wake-check.mjs`), which keeps success and error
+apart:
+
+- **Success:** the task's `#response` (`push/register/0.2`,
+  `push/provision/0.2`, `push/wake/0.2`, framework 0.5) against the
+  registry's response schema.
+- **Error:** `trust-task-error/0.6` against its schema (framework 0.6),
+  with the code expected and `inResponseTo` naming the request's id and
+  type.
+- **Both:** members `id`, `type`, `threadId` (the request's id),
+  `issuedAt`, `payload`, and no others. In particular there is no `proof`:
+  trust-tasks-rs 0.41.2 writes unsigned answers. It sets `issuer` (the
+  gateway's DID) and `recipient` (the request's issuer) each on its own
+  (`respond_with`, `reject_with`). The profile allows them only when the
+  request named an issuer, and requires both then. That they come
+  together holds for the requests chosen here, each of which names an
+  issuer or none. The answer's id is not the request's.
+- **Results:** a registration names the gateway's DID; a provision returns
+  the handle and the allowlist as asked, duplicates removed in order; a
+  wake is `delivered`.
+
+The schemas are fixed copies from the registry at `c0444b80`
+(`wake-schemas/`, hashes in `MANIFEST.json`); every invalid example of
+the registry is refused.
+
+| Statement | Request | Expected |
+|---|---|---|
+| G2 | `push/register`, `fcm` | success |
+| G2 | `push/register`, a token with a space | error `malformedRequest` |
+| G2 | `push/provision` by the controller, allowlist with a duplicate | success |
+| G2 | `push/provision` by another DID | error `permissionDenied` |
+| G2 | `push/wake` by an allowed trigger | success, `delivered` |
+| G2 | `push/wake` without a proof | error `proofRequired` |
+| G3 | `push/wake`, validly signed by a DID not on the allowlist, after the provision of that handle for C alone took effect (its answer in the profile, posted before; otherwise open) | error `permissionDenied` |
+
+That nothing is handed over after the refusal in G3 is observed: the echo
+lines after the request was written are printed, with the limits of
+part A.
+
+**Results**, 19 December 2026, freshly started containers: all seven
+passed, and no echo line followed the G3 request.
+
+**Where the gateway differs from the registry and its README** (registry
+`c0444b80`, gateway `a29632a`):
+
+- Errors are `trust-task-error/0.6`; the gateway's README says
+  `trust-task-error/0.1`.
+- No answer carries a proof. The registry makes a proof RECOMMENDED for
+  the push tasks and for errors.
+- The gateway refuses with the framework's codes (`permissionDenied`,
+  `malformedRequest`). The registry declares task codes for these cases:
+  `push/wake:notAllowed`, `push/provision:notController`,
+  `push/register:invalidRegistration`. The mediator reads both forms for
+  not allowed (`ring.rs`, `verdict`).
+- `push/register/0.2` declares `issuedAt` REQUIRED. The gateway answered
+  registrations without it.
