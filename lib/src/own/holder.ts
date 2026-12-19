@@ -108,7 +108,7 @@ import type { Envelope } from '../delivery.js'
 import { jcs } from '../core.js'
 import { digestBytes } from '../crypto.js'
 import { sentChannel } from '../message/holder.js'
-import { OWN_LOG, OWN_RECORD_BOUND, envelopeHash, read, relate, standsAlone } from '../own-log/record.js'
+import { OWN_LOG, OWN_LOG_FAMILY, OWN_RECORD_BOUND, envelopeHash, read, relate, standsAlone } from '../own-log/record.js'
 import type { OwnRecord, Related, SentBody, Verdict } from '../own-log/record.js'
 import { ownRootOf } from '../own-log/root.js'
 
@@ -141,6 +141,8 @@ export type TakeOutcome =
   /** it is in the stock already */
   | { outcome: 'duplicate', key: string }
   | { outcome: 'invalid', why: string }
+  /** not kept, and nothing is known of it: its check could not be run; hand it in again */
+  | { outcome: 'unchecked' }
   /** not kept: the stock is at this limit; hand it in again later */
   | { outcome: 'full', limit: keyof typeof OWN_LIMITS }
 /** What became of one piece the stock held unchecked, of a version this
@@ -219,7 +221,7 @@ export function uncheckedVersionOf (raw: string): string | null {
     const x: unknown = JSON.parse(raw)
     if (x === null || typeof x !== 'object' || Array.isArray(x) || jcs(x) !== raw || bytesOf(raw) > OWN_RECORD_BOUND) return null
     const v = (x as { v?: unknown }).v
-    return typeof v === 'string' && /^x-own-log\/\d+\.\d+$/.test(v) && v !== OWN_LOG ? v : null
+    return typeof v === 'string' && OWN_LOG_FAMILY.test(v) && v !== OWN_LOG ? v : null
   } catch { return null }
 }
 
@@ -351,6 +353,7 @@ type PreparedRecord =
   | { kind: 'standing', key: string, raw: string, v: string, admit: boolean, parent: string | null }
   | { kind: 'open', key: string, raw: string, v: string }
   | { kind: 'invalid', why: string }
+  | { kind: 'unchecked' }
 type PreparedReread =
   | { raw: string, text: string, kind: 'standing', key: string, v: string, admit: boolean, parent: string | null }
   | { raw: string, text: string, kind: 'invalid', why: string }
@@ -375,7 +378,7 @@ const takeDef: CommandDef<TakeInput, Prepared | Refusal> = {
       if (x.form === 'unsupported') { outR.push({ kind: 'open', key: 'raw:' + await digestBytes(te.encode(x.raw), S), raw: x.raw, v: x.v }); continue }
       if (x.form !== 'ok') { outR.push({ kind: 'invalid', why: x.form }); continue }
       const { id, fault } = await standsAlone(root, x, S)
-      outR.push(fault !== null ? { kind: 'invalid', why: fault.why } : { kind: 'standing', key: id, raw: x.raw, v: x.record.v, admit: x.record.kind === 'device.admit', parent: x.record.parents[0] ?? null })
+      outR.push(fault?.status === 'unchecked' ? { kind: 'unchecked' } : fault != null ? { kind: 'invalid', why: fault.why } : { kind: 'standing', key: id, raw: x.raw, v: x.record.v, admit: x.record.kind === 'device.admit', parent: x.record.parents[0] ?? null })
     }
     // what the stock holds unchecked and this library reads, by key: checked now
     const reread: PreparedReread[] = []
@@ -385,9 +388,9 @@ const takeDef: CommandDef<TakeInput, Prepared | Refusal> = {
       try { x = read(JSON.parse(s.raw)) } catch { x = { form: 'malformed' } }
       if (x.form === 'unsupported') continue
       if (x.form !== 'ok' || x.raw !== s.raw) { reread.push({ raw: key, text: s.raw, kind: 'invalid', why: x.form === 'ok' ? 'malformed' : x.form }); continue }
-      const { id, fault, checked } = await standsAlone(root, x, S)
-      reread.push(!checked ? { raw: key, text: s.raw, kind: 'unchecked' }
-        : fault !== null ? { raw: key, text: s.raw, kind: 'invalid', why: fault.why }
+      const { id, fault } = await standsAlone(root, x, S)
+      reread.push(fault?.status === 'unchecked' ? { raw: key, text: s.raw, kind: 'unchecked' }
+        : fault != null ? { raw: key, text: s.raw, kind: 'invalid', why: fault.why }
           : { raw: key, text: s.raw, kind: 'standing', key: id, v: x.record.v, admit: x.record.kind === 'device.admit', parent: x.record.parents[0] ?? null })
     }
     const outE: PreparedEnvelope[] = []
@@ -449,6 +452,7 @@ const takeDef: CommandDef<TakeInput, Prepared | Refusal> = {
       }
       const i = t.i, r = inR[i]
       if (r.kind === 'invalid') { detail.records[i] = { outcome: 'invalid', why: r.why }; continue }
+      if (r.kind === 'unchecked') { detail.records[i] = { outcome: 'unchecked' }; continue }
       if (Object.hasOwn(records, r.key)) { detail.records[i] = { outcome: 'duplicate', key: r.key }; continue }
       const limit = noRoom(r.kind === 'open', r.raw, r.kind === 'standing' && !r.admit && r.parent !== null && !Object.hasOwn(records, r.parent))
       if (limit !== null) { detail.records[i] = { outcome: 'full', limit }; continue }
@@ -492,16 +496,15 @@ export interface OwnSentView {
      *  act's for the document); or no record of it has a ground */
     stands: Stands
     why?: string
-    /** of the statement the row speaks of: the one assigned to the act;
-     *  where none is, the act's only statement; absent where the act has
-     *  several statements and none is assigned */
+    /** of the one statement assigned to the act; absent where none is
+     *  (what each statement says is under `statements`) */
     contactId?: string
     digest?: string
     /** the document's sender lifetime, as the sending device set it. This
      *  holder transports nothing of it and gives nothing up: past this time
      *  an unacknowledged message is one whose lifetime has passed */
     expiresAt?: Millis
-    /** the original envelope of that statement is in the stock */
+    /** the original envelope of the assigned statement is in the stock; false where none is assigned */
     envelope: boolean
     /** the stock binds the document to this act, on a channel this holder holds (ownBindings) */
     bound: boolean
@@ -530,7 +533,7 @@ export function ownSentView (state: Readonly<HolderState>): OwnSentView {
   const facts = Object.values(state.own.acks).filter((f) => named(f, names))
   const sent: OwnSentView['sent'] = []
   for (const a of acts) {
-    const one = a.statements.find((st) => st.assigned) ?? (a.statements.length === 1 ? a.statements[0] : undefined)
+    const one = a.statements.find((st) => st.assigned)
     const grounded = a.statements.filter((st) => st.grounded.length > 0)
     const each = a.statements.flatMap((st) => st.records.map((id) => verdicts.get(id)!))
     // the act: assigned by one statement; else contradicted where a statement is grounded; else
