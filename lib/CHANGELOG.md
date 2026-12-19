@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- A holder that keeps the recognition register lets the address keys go that recognition no longer needs
+  (trust-protocol#271, step 4b-3b-2). It kept the key of every tuple of its register without end; now the tick keeps
+  what `keysKept` names (`trust/recognition-keys.ts`): a tuple that no longer leads keeps its key while a tuple of
+  another relationship names it or it that one as a candidate, while a mapping over it is owed, and one term (90
+  days) after its last pair ended. The tuple whose key the tick makes a tombstone is counted as gone in the register
+  in the same commit, and the probe it kept goes with the key; its candidates stay. The holder names the time a
+  reason ends in `nextDueAt`. A tuple that leads keeps its key as before, so the contact and what the two send each
+  other are untouched. What this leaves: where the counterpart's last acknowledgement was lost, the counterpart may
+  hand its mapping over once more after the key went; it is no longer taken, and the counterpart's pair stays at
+  rest.
+- `HolderModule.released(state, rkids, when)`: the tick runs it after the address retention, in the same commit,
+  with the rkids it just made tombstones (a member key that left without one is not among them). The hook writes
+  neither the addresses nor the effect cache; the engine refuses a state that does.
+
 - A holder that keeps the recognition register takes a document of the counterpart as a sign of life
   (trust-protocol#271, step 4b-3b-1): a task it took as `unique`, or a verified acknowledgement of an own document,
   on a tuple of the register. A pair that rests and has a tuple in the relationship of that tuple is handed over

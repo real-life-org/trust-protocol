@@ -600,5 +600,6 @@ export function trustModule(opts = {}) {
         retain: (state, when) => cont.retain(retainInflight(state), when),
         deadlines: cont.deadlines,
         accepted: cont.accepted,
+        released: cont.released,
     });
 }
