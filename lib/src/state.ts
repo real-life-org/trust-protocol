@@ -78,6 +78,8 @@ export interface HolderState {
   /** the services the person logged into, keyed by SCID: the head of each service's DID log and the
    *  person's identifier toward it (login/state.ts). Experimental; no act fills it yet */
   logins: LoginsState
+  /** the stock of the person's own devices' records (own/holder.ts; experimental) */
+  own: OwnState
 }
 
 /** One shared-connect enactment on the holder. `flow` is the step machine's snapshot
@@ -941,6 +943,29 @@ export function heldOf (item: Readonly<OutboxItem>): boolean {
   return triasOf(item) === 'accepted' && item.history.some((s) => s.status === 'accepted' && s.held === true)
 }
 
+// ── the own devices' stock (own/holder.ts; experimental) ───────────────
+
+/** One record of the profile x-own-log as it was handed in: the whole
+ *  signed original in its canonical form. Kept where it stands by itself
+ *  (form, community, signature), under its id; or, of a version this
+ *  library does not read, under `raw:<digest of raw>`: such a one grounds
+ *  nothing. `filed`: when this holder adopted the document a sent record
+ *  names, once; a document is filed once, also after its outbox item is
+ *  retained away. */
+export interface OwnStored { raw: string, v: string, at: Millis, filed?: Millis }
+/** A verified acknowledgement of the counterpart for a document a stored
+ *  sent record names: the fact stays, whatever becomes of the assignment
+ *  of that document to an act. By the acknowledgement's digest. */
+export interface OwnAck { ref: string, threadId: string, rkid: string, issuer: string, at: Millis }
+/** The stock: records and original envelopes (by `envelopeHash`) stay as
+ *  they came; nothing here is a judgement. How the records stand to each
+ *  other is derived from the stock whenever it is asked (own-log `relate`). */
+export interface OwnState {
+  records: Record<string, OwnStored>
+  envelopes: Record<string, { envelope: Envelope, at: Millis }>
+  acks: Record<string, OwnAck>
+}
+
 /** Whether an adopted item (OutboxItem.adopted) stands as one can: it was
  *  never handed out here, so its history is one of four, `submitted`,
  *  `submitted, delivered`, `submitted, failed` or `submitted, failed,
@@ -981,6 +1006,7 @@ export function emptyState (codec: number): HolderState {
     encounter: { challenges: {}, records: {}, introductions: {}, offers: {}, designators: {}, declarations: {} },
     sharedConnect: { enactments: {} },
     logins: { services: {} },
+    own: { records: {}, envelopes: {}, acks: {} },
     joining: { preludes: {}, invites: {}, surfaced: [], declined: [] },
     messages: { blocked: [], rates: {}, ready: [], records: {}, inbox: {} },
   }

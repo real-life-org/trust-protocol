@@ -60,11 +60,13 @@ export type ActError =
   /** membership.invite: the personal community takes no member but its founder (Identity §2, Access 5950) */
   | 'personal-community'
   | 'unknown-digest'
-  /** message.adopt: the channel named is not one this holder holds for the contact */
+  /** own.take: more records or envelopes in one call than it takes */
+  | 'own-too-many'
+  /** the own devices' stock: the channel a sent record names is not one this holder holds for the contact */
   | 'unknown-channel'
-  /** message.adopt: this holder sent the document itself */
+  /** the own devices' stock: this holder sent the document itself */
   | 'own-document'
-  /** message.adopt: the document's sender lifetime has passed */
+  /** the own devices' stock: the document's sender lifetime has passed */
   | 'document-expired'
   /** prompt.decide: no open prompt has this id */
   | 'unknown-prompt'
@@ -154,7 +156,9 @@ export type ActResult =
    *  or send deadline of a document it issued (a repeat: of its live
    *  documents), is due then (`when`: now) — call resume at that time
    *  (engine.ts) */
-  | { ok: true, outbound: Outbound[], events: HolderEvent[], nextDueAt?: number }
+  | { ok: true, outbound: Outbound[], events: HolderEvent[], nextDueAt?: number,
+    /** what became of each thing handed in, where an act takes several (takeOwn: `TakeDetail`) */
+    detail?: unknown }
   | { ok: false, code: ActError, ref?: string }
 
 /** One document of a journaled act, as replay(actId, when) sees it:

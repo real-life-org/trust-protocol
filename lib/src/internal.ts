@@ -86,3 +86,5 @@ export type { IntroduceInput } from './introduction/holder.js'
 // them from KeyProvider.carrierContext
 export { carrierPrincipal, carrierScopedIdentity, CARRIER_INFO_PREFIX, CONNECTION_INFO_PREFIX } from './carrier-identity.js'
 export type { CarrierPrincipal, CarrierScopedIdentity } from './carrier-identity.js'
+export { adoptable } from './message/holder.js'
+export type { SentElsewhere } from './message/holder.js'
