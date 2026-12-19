@@ -1,11 +1,34 @@
 # Changelog
 
-## Unreleased
+## 0.50.0
+
+- **Codec 12:** the holder keeps the own devices' stock, `state.own`: the records of the profile `x-own-log` as they
+  came, the original envelopes, and the counterpart's verified acknowledgements as facts. `MIGRATIONS[11]` adds the
+  empty stock; an adopted outbox item of codec 10 or 11 stays as it is. Fixtures `test/fixtures/state-v12*.json`
+  (the transport fixture holds a stock made by a run), schema `schemas/holder-state-v12.schema.json`.
+- New act `takeOwn` (`own.take`, not human, experimental): takes records and envelopes in any order and any number
+  of times, reads each once, keeps what stands by itself (a record of another version of the profile is kept apart
+  and grounds nothing), and judges the whole stock anew. It adopts a message once a sent record of an admitted
+  device assigns it to an act and its envelope is there, and withdraws an adoption whose ground is gone, also a
+  delivered one; the record, the envelope and the acknowledgement stay. Event `own.assignment`; refused
+  `no-community` (no personal community) and `own-too-many`. `ActResult.detail` says what became of each piece
+  handed in (`kept`, `duplicate`, `invalid`, `full`).
+- `OWN_LIMITS` bounds the stock: records, records of another version, envelopes, acknowledgements, their bytes, and
+  the pieces of one call. A piece over a limit is not kept and says so; nothing is dropped to make room.
+- New view `ownSent()`: per sent record its device, act and document, how it stands among the others, whether its
+  envelope is there, the holder's status of the document, and whether the counterpart acknowledged it.
+- `own-log` exports `standsAlone` (one record by itself) and `relate` (how the records of a stock stand to each
+  other).
+- Removed, experimental surface of 0.44.0 and of `own-log`: `adoptSentMessage` (`message.adopt`, type
+  `AdoptInput`) and `adoptJudged`. A message is adopted only from the stock.
+- Stated limit: an acknowledgement that arrives while no adopted item stands for its document is refused, as before;
+  holding it back is the next part.
 
 - The engine reads a store snapshot's version first: under the token it decoded last, the snapshot's state is not
   read at all, so a store that forms the state on access (a getter, `ports.ts`) parses nothing on such a read.
 - After its own commit the engine takes the state it wrote under the new token, from the canonical text it
   encoded (`decodeEncoded`, internal), instead of decoding the stored copy again on the next read.
+
 
 ## 0.49.0
 

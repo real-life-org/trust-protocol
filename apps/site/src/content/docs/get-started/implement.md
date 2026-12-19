@@ -39,12 +39,16 @@ a main device, linked devices and generated keys
 ([direction note](https://github.com/real-life-org/trust-protocol/blob/main/spec/direction/identity.md)). <!-- now:direction-identity:long -->The library's holder has neither linked devices, generated personal keys nor guardians, and the person's own identity has no identifier with a log. Experimental: a holder built with `login` keeps one identifier with a log for each service the person logs into, under keys derived from the root ([D8](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md)), and no act changes the key of such an identifier.<!-- /now:direction-identity -->
 
 One experimental act concerns a second device, and no application should
-build on it yet: `adoptSentMessage` lets a holder keep a message that another
-holder over the same root seed sealed and sent. The holder then judges the
-counterpart's acknowledgement of that message itself and hands nothing out
-for it; `pendingTransport` never names it. The holder cannot open the
-envelope and takes the message's digest, thread and lifetime on the caller's
-word. The library still exchanges nothing between the two holders.
+build on it yet: `takeOwn` hands a holder the signed records another holder
+over the same root seed keeps of its acts, and the envelopes it sent. The
+holder keeps what stands by itself in its stock and judges the whole stock
+anew each time. A message another device sent is adopted once a record of an
+admitted device assigns it to an act and its envelope is there; the holder
+then judges the counterpart's acknowledgement of that message itself and
+hands nothing out for it, and `pendingTransport` never names it. An adoption
+whose ground is gone is withdrawn. `ownSent` shows what the stock says. The
+library still exchanges nothing between the two holders: the app carries the
+records.
 
 ```ts
 import { createHolder, seedKeys } from '@real-life/trust-protocol'

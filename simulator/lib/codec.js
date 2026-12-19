@@ -13,6 +13,15 @@
 // versions and the codec are independent; a migration never re-issues
 // stored documents, outbound or acks.
 //
+// Codec 12 is the format of 0.50.0: codec 11 plus the slice `own`, the
+// stock of the person's own devices' records (own/holder.ts): records as
+// they came, original envelopes, verified acknowledgements; and the event
+// `own.assignment`. The codec checks the slice's shape alone. MIGRATIONS[11]
+// sets the version and adds the empty stock; an adopted outbox item of
+// codec 10 or 11 stays as it is. Its fixtures are
+// lib/test/fixtures/state-v12*.json (test/fixtures/gen-state-v12.mjs);
+// those of codec 11 are kept as written and decode through the migration.
+//
 // Codec 11 is the format of 0.49.0: codec 10 plus the optional `petname`
 // of a contact and of a shared-connect enactment (the person's own local name, never sent).
 // MIGRATIONS[10] only sets the version. Its fixtures are
@@ -55,7 +64,7 @@ import { TASK_NAMESPACE } from './task-uri.js';
 import { adoptedStands, petnameOf } from './state.js';
 import { serviceViolations } from './login/state.js';
 /** The codec this library writes. */
-export const CODEC = 11;
+export const CODEC = 12;
 /**
  * Migrations keyed by the codec they read: MIGRATIONS[n] maps a valid
  * codec-n state to a codec-(n+1) state. Pure, never async, never keys.
@@ -69,6 +78,7 @@ export const CODEC = 11;
  * was matched and dropped, and no migration brings it back.
  * 9 → 10 is the version alone: codec 10 only adds an optional field.
  * 10 → 11 is the version alone: codec 11 only adds an optional field.
+ * 11 → 12 adds the empty stock of the own devices (`own`).
  */
 export const MIGRATIONS = Object.freeze({
     3: (state) => ({ ...state, codec: 4 }),
@@ -90,6 +100,9 @@ export const MIGRATIONS = Object.freeze({
     9: (state) => ({ ...state, codec: 10 }),
     // codec 11: a contact and a shared-connect enactment may carry `petname`, the person's local name; the version alone
     10: (state) => ({ ...state, codec: 11 }),
+    // codec 12: the stock of the own devices' records, empty on a migrated state. An adopted outbox
+    // item of codec 10 or 11 stays as it is: no record of the stock names it, and none is made up
+    11: (state) => ({ ...state, codec: 12, own: { records: {}, envelopes: {}, acks: {} } }),
     // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
     8: (state) => {
         // the labels of the held tuples by counterpart anchor, built once
@@ -418,6 +431,7 @@ const EVENT_FIELDS = {
     'contact.renamed': [{ contactId: str }],
     'message.sent': [{ contactId: str, mid: str, digest: str }],
     'message.received': [{ contactId: str, inboxId: str }],
+    'own.assignment': [{ digest: str, record: str, assigned: bool }],
     'sharedconnect.shown': [{ id: str, link: str, did: str }],
     'sharedconnect.proposed': [{ id: str, did: str }],
     'sharedconnect.send': [{ id: str, to: str, docs: arr(anyObj) }],
@@ -581,6 +595,11 @@ const codecShape = (n) => obj({
     ...(n >= 6 ? { sharedConnect: obj({ enactments: keyed(sharedConnectEnactmentOf(n), 'id') }) } : {}),
     // codec 7: the services the person logged into, keyed by SCID, which the value does not repeat (login/state.ts)
     ...(n >= 7 ? { logins: obj({ services: loginServices }) } : {}),
+    ...(n >= 12 ? { own: obj({
+            records: rec(obj({ raw: str, v: str, at: millis }, { filed: millis })),
+            envelopes: rec(obj({ envelope, at: millis })),
+            acks: rec(obj({ ref: str, threadId: str, rkid: str, issuer: str, at: millis })),
+        }) } : {}),
 });
 /** a non-empty array */
 const filled = (v) => (x, p) => {
@@ -620,6 +639,7 @@ const codec8 = codecShape(8);
 const codec9 = codecShape(9);
 const codec10 = codecShape(10);
 const codec11 = codecShape(11);
+const codec12 = codecShape(12);
 /** codec 10 on: no act names an adopted item among the documents it issued.
  *  An act's documents are handed out again when the act is repeated; an
  *  adopted one was issued by no act of this holder. */
@@ -641,6 +661,7 @@ export const VALIDATORS = Object.freeze({
     9: (raw) => codec9(raw, '$'),
     10: (raw) => { codec10(raw, '$'); adoptedNotJournaled(raw, '$'); },
     11: (raw) => { codec11(raw, '$'); adoptedNotJournaled(raw, '$'); },
+    12: (raw) => { codec12(raw, '$'); adoptedNotJournaled(raw, '$'); },
 });
 // ── the codec ──────────────────────────────────────────────────────────
 /** Canonical JSON text of a JSON-pure value, or not-json. */

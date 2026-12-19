@@ -11,6 +11,15 @@
 // versions and the codec are independent; a migration never re-issues
 // stored documents, outbound or acks.
 //
+// Codec 12 is the format of 0.50.0: codec 11 plus the slice `own`, the
+// stock of the person's own devices' records (own/holder.ts): records as
+// they came, original envelopes, verified acknowledgements; and the event
+// `own.assignment`. The codec checks the slice's shape alone. MIGRATIONS[11]
+// sets the version and adds the empty stock; an adopted outbox item of
+// codec 10 or 11 stays as it is. Its fixtures are
+// lib/test/fixtures/state-v12*.json (test/fixtures/gen-state-v12.mjs);
+// those of codec 11 are kept as written and decode through the migration.
+//
 // Codec 11 is the format of 0.49.0: codec 10 plus the optional `petname`
 // of a contact and of a shared-connect enactment (the person's own local name, never sent).
 // MIGRATIONS[10] only sets the version. Its fixtures are
@@ -71,6 +80,7 @@ export const CODEC = 12
  * was matched and dropped, and no migration brings it back.
  * 9 → 10 is the version alone: codec 10 only adds an optional field.
  * 10 → 11 is the version alone: codec 11 only adds an optional field.
+ * 11 → 12 adds the empty stock of the own devices (`own`).
  */
 export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.freeze({
   3: (state: any) => ({ ...state, codec: 4 }),

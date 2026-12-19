@@ -235,16 +235,12 @@ anyway. The mark holds no history: where what was joined in has left
 again, it is the mark from before and the act runs. Not
 human: `receive`, `report`, `resume`, `tick`, `recover`, `takeMessages`,
 `syncGroups` (ask the group's members for the log when the app comes back
-online), and, experimental, `adoptSentMessage` (`message.adopt`: a message
-another device of the same person sealed and handed out is filed as an
-adopted outbox item, so that this holder judges the counterpart's
-acknowledgement of it in `deliveryStatus` and never hands anything out for
-it; the caller answers for the digest, the thread and the lifetime;
-refusals `message-invalid`, `unknown-contact`, `unknown-channel`,
-`own-document`, `document-expired`).
+online), and, experimental, `takeOwn` (`own.take`: records of the own
+devices and original envelopes go into the holder's stock, see
+[The own devices' records](#the-own-devices-records-experimental)).
 Reads: `contacts`, `contact`, `groups`, `pendingJoins`, `groupProvenance`,
 `profile`,
-`prompts`, `inbox`, `deliveryStatus`, `deviceKey`, `replay`, `snapshot`,
+`prompts`, `inbox`, `deliveryStatus`, `deviceKey`, `ownSent`, `replay`, `snapshot`,
 `subscribe`.
 
 **Who a member is.** `groups()` lists each group's members by member
@@ -451,8 +447,9 @@ if (checked.ok) {
 `x-own-log/0.1`: the records the devices of one person keep for each
 other in the log of the person's own community. It may change or go
 without a major version, and no application should build on it yet. The
-library exchanges nothing between two holders; this entry point judges
-records an application carries from one device to the other.
+library exchanges nothing between two holders; an application carries
+the records from one device to the other and hands them to the holder
+(`takeOwn`).
 
 - `device.admit`: the founding member of the personal community admits a
   device: its key, its key for agreement, an id and the pairing attempt.
@@ -470,7 +467,13 @@ records an application carries from one device to the other.
   `unsupported` (another version of the profile; the caller keeps what it
   was handed). It never throws. `signRecord` signs through a capability
   and returns only what `read` takes.
-- `judge(root, records)` is a pure function of the set: the same records
+- `standsAlone(root, read)` says whether one record stands by itself:
+  its community, its signature, and for an admission the founder; it
+  gives the record's id. `relate(standing)` says how the records that
+  stand by themselves stand to each other; synchronous, a function of the
+  set.
+- `judge(root, records)` reads, checks each record by itself and relates
+  them: a pure function of the set, the same records
   in any order give each the same verdict. `valid`; `held` (its parent is
   not in the set, or it is of another version of the profile);
   `conflict` (two admissions of one device id or key, two sent records of
@@ -480,22 +483,43 @@ records an application carries from one device to the other.
   `not-the-founder`, `unbound-writer`). A rendering whose signature does
   not hold takes nothing from one of the same id that stands. Nothing is
   remembered between calls: the whole stock goes in every time.
-- `adoptJudged(holder, root, records, envelopes, when)` judges and has
-  the holder adopt (`adoptSentMessage`) every sent record with an effect
-  whose envelope is at hand under the hash the record names; without the
-  envelope nothing is adopted. It returns `nextDueAt`, the earliest time
-  the holder named for what it adopted in the call: the application's
-  timer calls `tick` and `resume` then, as after every act, and an
-  adopted document without an acknowledgement is given up. The caller answers for the root (it is the
-  holder's own, `ownRootOf` of its state) and for handing in everything
-  it holds.
 
-With one seed on every device, every device can derive every device key
-and the founder's: a signature here attributes a record to a device and
-binds its fields to each other, and proves no exclusive possession. Two
-stated limits: a contradicting record that comes after the first had its
-effect adopts nothing more, and what the holder adopted before stays,
-also as delivered; and records handed in apart are judged apart.
+The holder keeps the own devices' records in its state (`state.own`,
+codec 12): the records as they came, the original envelopes, and the
+counterpart's verified acknowledgements as facts.
+
+- `takeOwn({records, envelopes}, {when})` (`own.take`, not human) takes
+  records and envelopes in any order and any number of times. Each is
+  read once; a record is kept where it stands by itself, a record of
+  another version of the profile is kept apart and grounds nothing. The
+  root is the holder's own personal community (refused `no-community`
+  without one). The holder then relates the whole stock anew: a message
+  is adopted once a sent record of an admitted device assigns it to an
+  act and its envelope is there (the holder judges the counterpart's
+  acknowledgement of it and never hands anything out for it), and an
+  adoption whose ground is gone is withdrawn, also a delivered one; the
+  record, the envelope and the acknowledgement stay. `detail` says what
+  became of each thing handed in (`kept`, `duplicate`, `invalid` with
+  its reason, `full` with the limit); events `own.assignment`.
+- `OWN_LIMITS` bounds the stock (records, records of another version,
+  envelopes, acknowledgements, their bytes, and the pieces of one call,
+  refused `own-too-many`). A piece over a limit is not kept and says so;
+  the sender keeps its copy. Nothing is dropped to make room.
+- `ownSent()` reads what the stock says of the messages the devices
+  sent: per sent record its device, act and document, how it stands
+  (`assigned`, `waiting`, `contradicted`, `without-ground`), whether the
+  envelope is there, the holder's status of the document, and whether
+  the counterpart acknowledged it; and how many records of another
+  version are kept.
+
+The stock, how its records stand to each other and the assignments are
+the same whatever the order of arrival; events already given and times
+are not. With one seed on every device, every device can derive every
+device key and the founder's: a signature here attributes a record to a
+device and binds its fields to each other, and proves no exclusive
+possession. A stated limit: an acknowledgement that arrives while no
+adopted item stands for its document is refused (`validation-failed`);
+the holder does not hold it back for a later adoption.
 
 ## The login's building blocks (experimental)
 
@@ -982,7 +1006,13 @@ A holder's state is pure JSON under a codec version. The Store port takes
 the state as opaque JSON and gives it back; the library decodes it
 (`decodeState`), the adapter never migrates.
 
-- **Codec 11** is the format this library writes: codec 10, and a contact
+- **Codec 12** is the format this library writes: codec 11, and the
+  slice `own`, the stock of the own devices' records (`takeOwn`): the
+  records as they came, the original envelopes, the verified
+  acknowledgements; and the event `own.assignment`. Codec 11 is read
+  through a migration that adds the empty stock; an adopted outbox item of
+  codec 10 or 11 stays as it is.
+- **Codec 11** (lib 0.49.0): codec 10, and a contact
   and a shared-connect enactment may carry `petname`, the person's own local
   name (`rename`, `sharedConnectRename`; checked with `petnameOf`, never
   sent). Codec 10 is read through a migration that changes the version alone.
@@ -1062,11 +1092,11 @@ the state as opaque JSON and gives it back; the library decodes it
   invitation, the invite and accept of buffered evidence); text a person
   wrote never refuses a state. The app discards such a state and starts
   afresh.
-- `schemas/holder-state-v11.schema.json` (and `-v3` to `-v10` for the
+- `schemas/holder-state-v12.schema.json` (and `-v3` to `-v11` for the
   codecs it reads) describes the codec as a non-normative JSON Schema
-  (published with the package). The types `HolderStateV11` to
+  (published with the package). The types `HolderStateV12` to
   `HolderStateV3` (`./internal`) are generated from them
-  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV11`
+  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV12`
   against the library's `HolderState`, and the tests hold each schema
   against the codec's validator on the fixtures and on mutations of them.
   Rules only the codec states: a record's id equals its key, an

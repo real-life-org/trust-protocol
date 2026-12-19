@@ -51,9 +51,11 @@
 //   unblock(contactId, opts)                  message.block {blocked: false}  human
 //   recover({when})                           trust.recover          not human
 //   takeMessages(ids, {when})                 message.take           not human
-//   adoptSentMessage(sent, {when})            message.adopt          not human (experimental)
+//   takeOwn({records?, envelopes?}, {when})   own.take               not human (experimental)
 // and the read deviceKey(name, contextLabel): the device key of a held,
-// unrevoked name under an own anchor context (identity-state.ts).
+// unrevoked name under an own anchor context (identity-state.ts); and the
+// view ownSent(): what the own devices' stock says of the messages they
+// sent (own/holder.ts).
 // A missing actId is refused at runtime as actid-missing.
 //
 // One actId, one result: replay(actId, when) reads the journaled result of

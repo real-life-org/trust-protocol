@@ -1075,6 +1075,31 @@ export function transitionViolations(before, after, op) {
         if (triasOf(was) === 'delivered' && triasOf(it) !== 'delivered')
             v.push({ invariant: 'outbox', detail: `${digest}: stepped back from delivered` });
     }
+    // an item leaves the outbox before it is terminal only as an adopted one whose ground is gone
+    for (const [digest, was] of Object.entries(before.outbox)) {
+        if (Object.hasOwn(after.outbox, digest))
+            continue;
+        const t = triasOf(was);
+        if (t !== 'delivered' && t !== 'failed' && was.adopted !== true)
+            v.push({ invariant: 'outbox', detail: `${digest}: left the outbox before it was terminal` });
+    }
+    // the own devices' stock only grows, and what it holds stays as it came: a record's bytes,
+    // an envelope, an acknowledgement; a document is filed once
+    for (const [key, was] of Object.entries(before.own.records)) {
+        const now = Object.hasOwn(after.own.records, key) ? after.own.records[key] : undefined;
+        if (!now || now.raw !== was.raw || now.v !== was.v || now.at !== was.at)
+            v.push({ invariant: 'own', detail: `${key}: a record of the stock left it or changed` });
+        else if (was.filed !== undefined && now.filed !== was.filed)
+            v.push({ invariant: 'own', detail: `${key}: filed twice` });
+    }
+    for (const [key, was] of Object.entries(before.own.envelopes)) {
+        if (!Object.hasOwn(after.own.envelopes, key) || jcs(after.own.envelopes[key]) !== jcs(was))
+            v.push({ invariant: 'own', detail: `${key}: an envelope of the stock left it or changed` });
+    }
+    for (const [key, was] of Object.entries(before.own.acks)) {
+        if (!Object.hasOwn(after.own.acks, key) || jcs(after.own.acks[key]) !== jcs(was))
+            v.push({ invariant: 'own', detail: `${key}: an acknowledgement of the stock left it or changed` });
+    }
     // no act names an adopted item among the documents it issued: a repeated
     // act hands its documents out again
     for (const a of Object.values(after.acts)) {

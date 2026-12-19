@@ -546,6 +546,7 @@
   "MEMBERSHIP_COMMANDS",
   "MIGRATIONS",
   "MIGRATIONS.10",
+  "MIGRATIONS.11",
   "MIGRATIONS.3",
   "MIGRATIONS.4",
   "MIGRATIONS.5",
@@ -566,6 +567,7 @@
   "VALIDATORS",
   "VALIDATORS.10",
   "VALIDATORS.11",
+  "VALIDATORS.12",
   "VALIDATORS.3",
   "VALIDATORS.4",
   "VALIDATORS.5",
@@ -576,6 +578,7 @@
   "WELCOME_TYPE",
   "activeTuple",
   "admitPending",
+  "adoptable",
   "afterChain",
   "anchorSet",
   "carrierPrincipal",
@@ -754,15 +757,16 @@
  "./own-log": [
   "OWN_LOG",
   "OWN_RECORD_BOUND",
-  "adoptJudged",
   "envelopeHash",
   "formOf",
   "judge",
   "ownRootOf",
   "read",
   "recordId",
+  "relate",
   "signRecord",
-  "signingInput"
+  "signingInput",
+  "standsAlone"
  ],
  "./testing": [
   "InMemoryStore",
