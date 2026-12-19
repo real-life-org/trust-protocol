@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `Holder.views()`: every view from one read of the store, all at one commit (`HolderViews`, a new type export).
+  Its methods (`contacts`, `contact`, `prompts`, `inbox`, `profile`, `sharedConnect`, `groups`, `pendingJoins`,
+  `deliveryStatus`, `logins`, `ownSent`, and the asynchronous `groupProvenance`) answer as the single reads do on the same
+  state, evaluated when called and without another store read; the object stays at its `commitSeq` after later
+  commits. The object and all its answers are deep-frozen, `sharedConnect`, `logins` and `groupProvenance`
+  included. The single reads are unchanged.
+
 ## 0.50.0
 
 - **Codec 12:** the state may carry `recognition`, the pair register of `trust/pair-register.ts` with the own pair
@@ -26,7 +35,6 @@
   read at all, so a store that forms the state on access (a getter, `ports.ts`) parses nothing on such a read.
 - After its own commit the engine takes the state it wrote under the new token, from the canonical text it
   encoded (`decodeEncoded`, internal), instead of decoding the stored copy again on the next read.
-
 - **Codec 13:** codec 12, and the holder keeps the own devices' stock, `state.own`: the records of the profile `x-own-log` as they
   came (`records`), the original envelopes (`envelopes`), that the counterpart acknowledged a document this holder has
   no outbox item of, as facts under what each acknowledgement was judged on (`acks`), and the digests of the outbox items adopted before this codec

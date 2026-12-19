@@ -77,7 +77,8 @@
 // Reading: the views (views.ts) over one snapshot each, carrying its
 // commitSeq. `subscribe` announces every commit with its commitSeq and
 // events; the app re-reads the views it shows, and a view read after the
-// announcement is at that commitSeq or later.
+// announcement is at that commitSeq or later. `views()` reads the store
+// once and answers every view from that one commit (HolderViews).
 //
 // Delivery: `receive(env, when)` runs Delivery §6.2 in the core and
 // dispatches through the task register (receive.ts); `report` takes the
@@ -105,6 +106,7 @@
 // authorizes anything; the next opening is a new createHolder over the
 // same store, resumed first.
 import { createEngine } from './engine.js';
+import { freezeDeep } from './util-freeze.js';
 import { loginEntry, loginGateOf, loginsView, readLoginPorts } from './login/holder.js';
 import { DECIDE, collectDecisions, promptsModule } from './prompts.js';
 import { InfraError } from './results.js';
@@ -124,6 +126,27 @@ import { MESSAGE_COMMANDS, messageModule } from './message/holder.js';
 import { boundPieces, ownModule, ownSentView, OWN_COMMANDS } from './own/holder.js';
 import { b64uOf } from './core.js';
 import { contactView, contactsView, deliveryStatusView, groupsView, inboxView, pendingJoinsView, profileView, promptsView } from './views.js';
+/** The views over `state`, each evaluated when called. */
+function viewsAt(state, subtle) {
+    return Object.freeze({
+        commitSeq: state.commitSeq,
+        sharedConnect: () => freezeDeep(sharedConnectView(state)),
+        contacts: () => freezeDeep(contactsView(state)),
+        contact: (id) => freezeDeep(contactView(state, id)),
+        groups: () => freezeDeep(groupsView(state)),
+        pendingJoins: () => freezeDeep(pendingJoinsView(state)),
+        groupProvenance: async (groupId) => {
+            const g = typeof groupId === 'string' && Object.hasOwn(state.groups, groupId) ? state.groups[groupId] : undefined;
+            return g ? freezeDeep(await provenanceOf(g, subtle)) ?? undefined : undefined;
+        },
+        profile: () => freezeDeep(profileView(state)),
+        prompts: () => freezeDeep(promptsView(state)),
+        inbox: () => freezeDeep(inboxView(state)),
+        deliveryStatus: (x) => freezeDeep(deliveryStatusView(state, x)),
+        logins: () => freezeDeep(loginsView(state)),
+        ownSent: () => freezeDeep(ownSentView(state)),
+    });
+}
 /** The offer as act input: N in canonical base64url (bound and journaled with the act). */
 const offerInput = (c) => c === undefined ? undefined : {
     nonce: c?.nonce instanceof Uint8Array ? b64uOf(c.nonce) : null,
@@ -230,6 +253,7 @@ export async function createHolder(ports, opts = {}) {
             const s = await engine.snapshot();
             return Object.freeze({ commitSeq: s.commitSeq, state: toOpaque(s.state) });
         },
+        views: async () => viewsAt((await engine.snapshot()).state, engine.crypto.subtle),
         sharedConnect: async () => sharedConnectView(await read()),
         contacts: async () => contactsView(await read()),
         contact: async (id) => contactView(await read(), id),
