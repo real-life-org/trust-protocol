@@ -221,3 +221,12 @@ test("rings: a ring with the document id of a request posted over HTTP fails", a
   const v = await judgeRings({ log: R.log, logs: logsOf(R, F), mediatorDid: MED.did, receiverDid: R_ID.did });
   assert.equal(v.status, "fail", v.lines.join(" | "));
 });
+
+test("outcome: the same answer bytes once before the write and once after fail (DIDComm and TSP)", async () => {
+  for (const [want, make] of [[{ refusal: "e.p.proofInvalid" }, (q) => refusal(q, "e.p.proofInvalid")], ["uniform", async (q) => tspFrom(MED, A_ID, JSON.stringify(await answerTo(q)))]]) {
+    const q = await request();
+    const frame = await make(q);
+    const v = await outcome({ q, want, before: [() => frame], after: [() => frame] });
+    assert.equal(v.status, "fail", `${JSON.stringify(want)}: ${v.lines.join(" | ")}`);
+  }
+});
