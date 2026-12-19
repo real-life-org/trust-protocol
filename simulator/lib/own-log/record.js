@@ -75,7 +75,7 @@ export const OWN_LOG_2 = 'x-own-log/0.2';
 /** the versions `read` reads */
 export const OWN_LOG_VERSIONS = Object.freeze([OWN_LOG, OWN_LOG_2]);
 /** the family of this profile's versions: another version of it is not supported, anything else is malformed */
-const FAMILY = /^x-own-log\/\d+\.\d+$/;
+export const OWN_LOG_FAMILY = /^x-own-log\/\d+\.\d+$/;
 /** the bytes a record may have in its canonical form, signature included (UTF-8, as JCS writes it) */
 export const OWN_RECORD_BOUND = 4096;
 const te = new TextEncoder();
@@ -158,7 +158,7 @@ export function read(x) {
         if (!isObj(outer) || typeof outer.v !== 'string')
             return { form: 'malformed' };
         if (outer.v !== OWN_LOG && outer.v !== OWN_LOG_2) {
-            if (!FAMILY.test(outer.v))
+            if (!OWN_LOG_FAMILY.test(outer.v))
                 return { form: 'malformed' };
             return te.encode(whole).length > OWN_RECORD_BOUND ? { form: 'oversize' } : { form: 'unsupported', v: outer.v, raw: whole };
         }
@@ -227,20 +227,22 @@ async function signatureHolds(r, bytes, subtle) {
 }
 /** Whether one record stands by itself against the root: its community,
  *  its signature, and who may sign an admission. Its id, and the fault or
- *  null; `checked: false` where the signature could not be verified at all
- *  (the fault is then `signature`, and nothing is known of the record).
- *  What stands by itself is what a stock keeps; how the records of a stock
- *  stand to each other is `relate`. */
+ *  null. The fault is `unchecked` where the signature could not be verified
+ *  at all: nothing is known of the record then, it neither stands nor is it
+ *  shown to be none, and every caller says so (the one answer for a piece
+ *  handed in, a piece read again and `judge`). What stands by itself is
+ *  what a stock keeps; how the records of a stock stand to each other is
+ *  `relate`. */
 export async function standsAlone(root, x, subtle = globalThis.crypto.subtle) {
     const group = String(root?.group), founder = String(root?.founder);
     const r = x.record;
     const id = 'own:' + await digestBytes(x.bytes, subtle);
     if (r.group !== group)
-        return { id, fault: { status: 'invalid', why: 'other-group' }, checked: true };
+        return { id, fault: { status: 'invalid', why: 'other-group' } };
     const holds = await signatureHolds(r, x.bytes, subtle);
     if (holds !== true)
-        return { id, fault: { status: 'invalid', why: 'signature' }, checked: holds !== null };
-    return { id, fault: r.kind === 'device.admit' && r.signer !== founder ? { status: 'invalid', why: 'not-the-founder' } : null, checked: true };
+        return { id, fault: holds === null ? { status: 'unchecked' } : { status: 'invalid', why: 'signature' } };
+    return { id, fault: r.kind === 'device.admit' && r.signer !== founder ? { status: 'invalid', why: 'not-the-founder' } : null };
 }
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 /** How the records of a stock stand to each other: every one of them

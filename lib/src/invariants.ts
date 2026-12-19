@@ -195,7 +195,8 @@ import { ackAlive, ackFactKey, uncheckedVersionOf } from './own/holder.js'
 import { OWN_LOG_VERSIONS } from './own-log/record.js'
 import { adoptedStands, triasOf } from './state.js'
 import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } from './state.js'
-import { groups as recognitionGroups } from './trust/recognition.js'
+import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, tuplesOf as pairTuples } from './trust/recognition.js'
+import { termsFor } from './trust/recognition-wire.js'
 import { ADMISSION_BOUND, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
 import { classOfDuty, classOnId, hasArtifact, onFor, owedOn } from './trust/duties.js'
 import { CONTINUITY_MAPPING_TYPE, CONTINUITY_PROBE_TYPE, KEPT_PROBE_MS } from './trust/continuity.js'
@@ -423,19 +424,26 @@ export function stateViolations (state: Readonly<HolderState>): Violation[] {
 
 /**
  * The recognition register against the rest of the holder, for a state
- * that keeps one (trust/recognition-holder.ts; trust-protocol#271):
+ * that keeps one (trust/recognition-holder.ts, trust/recognition-wire.ts;
+ * trust-protocol#271):
  *   - its tuples are the tuples of the relationships, each relationship's
- *     tuples one group of the register (R9, R12), and the relationship's
- *     active head the head the register names for that group, the only
+ *     tuples one group of the register (R9), and the relationship's active
+ *     head the head the register names for that group (R13), the only
  *     tuple of it that is not deactivated
  *   - a tuple's candidates as opened are those the register holds for it
  *   - the tuples whose keys the register counts as gone are those whose
- *     address key is a tombstone
- * and, until the step that takes the continuity mapping 0.2: a
- * relationship has one tuple (nothing unites yet, so no head is chosen by
- * rank), every tuple's address key is held live, the register names no
- * kept probe and no chain, takes no pair on, holds no anchor and is no
- * start carried over.
+ *     address key is a tombstone, and every other tuple's address key is
+ *     held live
+ *   - every tuple of a group of several, and every end of a pair taken on,
+ *     has its own anchor (the rank and the mapping need it)
+ *   - a pair's record is open exactly while the rule still owes its
+ *     mapping, resting or not
+ * and, until the steps that bring them: the register names no kept probe
+ * and no chain and is no start carried over.
+ *
+ * What only two states show (a group that split, a union no mapping
+ * explains, a record whose end was rewritten, an anchor that changed) is
+ * `recognitionTransition`.
  */
 function recognitionViolations (v: Violation[], state: Readonly<HolderState>): void {
   const rec = state.recognition
@@ -444,14 +452,24 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
   const f = rec.register.facts
   const held = Object.values(state.relationships).filter((r) => r.tuples.length > 0)
   const labels = held.flatMap((r) => r.tuples.map((t) => t.ownPairLabel)).sort(cmp)
-  if (jcs(labels) !== jcs(f.tuples)) say(`the register holds ${jcs(f.tuples)}, the relationships ${jcs(labels)}`)
-  const groupsOf = jcs(recognitionGroups(f).map((g) => [...g].sort(cmp)).sort((a, b) => cmp(a[0]!, b[0]!)))
+  if (jcs(labels) !== jcs(f.tuples)) { say(`the register holds ${jcs(f.tuples)}, the relationships ${jcs(labels)}`); return }
+  const gs = recognitionGroups(f)
+  const groupsOf = jcs(gs.map((g) => [...g].sort(cmp)).sort((a, b) => cmp(a[0]!, b[0]!)))
   const sets = jcs(held.map((r) => r.tuples.map((t) => t.ownPairLabel).sort(cmp)).sort((a, b) => cmp(a[0]!, b[0]!)))
   if (groupsOf !== sets) say(`the register groups its tuples as ${groupsOf}, the relationships as ${sets}`)
-  for (const r of held) {
-    if (r.tuples.length > 1) { say(`${r.id} holds ${r.tuples.length} tuples: nothing unites two tuples yet`); continue }
-    const t = r.tuples[0]!
-    if (r.activeHead !== t.ownPairLabel || t.deactivated) say(`${r.id}: its one tuple ${t.ownPairLabel} does not lead it`)
+  // the anchors the rank and a mapping need
+  const need = new Set<string>()
+  for (const g of gs) if (g.length > 1) for (const t of g) need.add(t)
+  for (const p of Object.keys(f.owed)) for (const t of pairTuples(p)) need.add(t)
+  const without = [...need].filter((t) => !Object.hasOwn(rec.anchors, t)).sort(cmp)
+  if (without.length) say(`no own anchor is held for ${jcs(without)}, tuples of a group of several or ends of a pair taken on`)
+  else if (groupsOf === sets) {
+    const leaders = recognitionHeads(f, termsFor(state, rec.anchors).above)
+    for (const r of held) {
+      const head = leaders.find((h) => r.tuples.some((t) => t.ownPairLabel === h))
+      const active = r.tuples.filter((t) => !t.deactivated).map((t) => t.ownPairLabel)
+      if (r.activeHead !== head || jcs(active) !== jcs([head])) say(`${r.id}: led by ${r.activeHead} with ${jcs(active)} not deactivated, the register names ${head}`)
+    }
   }
   for (const r of held) {
     for (const t of r.tuples) {
@@ -470,17 +488,23 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
       if (!k || k.label !== t.ownPairLabel || k.retiredAt !== undefined) say(`${t.ownPairLabel}: its address key is not held live, and the register does not count it as gone`)
     }
   }
+  // a record is open exactly while the rule owes the pair's mapping (a pair at rest is owed and open)
+  const owes = new Set(recognitionOutstanding(f, f.tuples, noRest()))
+  for (const [p, r] of Object.entries(rec.register.pairs)) {
+    if ((r.closed === null) !== owes.has(p)) say(`${p}: its record is ${r.closed === null ? 'open' : 'closed'}, and the rule ${owes.has(p) ? 'still owes' : 'no longer owes'} its mapping`)
+  }
   if (Object.keys(f.chained).length || f.chainHeads.length) say('the register names chained pairs or chain heads: no step carries a chain over yet')
   if (rec.register.old) say('the register is a start carried over: no step upgrades one yet')
   if (Object.keys(f.probes).length) say(`the register names kept probes on ${jcs(Object.keys(f.probes).sort(cmp))}: no step names one yet`)
-  if (Object.keys(f.owed).length) say(`the register took on ${jcs(Object.keys(f.owed).sort(cmp))}: no step takes a pair on yet`)
-  if (Object.keys(rec.anchors).length) say(`the register holds anchors of ${jcs(Object.keys(rec.anchors).sort(cmp))}: no step writes one yet`)
 }
 
 /** The register from one commit to the next: a state that keeps one keeps it; one begins only on a fresh state
- *  (no relationship, contact, outbox item, effect or duty); no tuple leaves it; a relationship keeps the tuples it had; and a tuple that is new
- *  was opened with the heads the holder had before as its candidates (R1: read from the state before, not
- *  from the two lists the state after holds, which could be wrong alike). */
+ *  (no relationship, contact, outbox item, effect or duty); no tuple leaves it and no group splits; two groups
+ *  are one only where a pair over them was verified in this commit, one pair a commit, and a pair once united
+ *  stays so; a tuple that is new was opened with the
+ *  heads the holder had before as its candidates (R1: read from the state before, not from the two lists the
+ *  state after holds, which could be wrong alike); an own anchor once held stays; a record that ended keeps
+ *  when and why. */
 function recognitionTransition (v: Violation[], before: Readonly<HolderState>, after: Readonly<HolderState>): void {
   const say = (detail: string): void => { v.push({ invariant: 'recognition', detail }) }
   if (before.recognition !== undefined && after.recognition === undefined) { say('the register left the state'); return }
@@ -489,11 +513,30 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
     if ([before.relationships, before.contacts, before.outbox, before.effects, before.duties].some((x) => Object.keys(x).length > 0)) say('the register began on a state that was not fresh')
     return
   }
-  const was = new Set(before.recognition.register.facts.tuples), now = new Set(after.recognition.register.facts.tuples)
+  const fb = before.recognition.register.facts, fa = after.recognition.register.facts
+  const was = new Set(fb.tuples), now = new Set(fa.tuples)
   for (const t of was) if (!now.has(t)) say(`${t} left the register`)
-  for (const [id, r] of Object.entries(before.relationships)) {
-    const a = Object.hasOwn(after.relationships, id) ? after.relationships[id] : undefined
-    if (!a || jcs(a.tuples.map((t) => t.ownPairLabel)) !== jcs(r.tuples.map((t) => t.ownPairLabel))) say(`${id}: its tuples changed, and nothing unites or removes one yet`)
+  // every group of before lies within one group of after; where two of before are one after, a pair across
+  // them is united now and was not
+  const groupOf = new Map<string, number>()
+  recognitionGroups(fa).forEach((g, i) => { for (const t of g) groupOf.set(t, i) })
+  const gb = recognitionGroups(fb)
+  for (const g of gb) if (new Set(g.map((t) => groupOf.get(t))).size > 1) say(`the group ${jcs(g)} split`)
+  const fresh = fa.united.filter((p) => !fb.united.includes(p))
+  // a pair once united stays united, and one commit unites one pair: a document verified is one mapping
+  for (const p of fb.united) if (!fa.united.includes(p)) say(`${p} was united and is not any more`)
+  if (fresh.length > 1) say(`${jcs(fresh)} were united in one commit: one mapping unites one pair`)
+  const indexBefore = new Map<string, number>()
+  gb.forEach((g, i) => { for (const t of g) indexBefore.set(t, i) })
+  const joined = new Set(fresh.map((p) => pairTuples(p).map((t) => indexBefore.get(t)).sort().join('+')))
+  for (let i = 0; i < gb.length; i++) {
+    for (let j = i + 1; j < gb.length; j++) {
+      if (groupOf.get(gb[i]![0]!) !== groupOf.get(gb[j]![0]!)) continue
+      // joined directly, or through groups joined directly in this commit
+      const seen = new Set([i]), todo = [i]
+      while (todo.length) { const x = todo.pop()!; for (let y = 0; y < gb.length; y++) if (!seen.has(y) && joined.has([x, y].sort().join('+'))) { seen.add(y); todo.push(y) } }
+      if (!seen.has(j)) say(`the groups ${jcs(gb[i])} and ${jcs(gb[j])} are one, and no pair over them was verified in this commit`)
+    }
   }
   const heads = Object.values(before.relationships).filter(liveRel).map((r) => r.activeHead).sort(cmp)
   for (const r of Object.values(after.relationships)) {
@@ -503,6 +546,11 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
     }
   }
   for (const [t, a] of Object.entries(before.recognition.anchors)) if (after.recognition.anchors[t] !== a) say(`the own anchor of ${t} changed`)
+  for (const [p, r] of Object.entries(before.recognition.register.pairs)) {
+    if (r.closed === null) continue
+    const a = Object.hasOwn(after.recognition.register.pairs, p) ? after.recognition.register.pairs[p]!.closed : undefined
+    if (!a || a.at !== r.closed.at || a.why !== r.closed.why) say(`${p}: its record ended ${r.closed.why} at ${r.closed.at}, and says otherwise now`)
+  }
 }
 
 /** The relationships that stand behind more than one entry (2145). */

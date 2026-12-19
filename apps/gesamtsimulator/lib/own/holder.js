@@ -4,7 +4,7 @@ import { triasOf } from '../state.js';
 import { jcs } from '../core.js';
 import { digestBytes } from '../crypto.js';
 import { sentChannel } from '../message/holder.js';
-import { OWN_LOG, OWN_RECORD_BOUND, envelopeHash, read, relate, standsAlone } from '../own-log/record.js';
+import { OWN_LOG, OWN_LOG_FAMILY, OWN_RECORD_BOUND, envelopeHash, read, relate, standsAlone } from '../own-log/record.js';
 import { ownRootOf } from '../own-log/root.js';
 export const OWN_COMMANDS = Object.freeze({ take: 'own.take' });
 /** The stock's limits. `open`: pieces kept unchecked (of a version the
@@ -103,7 +103,7 @@ export function uncheckedVersionOf(raw) {
         if (x === null || typeof x !== 'object' || Array.isArray(x) || jcs(x) !== raw || bytesOf(raw) > OWN_RECORD_BOUND)
             return null;
         const v = x.v;
-        return typeof v === 'string' && /^x-own-log\/\d+\.\d+$/.test(v) && v !== OWN_LOG ? v : null;
+        return typeof v === 'string' && OWN_LOG_FAMILY.test(v) && v !== OWN_LOG ? v : null;
     }
     catch {
         return null;
@@ -248,7 +248,7 @@ const takeDef = {
                 continue;
             }
             const { id, fault } = await standsAlone(root, x, S);
-            outR.push(fault !== null ? { kind: 'invalid', why: fault.why } : { kind: 'standing', key: id, raw: x.raw, v: x.record.v, admit: x.record.kind === 'device.admit', parent: x.record.parents[0] ?? null });
+            outR.push(fault?.status === 'unchecked' ? { kind: 'unchecked' } : fault != null ? { kind: 'invalid', why: fault.why } : { kind: 'standing', key: id, raw: x.raw, v: x.record.v, admit: x.record.kind === 'device.admit', parent: x.record.parents[0] ?? null });
         }
         // what the stock holds unchecked and this library reads, by key: checked now
         const reread = [];
@@ -268,9 +268,9 @@ const takeDef = {
                 reread.push({ raw: key, text: s.raw, kind: 'invalid', why: x.form === 'ok' ? 'malformed' : x.form });
                 continue;
             }
-            const { id, fault, checked } = await standsAlone(root, x, S);
-            reread.push(!checked ? { raw: key, text: s.raw, kind: 'unchecked' }
-                : fault !== null ? { raw: key, text: s.raw, kind: 'invalid', why: fault.why }
+            const { id, fault } = await standsAlone(root, x, S);
+            reread.push(fault?.status === 'unchecked' ? { raw: key, text: s.raw, kind: 'unchecked' }
+                : fault != null ? { raw: key, text: s.raw, kind: 'invalid', why: fault.why }
                     : { raw: key, text: s.raw, kind: 'standing', key: id, v: x.record.v, admit: x.record.kind === 'device.admit', parent: x.record.parents[0] ?? null });
         }
         const outE = [];
@@ -367,6 +367,10 @@ const takeDef = {
                 detail.records[i] = { outcome: 'invalid', why: r.why };
                 continue;
             }
+            if (r.kind === 'unchecked') {
+                detail.records[i] = { outcome: 'unchecked' };
+                continue;
+            }
             if (Object.hasOwn(records, r.key)) {
                 detail.records[i] = { outcome: 'duplicate', key: r.key };
                 continue;
@@ -422,7 +426,7 @@ export function ownSentView(state) {
     const facts = Object.values(state.own.acks).filter((f) => named(f, names));
     const sent = [];
     for (const a of acts) {
-        const one = a.statements.find((st) => st.assigned) ?? (a.statements.length === 1 ? a.statements[0] : undefined);
+        const one = a.statements.find((st) => st.assigned);
         const grounded = a.statements.filter((st) => st.grounded.length > 0);
         const each = a.statements.flatMap((st) => st.records.map((id) => verdicts.get(id)));
         // the act: assigned by one statement; else contradicted where a statement is grounded; else

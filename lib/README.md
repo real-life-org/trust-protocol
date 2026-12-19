@@ -338,7 +338,7 @@ journal, and acting anew is the human's decision. Custody:
 ## What the root exports
 
 - `createHolder` and its types (`Holder`, `HolderOptions`, `HumanActOptions`, `ContactActOptions`, `CarrierOffer`,
-  `HolderSnapshot`).
+  `HolderSnapshot`, `HolderViews`).
 - The ports: `Store`, `KeyProvider`, `Entropy`, `Log`, `Access`,
   `RetryPolicy`, `DeliveryReport`, `Outbound`; `seedKeys(seed)` is the
   default KeyProvider, `randomEntropy` the default Entropy.
@@ -489,7 +489,8 @@ the records from one device to the other and hands them to the holder
   what `read` takes.
 - `standsAlone(root, read)` says whether one record stands by itself:
   its community, its signature, and for an admission the founder; it
-  gives the record's id. `relate(standing)` says how the records that
+  gives the record's id. Where the signature could not be verified at
+  all, the fault is `unchecked`: nothing is known of the record. `relate(standing)` says how the records that
   stand by themselves stand to each other; synchronous, a function of the
   set. Two records with the same signing device and content are one
   statement; an admission may be said by several records (`admits`), a
@@ -573,8 +574,9 @@ before codec 13 (`legacy`). Nothing derived from the stock is stored.
   sent: one row per act of a device (`device`, `act`), how the act stands
   (`stands`: `assigned`, `waiting`, `contradicted`, `without-ground`),
   the document of its assigned statement and its lifetime as the sending
-  device set it (`contactId`, `digest`, `expiresAt`), whether its
-  envelope is there, whether the stock binds the document to the act on
+  device set it (`contactId`, `digest`, `expiresAt`; absent where no
+  statement is assigned to the act), whether that statement's envelope
+  is there, whether the stock binds the document to the act on
   a channel the holder holds (`bound`), whether the counterpart
   acknowledged the document on the thread and channel of that binding
   (`acknowledged`), and under `statements` each statement made of the act
@@ -1123,8 +1125,9 @@ the state as opaque JSON and gives it back; the library decodes it
   `withRecognition` (`./internal`) read and set it. No act of a holder
   writes the field; a holder whose state carries it (the testing command
   `recognition.begin`) enters the tuples it opens into the register, takes
-  no `continuity-mapping/0.1`, chains nothing and refuses a departure
-  (`trust/recognition-holder.ts`). Codec 11 is read through a migration
+  no `continuity-mapping/0.1`, takes `continuity-mapping/0.2` and unites
+  the relationships its register groups, and refuses a departure
+  (`trust/recognition-holder.ts`, `trust/recognition-wire.ts`). Codec 11 is read through a migration
   that changes the version alone.
 - **Codec 11** (lib 0.49.0): codec 10, and a contact
   and a shared-connect enactment may carry `petname`, the person's own local
