@@ -950,7 +950,10 @@ The wake record is MG's `WAKE_HANDLES` entry for B, read from Redis.
 After each answer the probe waits 16 s, longer than MG's one ring per
 15 s per addressee, and then lets a new sender A2 deposit and ask again.
 A counter reading that failed makes its difference "not measured", never
-zeros or totals. A wait that ends without its event is printed as "timed
+zeros or totals. A rise the probe waits for starts from a valid reading
+taken before the act (`counterRise`); a series missing from a valid
+reading counts as 0, but a failed reading is no value, and without a
+valid start the observation is "not measured". A wait that ends without its event is printed as "timed
 out", and the answer it waited for is not claimed. In `ret.tsp` the probe
 waits, bounded, for MG to hold the deposit before B collects; if it is
 still absent when the wait ends, the queue id statement is open.

@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { unpack, jwk } from "@openvtc/vti-didcomm-js";
-import { Party, newPeer2, docKey, relaySettings, wakeRecordOf, delta, waitFor, storeEvidence, T } from "../wake-kit.mjs";
+import { Party, newPeer2, docKey, relaySettings, wakeRecordOf, delta, waitFor, storeEvidence, counterRise, T } from "../wake-kit.mjs";
 
 const seed = (n) => new Uint8Array(32).fill(n);
 const ORIGIN = "127.0.0.1:7039";
@@ -76,4 +76,24 @@ test("storeEvidence: a stored message is the reading; not yet stored when the wa
   assert.deepEqual(storeEvidence(present), [present]);
   assert.deepEqual(storeEvidence(absent), []);
   assert.deepEqual(storeEvidence(failed), [failed]);
+});
+
+const seq = (...rs) => { let i = 0; return async () => rs[Math.min(i++, rs.length - 1)]; };
+const N = 'gateway_wake_total{outcome="delivered"}';
+test("counterRise: a failed first reading is no starting value, the observation is not measured", async () => {
+  const r = await counterRise(seq({ unavailable: "429" }, { [N]: 5 }), N, { tries: 1 });
+  assert.equal(r.measured, false);
+  assert.match(r.note, /not measured/);
+});
+test("counterRise: a series missing from a valid reading starts at 0, and its first count is a rise", async () => {
+  const r = await counterRise(seq({ other: 1 }, { [N]: 1 }), N);
+  assert.equal(r.start, 0);
+  assert.equal(await r.rose(), true);
+});
+test("counterRise: a real rise is seen, an unchanged value or a failed later reading is none", async () => {
+  const r = await counterRise(seq({ [N]: 5 }, { [N]: 5 }, { unavailable: "429" }, { [N]: 6 }), N);
+  assert.equal(r.start, 5);
+  assert.equal(await r.rose(), false, "unchanged");
+  assert.equal(await r.rose(), false, "a failed reading");
+  assert.equal(await r.rose(), true, "risen");
 });

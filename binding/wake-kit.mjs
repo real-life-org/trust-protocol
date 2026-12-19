@@ -414,6 +414,19 @@ export async function waitFor(fn, ms, what) {
   const value = await until(fn, ms);
   return value ? { seen: true, value } : { seen: false, note: `timed out after ${ms} ms waiting for ${what}` };
 }
+/** A counter's rise from a valid starting value read before the act: `read()` gives a metrics
+ *  reading, `{ unavailable }` when it failed. A failed reading is no value (never 0); a series
+ *  missing from a valid reading is 0. Without a valid start the observation is not measured. */
+export async function counterRise(read, name, { tries = 3 } = {}) {
+  let start = null, why = "";
+  for (let i = 0; i < tries && start === null; i++) {
+    const r = await read();
+    if (r?.unavailable === undefined) start = r[name] ?? 0;
+    else why = r.unavailable;
+  }
+  if (start === null) return { measured: false, note: `not measured: no valid starting value of ${name} (${why})` };
+  return { measured: true, start, rose: async () => { const r = await read(); return (r[name] ?? 0) > start; } };
+}
 /** The store readings a queue id judgement rests on, from the last reading of a bounded wait:
  *  present or failed is the reading; still absent when the wait ended is no reading (open). */
 export const storeEvidence = (r) => (r.state === "absent" ? [] : [r]);

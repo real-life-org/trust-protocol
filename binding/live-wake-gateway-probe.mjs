@@ -133,12 +133,12 @@ await kase("gw.login", "the gateway is logged in at MG and acts on a DIDComm mes
   const before = await k.taskDoc(k.T.pushWake, { handle, v: 1 }, C.id, GW.did);
   await post(before);
   const provision = await k.taskDoc(k.T.provision, { handle, policy: { allowedTriggers: [C.id.did] } }, C.id, GW.did);
-  const ok = (m) => m['gateway_provision_total{outcome="ok"}'] ?? 0;
-  const was = ok(await gatewayMetrics());
+  // the event waited for: the gateway counting an applied provision (its metric; diagnostic, not
+  // evidence), from a valid starting value read before the write
+  const rise = await k.counterRise(gatewayMetrics, 'gateway_provision_total{outcome="ok"}');
   await Cm.task(GW.did, provision);
-  // the event waited for: the gateway counting an applied provision (its metric; diagnostic, not evidence)
-  const counted = await k.until(async () => ok(await gatewayMetrics()) > was, WAIT, 250);
-  c.note(`the gateway counted an applied provision after C@MG wrote it: ${Boolean(counted)}`);
+  const counted = rise.measured ? await k.waitFor(rise.rose, WAIT, "the gateway counting an applied provision") : { seen: false, note: rise.note };
+  c.note(`the gateway counted an applied provision after C@MG wrote it: ${counted.seen ? "seen" : counted.note}`);
   const after = await k.taskDoc(k.T.pushWake, { handle, v: 1 }, C.id, GW.did);
   await post(after);
   c.judge(EFFECT_S, (logs) => judgeEffect({ logs, http: "C", didcomm: "C@MG", gatewayDid: GW.did, mediatorOrigin: MG.origin, register, provision, before, after }));
@@ -250,7 +250,15 @@ async function ask(c, B, seen, what) {
   await send(A, await k.taskDoc(k.T.request, { addressee: B.id.did, msgIds: [dep.predicted] }, A.id, MG.did));
   return k.waitFor(seen, WAIT, what);
 }
-const gw = async (name) => (await gatewayMetrics())[name] ?? 0;
+/** The ring is asked for; the gateway's counter `name` rising from a valid start read before is
+ *  the event waited for. Without a valid start the observation is not measured (the request is
+ *  still sent: MG's counters are measured on their own). */
+async function askCounted(c, B, name, what) {
+  const rise = await k.counterRise(gatewayMetrics, name);
+  if (rise.measured) return ask(c, B, rise.rose, what);
+  await ask(c, B, async () => true, what);
+  return { seen: false, note: rise.note };
+}
 const provisioned = async (c, allowed) => {
   const C = (c.parties.C = new k.Party("C", k.newDidKey(), MG.did, { origin: GW.origin, bodies: true }));
   const post = posting(c, C);
@@ -262,14 +270,12 @@ const provisioned = async (c, allowed) => {
 await kase("ret.delivered", `the gateway answers a ring delivered (MG: ${RELAY.mode})`, [], async (c) => {
   const handle = await provisioned(c, () => [MG.did]);
   const B = await wakeableAt(c, GW.did, handle);
-  const was = await gw('gateway_wake_total{outcome="delivered"}');
-  await ringAndNext(c, B, () => ask(c, B, async () => (await gw('gateway_wake_total{outcome="delivered"}')) > was, "the gateway counting a delivered wake"), "the gateway counting a delivered wake for the ring");
+  await ringAndNext(c, B, () => askCounted(c, B, 'gateway_wake_total{outcome="delivered"}', "the gateway counting a delivered wake"), "the gateway counting a delivered wake for the ring");
 });
 await kase("ret.not_allowed", `the gateway answers a ring permissionDenied: MG is not on the handle's allowlist (MG: ${RELAY.mode})`, [], async (c) => {
   const handle = await provisioned(c, (C) => [C.id.did]);
   const B = await wakeableAt(c, GW.did, handle);
-  const was = await gw('gateway_wake_total{outcome="not_allowed"}');
-  await ringAndNext(c, B, () => ask(c, B, async () => (await gw('gateway_wake_total{outcome="not_allowed"}')) > was, "the gateway counting a refused wake"), "the gateway counting a refused wake (permissionDenied) for the ring");
+  await ringAndNext(c, B, () => askCounted(c, B, 'gateway_wake_total{outcome="not_allowed"}', "the gateway counting a refused wake"), "the gateway counting a refused wake (permissionDenied) for the ring");
 });
 await kase("ret.token", `a marked test responder T, not the gateway, stands in as gateway and answers a ring tokenUnregistered, sent as the gateway sends (MG: ${RELAY.mode}; ${RELAY.trusted.length ? "T is not on its trusted relay list: the negative control" : "no trusted relay list set"})`, [], async (c) => {
   const Tr = await c.party("T", k.newPeer2([{ kind: "didcomm-service", address: MG.did }]));
