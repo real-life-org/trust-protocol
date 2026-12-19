@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { unpack, jwk } from "@openvtc/vti-didcomm-js";
-import { Party, newPeer2, docKey, relaySettings, wakeRecordOf, T } from "../wake-kit.mjs";
+import { Party, newPeer2, docKey, relaySettings, wakeRecordOf, delta, waitFor, storeEvidence, T } from "../wake-kit.mjs";
 
 const seed = (n) => new Uint8Array(32).fill(n);
 const ORIGIN = "127.0.0.1:7039";
@@ -56,4 +56,24 @@ test("wakeRecordOf: present with its record, absent, or a failed reading, never 
   assert.deepEqual(wakeRecordOf(0, ""), { state: "absent" });
   assert.equal(wakeRecordOf({ failed: "x" }, "").state, "failed");
   assert.equal(wakeRecordOf(1, "(error) WRONGTYPE").state, "failed");
+});
+
+test("delta: a reading that failed makes the difference not measured, never zeros or totals", () => {
+  assert.deepEqual(delta({ "ring:sent": 1 }, { "ring:sent": 3, "ring:answered": 1 }), { "ring:sent": 2, "ring:answered": 1 });
+  assert.equal(delta({ unavailable: "429" }, { "ring:sent": 3 }).notMeasured, "before: 429");
+  assert.equal(delta({ "ring:sent": 1 }, { unavailable: "429" }).notMeasured, "after: 429");
+});
+
+test("waitFor: an event seen, or a timeout said as such", async () => {
+  assert.deepEqual(await waitFor(async () => 7, 50, "seven"), { seen: true, value: 7 });
+  const late = await waitFor(async () => null, 30, "the gateway's answer");
+  assert.equal(late.seen, false);
+  assert.match(late.note, /timed out after 30 ms waiting for the gateway's answer/);
+});
+
+test("storeEvidence: a stored message is the reading; not yet stored when the wait ended is no reading (open), a failed reading stays one", () => {
+  const present = { key: "MSG:a:b", state: "present" }, absent = { key: "MSG:a:b", state: "absent" }, failed = { key: "MSG:a:b", state: "failed", why: "x" };
+  assert.deepEqual(storeEvidence(present), [present]);
+  assert.deepEqual(storeEvidence(absent), []);
+  assert.deepEqual(storeEvidence(failed), [failed]);
 });

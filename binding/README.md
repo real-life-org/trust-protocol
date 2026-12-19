@@ -949,6 +949,11 @@ outcome, taken as the difference across each step; they are aggregates.
 The wake record is MG's `WAKE_HANDLES` entry for B, read from Redis.
 After each answer the probe waits 16 s, longer than MG's one ring per
 15 s per addressee, and then lets a new sender A2 deposit and ask again.
+A counter reading that failed makes its difference "not measured", never
+zeros or totals. A wait that ends without its event is printed as "timed
+out", and the answer it waited for is not claimed. In `ret.tsp` the probe
+waits, bounded, for MG to hold the deposit before B collects; if it is
+still absent when the wait ends, the queue id statement is open.
 
 - `ret.delivered`: the gateway, with MG on the allowlist, answers
   `delivered`.
@@ -964,7 +969,7 @@ After each answer the probe waits 16 s, longer than MG's one ring per
   anonymous routed TSP message, posted by F to `/inbound` without a
   session, is observed.
 
-**Results**, 19 December 2026, one run per variant:
+**Results**, 19 December 2026, two runs per variant with the same results:
 
 | Case | Production profile (`blind`) | `rewrap`, trusted: the gateway's DID |
 |---|---|---|

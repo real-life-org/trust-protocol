@@ -216,15 +216,16 @@ await kase("gw.notallowed", "a handle provisioned for C alone; O, not on its all
 // ── C1: the way back of the gateway's answers (B4, B4b), per variant ────────────────────────────
 const RING_OUTCOMES = ["sent", "send_failed", "answered", "not_allowed", "token_unregistered"];
 /** MG's ring counters, each by name (0 when not counted), and its other counters as they changed. */
-const counted = (d) => `${RING_OUTCOMES.map((o) => `${o} ${d[`ring:${o}`] ?? 0}`).join(", ")}; requests ${JSON.stringify(Object.fromEntries(Object.entries(d).filter(([n]) => n.startsWith("req:"))))}`;
+const counted = (d) => d.notMeasured ? `nothing, not measured (${d.notMeasured})` : `${RING_OUTCOMES.map((o) => `${o} ${d[`ring:${o}`] ?? 0}`).join(", ")}; requests ${JSON.stringify(Object.fromEntries(Object.entries(d).filter(([n]) => n.startsWith("req:"))))}`;
 /** What one ring and the answer to it did: MG's counters and B's wake record, then, after the
  *  per-addressee wait (15 s, limits.rs), what a next request from a new sender meets. */
 async function ringAndNext(c, B, ringed, label) {
   const m0 = await mediatorMetrics();
-  await ringed();
+  const seen = await ringed();
+  c.note(`${label}: ${seen.seen ? "seen" : seen.note}`);
   await sleep(QUIET);
   const m1 = await mediatorMetrics();
-  c.note(`${label}: MG counted ${counted(k.delta(m0, m1))}; it logged ${await refusals(c.since)} refused forwards since the case began`);
+  c.note(`after it, MG counted ${counted(k.delta(m0, m1))}; it logged ${await refusals(c.since)} refused forwards since the case began`);
   const rec = await k.wakeRecord(MG.redis, B.id.did, docker);
   c.note(`B's wake record at MG after the answer: ${rec.state}${rec.record ? ` (handle ${rec.record.handle?.slice(0, 8)}…, notAllowed ${rec.record.notAllowed})` : ""}${rec.why ? ` (${rec.why})` : ""}`);
   await sleep(16000);
@@ -232,7 +233,7 @@ async function ringAndNext(c, B, ringed, label) {
   const dep = await A2.deposit(B.id.did, "mail 2");
   const m2 = await mediatorMetrics();
   await send(A2, await k.taskDoc(k.T.request, { addressee: B.id.did, msgIds: [dep.predicted] }, A2.id, MG.did));
-  await sleep(QUIET);
+  await sleep(QUIET); // no event to wait for: whether MG rings is what is measured
   c.note(`the next request (A2, 16 s later): MG counted ${counted(k.delta(m2, await mediatorMetrics()))}`);
 }
 /** B at MG with handle `handle` at `gateway`, then offline. */
@@ -242,12 +243,12 @@ async function wakeableAt(c, gateway, handle) {
   B.close();
   return B;
 }
-/** A deposits for B and asks MG to wake B; waits for `seen` (bounded). */
-async function ask(c, B, seen) {
+/** A deposits for B and asks MG to wake B; waits for `seen` (bounded) and says whether it came. */
+async function ask(c, B, seen, what) {
   const A = await c.party("A");
   const dep = await A.deposit(B.id.did, "mail");
   await send(A, await k.taskDoc(k.T.request, { addressee: B.id.did, msgIds: [dep.predicted] }, A.id, MG.did));
-  await k.until(seen, WAIT, 250);
+  return k.waitFor(seen, WAIT, what);
 }
 const gw = async (name) => (await gatewayMetrics())[name] ?? 0;
 const provisioned = async (c, allowed) => {
@@ -262,24 +263,25 @@ await kase("ret.delivered", `the gateway answers a ring delivered (MG: ${RELAY.m
   const handle = await provisioned(c, () => [MG.did]);
   const B = await wakeableAt(c, GW.did, handle);
   const was = await gw('gateway_wake_total{outcome="delivered"}');
-  await ringAndNext(c, B, () => ask(c, B, async () => (await gw('gateway_wake_total{outcome="delivered"}')) > was), "ring answered delivered by the gateway");
+  await ringAndNext(c, B, () => ask(c, B, async () => (await gw('gateway_wake_total{outcome="delivered"}')) > was, "the gateway counting a delivered wake"), "the gateway counting a delivered wake for the ring");
 });
 await kase("ret.not_allowed", `the gateway answers a ring permissionDenied: MG is not on the handle's allowlist (MG: ${RELAY.mode})`, [], async (c) => {
   const handle = await provisioned(c, (C) => [C.id.did]);
   const B = await wakeableAt(c, GW.did, handle);
   const was = await gw('gateway_wake_total{outcome="not_allowed"}');
-  await ringAndNext(c, B, () => ask(c, B, async () => (await gw('gateway_wake_total{outcome="not_allowed"}')) > was), "ring answered permissionDenied by the gateway");
+  await ringAndNext(c, B, () => ask(c, B, async () => (await gw('gateway_wake_total{outcome="not_allowed"}')) > was, "the gateway counting a refused wake"), "the gateway counting a refused wake (permissionDenied) for the ring");
 });
 await kase("ret.token", `a marked test responder T, not the gateway, stands in as gateway and answers a ring tokenUnregistered, sent as the gateway sends (MG: ${RELAY.mode}; ${RELAY.trusted.length ? "T is not on its trusted relay list: the negative control" : "no trusted relay list set"})`, [], async (c) => {
   const Tr = await c.party("T", k.newPeer2([{ kind: "didcomm-service", address: MG.did }]));
   const B = await wakeableAt(c, Tr.id.did, `h-${crypto.randomUUID().slice(0, 8)}`);
   await ringAndNext(c, B, async () => {
-    await ask(c, B, () => Tr.log.some((e) => e.kind === "didcomm" && e.message?.body?.type === k.T.pushWake));
+    const got = await ask(c, B, () => Tr.log.some((e) => e.kind === "didcomm" && e.message?.body?.type === k.T.pushWake), "a ring at T");
     const ring = Tr.log.find((e) => e.kind === "didcomm" && e.message?.body?.type === k.T.pushWake)?.message?.body;
-    if (!ring) throw new Error("no ring reached T");
+    if (!ring) throw new Error(`no ring reached T: ${got.note}`);
     c.note(`T received a ring for ${ring.payload?.handle} from ${ring.issuer === MG.did ? "MG" : ring.issuer?.slice(0, 40)}`);
     await Tr.forwardTask({ id: `urn:uuid:${crypto.randomUUID()}`, type: `${k.T.pushWake}#response`, threadId: ring.id, issuedAt: new Date().toISOString().slice(0, 19) + "Z", issuer: Tr.id.did, recipient: MG.did, payload: { status: "tokenUnregistered" } });
-  }, "T's tokenUnregistered");
+    return { seen: true };
+  }, "T's tokenUnregistered written");
   const reports = Tr.log.filter((e) => e.kind === "didcomm" && e.message?.type?.includes("problem-report")).map((e) => e.message.body?.code);
   c.note(`problem reports to T: ${reports.length ? reports.join(", ") : "none"}`);
 });
@@ -289,7 +291,11 @@ await kase("ret.tsp", `counter-checks of TSP relays (MG: ${RELAY.mode})`, [QID],
   B.close();
   const A = await c.party("A");
   const dep = await A.deposit(B.id.did, "routed mail", "routed");
-  const readings = [await k.stored(MG.redis, dep.predicted, B.id.did, docker)];
+  // the deposit is written on A's socket; wait (bounded) for the store to hold it before B collects
+  let last = null;
+  const kept = await k.waitFor(async () => { last = await k.stored(MG.redis, dep.predicted, B.id.did, docker); return last.state !== "absent"; }, WAIT, "MG storing the deposit");
+  if (!kept.seen) c.note(kept.note);
+  const readings = k.storeEvidence(last);
   B.peers.set(A.id.did, k.keysOf(A.id.did).edPub);
   const mark = B.log.at(-1)?.seq ?? 0;
   await B.connect();

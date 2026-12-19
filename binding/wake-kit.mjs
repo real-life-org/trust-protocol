@@ -405,5 +405,15 @@ export async function until(fn, timeoutMs, everyMs = 20) {
     if (performance.now() >= end) return null;
   }
 }
-/** What changed between two metric readings. */
-export const delta = (a, b) => Object.fromEntries(Object.keys(b).filter((k) => b[k] !== (a[k] ?? 0)).map((k) => [k, b[k] - (a[k] ?? 0)]));
+/** What changed between two metric readings; when either reading failed, not measured (never
+ *  zeros, never totals taken for a change). */
+export const delta = (a, b) => (a?.unavailable !== undefined ? { notMeasured: `before: ${a.unavailable}` } : b?.unavailable !== undefined ? { notMeasured: `after: ${b.unavailable}` }
+  : Object.fromEntries(Object.keys(b).filter((k) => b[k] !== (a[k] ?? 0)).map((k) => [k, b[k] - (a[k] ?? 0)])));
+/** Wait for an event, at most `ms`: seen with its value, or a note that the wait timed out. */
+export async function waitFor(fn, ms, what) {
+  const value = await until(fn, ms);
+  return value ? { seen: true, value } : { seen: false, note: `timed out after ${ms} ms waiting for ${what}` };
+}
+/** The store readings a queue id judgement rests on, from the last reading of a bounded wait:
+ *  present or failed is the reading; still absent when the wait ended is no reading (open). */
+export const storeEvidence = (r) => (r.state === "absent" ? [] : [r]);
