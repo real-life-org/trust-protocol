@@ -436,7 +436,7 @@ export type OutboxItemV12 = {
   nextAttemptAt?: MillisV12
   /** the sender lifetime its type declares (Delivery RLTP-DEL-7020) */
   expiresAt?: MillisV12
-  /** the document was sealed and handed out by another device of the same person; this holder holds it to judge the counterpart's acknowledgement and never hands it out (resume does not re-emit it, pendingTransport and the answerable set do not name it, a report of it is refused). It is given up as any item is (the horizon counts from when it was adopted), and a valid acknowledgement makes it delivered, late after that. Set when the item is filed and never changed; an adopted item has attempt 1, no nextAttemptAt, and no accepted or awaiting-transport step */
+  /** the document was sealed and handed out by another device of the same person; this holder holds it to judge the counterpart's acknowledgement and never hands it out (resume does not re-emit it, pendingTransport and the answerable set do not name it, a report of it is refused). It is given up as any item is (the horizon counts from when it was adopted), and a valid acknowledgement makes it delivered, late after that. Set when the item is filed and never changed on it; one that the own devices' stock grounds leaves the outbox when that ground is gone (own/holder.ts); an adopted item has attempt 1, no nextAttemptAt, and no accepted or awaiting-transport step */
   adopted?: true
 }
 

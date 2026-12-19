@@ -33,16 +33,29 @@ function envelopeCopy(e) {
         return null;
     }
 }
+/** The record a stored original is, or null: its text parses, reads as a
+ *  record of this profile, and is its canonical form. The one reading of a
+ *  stored record, for the stock and for the codec. Never throws. */
+export function ownRecordOf(raw) {
+    try {
+        const r = read(JSON.parse(raw));
+        return r.form === 'ok' && r.raw === raw ? r.record : null;
+    }
+    catch {
+        return null;
+    }
+}
 /** The records of a version this library reads, parsed from the stock, by id. */
 function standingOf(records) {
     const out = new Map();
     for (const [key, s] of Object.entries(records)) {
         if (key.startsWith('raw:'))
             continue;
-        const r = read(JSON.parse(s.raw));
-        // (what the stock holds under an id was read as a record when it was kept)
-        if (r.form === 'ok')
-            out.set(key, r.record);
+        // (what the stock holds under an id was read as a record when it was kept, and the codec
+        // reads it again when the state is loaded: ownStockReads)
+        const r = ownRecordOf(s.raw);
+        if (r !== null)
+            out.set(key, r);
     }
     return out;
 }

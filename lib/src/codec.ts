@@ -61,6 +61,7 @@ import { jcs } from './core.js'
 import { TASK_NAMESPACE } from './task-uri.js'
 import type { Duty, HolderState, KnownDuty, LoginService, OutboxItem } from './state.js'
 import { adoptedStands, petnameOf } from './state.js'
+import { ownRecordOf } from './own/holder.js'
 import { serviceViolations } from './login/state.js'
 import type { HolderEventType } from './events.js'
 
@@ -629,6 +630,16 @@ const codec9 = codecShape(9)
 const codec10 = codecShape(10)
 const codec11 = codecShape(11)
 const codec12 = codecShape(12)
+/** codec 12: what the own devices' stock holds under a record id reads as a
+ *  record of the profile, in its canonical form (own/holder.ts
+ *  ownRecordOf); what it holds of an unread version is at least JSON. A
+ *  stock that does not read is not loaded: nothing later has to guard it. */
+function ownStockReads (raw: unknown, path: string): void {
+  const s = raw as { own: { records: Record<string, { raw: string }> } }
+  for (const [key, r] of Object.entries(s.own.records)) {
+    if (key.startsWith('raw:')) { try { JSON.parse(r.raw) } catch { fail(`${path}.own.records.${key}.raw`, 'not JSON') } } else if (!key.startsWith('own:') || ownRecordOf(r.raw) === null) fail(`${path}.own.records.${key}.raw`, 'no record of the profile in its canonical form')
+  }
+}
 /** codec 10 on: no act names an adopted item among the documents it issued.
  *  An act's documents are handed out again when the act is repeated; an
  *  adopted one was issued by no act of this holder. */
@@ -648,7 +659,7 @@ export const VALIDATORS: Readonly<Record<number, StateValidator>> = Object.freez
   9: (raw: unknown) => codec9(raw, '$'),
   10: (raw: unknown) => { codec10(raw, '$'); adoptedNotJournaled(raw, '$') },
   11: (raw: unknown) => { codec11(raw, '$'); adoptedNotJournaled(raw, '$') },
-  12: (raw: unknown) => { codec12(raw, '$'); adoptedNotJournaled(raw, '$') },
+  12: (raw: unknown) => { codec12(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$') },
 })
 
 // ── the codec ──────────────────────────────────────────────────────────

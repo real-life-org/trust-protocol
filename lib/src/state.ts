@@ -686,7 +686,9 @@ export interface OutboxItem {
    *  is refused. It is given up as any item is (the horizon counts from
    *  when it was adopted, so no earlier than the sending device gives it
    *  up), and a valid acknowledgement makes it delivered, late after that.
-   *  Set when the item is filed and never changed. */
+   *  Set when the item is filed and never changed on it. One that the own
+   *  devices' stock grounds leaves the outbox when that ground is gone
+   *  (own/holder.ts). */
   adopted?: true
 }
 
