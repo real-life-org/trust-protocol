@@ -480,19 +480,21 @@ export function withFlightsEnded (state: Readonly<HolderState>, when: Millis): H
 
 /**
  * A sign of life: a document of the counterpart this holder took as `unique` on a tuple of the register (a task
- * its handler applied, or a verified acknowledgement of an own document). It is fresh by what the reception
- * says: a duplicate is answered from the cache and a refusal commits nothing, and neither comes here. A pair
- * that rests with a tuple in the relationship of the arrival tuple may be handed over once more (`life`): at
- * once, or one gap after the permission before. Run after the handler of the document itself, so a mapping
+ * its handler applied, or a verified acknowledgement of an own document). A duplicate is answered from the cache
+ * and a refusal commits nothing, and neither comes here; a document taken a second time after its cache entry
+ * went is held back by the time it says it was issued, which must be later than the pair's last permission. A
+ * pair that rests with a tuple in the relationship of the arrival tuple may be handed over once more (`life`):
+ * at once, or one gap after the permission before. Run after the handler of the document itself, so a mapping
  * verified or acknowledged in this commit has already ended or brought back its pair. Nothing unites by it and
- * no head moves; where nothing rests the state is the one given.
+ * no head moves; where the register stays as it is the state is the one given.
  */
-export function withLife (state: Readonly<HolderState>, rkid: string, when: Millis): HolderState {
+export function withLife (state: Readonly<HolderState>, rkid: string, issuedAt: string, when: Millis): HolderState {
   const rec = recognitionOf(state)
   if (rec === null) return state as HolderState
   const at = tupleByRkid(state, rkid)
   if (!at) return state as HolderState
-  const out = writtenWithoutKeys(state, rec, { kind: 'life', on: at.tuple.ownPairLabel }, when, termsFor(state, rec.anchors))
+  // (a time the register cannot read is an event that does not apply)
+  const out = writtenWithoutKeys(state, rec, { kind: 'life', on: at.tuple.ownPairLabel, issued: Date.parse(issuedAt) }, when, termsFor(state, rec.anchors))
   return jcs(out.register as unknown as Json) === jcs(rec.register as unknown as Json) ? state as HolderState : out.state
 }
 

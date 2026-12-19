@@ -130,8 +130,10 @@ export type RegisterEvent =
   | { kind: 'delivered', doc: string }
   /** Delivery gave up on document `doc` */
   | { kind: 'failed', doc: string }
-  /** a sign of life of the counterpart on tuple `on`, judged fresh by the reception */
-  | { kind: 'life', on: string }
+  /** a sign of life of the counterpart on tuple `on`, judged fresh by the reception; `issued`: when the
+   *  document says it was issued. A pair is not woken, and no attempt noted for it, by a document issued no
+   *  later than its last permission: one document, or any number issued before, wakes a pair once */
+  | { kind: 'life', on: string, issued?: number }
   /** the keys of a tuple are gone */
   | { kind: 'gone', tuple: string }
   /** the act that introduced `tuple` is past its end of acceptance and nothing of the counterpart was
@@ -238,7 +240,7 @@ function readEvent (e: unknown): RegisterEvent | null {
     if (e === null || typeof e !== 'object') return null
     // its own fields only: what an event inherits is not what it says
     const x: Record<string, unknown> = {}
-    for (const k of ['kind', 'tuple', 'namedBy', 'on', 'names', 'doc', 'pair', 'other', 'arrival', 'revision', 'body']) if (own(e, k)) x[k] = (e as Record<string, unknown>)[k]
+    for (const k of ['kind', 'tuple', 'namedBy', 'on', 'names', 'doc', 'pair', 'other', 'arrival', 'revision', 'body', 'issued']) if (own(e, k)) x[k] = (e as Record<string, unknown>)[k]
     const kind = x.kind
     if (kind === 'time' || kind === 'upgraded') return { kind }
     if (kind === 'opened') { const tuple = x.tuple, namedBy = names(x.namedBy); return str(tuple) && !tuple.includes('+') && namedBy ? { kind, tuple, namedBy } : null }
@@ -254,7 +256,12 @@ function readEvent (e: unknown): RegisterEvent | null {
       }
       return { kind, names: read }
     }
-    if (kind === 'forgotten' || kind === 'life') { const on = x.on; return str(on) ? { kind, on } : null }
+    if (kind === 'forgotten') { const on = x.on; return str(on) ? { kind, on } : null }
+    if (kind === 'life') {
+      const on = x.on, issued = x.issued
+      if (!str(on) || (issued !== undefined && !(typeof issued === 'number' && Number.isFinite(issued)))) return null
+      return issued === undefined ? { kind, on } : { kind, on, issued }
+    }
     if (kind === 'gone' || kind === 'unaccepted') { const tuple = x.tuple; return str(tuple) ? { kind, tuple } : null }
     if (kind === 'delivered' || kind === 'failed') { const doc = x.doc; return str(doc) ? { kind, doc } : null }
     if (kind === 'submit') { const pair = x.pair, doc = x.doc; return str(pair) && str(doc) ? { kind, pair, doc } : null }
@@ -368,6 +375,7 @@ function advance (s: Register, given: unknown, now: number, terms: Terms): Step 
     for (const p of strs([...r.dormant, ...r.lapsed])) {
       const rec = pairs[p]
       if (!rec || !tuplesOf(p).some((x) => mine.includes(x)) || !wakes(f, r, p)) continue
+      if (e.issued !== undefined && rec.woke !== null && e.issued <= rec.woke) continue
       if (rec.woke !== null && now < rec.woke + t.gap) pairs[p] = { ...rec, wakeAt: rec.wakeAt ?? rec.woke + t.gap }
       else { r = woken(r, p); pairs[p] = { ...rec, woke: now, wakeAt: null } }
     }

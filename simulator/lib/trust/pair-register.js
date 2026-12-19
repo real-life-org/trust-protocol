@@ -127,7 +127,7 @@ function readEvent(e) {
             return null;
         // its own fields only: what an event inherits is not what it says
         const x = {};
-        for (const k of ['kind', 'tuple', 'namedBy', 'on', 'names', 'doc', 'pair', 'other', 'arrival', 'revision', 'body'])
+        for (const k of ['kind', 'tuple', 'namedBy', 'on', 'names', 'doc', 'pair', 'other', 'arrival', 'revision', 'body', 'issued'])
             if (own(e, k))
                 x[k] = e[k];
         const kind = x.kind;
@@ -154,9 +154,15 @@ function readEvent(e) {
             }
             return { kind, names: read };
         }
-        if (kind === 'forgotten' || kind === 'life') {
+        if (kind === 'forgotten') {
             const on = x.on;
             return str(on) ? { kind, on } : null;
+        }
+        if (kind === 'life') {
+            const on = x.on, issued = x.issued;
+            if (!str(on) || (issued !== undefined && !(typeof issued === 'number' && Number.isFinite(issued))))
+                return null;
+            return issued === undefined ? { kind, on } : { kind, on, issued };
         }
         if (kind === 'gone' || kind === 'unaccepted') {
             const tuple = x.tuple;
@@ -305,6 +311,8 @@ function advance(s, given, now, terms) {
             for (const p of strs([...r.dormant, ...r.lapsed])) {
                 const rec = pairs[p];
                 if (!rec || !tuplesOf(p).some((x) => mine.includes(x)) || !wakes(f, r, p))
+                    continue;
+                if (e.issued !== undefined && rec.woke !== null && e.issued <= rec.woke)
                     continue;
                 if (rec.woke !== null && now < rec.woke + t.gap)
                     pairs[p] = { ...rec, wakeAt: rec.wakeAt ?? rec.woke + t.gap };

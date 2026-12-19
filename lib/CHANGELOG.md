@@ -6,9 +6,10 @@
   (trust-protocol#271, step 4b-3b-1): a task it took as `unique`, or a verified acknowledgement of an own document,
   on a tuple of the register. A pair that rests and has a tuple in the relationship of that tuple is handed over
   once more, at once or one day after the permission before; a duplicate and a refused document are no sign of
-  life. So two holders whose mappings were lost for longer than a pair's term, on both sides or on one, unite
-  when one of them next hears from the other, without meeting again. A document that arrives on a tuple the
-  holder no longer leads is refused as before and wakes nothing.
+  life, and neither is a document issued no later than the pair's last permission (the event `life` of the pair
+  register takes `issued` for this). So two holders whose mappings were lost for longer than a pair's term, on both
+  sides or on one, unite when one of them next hears from the other, without meeting again. A task that arrives on
+  a tuple the holder no longer leads is refused as before and wakes nothing.
 
 - A holder that keeps the recognition register hands its mapping over (trust-protocol#271, step 4b-3a-3b-2): two such
   holders that met twice end with one relationship and one contact on both sides, led by the tuple of the same

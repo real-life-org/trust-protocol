@@ -1129,7 +1129,7 @@ export function keptDeadlines (state: Readonly<HolderState>): Millis[] {
 export function continuityParts (bound: bigint, limit: number): Pick<HolderModule, 'tasks' | 'duties' | 'acks' | 'failures' | 'ownRetries' | 'keepKeys' | 'retain' | 'deadlines' | 'accepted'> {
   return {
     // a holder with the register: every document taken on a tuple is a sign of life of its counterpart
-    accepted: (state, _doc, arrival) => withLife(state, arrival.rkid, arrival.when),
+    accepted: (state, doc, arrival) => withLife(state, arrival.rkid, doc.issuedAt, arrival.when),
     // the kept probes, then (a holder with the register) the hand-overs whose document the outbox let go, and the
     // duty where a mapping is to be handed over and none stands (a state the version before wrote)
     retain: (state, when) => withDuty(withFlightsEnded(retainKept(state, when), when), when),
