@@ -863,8 +863,11 @@ compose's default ACL.
 gateway's `POST /trust-tasks` and judge each answer as received
 (`judgeAnswer`). The judge reads the request from the body as posted and
 the answer from the body as received. The answer has to be the one answer
-threaded to the request, with HTTP 200, and its id may not be used by
-another document of the case. It is checked against the gateway's answer
+threaded to the request, and the only answer with that thread in the
+case. It needs HTTP 200, and its id may not be used by another document
+of the case. The same rule judges every gateway answer that another
+statement rests on: the registration a handle comes from, the provision
+G3 needs, and the two wakes of `gw.login`. It is checked against the gateway's answer
 profile (`checkAnswer` in `wake-check.mjs`), which keeps success and error
 apart:
 

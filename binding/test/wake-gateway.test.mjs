@@ -73,9 +73,9 @@ test("task: the frame written is a Trust Task envelope authcrypted from the part
 // the gateway as a fake behind fetch: each POST answered by the next function, from the document posted
 const OTHER = newPeer2([{ kind: "didcomm-service", address: MED.did }], { edSecret: seed(26), xSecret: seed(27) });
 const wake = (id, handle = "h") => ({ id, type: T.pushWake, issuer: C_ID.did, recipient: GW.did, payload: { handle, v: 1 } });
-const registered = (handle = "h", gateway = GW.did) => (d) => ({ id: `r-${d.id}`, type: `${T.register}#response`, threadId: d.id, payload: { wakeHandle: { gateway, handle } } });
-const refused = (code) => (d) => ({ id: `e-${d.id}`, type: "https://trusttasks.org/spec/trust-task-error/0.6", threadId: d.id, payload: { code } });
-const delivered = (d) => ({ id: `d-${d.id}`, type: `${T.pushWake}#response`, threadId: d.id, payload: { status: "delivered" } });
+const registered = (handle = "h", gateway = GW.did) => (d) => gwAnswer(d, { wakeHandle: { gateway, handle } });
+const refused = (code) => (d) => gwError(d, code);
+const delivered = (d) => gwAnswer(d, { status: "delivered" });
 const REGISTER = { id: "urn:uuid:reg", type: T.register, payload: { registration: { platform: "fcm", token: "t" }, controllerVtaDid: C_ID.did } };
 const PROVISION = { id: "urn:uuid:p", type: T.provision, issuer: C_ID.did, recipient: GW.did, payload: { handle: "h", policy: { allowedTriggers: [C_ID.did] } } };
 async function effect({ answers = [registered(), refused("permissionDenied"), delivered], order = ["register", "before", "provision", "after"], docs: d = {}, taskTo = GW.did, from = C_ID, judged = {}, posted = {} } = {}) {
@@ -277,10 +277,10 @@ test("answer profile: each departure gives a reason", async () => {
 });
 
 /** C posts `req` to a fake gateway answering `answer(req)` with HTTP `status`; judged from C's record. */
-async function answered(req, answer, { want = "success", status = 200, posted = req, twice = false, extra = [] } = {}) {
+async function answered(req, answer, { want = "success", status = 200, posted = req, twice = false, extra = [], later = [] } = {}) {
   const fetch = async (u, init) => new Response(typeof answer === "function" ? JSON.stringify(answer(JSON.parse(init.body))) : answer, { status });
   const Ch = new Party("C", C_ID, MED.did, { origin: "127.0.0.1:8300", fetch, bodies: true });
-  for (const d of [...extra, posted, ...(twice ? [posted] : [])]) await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(d), "application/json", d);
+  for (const d of [...extra, posted, ...(twice ? [posted] : []), ...later]) await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(d), "application/json", d);
   return judgeAnswer({ logs: { C: Ch.log }, http: "C", request: req, want, gatewayDid: GW.did });
 }
 
@@ -296,16 +296,19 @@ test("answer: a contradiction fails, a gap is open", async () => {
   assert.equal((await answered(WAKE, () => okWake, { posted: { ...WAKE, payload: { handle: "h2", v: 1 } } })).status, "open", "the body posted is another document");
   assert.equal((await answered(WAKE, () => okWake, { twice: true })).status, "open", "posted twice");
   assert.equal((await answered(WAKE, "not json")).status, "open", "no answer readable");
+  // loop review of 58816bc: a second answer under the same thread, to another exchange, is no single answer
+  assert.equal((await answered(WAKE, (d) => (d.id === WAKE.id ? okWake : { ...okWake, id: "urn:uuid:other" }), { later: [REG] })).status, "open", "two answers threaded to the request");
+  assert.equal((await answered(WAKE, (d) => (d.id === WAKE.id ? okWake : okReg), { later: [REG] })).status, "pass", "control: another exchange with its own answer");
 });
 
 // ── G3: refused, after a provision for that handle with C alone took effect ─────────────────────
 const O_ID = newDidKey(seed(31));
 const PROV_C = { ...PROVISION, recipient: GW.did };
 const WAKE_O = { id: "urn:uuid:wo", type: T.pushWake, issuer: O_ID.did, recipient: GW.did, payload: { handle: "h", v: 1 } };
-async function notAllowed({ provision = PROV_C, provAnswer = (d) => gwAnswer(d, { handle: d.payload.handle, policy: d.payload.policy }), status = 200, order = ["provision", "wake"] } = {}) {
-  const fetch = async (u, init) => { const d = JSON.parse(init.body); return d.type === T.provision ? new Response(JSON.stringify(provAnswer(d)), { status }) : new Response(JSON.stringify(gwError(d, "permissionDenied")), { status: 200 }); };
+async function notAllowed({ provision = PROV_C, provAnswer = (d) => gwAnswer(d, { handle: d.payload.handle, policy: d.payload.policy }), status = 200, order = ["register", "provision", "wake"] } = {}) {
+  const fetch = async (u, init) => { const d = JSON.parse(init.body); return d.type === T.provision ? new Response(JSON.stringify(provAnswer(d)), { status }) : d.type === T.register ? new Response(JSON.stringify(okReg)) : new Response(JSON.stringify(gwError(d, "permissionDenied")), { status: 200 }); };
   const Ch = new Party("C", C_ID, MED.did, { origin: "127.0.0.1:8300", fetch, bodies: true });
-  for (const step of order) { const d = step === "provision" ? provision : WAKE_O; await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(d), "application/json", d); }
+  for (const step of order) { const d = step === "provision" ? provision : step === "register" ? REG : WAKE_O; await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(d), "application/json", d); }
   return judgeNotAllowed({ logs: { C: Ch.log }, http: "C", provision, request: WAKE_O, gatewayDid: GW.did });
 }
 
@@ -318,7 +321,9 @@ test("G3: refused after the provision of that handle for C alone passes; without
     "the provision does not list C alone": { provision: { ...PROV_C, payload: { handle: "h", policy: { allowedTriggers: [C_ID.did, O_ID.did] } } } },
     "the provision is not the controller's": { provision: { ...PROV_C, issuer: O_ID.did } },
     "the wake before the provision": { order: ["wake", "provision"] },
-    "no provision": { order: ["wake"] },
+    "no provision": { order: ["register", "wake"] },
+    // loop review of 58816bc: the provision's answer reuses the registration answer's id, so G2 for it fails
+    "the provision's answer id is another document's": { provAnswer: (d) => ({ ...gwAnswer(d, { handle: d.payload.handle, policy: d.payload.policy }), id: okReg.id }) },
   };
   for (const [what, f] of Object.entries(gaps)) {
     const v = await notAllowed(f);
