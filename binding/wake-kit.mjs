@@ -1,0 +1,289 @@
+// wake-kit.mjs — test-bench tools for live-wake-probe.mjs (dev only).
+//
+// Not a library building block and not a second wire: the probe needs to
+// read what the mediator answers to `messaging/wake/set` and
+// `messaging/wake/request` (TSP frames from the mediator's own VID), which
+// vti-wire.mjs refuses by design, so the probe's parties run on this kit and
+// vti-wire.mjs stays as it is. Deposits are packed with the same two calls and
+// the same addressing (`depositAddressing`) as vti-wire.mjs.
+//
+// What it holds:
+//   · `signAuthentication` — an eddsa-jcs-2022 proof with proofPurpose
+//     `authentication` (the library's diSign writes `assertionMethod`), built
+//     from the library's JCS, hash and base58; `verifyProof` checks one.
+//   · `Party` — one identity at one mediator (ATM login, a socket, Trust Tasks
+//     sent bare over TSP, deposits) and the recorder of all it sends and receives.
+//   · `localTransport` — every network way bound to one host:port before contact.
+//   · `queueIdOf` — the id the mediator stores a TSP message under,
+//     hex(SHA-256(UTF-8(base64url(inner bytes)))).
+import { ed25519, x25519 } from "@noble/curves/ed25519.js";
+import { WebSocket } from "ws";
+import { createHash } from "node:crypto";
+import { authenticateToMediator, MediatorSession, multibase, didKey, didPeer, jwk } from "@openvtc/vti-didcomm-js";
+import { pack as tspPack, unpack as tspUnpack, packRouted, decodeEnvelope } from "@openvtc/vti-tsp-js";
+import { jcs } from "../lib/dist/core.js";
+import { sha, base58, fromBase58, b64uOf, rand, cat } from "../lib/dist/crypto.js";
+import { peer2Of, verifyStep } from "../lib/dist/shared-connect.js";
+import { depositAddressing } from "../lib/dist/adapters/vti-mediator.js";
+
+const te = new TextEncoder();
+const td = new TextDecoder();
+export const hex = (u8) => [...u8].map((b) => b.toString(16).padStart(2, "0")).join("");
+export const queueIdOf = async (innerBytes) => hex(await sha(te.encode(b64uOf(innerBytes))));
+/** The hash the mediator keys an account by (hex SHA-256 of the DID). */
+export const didHash = async (did) => hex(await sha(te.encode(did)));
+export const T = {
+  set: "https://trusttasks.org/spec/messaging/wake/set/0.1",
+  request: "https://trusttasks.org/spec/messaging/wake/request/0.1",
+  pushWake: "https://trusttasks.org/spec/push/wake/0.2",
+};
+/** Only the local instances: http/ws on 127.0.0.1, nothing else (vti-didcomm-js net-guard). */
+export const LOCAL_ONLY = Object.freeze({ allowInsecure: true, allowPrivate: true, allowHosts: ["127.0.0.1"] });
+
+/** The keys a did:key or did:peer:2 names, resolved offline. */
+export function keysOf(did) {
+  const doc = (did.startsWith("did:key:") ? didKey : didPeer).resolve(did).didDocument;
+  const vm = (ref) => doc.verificationMethod.find((m) => m.id === (typeof ref === "string" ? ref : ref.id));
+  const auth = vm(doc.authentication[0]);
+  const agree = vm(doc.keyAgreement[0]);
+  return { did, doc, edVm: auth.id, edPub: multibase.decodeMultikey(auth.publicKeyMultibase).key, xKid: agree.id, xPub: multibase.decodeMultikey(agree.publicKeyMultibase).key };
+}
+
+function identityOf(did, edSecret, xSecret) {
+  const k = keysOf(did);
+  if (hex(k.edPub) !== hex(ed25519.getPublicKey(edSecret)) || hex(k.xPub) !== hex(x25519.getPublicKey(xSecret))) throw new Error(`identity: keys do not match ${did.slice(0, 40)}`);
+  return Object.freeze({ did, edSecret, xSecret, xPub: k.xPub, xKid: k.xKid, edVm: k.edVm });
+}
+/** A fresh did:key (one Ed25519 key; X25519 by toMontgomery, as vti-wire.mjs derives it). */
+export function newDidKey(edSecret = rand(32)) {
+  const did = `did:key:${multibase.encodeMultikey(multibase.MULTICODEC.ED25519_PUB, ed25519.getPublicKey(edSecret))}`;
+  return identityOf(did, edSecret, ed25519.utils.toMontgomerySecret(edSecret));
+}
+/** A fresh did:peer:2 `.V<ed>.E<x>` plus one `.S` per relay, rendered by the library (shared-connect). */
+export function newPeer2(relays = [], { edSecret = rand(32), xSecret = rand(32) } = {}) {
+  return identityOf(peer2Of(ed25519.getPublicKey(edSecret), x25519.getPublicKey(xSecret), relays, { assertion: false }), edSecret, xSecret);
+}
+
+/** Test-bench signer: eddsa-jcs-2022 under `purpose` (default authentication). */
+export async function signAuthentication(doc, id, { purpose = "authentication", created = new Date().toISOString().slice(0, 19) + "Z", vm = id.edVm, key = id.edSecret } = {}) {
+  if ("proof" in doc) throw new Error("signAuthentication: the document already carries a proof");
+  const cfg = { type: "DataIntegrityProof", cryptosuite: "eddsa-jcs-2022", created, verificationMethod: vm, proofPurpose: purpose };
+  if ("@context" in doc) cfg["@context"] = doc["@context"];
+  const hashData = cat(await sha(te.encode(jcs(cfg))), await sha(te.encode(jcs(doc))));
+  return { ...doc, proof: { ...cfg, proofValue: "z" + base58(ed25519.sign(hashData, key)) } };
+}
+/** Checks an eddsa-jcs-2022 proof made for `purpose` (default authentication) with the Ed25519 key
+ *  `issuer` lists under authentication: type, suite, purpose, method, @context, canonical `z`
+ *  base58 of 64 bytes, signature; for a did:peer also the library's verifyStep. */
+export async function verifyProof(doc, issuer, { purpose = "authentication" } = {}) {
+  try {
+    const { proof, ...rest } = doc ?? {};
+    if (proof?.type !== "DataIntegrityProof" || proof.cryptosuite !== "eddsa-jcs-2022" || proof.proofPurpose !== purpose) return false;
+    if (typeof proof.created !== "string" || proof.verificationMethod !== keysOf(issuer).edVm) return false;
+    if ("@context" in rest ? jcs(proof["@context"] ?? null) !== jcs(rest["@context"]) : "@context" in proof) return false;
+    if (typeof proof.proofValue !== "string" || proof.proofValue[0] !== "z") return false;
+    const sig = fromBase58(proof.proofValue.slice(1));
+    if (!sig || sig.length !== 64 || "z" + base58(sig) !== proof.proofValue) return false;
+    const { proofValue, ...cfg } = proof;
+    const hashData = cat(await sha(te.encode(jcs(cfg))), await sha(te.encode(jcs(rest))));
+    if (!ed25519.verify(sig, hashData, keysOf(issuer).edPub)) return false;
+    return issuer.startsWith("did:peer:") ? await verifyStep(doc) : true;
+  } catch { return false; }
+}
+
+/** A Trust Task document of `type` from `id` to `mediatorDid`, signed for authentication unless `sign` says otherwise. */
+export async function taskDoc(type, payload, id, mediatorDid, { sign = {}, issuedAt = new Date(), issuer = id.did } = {}) {
+  const doc = { id: `urn:uuid:${crypto.randomUUID()}`, type, issuer, recipient: mediatorDid, issuedAt: issuedAt.toISOString().slice(0, 19) + "Z", payload };
+  return sign === null ? doc : signAuthentication(doc, id, sign);
+}
+
+/**
+ * Network ways bound to one origin (host:port) before any contact: a fetch and a WebSocket
+ * class that refuse every other target without calling the real ones. `tap` sees every frame
+ * at the socket itself, before the client library touches it (in: as handed over, synchronously;
+ * out: as written), and every HTTP request and its status. `fetch` and `WebSocket` are seams for
+ * the offline tests.
+ */
+export function localTransport(origin, { fetch: f = globalThis.fetch, WebSocket: W = WebSocket, tap } = {}) {
+  const allowed = (u, schemes) => { try { const x = new URL(String(u)); return x.host === origin && schemes.includes(x.protocol); } catch { return false; } };
+  return {
+    fetch: async (u, init) => {
+      if (!allowed(u?.url ?? u, ["http:"])) throw new Error(`transport: ${u} is not at ${origin}`);
+      tap?.httpOut?.(String(u?.url ?? u), init?.body);
+      const res = await f(u, init);
+      tap?.httpIn?.(String(u?.url ?? u), res.status);
+      return res;
+    },
+    WebSocketImpl: class extends W {
+      constructor(u, ...rest) { if (!allowed(u, ["ws:"])) throw new Error(`transport: ${u} is not at ${origin}`); super(u, ...rest); }
+      set onmessage(fn) { super.onmessage = (ev) => { tap?.in?.(ev.data); return fn(ev); }; }
+      get onmessage() { return super.onmessage; }
+      send(data, ...rest) { tap?.out?.(data); return super.send(data, ...rest); }
+    },
+  };
+}
+const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+/** A document's identity of content: SHA-256 of its JCS (RFC 8785). The same document in another
+ *  envelope or frame has the same key; any other content under the same id has another. */
+export const docKey = (doc) => { try { return sha256(jcs(doc)); } catch { return sha256(String(typeof doc)); } };
+/** A frame handed in, as the client library reads it: its text (a TSP frame arrives as base64url
+ *  text), and the id it acknowledges it under: SHA-256 of that text. */
+export const frameIdIn = (data) => sha256(typeof data === "string" ? data : td.decode(data));
+/** A frame written: a JWE as text, a TSP frame as bytes, named by SHA-256 of its base64url text. */
+export const frameIdOut = (data) => sha256(typeof data === "string" ? data : b64uOf(new Uint8Array(data)));
+
+/** The session hands every DIDComm frame it opened to the recorder, with its raw text, before the stock handling. */
+class RecordingSession extends MediatorSession {
+  async _dispatchFrame(result, text) {
+    await this.onFrame?.(result, text);
+    return super._dispatchFrame(result, text);
+  }
+}
+/** One counter across all parties, so the logs of a case can be read in one order. */
+let seq = 0;
+export const now = () => performance.now();
+/** The last sequence number given out, across all parties. */
+export const currentSeq = () => seq;
+
+/**
+ * One identity at one mediator, and the recorder of everything that goes in and out of it:
+ * `log` is append-only; each entry { seq, t, kind, … }:
+ *   open / close (by: "us" | "socket")       the connection, as this side saw it
+ *   sent { via, docId?, predicted? }         what this side sent
+ *   tsp { from, qid, doc | text }            a TSP frame opened: the mediator's (doc) or a peer's (text)
+ *   unopened { from, qid, why }              a TSP frame that did not open
+ *   didcomm { from, qid, message }           a DIDComm message, any authenticated sender
+ *   error { stage, message }                 whatever the session reported
+ * Nothing is overwritten or dropped; a frame handed twice is logged twice.
+ */
+export class Party {
+  /** `fetch`, `WebSocket`: seams for the offline tests, passed to localTransport. */
+  constructor(name, id, mediatorDid, { origin, fetch, WebSocket: W } = {}) {
+    if (!origin) throw new Error("Party: the mediator's origin is required");
+    Object.assign(this, { name, id, mediatorDid, origin, log: [] });
+    // the socket's own record: every frame in and out, synchronously, before the library's
+    // first await (so its order and time are the wire's), and every HTTP request with its status
+    const tap = {
+      in: (data) => this.note({ kind: "in", qid: frameIdIn(data) }),
+      out: (data) => this.note({ kind: "out", qid: frameIdOut(data) }),
+      httpOut: (url, body) => this.note({ kind: "http-out", url, qid: body == null ? null : frameIdOut(body) }),
+      httpIn: (url, status) => this.note({ kind: "http-in", url, status }),
+    };
+    this.transport = localTransport(origin, { tap, ...(fetch ? { fetch } : {}), ...(W ? { WebSocket: W } : {}) });
+    this.peers = new Map();     // did → Ed25519 public key of a counterpart whose mail this party opens
+    this.medEd = keysOf(mediatorDid).edPub;
+  }
+  note(entry) { this.log.push({ seq: ++seq, t: now(), at: Date.now(), ...entry }); }
+  async login() {
+    this.auth = await authenticateToMediator({ mediatorDid: this.mediatorDid, clientDid: this.id.did, clientKid: this.id.xKid, clientX25519Private: this.id.xSecret, clientX25519Public: this.id.xPub, netPolicy: LOCAL_ONLY, fetch: this.transport.fetch });
+    return this;
+  }
+  async connect() {
+    if (!this.auth) await this.login();
+    this.session = new RecordingSession({
+      mediator: this.auth.mediator, mediatorJwt: this.auth.accessToken, netPolicy: LOCAL_ONLY, WebSocketImpl: this.transport.WebSocketImpl,
+      client: { did: this.id.did, kid: this.id.xKid, privateKey: this.id.xSecret, publicKey: this.id.xPub },
+      // every DID this bench knows resolves offline, so a foreign known sender's message opens too
+      resolveSender: async (did, skid) => { try { const k = keysOf(did); return k.xKid === skid ? { kid: skid, publicJwk: jwk.publicJwk("X25519", k.xPub) } : null; } catch { return null; } },
+      onTspFrame: (qb2) => this.tsp(qb2),
+      onError: (e, info) => this.note({ kind: "error", stage: info?.stage ?? "session", message: e?.message ?? String(e) }),
+      onClose: () => this.note({ kind: "close", by: "socket" }),
+      onMediatorMessage: () => {},
+    });
+    this.session.onFrame = async (result, text) => this.note({ kind: "didcomm", from: result.senderDid, qid: hex(await sha(te.encode(text))), message: result.message });
+    await this.session.connect();
+    this.note({ kind: "open" });
+    return this;
+  }
+  close() {
+    if (!this.session) return;
+    this.note({ kind: "close", by: "us" });
+    try { this.session.close(); } catch (e) { this.note({ kind: "error", stage: "close", message: e.message }); }
+    this.session = null;
+  }
+  /** A TSP frame: opened with the mediator's key or a known peer's; one that does not open is logged
+   *  and left queued (the throw withholds the acknowledgement). Exported for the offline test. */
+  async tsp(qb2) {
+    const text = b64uOf(qb2), qid = hex(await sha(te.encode(text)));
+    let from = "unknown";
+    try { from = decodeEnvelope(qb2).envelope.sender; } catch { /* unreadable */ }
+    const signPub = from === this.mediatorDid ? this.medEd : this.peers.get(from);
+    let got;
+    try {
+      if (!signPub) throw new Error("unknown sender");
+      got = await tspUnpack(qb2, { receiverDecryptionKey: this.id.xSecret, senderSigningKey: signPub });
+      if (got.receiver !== this.id.did || got.messageType !== "direct") throw new Error(`${got.messageType} for ${got.receiver}`);
+    } catch (e) { this.note({ kind: "unopened", from, qid, why: e.message }); throw e; }
+    const body = td.decode(got.payload);
+    if (from !== this.mediatorDid) return this.note({ kind: "tsp", from, qid, text: body });
+    let doc = null;
+    try { doc = JSON.parse(body); } catch { /* recorded as text */ }
+    this.note({ kind: "tsp", from, qid, ...(doc ? { doc } : { text: body }) });
+  }
+  /** Send a Trust Task document bare over TSP to the mediator; `sent` names the frame the socket
+   *  then records as `out`. */
+  async send(doc) {
+    const m = await tspPack(te.encode(JSON.stringify(doc)), this.id.did, this.mediatorDid, { senderSigningKey: this.id.edSecret, receiverEncryptionKey: this.auth.mediator.x25519Pub });
+    this.note({ kind: "sent", via: "tsp", docId: doc.id, docKey: docKey(doc), frame: frameIdOut(m.bytes) });
+    this.session.sendBinary(m.bytes);
+  }
+  /** Deposit `text` for `peerDid` as vti-wire.mjs does; the queue id is predicted from the inner bytes before the send
+   *  (`send: false` packs and predicts only; `resend` sends those bytes later). */
+  async deposit(peerDid, text, mode = "routed", { send = true } = {}) {
+    const addr = depositAddressing(mode, this.id.did, peerDid, this.mediatorDid);
+    const inner = await tspPack(te.encode(text), addr.inner.sender, addr.inner.receiver, { senderSigningKey: this.id.edSecret, receiverEncryptionKey: keysOf(peerDid).xPub });
+    const predicted = await queueIdOf(inner.bytes);
+    const out = mode === "routed"
+      ? (await packRouted(inner.bytes, [...addr.outer.route], addr.outer.sender, addr.outer.receiver, { senderSigningKey: this.id.edSecret, receiverEncryptionKey: this.auth.mediator.x25519Pub })).bytes
+      : inner.bytes;
+    if (send) this.resend(out, predicted);
+    return { predicted, innerHash: hex(await sha(inner.bytes)), outerBytes: out };
+  }
+  resend(bytes, predicted) { this.note({ kind: "sent", via: "deposit", predicted, frame: frameIdOut(bytes) }); this.session.sendBinary(bytes); }
+}
+
+/** wake_requests_total / wake_rings_total by outcome and messages_forwarded_total, read inside the container (the metrics endpoint answers 127.0.0.1 only). */
+export async function metrics(container, docker = (process.env.DOCKER ?? "docker").split(" ")) {
+  const { execFileSync } = await import("node:child_process");
+  const script = 'exec 3<>/dev/tcp/127.0.0.1/7037; printf "GET /mediator/v1/metrics HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n" >&3; cat <&3';
+  // the endpoint answers at most 5 requests a second (429 beyond): a reading that is not a 200
+  // is never taken for an empty one
+  let out = "";
+  for (let i = 0; ; i++) {
+    out = execFileSync(docker[0], [...docker.slice(1), "exec", container, "bash", "-c", script], { encoding: "utf8" });
+    if (/^HTTP\/1\.[01] 200/.test(out)) break;
+    if (i === 10) throw new Error(`metrics: ${out.split("\n")[0]}`);
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  const m = {};
+  for (const [, name, outcome, n] of out.matchAll(/^(wake_requests_total|wake_rings_total)\{outcome="([^"]+)"\} (\d+)/gm)) m[`${name === "wake_rings_total" ? "ring" : "req"}:${outcome}`] = Number(n);
+  for (const [, n] of out.matchAll(/^messages_forwarded_total (\d+)/gm)) m.forwarded = Number(n);
+  return m;
+}
+/** One integer from redis-cli: a reading that is not one is a failed reading, never an absence. */
+async function redisInt(container, args, docker) {
+  const { execFileSync } = await import("node:child_process");
+  try {
+    const out = execFileSync(docker[0], [...docker.slice(1), "exec", container, "redis-cli", "--no-raw", ...args], { encoding: "utf8" }).trim();
+    const m = /^\(integer\) (\d+)$/.exec(out);
+    return m ? Number(m[1]) : { failed: out.slice(0, 120) };
+  } catch (e) { return { failed: e.message.slice(0, 120) }; }
+}
+const DOCKER = () => (process.env.DOCKER ?? "docker").split(" ");
+/** The store's key for message `msgId` held for `toDid`: present, absent, or failed. */
+export async function stored(redisContainer, msgId, toDid, docker = DOCKER()) {
+  if (typeof msgId !== "string" || !/^[0-9a-f]{64}$/.test(msgId)) return { state: "failed", why: "not a queue id" };
+  const key = `MSG:${msgId}:${await didHash(toDid)}`;
+  const r = await redisInt(redisContainer, ["EXISTS", key], docker);
+  return { key, state: typeof r === "number" ? (r === 1 ? "present" : "absent") : "failed", ...(typeof r === "number" ? {} : { why: r.failed }) };
+}
+/** Wait until `fn()` gives something truthy, at most `timeoutMs`; its value, or null. */
+export async function until(fn, timeoutMs, everyMs = 20) {
+  for (const end = performance.now() + timeoutMs; ; await new Promise((r) => setTimeout(r, everyMs))) {
+    const v = await fn();
+    if (v) return v;
+    if (performance.now() >= end) return null;
+  }
+}
+/** What changed between two metric readings. */
+export const delta = (a, b) => Object.fromEntries(Object.keys(b).filter((k) => b[k] !== (a[k] ?? 0)).map((k) => [k, b[k] - (a[k] ?? 0)]));

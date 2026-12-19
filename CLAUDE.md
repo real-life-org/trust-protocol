@@ -6,7 +6,8 @@ section **"What This Repository Is"**, which states the nature of the work
 here: a public, openly licensed protocol specification and its reference
 library, whose Security and Privacy Considerations necessarily analyse
 attacks against the specification itself. Apart from the env-gated
-interoperability probes in `binding/`, nothing in this repository talks to
+interoperability probes in `binding/` (the wake test bench there runs only
+against the local test mediators), nothing in this repository talks to
 anyone else's systems.
 
 @AGENTS.md

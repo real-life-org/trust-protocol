@@ -1,0 +1,184 @@
+// wake-judge.mjs — the three statements of the wake bench that are judged (dev only). Pure:
+// it reads the parties' records (wake-kit Party.log) and the store readings, nothing else.
+//
+//   judgeQueueId   the queue id A predicted is the store's key for the message held for B
+//                  (MSG:<id>:<hash of B>), and B is handed the message under that id
+//   judgeRings     every DIDComm message the receiver was handed, at each arrival, passes the ring
+//                  checks (outer message and document) or, if of the pickup status type, the
+//                  status checks (checkStatus); every arrival was read. How many rings came is
+//                  not part of it: that is printed as an observation
+//   judgeOutcome   a request that was written to the socket once has exactly one answer, which
+//                  arrived after it and is the one expected (an answer document or a refusal code)
+//
+// Each gives pass, fail (an observation contradicts it) or open (evidence missing or ambiguous).
+// Everything else the bench sees (no ring for a wrong id, exactly one ring, accounts, HTTP
+// statuses, relays) is printed as an observation and never judged.
+import { checkDocument, checkRing, checkRefusal, show } from "./wake-check.mjs";
+import { didHash, docKey } from "./wake-kit.mjs";
+
+const PICKUP_STATUS = "https://didcomm.org/messagepickup/3.0/status";
+const STATUS_BODY = new Set(["recipient_did", "message_count", "total_bytes", "live_delivery", "longest_waited_seconds", "newest_received_time", "oldest_received_time"]);
+const verdict = (fails, opens, lines = []) => ({ status: fails.length ? "fail" : opens.length ? "open" : "pass", lines: [...fails, ...opens, ...lines] });
+const ingressOf = (log, qid) => log.filter((e) => e.kind === "in" && e.qid === qid);
+const READ = new Set(["tsp", "didcomm", "unopened", "error"]);
+
+/**
+ * The one pairing of arrivals and readings: the n-th reading of a frame belongs to its n-th
+ * arrival at the socket. `arrivalOf(e)` is a reading's own arrival (or none on record);
+ * `arrivalsOf(qid)` every arrival of a frame, read or not, for the rules that depend on time
+ * (a repeat is reported, but its arrival counts);
+ * `unread` lists the frames that came in more often than they were read, with `read` the number
+ * of readings (0: never read, its content unknown; more: the same bytes again, which the client
+ * library hands over only once for a TSP frame).
+ */
+export function pairing(log) {
+  const count = new Map(), arrival = new Map();
+  for (const e of log) {
+    if (!READ.has(e.kind) || e.qid === undefined) continue;
+    const n = count.get(e.qid) ?? 0;
+    count.set(e.qid, n + 1);
+    arrival.set(e, ingressOf(log, e.qid)[n] ?? null);
+  }
+  const unread = [];
+  for (const q of new Set(log.filter((x) => x.kind === "in").map((x) => x.qid))) {
+    const came = ingressOf(log, q).length, read = count.get(q) ?? 0;
+    if (came > read) unread.push({ qid: q, came, read });
+  }
+  return { arrivalOf: (e) => arrival.get(e) ?? null, arrivalsOf: (qid) => ingressOf(log, qid), unread };
+}
+/** Frames of a party that came in and were never read: their content is unknown, so a judgement that
+ *  rests on that party's record stays open. Repeats of bytes already read are only reported. */
+function unreadOpens(log, opens, lines) {
+  for (const u of pairing(log).unread) {
+    if (u.read === 0) opens.push(`frame ${u.qid.slice(0, 12)} came in ${u.came}× and was never read`);
+    else lines.push(`frame ${u.qid.slice(0, 12)} came in ${u.came}×, read ${u.read}× (the same bytes again)`);
+  }
+}
+
+/** Every document id that two different documents of the case carry, sent or received: different
+ *  by their canonical content (docKey), not by the frame or envelope they came in. The same
+ *  document again, in another envelope, is a repeat and no conflict. */
+export function reusedIds(logs) {
+  const byId = new Map();
+  const add = (id, key) => { if (typeof id === "string") byId.set(id, new Set([...(byId.get(id) ?? []), key])); };
+  for (const log of Object.values(logs)) for (const e of log) {
+    if (e.kind === "sent" && e.docId !== undefined) { add(e.docId, e.docKey); continue; }
+    const doc = e.kind === "tsp" ? e.doc : e.kind === "didcomm" ? e.message?.body : null;
+    if (doc && typeof doc === "object") add(doc.id, docKey(doc));
+  }
+  return new Set([...byId].filter(([, keys]) => keys.size > 1).map(([id]) => id));
+}
+
+/** The records as they are now: a judge never sees an entry written while it runs. */
+const snapshot = (log, logs) => ({ log: [...log], logs: Object.fromEntries(Object.entries(logs ?? {}).map(([n, l]) => [n, [...l]])) });
+
+export async function judgeQueueId({ readings, log: live, sender, recipient, predicted }) {
+  const { log } = snapshot(live);
+  const fails = [], opens = [];
+  const key = `MSG:${predicted}:${await didHash(recipient)}`;
+  if (readings.length !== 1) opens.push(`the store was read ${readings.length}× for the predicted id`);
+  else if (readings[0].state !== "present" && readings[0].state !== "absent") opens.push(`the store reading failed: ${show(readings[0].why)}`);
+  else if (readings[0].key !== key) fails.push(`the store reading is of ${show(readings[0].key)}, not ${key}`);
+  else if (readings[0].state === "absent") fails.push(`the store holds no ${key}`);
+  const handed = log.filter((e) => e.kind === "tsp" && e.from === sender);
+  const qids = [...new Set(handed.map((e) => e.qid))];
+  if (qids.some((q) => q !== predicted)) fails.push(`B was handed A's mail under ${show(qids)}, predicted ${predicted}`);
+  else if (qids.length === 0) opens.push("B was not seen handed A's mail");
+  else if (ingressOf(log, predicted).length === 0) opens.push("B's socket did not record the frame it read");
+  const lines = [];
+  unreadOpens(log, opens, lines);
+  return verdict(fails, opens, lines);
+}
+
+/** A pickup status as the mediator writes it (message_pickup.rs): from it, for this receiver, nothing else. */
+function checkStatus({ from, message }, { mediatorDid, receiverDid }) {
+  const why = [];
+  if (from !== mediatorDid) why.push("not sent by the mediator");
+  const body = message?.body;
+  if (!body || typeof body !== "object" || Array.isArray(body)) return [...why, "no body"];
+  for (const k of Object.keys(body)) if (!STATUS_BODY.has(k)) why.push(`status member ${show(k)}`);
+  if (body.recipient_did !== receiverDid) why.push("recipient_did");
+  if (typeof body.live_delivery !== "boolean") why.push("live_delivery");
+  return why;
+}
+
+export async function judgeRings({ log: live, logs: all, mediatorDid, receiverDid }) {
+  const { log, logs } = snapshot(live, all);
+  const fails = [], opens = [], lines = [];
+  const reused = reusedIds(logs);
+  const pairs = pairing(log);
+  for (const e of log.filter((x) => READ.has(x.kind))) {
+    if (e.kind !== "didcomm") { opens.push(`${e.kind} at the receiver: ${show(e.why ?? e.message)}`); continue; }
+    const arrived = pairs.arrivalOf(e);
+    if (!arrived) { opens.push(`message ${e.qid.slice(0, 12)} read without its frame on record`); continue; }
+    if (e.message?.type === PICKUP_STATUS) {
+      const why = checkStatus(e, { mediatorDid, receiverDid });
+      if (why.length) fails.push(`pickup status ${e.qid.slice(0, 12)}: ${why.join("; ")}`);
+      continue;
+    }
+    const why = await checkRing(e, { mediatorDid, receiverDid, arrived: Math.floor(arrived.at / 1000) });
+    if (reused.has(e.message?.body?.id)) why.push("its document id is used by another document");
+    if (why.length) fails.push(`ring ${show(e.message?.body?.id)}: ${why.join("; ")}`);
+  }
+  // a ring is checked at each arrival (its expiry depends on it), and every DIDComm arrival is
+  // read: any arrival without its reading is open, so no arrival escapes the expiry rule. Whether
+  // a ring came before or after a request is not part of this statement (it names no request):
+  // that is an observation
+  for (const u of pairs.unread) opens.push(`frame ${u.qid.slice(0, 12)} came in ${u.came}×, read ${u.read}×`);
+  return verdict(fails, opens, lines);
+}
+
+/** `want`: "uniform" (#response, {}), { set: boolean } (#response), or { refusal: code }. */
+export async function judgeOutcome({ log: live, logs: all, request, want, mediatorDid }) {
+  const { log, logs } = snapshot(live, all);
+  const fails = [], opens = [], lines = [];
+  // the verdict on an answer waits for every frame the requester was handed: one never read may be another answer
+  unreadOpens(log, opens, lines);
+  const sent = log.filter((e) => e.kind === "sent" && e.docId === request.id);
+  if (sent.length !== 1) return verdict(sent.length ? [`the request was sent ${sent.length}×`] : [], sent.length ? [] : ["the request was not seen sent"]);
+  const out = log.filter((e) => e.kind === "out" && e.qid === sent[0].frame);
+  if (out.length !== 1) return verdict(out.length > 1 ? [`its frame was written ${out.length}×`] : [], out.length ? [] : ["its frame was not seen written"]);
+  const answers = log.filter((e) => (e.kind === "tsp" && e.doc?.threadId === request.id) || (e.kind === "didcomm" && e.message?.pthid === request.id));
+  const distinct = [...new Map(answers.map((e) => [e.qid, e])).values()];
+  if (distinct.length === 0) return verdict([], [...opens, "no answer seen"], lines);
+  if (distinct.length > 1) return verdict([`${distinct.length} different answers`], opens, lines);
+  const [a] = distinct;
+  // every arrival of the answer's frame counts, a repeat of the same bytes too: any of them before
+  // the request was written is a contradiction
+  const arrivals = pairing(log).arrivalsOf(a.qid), arrived = arrivals[0];
+  if (!arrived) opens.push("the answer's frame is not on record");
+  else if (arrivals.some((x) => x.seq < out[0].seq)) fails.push("the answer arrived before the request was written");
+  if (reusedIds(logs).has(a.doc?.id ?? a.message?.id)) fails.push("the answer's id is used by another document");
+  if (want.refusal) {
+    if (a.kind !== "didcomm") fails.push(`answered, expected the refusal ${want.refusal}`);
+    else {
+      const why = checkRefusal(a, { mediatorDid, pthid: request.id });
+      if (a.message?.body?.code !== want.refusal) why.push(`code ${show(a.message?.body?.code)}`);
+      if (why.length) fails.push(why.join("; "));
+    }
+  } else if (a.kind !== "tsp" || !a.doc) fails.push(`refused (${show(a.message?.body?.code)}), expected an answer`);
+  else {
+    const task = want === "uniform" ? "request" : "set";
+    const why = await checkDocument(a.doc, { task, answer: true, issuer: mediatorDid, recipient: request.issuer, threadId: request.id });
+    if (task === "set" && a.doc.payload?.wakeCapable !== want.set) why.push(`wakeCapable ${show(a.doc.payload?.wakeCapable)}`);
+    if (why.length) fails.push(why.join("; "));
+  }
+  return verdict(fails, opens, [...lines, `answered ${(arrived ? arrived.t - out[0].t : NaN).toFixed(0)} ms after the write`]);
+}
+
+/**
+ * A case's statements, settled. `announced`: the names the case gave before it began;
+ * `judged`: Map name → verdict of those it reached; `error`: why it stopped, if it did. An
+ * announced statement it did not reach is open; one it judged without announcing fails.
+ */
+export function settle(announced, judged, error) {
+  const out = announced.map((name) => (judged.has(name) ? { name, ...judged.get(name) }
+    : { name, status: "open", lines: [error ? `the case did not finish: ${show(error)}` : "the case did not reach it"] }));
+  for (const [name, v] of judged) if (!announced.includes(name)) out.push({ name, ...v, status: "fail", lines: ["judged without being announced", ...v.lines] });
+  return out;
+}
+/** The run's tally and exit code: 1 on a fail, 3 on an open, 2 when nothing was judged, else 0. */
+export function summary(statuses) {
+  const n = (s) => statuses.filter((x) => x === s).length;
+  return { pass: n("pass"), fail: n("fail"), open: n("open"), exit: n("fail") ? 1 : n("open") ? 3 : statuses.length ? 0 : 2 };
+}
