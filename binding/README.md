@@ -269,8 +269,10 @@ devices that share a DID change places faster.
     (`e.p.api.inbox_fetch.limit`, `e.p.api.message_delete.limit`, each
     naming 100). With `start_id` set to the `receive_id` of the last
     message of the page before, pages of ten gave every waiting document
-    once, in the order of deposit, up to an empty page, with no message on
-    two pages and nothing released; a fetch without `start_id` afterwards
+    once, in the order of deposit, up to an empty page, with nothing
+    released (the entries are checked as they came, nothing removed: no
+    message twice on a page or on two pages; `paging.mjs`, tested in
+    `test/paging.test.mjs`); a fetch without `start_id` afterwards
     gave the first ten again. Released in lists of at most 100 (99
     documents in 25 to 77 ms), a count a second later was 0.
   - Of 120 documents handed to the sender's adapter, which held all as

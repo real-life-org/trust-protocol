@@ -56,6 +56,7 @@ import { authenticateToMediator, buildMessagesReceived, pack as didcommPack, jwk
 import { unpack as tspUnpack } from "@openvtc/vti-tsp-js";
 import { MediatorCarrierAdapter, readBindingEnvelope } from "../lib/dist/adapters/vti-mediator.js";
 import { createVtiWire, deriveWireIdentities, peerKeys } from "./vti-wire.mjs";
+import { tally } from "./paging.mjs";
 import { seedKeys } from "../lib/dist/keys-seed.js";
 import { jcs } from "../lib/dist/core.js";
 import { sha } from "../lib/dist/crypto.js";
@@ -562,27 +563,26 @@ try {
       : `no steady count within 30 s (last count ${waiting ?? "failed"}, ${lost} count(s) failed)`;
     const over = await A.fetch(100000);
     note(5, `the peer's adapter holds ${accepted} of ${COUNT} deposits as accepted; the mediator told it: ${toldText(B)}; ${settled}${lost && steady >= 10 ? ` (${lost} count(s) failed before that row)` : ""}. A fetch that asks for 100000: ${over.ok ? `status 200, ${over.items.length} message(s)` : `status ${over.status} (${over.why})`}`);
-    // page through with start_id, ten at a time, releasing nothing
-    const order = []; let start, pages = 0, repeats = 0, stopped = null;
+    // page through with start_id, ten at a time, releasing nothing; the pages are kept as they came
+    const raw = []; const known = new Set(); let start, stopped = null, ended = false;
     for (;;) {
       const f = await A.fetch(10, "DoNotDelete", start);
-      if (!f.ok) { stopped = `status ${f.status} (${f.why})`; break; }
-      pages++;
-      const fresh = f.items.filter((x) => !order.some((o) => o.id === x.id));
-      repeats += f.items.length - fresh.length;
-      if (!f.items.length) break;                           // an empty page ends the inbox
-      if (!fresh.length) { stopped = "a page of messages seen before"; break; }
-      order.push(...fresh);
+      if (!f.ok) { stopped = `a request failed: status ${f.status} (${f.why})`; break; }
+      raw.push(f.items);
+      if (!f.items.length) { ended = true; break; }        // an empty page ends the inbox
+      const fresh = f.items.some((x) => !known.has(x.id));
+      for (const x of f.items) known.add(x.id);
+      if (!fresh) { stopped = "a page that held only messages seen before, which is not the end of the inbox"; break; }
       start = f.items[f.items.length - 1].at;
-      if (pages > COUNT + 2) { stopped = "more pages than documents"; break; }
+      if (raw.length > COUNT + 2) { stopped = "more pages than documents"; break; }
     }
-    const index = order.map((x) => (x.payload ? docs.findIndex((d) => same(d, x.payload)) : -1));
-    const inOrder = order.length > 0 && index.every((v, i) => v !== -1 && (i === 0 || v > index[i - 1]));
     // what was read is said of the pages that were read; a paging that broke off reached no end
-    const read = `${pages} page(s) read${stopped ? `, then stopped (${stopped}): the end of the inbox was not reached` : ", the last one empty"}`;
+    const t = tally(raw, (x) => (x.payload ? docs.findIndex((d) => same(d, x.payload)) : -1));
+    const order = t.distinct;
+    const read = `${raw.length} page(s) read${ended ? ", the last one empty" : `, then stopped (${stopped}): the end of the inbox was not reached`}`;
     if (!order.length) note(5, `paging with start_id, ten at a time: ${read}; no message was read, so there is nothing to say of order, repeats or release`);
     else {
-      note(5, `paging with start_id (the receive_id of the last message of the page before), ten at a time, nothing released: ${read}; on them ${order.length} different message(s), ${index.filter((v) => v !== -1).length} of them deposited documents; all of them, in the order of deposit: ${inOrder ? "yes" : "no"}; messages that came on more than one of these pages: ${pages > 1 ? repeats : "one page gives nothing to compare"}`);
+      note(5, `paging with start_id (the receive_id of the last message of the page before), ten at a time, nothing released: ${read}; on them ${t.raw} entries, ${order.length} different message(s), ${order.length - t.foreign} of them deposited documents; entries whose message came earlier on the same page: ${t.withinPage}, on an earlier page: ${t.acrossPages}; the entries as they came, nothing removed, are deposited documents in the order of deposit, each once: ${t.inOrder ? "yes" : "no"}`);
       const plain = await A.fetch(10);
       const firsts = Math.min(10, order.length);
       note(5, `a fetch of ten without start_id afterwards: ${!plain.ok ? failed(plain) : `${plain.items.length} message(s); they are the first ${firsts} of the order above: ${plain.items.length === firsts && plain.items.every((x, i) => x.id === order[i].id) ? "yes" : "no"}`}`);
