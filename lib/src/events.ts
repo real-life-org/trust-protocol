@@ -101,6 +101,8 @@ export type HolderEvent = EventBase & (
    *  whether the counterpart acknowledged the document on that channel.
    *  Derived from the state before and after; nothing of it is stored, and
    *  each can change back */
+  | { type: 'own.assignment', device: string, act: string, digest?: string, stands: 'assigned' | 'waiting' | 'contradicted' | 'without-ground', bound: boolean, acknowledged: boolean }
+  /** the form of codec 13, as a journal of that codec holds it: one event per sent record */
   | { type: 'own.assignment', digest: string, record: string, stands: 'assigned' | 'waiting' | 'contradicted' | 'without-ground', bound: boolean, acknowledged: boolean }
   // ── shared-connect 0.1 (shared-connect-holder.ts): one enactment by its id (the link handle) ──
   /** the code this side shows is written: the inviter's link, under whose `did` it listens; or, after

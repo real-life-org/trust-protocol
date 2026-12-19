@@ -21,8 +21,33 @@
 // it stands by itself (form, community, signature, and for an admission
 // the founder), under its id: a rendering whose signature does not hold
 // takes no id. A record of a version this library does not read is kept
-// apart, in a budget of its own, and grounds nothing. The root is the
-// holder's own (`ownRootOf` of the snapshot); no caller names one.
+// apart, unchecked (`raw:<digest>`), in a budget of its own, and grounds
+// nothing. The root is the holder's own (`ownRootOf` of the snapshot); no
+// caller names one.
+//
+// Reading again. What a holder kept unchecked, a later library may read:
+// every `own.take` (one with nothing handed in too) checks the unchecked
+// pieces of a version it reads, before what is handed in:
+//   - no record after all (form, community, signature, founder): it leaves
+//     the stock, and the result says why. It was never a record; this is
+//     the one thing that ever leaves;
+//   - a record, and room: the original, unchanged, under its id, of the
+//     time of this act: for everything asked of the stock a record is of
+//     the time the holder first checked it, not of the time its bytes came
+//     (so an acknowledgement whose wait had passed by then stays passed,
+//     whether or not tick ran in between);
+//   - a record the stock holds already: the unchecked copy leaves;
+//   - a record, and the stock at a limit: it stays unchecked, the result
+//     names the limit;
+//   - the check itself could not be run: it stays unchecked.
+// A piece of a version still not read stays as it is.
+//
+// Records, statements, acts (own-log/record.ts). Records of both versions
+// stand in one stock and are judged together. `ownSent` has one row per
+// act of a device, with the statements made of it and under each the
+// records that say it, each with how it stands by itself; what a row says
+// of the document, the binding and the acknowledgement is of the one
+// statement assigned to the act, where there is one.
 //
 // The acknowledgement (receive.ts, the engine's `elsewhere`): where the
 // outbox holds an item under the acknowledged digest, that item decides
@@ -83,14 +108,14 @@ import type { Envelope } from '../delivery.js'
 import { jcs } from '../core.js'
 import { digestBytes } from '../crypto.js'
 import { sentChannel } from '../message/holder.js'
-import { OWN_LOG, envelopeHash, read, relate, standsAlone } from '../own-log/record.js'
-import type { OwnRecord, Verdict } from '../own-log/record.js'
+import { OWN_LOG, OWN_RECORD_BOUND, envelopeHash, read, relate, standsAlone } from '../own-log/record.js'
+import type { OwnRecord, Related, SentBody, Verdict } from '../own-log/record.js'
 import { ownRootOf } from '../own-log/root.js'
 
 export const OWN_COMMANDS = Object.freeze({ take: 'own.take' } as const)
 
-/** The stock's limits. `open`: records of a version this library does not
- *  read. `pending`: sent records whose admission is not in the stock.
+/** The stock's limits. `open`: pieces kept unchecked (of a version the
+ *  library that took them did not read). `pending`: sent records whose admission is not in the stock.
  *  `loose`: envelopes no sent record of the stock names. */
 export const OWN_LIMITS = Object.freeze({
   records: 128, recordsBytes: 512 * 1024,
@@ -118,7 +143,22 @@ export type TakeOutcome =
   | { outcome: 'invalid', why: string }
   /** not kept: the stock is at this limit; hand it in again later */
   | { outcome: 'full', limit: keyof typeof OWN_LIMITS }
-export interface TakeDetail { records: TakeOutcome[], envelopes: TakeOutcome[] }
+/** What became of one piece the stock held unchecked, of a version this
+ *  library reads (`raw`: the key it was held under). */
+export type RereadOutcome = { raw: string } & (
+  /** a record: now in the stock under its id */
+  | { outcome: 'kept', key: string }
+  /** a record the stock held already: the unchecked copy is gone */
+  | { outcome: 'duplicate', key: string }
+  /** no record: it left the stock */
+  | { outcome: 'invalid', why: string }
+  /** a record, and the stock is at this limit: it stays unchecked */
+  | { outcome: 'full', limit: keyof typeof OWN_LIMITS }
+  /** the check could not be run: it stays unchecked */
+  | { outcome: 'unchecked' })
+/** `records` and `envelopes`: one per thing handed in, in that order.
+ *  `reread`: one per unchecked piece of a version this library reads, by key. */
+export interface TakeDetail { records: TakeOutcome[], envelopes: TakeOutcome[], reread: RereadOutcome[] }
 
 const te = new TextEncoder()
 const bytesOf = (s: string): number => te.encode(s).length
@@ -168,12 +208,18 @@ export function ownRecordOf (raw: string): OwnRecord | null {
     return r.form === 'ok' && r.raw === raw ? r.record : null
   } catch { return null }
 }
-/** The version of a stored original of a version this library does not
- *  read, or null where the text is no such record in its canonical form. */
-export function unreadVersionOf (raw: string): string | null {
+/** The version of an original kept unchecked, or null where the text is
+ *  none: canonical JSON within the bound of a record, naming a version of
+ *  the profile's family other than 0.1 (a library that reads only 0.1 keeps
+ *  exactly these). Says nothing of whether this library reads the version:
+ *  the one reading of an unchecked piece, for the stock and for the codec
+ *  of every version. Never throws. */
+export function uncheckedVersionOf (raw: string): string | null {
   try {
-    const r = read(JSON.parse(raw))
-    return r.form === 'unsupported' && r.raw === raw ? r.v : null
+    const x: unknown = JSON.parse(raw)
+    if (x === null || typeof x !== 'object' || Array.isArray(x) || jcs(x) !== raw || bytesOf(raw) > OWN_RECORD_BOUND) return null
+    const v = (x as { v?: unknown }).v
+    return typeof v === 'string' && /^x-own-log\/\d+\.\d+$/.test(v) && v !== OWN_LOG ? v : null
   } catch { return null }
 }
 
@@ -196,7 +242,7 @@ function standingOf (records: OwnState['records']): Map<string, OwnRecord> {
  *  naming both (however that record stands). The stored records are never
  *  changed in place, so this is remembered by the object that holds them;
  *  nothing of it is stored. */
-interface Reading { standing: Map<string, OwnRecord>, rel: ReturnType<typeof relate>, names: Map<string, Millis>, admitted: boolean }
+interface Reading { standing: Map<string, OwnRecord>, rel: Related, names: Map<string, Millis>, admitted: boolean }
 const readings = new WeakMap<OwnState['records'], Reading>()
 const nameKey = (digest: string, rkid: string): string => jcs([digest, rkid])
 function readingOf (records: OwnState['records']): Reading {
@@ -216,14 +262,14 @@ function readingOf (records: OwnState['records']): Reading {
   return reading
 }
 
-/** What the stock binds a document to: the one sent record assigned to an
- *  act of an admitted device, with everything the counterpart's
- *  acknowledgement is judged on. */
-export interface OwnBinding { record: string, contactId: string, threadId: string, rkid: string, keyAgreement: string, envelope: Envelope, expiresAt: Millis }
+/** What the stock binds a document to: the one statement assigned to an
+ *  act of an admitted device (`records`: the grounded records that say it),
+ *  with everything the counterpart's acknowledgement is judged on. */
+export interface OwnBinding { device: string, act: string, records: string[], contactId: string, threadId: string, rkid: string, keyAgreement: string, envelope: Envelope, expiresAt: Millis }
 
 /** The bindings of a state, by document digest: a pure function of the
  *  stock and of the channels the holder holds. A document is bound where
- *  one sent record is assigned to it (own-log `relate`), its envelope is in
+ *  one statement is assigned to it (own-log `relate`), its envelope is in
  *  the stock under the hash the record names and sealed to the key it
  *  names, and the channel is one of the holder's (message `sentChannel`).
  *  A document adopted before codec 13 (`legacy`) is bound to no record.
@@ -238,7 +284,7 @@ export function ownBindings (state: Readonly<HolderState>): Map<string, OwnBindi
     if (env === undefined || env.rkid !== b.keyAgreement) continue
     const ch = sentChannel(state, { contactId: b.contactId, threadId: b.threadId, rkid: b.rkid, envelope: env })
     if (!ch.ok) continue
-    out.set(b.digest, { record: s.id, contactId: ch.contactId, threadId: b.threadId, rkid: b.rkid, keyAgreement: b.keyAgreement, envelope: env, expiresAt: b.expiresAt })
+    out.set(b.digest, { device: s.device, act: b.act, records: s.records, contactId: ch.contactId, threadId: b.threadId, rkid: b.rkid, keyAgreement: b.keyAgreement, envelope: env, expiresAt: b.expiresAt })
   }
   return out
 }
@@ -305,8 +351,12 @@ type PreparedRecord =
   | { kind: 'standing', key: string, raw: string, v: string, admit: boolean, parent: string | null }
   | { kind: 'open', key: string, raw: string, v: string }
   | { kind: 'invalid', why: string }
+type PreparedReread =
+  | { raw: string, text: string, kind: 'standing', key: string, v: string, admit: boolean, parent: string | null }
+  | { raw: string, text: string, kind: 'invalid', why: string }
+  | { raw: string, text: string, kind: 'unchecked' }
 type PreparedEnvelope = { kind: 'ok', hash: string, envelope: Envelope, bytes: number } | { kind: 'invalid', why: string }
-interface Prepared { records: PreparedRecord[], envelopes: PreparedEnvelope[] }
+interface Prepared { records: PreparedRecord[], envelopes: PreparedEnvelope[], reread: PreparedReread[] }
 
 const takeDef: CommandDef<TakeInput, Prepared | Refusal> = {
   human: false,
@@ -327,6 +377,19 @@ const takeDef: CommandDef<TakeInput, Prepared | Refusal> = {
       const { id, fault } = await standsAlone(root, x, S)
       outR.push(fault !== null ? { kind: 'invalid', why: fault.why } : { kind: 'standing', key: id, raw: x.raw, v: x.record.v, admit: x.record.kind === 'device.admit', parent: x.record.parents[0] ?? null })
     }
+    // what the stock holds unchecked and this library reads, by key: checked now
+    const reread: PreparedReread[] = []
+    for (const [key, s] of Object.entries(ctx.snapshot.own.records).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      if (!key.startsWith('raw:')) continue
+      let x: ReturnType<typeof read>
+      try { x = read(JSON.parse(s.raw)) } catch { x = { form: 'malformed' } }
+      if (x.form === 'unsupported') continue
+      if (x.form !== 'ok' || x.raw !== s.raw) { reread.push({ raw: key, text: s.raw, kind: 'invalid', why: x.form === 'ok' ? 'malformed' : x.form }); continue }
+      const { id, fault, checked } = await standsAlone(root, x, S)
+      reread.push(!checked ? { raw: key, text: s.raw, kind: 'unchecked' }
+        : fault !== null ? { raw: key, text: s.raw, kind: 'invalid', why: fault.why }
+          : { raw: key, text: s.raw, kind: 'standing', key: id, v: x.record.v, admit: x.record.kind === 'device.admit', parent: x.record.parents[0] ?? null })
+    }
     const outE: PreparedEnvelope[] = []
     for (const e of copies) {
       if (e === null) { outE.push({ kind: 'invalid', why: 'malformed' }); continue }
@@ -336,36 +399,64 @@ const takeDef: CommandDef<TakeInput, Prepared | Refusal> = {
       if (bytes > OWN_LIMITS.envelopeBytes) { outE.push({ kind: 'invalid', why: 'oversize' }); continue }
       outE.push({ kind: 'ok', hash: await envelopeHash(e, S), envelope: e, bytes })
     }
-    return { records: outR, envelopes: outE }
+    return { records: outR, envelopes: outE, reread }
   },
   apply (state, prepared, _input, when) {
     const p = prepared.value
     if ((p as Refusal).ok === false) return p as Refusal
-    const { records: inR, envelopes: inE } = p as Prepared
+    const { records: inR, envelopes: inE, reread: inU } = p as Prepared
     const own = state.own
-    // 1 — the stock takes what stands and fits; nothing leaves it. Admissions first: a sent
-    // record handed in with its admission is not one that waits for it
+    // 1 — the stock takes what stands and fits. What it held unchecked and now reads comes first,
+    // by key, then what is handed in; of both the admissions before the sent records: a sent
+    // record that comes with its admission is not one that waits for it
     const records: Record<string, OwnStored> = { ...own.records }
+    let touched = false
     const sizes = (open: boolean): { n: number, bytes: number } => {
       const of = Object.entries(records).filter(([k]) => k.startsWith('raw:') === open)
       return { n: of.length, bytes: of.reduce((a, [, s]) => a + bytesOf(s.raw), 0) }
     }
     const pending = (): number => [...standingOf(records)].filter(([, r]) => r.kind === 'message.sent' && !Object.hasOwn(records, r.parents[0])).length
-    const detail: TakeDetail = { records: new Array<TakeOutcome>(inR.length), envelopes: [] }
-    const order = [...inR.keys()].sort((a, b) => Number((inR[b] as { admit?: boolean }).admit === true) - Number((inR[a] as { admit?: boolean }).admit === true) || a - b)
-    for (const i of order) {
-      const r = inR[i]
+    /** the limit a record does not fit, or null */
+    const noRoom = (open: boolean, raw: string, waits: boolean): keyof typeof OWN_LIMITS | null => {
+      const now = sizes(open)
+      if (now.n >= (open ? OWN_LIMITS.open : OWN_LIMITS.records)) return open ? 'open' : 'records'
+      if (now.bytes + bytesOf(raw) > (open ? OWN_LIMITS.openBytes : OWN_LIMITS.recordsBytes)) return open ? 'openBytes' : 'recordsBytes'
+      return waits && pending() >= OWN_LIMITS.pending ? 'pending' : null
+    }
+    const detail: TakeDetail = { records: new Array<TakeOutcome>(inR.length), envelopes: [], reread: [] }
+    const rereadAt = new Map<number, RereadOutcome>()
+    const admitOf = (x: { admit?: boolean }): number => Number(x.admit === true)
+    const turns: Array<{ from: 'stock' | 'call', i: number, admit: number }> = [
+      ...inU.map((u, i) => ({ from: 'stock' as const, i, admit: admitOf(u as { admit?: boolean }) })),
+      ...inR.map((r, i) => ({ from: 'call' as const, i, admit: admitOf(r as { admit?: boolean }) })),
+    ]
+    turns.sort((a, b) => b.admit - a.admit || Number(a.from === 'call') - Number(b.from === 'call') || a.i - b.i)
+    for (const t of turns) {
+      if (t.from === 'stock') {
+        const u = inU[t.i]
+        // (prepared against the snapshot this is applied to; a piece that is not there as it was read is not touched)
+        if (!Object.hasOwn(records, u.raw) || records[u.raw].raw !== u.text) continue
+        if (u.kind === 'unchecked') { rereadAt.set(t.i, { raw: u.raw, outcome: 'unchecked' }); continue }
+        if (u.kind === 'invalid') { delete records[u.raw]; touched = true; rereadAt.set(t.i, { raw: u.raw, outcome: 'invalid', why: u.why }); continue }
+        if (Object.hasOwn(records, u.key)) { delete records[u.raw]; touched = true; rereadAt.set(t.i, { raw: u.raw, outcome: 'duplicate', key: u.key }); continue }
+        const limit = noRoom(false, u.text, !u.admit && u.parent !== null && !Object.hasOwn(records, u.parent))
+        if (limit !== null) { rereadAt.set(t.i, { raw: u.raw, outcome: 'full', limit }); continue }
+        delete records[u.raw]
+        records[u.key] = { raw: u.text, v: u.v, at: when }
+        touched = true
+        rereadAt.set(t.i, { raw: u.raw, outcome: 'kept', key: u.key })
+        continue
+      }
+      const i = t.i, r = inR[i]
       if (r.kind === 'invalid') { detail.records[i] = { outcome: 'invalid', why: r.why }; continue }
       if (Object.hasOwn(records, r.key)) { detail.records[i] = { outcome: 'duplicate', key: r.key }; continue }
-      const open = r.kind === 'open'
-      const now = sizes(open)
-      const [maxN, maxB] = open ? [OWN_LIMITS.open, OWN_LIMITS.openBytes] : [OWN_LIMITS.records, OWN_LIMITS.recordsBytes]
-      if (now.n >= maxN) { detail.records[i] = { outcome: 'full', limit: open ? 'open' : 'records' }; continue }
-      if (now.bytes + bytesOf(r.raw) > maxB) { detail.records[i] = { outcome: 'full', limit: open ? 'openBytes' : 'recordsBytes' }; continue }
-      if (r.kind === 'standing' && !r.admit && r.parent !== null && !Object.hasOwn(records, r.parent) && pending() >= OWN_LIMITS.pending) { detail.records[i] = { outcome: 'full', limit: 'pending' }; continue }
+      const limit = noRoom(r.kind === 'open', r.raw, r.kind === 'standing' && !r.admit && r.parent !== null && !Object.hasOwn(records, r.parent))
+      if (limit !== null) { detail.records[i] = { outcome: 'full', limit }; continue }
       records[r.key] = { raw: r.raw, v: r.v, at: when }
+      touched = true
       detail.records[i] = { outcome: 'kept', key: r.key }
     }
+    detail.reread = [...rereadAt].sort(([a], [b]) => a - b).map(([, o]) => o)
     const envelopes: OwnState['envelopes'] = { ...own.envelopes }
     let envBytes = Object.values(envelopes).reduce((a, e) => a + bytesOf(jcs(e.envelope)), 0)
     const namedHashes = (): Set<string> => new Set([...standingOf(records).values()].flatMap((r) => (r.kind === 'message.sent' ? [r.body.envelope] : [])))
@@ -377,85 +468,122 @@ const takeDef: CommandDef<TakeInput, Prepared | Refusal> = {
       const named = namedHashes()
       if (!named.has(e.hash) && Object.keys(envelopes).filter((h) => !named.has(h)).length >= OWN_LIMITS.loose) { detail.envelopes.push({ outcome: 'full', limit: 'loose' }); continue }
       envelopes[e.hash] = { envelope: e.envelope, at: when }
+      touched = true
       envBytes += e.bytes
       detail.envelopes.push({ outcome: 'kept', key: e.hash })
     }
-    const changed = Object.keys(records).length !== Object.keys(own.records).length || Object.keys(envelopes).length !== Object.keys(own.envelopes).length
-    // (what this changes for a sent record is said by `changed` below, run by the engine on the commit)
-    return { state: changed ? { ...state, own: { ...own, records, envelopes } } : state as HolderState, detail }
+    // (what this changes for an act is said by `changed` below, run by the engine on the commit)
+    return { state: touched ? { ...state, own: { ...own, records, envelopes } } : state as HolderState, detail }
   },
 }
 
+type Stands = 'assigned' | 'waiting' | 'contradicted' | 'without-ground'
 /** What the stock says of the messages the person's devices sent. */
 export interface OwnSentView {
-  devices: Array<{ device: string, deviceId: string, admit: string }>
+  /** the admitted devices; `admits`: the records of the one admission */
+  devices: Array<{ device: string, deviceId: string, admits: string[] }>
+  /** one row per act of a device a sent record of the stock names */
   sent: Array<{
-    record: string, device: string, act: string, contactId: string, digest: string
-    /** how the record stands among the others in the stock now */
-    stands: 'assigned' | 'waiting' | 'contradicted' | 'without-ground'
+    device: string
+    act: string
+    /** how the act stands in the stock now: one statement is assigned to
+     *  it; or none is grounded yet and a record waits for its parent; or
+     *  its grounded statements are contradicted (two of the act, or another
+     *  act's for the document); or no record of it has a ground */
+    stands: Stands
     why?: string
-    /** the original envelope is in the stock */
-    envelope: boolean
-    /** the stock binds the document to this record, on a channel this holder holds (ownBindings) */
-    bound: boolean
-    /** the counterpart acknowledged the document on the thread and channel of that binding */
-    acknowledged: boolean
+    /** of the statement the row speaks of: the one assigned to the act;
+     *  where none is, the act's only statement; absent where the act has
+     *  several statements and none is assigned */
+    contactId?: string
+    digest?: string
     /** the document's sender lifetime, as the sending device set it. This
      *  holder transports nothing of it and gives nothing up: past this time
      *  an unacknowledged message is one whose lifetime has passed */
-    expiresAt: Millis
+    expiresAt?: Millis
+    /** the original envelope of that statement is in the stock */
+    envelope: boolean
+    /** the stock binds the document to this act, on a channel this holder holds (ownBindings) */
+    bound: boolean
+    /** the counterpart acknowledged the document on the thread and channel of that binding */
+    acknowledged: boolean
+    /** everything said of the act: each statement with the records that say it, and how each record stands by itself */
+    statements: Array<{
+      body: SentBody
+      envelope: boolean
+      records: Array<{ id: string, v: string, parent: string, stands: Stands, why?: string }>
+    }>
   }>
   /** documents adopted before codec 13, with the status of the outbox item while it stands: no record is matched to them */
   legacy: Array<{ digest: string, status: OutboxStatus | null }>
-  /** records of a version this library does not read: kept, grounding nothing */
+  /** pieces kept unchecked: grounding nothing */
   unread: number
+  /** those pieces by the version they name; a version this library reads is read by the next `takeOwn` */
+  unreadVersions: Record<string, number>
 }
 
+const standsOf = (v: Verdict): Stands => v.status === 'valid' ? 'assigned' : v.status === 'held' ? 'waiting' : v.status === 'conflict' ? 'contradicted' : 'without-ground'
+
 export function ownSentView (state: Readonly<HolderState>): OwnSentView {
-  const { standing, rel: { verdicts, devices }, names } = readingOf(state.own.records)
+  const { standing, rel: { verdicts, devices, acts }, names } = readingOf(state.own.records)
   const bindings = ownBindings(state)
   const facts = Object.values(state.own.acks).filter((f) => named(f, names))
-  const standsOf = (v: Verdict): OwnSentView['sent'][number]['stands'] => v.status === 'valid' ? 'assigned' : v.status === 'held' ? 'waiting' : v.status === 'conflict' ? 'contradicted' : 'without-ground'
   const sent: OwnSentView['sent'] = []
-  for (const [id, r] of standing) {
-    if (r.kind !== 'message.sent') continue
-    const v = verdicts.get(id)!
-    const b = r.body
-    const bind = bindings.get(b.digest)
-    const bound = bind !== undefined && bind.record === id
+  for (const a of acts) {
+    const one = a.statements.find((st) => st.assigned) ?? (a.statements.length === 1 ? a.statements[0] : undefined)
+    const grounded = a.statements.filter((st) => st.grounded.length > 0)
+    const each = a.statements.flatMap((st) => st.records.map((id) => verdicts.get(id)!))
+    // the act: assigned by one statement; else contradicted where a statement is grounded; else
+    // waiting where a record waits; else without a ground
+    const verdict: Verdict = grounded.some((st) => st.assigned) ? { status: 'valid' }
+      : grounded.length > 0 ? verdicts.get(grounded[0].grounded[0])!
+        : each.find((v) => v.status === 'held') ?? each[0]
+    const b = one?.body
+    const bind = b === undefined ? undefined : bindings.get(b.digest)
+    const bound = bind !== undefined && bind.device === a.device && bind.act === a.act
     // (the one order the header leaves out: a document of this holder's own outbox, delivered on that channel)
-    const item = Object.hasOwn(state.outbox, b.digest) ? state.outbox[b.digest] : undefined
-    const mine = item !== undefined && item.adopted !== true && triasOf(item) === 'delivered' && item.threadId === b.threadId && item.recipient.rkid === b.rkid && item.recipient.keyAgreement === b.keyAgreement
+    const item = b !== undefined && Object.hasOwn(state.outbox, b.digest) ? state.outbox[b.digest] : undefined
+    const mine = item !== undefined && b !== undefined && item.adopted !== true && triasOf(item) === 'delivered' && item.threadId === b.threadId && item.recipient.rkid === b.rkid && item.recipient.keyAgreement === b.keyAgreement
     sent.push({
-      record: id, device: r.signer, act: b.act, contactId: b.contactId, digest: b.digest,
-      stands: standsOf(v), ...('why' in v ? { why: v.why } : {}),
-      envelope: Object.hasOwn(state.own.envelopes, b.envelope),
+      device: a.device, act: a.act,
+      stands: standsOf(verdict), ...('why' in verdict ? { why: verdict.why } : {}),
+      ...(b !== undefined ? { contactId: b.contactId, digest: b.digest, expiresAt: b.expiresAt } : {}),
+      envelope: b !== undefined && Object.hasOwn(state.own.envelopes, b.envelope),
       bound,
-      acknowledged: bound && (mine || facts.some((k) => k.ref === b.digest && k.threadId === bind.threadId && k.rkid === bind.rkid && k.keyAgreement === bind.keyAgreement)),
-      expiresAt: b.expiresAt,
+      acknowledged: bound && (mine || facts.some((k) => k.ref === b!.digest && k.threadId === bind.threadId && k.rkid === bind.rkid && k.keyAgreement === bind.keyAgreement)),
+      statements: a.statements.map((st) => ({
+        body: st.body,
+        envelope: Object.hasOwn(state.own.envelopes, st.body.envelope),
+        records: st.records.map((id) => { const v = verdicts.get(id)!, r = standing.get(id)!; return { id, v: r.v, parent: r.parents[0], stands: standsOf(v), ...('why' in v ? { why: v.why } : {}) } }),
+      })),
     })
   }
-  sent.sort((x, y) => (x.record < y.record ? -1 : x.record > y.record ? 1 : 0))
+  const unreadVersions: Record<string, number> = {}
+  for (const [k, r] of Object.entries(state.own.records).sort(([x], [y]) => (x < y ? -1 : 1))) if (k.startsWith('raw:')) unreadVersions[r.v] = (unreadVersions[r.v] ?? 0) + 1
   return {
-    devices: Object.entries(devices).map(([device, d]) => ({ device, deviceId: d.deviceId, admit: d.admit })).sort((x, y) => (x.device < y.device ? -1 : 1)),
+    devices: Object.entries(devices).map(([device, d]) => ({ device, deviceId: d.deviceId, admits: d.admits })).sort((x, y) => (x.device < y.device ? -1 : 1)),
     sent,
     legacy: state.own.legacy.map((digest) => ({ digest, status: Object.hasOwn(state.outbox, digest) && state.outbox[digest].adopted === true ? triasOf(state.outbox[digest]) : null })),
     unread: Object.keys(state.own.records).filter((k) => k.startsWith('raw:')).length,
+    unreadVersions,
   }
 }
 
-/** What a commit changed for the sent records of the stock: one event per
- *  record that is new to the view or stands, is bound or is acknowledged
- *  otherwise than before (run by the engine on every commit that changes
- *  the stock, the contacts or the relationships). Nothing of it is stored. */
+/** What a commit changed for the acts the stock's sent records name: one
+ *  event per act that is new to the view or stands, is bound or is
+ *  acknowledged otherwise than before (run by the engine on every commit
+ *  that changes the stock, the contacts or the relationships). A further
+ *  record that says what one already said changes none of these and says
+ *  nothing. Nothing of it is stored. */
 function changed (before: Readonly<HolderState>, after: Readonly<HolderState>): EventDraft[] {
   if (Object.keys(after.own.records).length === 0) return []
-  const was = new Map(ownSentView(before).sent.map((r) => [r.record, r]))
+  const key = (r: { device: string, act: string }): string => jcs([r.device, r.act])
+  const was = new Map(ownSentView(before).sent.map((r) => [key(r), r]))
   const out: EventDraft[] = []
   for (const now of ownSentView(after).sent) {
-    const w = was.get(now.record)
+    const w = was.get(key(now))
     if (w !== undefined && w.stands === now.stands && w.bound === now.bound && w.acknowledged === now.acknowledged) continue
-    out.push({ type: 'own.assignment', digest: now.digest, record: now.record, stands: now.stands, bound: now.bound, acknowledged: now.acknowledged })
+    out.push({ type: 'own.assignment', device: now.device, act: now.act, ...(now.digest !== undefined ? { digest: now.digest } : {}), stands: now.stands, bound: now.bound, acknowledged: now.acknowledged })
   }
   return out
 }

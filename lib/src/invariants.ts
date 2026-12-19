@@ -1011,8 +1011,11 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
   // the own devices' stock holds facts: a record's bytes and an envelope stay as they came, and
   // none leaves; an acknowledgement stays as it came, and leaves only when it is not alive
   // (own/holder.ts: named by no sent record in time, its waiting over)
+  // (what the stock holds unchecked, under raw:, is no record yet: it leaves by own.take alone,
+  // which read it; where it was a record, its original is in the stock under an id afterwards)
   for (const [key, was] of Object.entries(before.own.records)) {
-    if (!Object.hasOwn(after.own.records, key) || jcs(after.own.records[key]) !== jcs(was)) v.push({ invariant: 'own', detail: `${key}: a record of the stock left it or changed` })
+    if (Object.hasOwn(after.own.records, key)) { if (jcs(after.own.records[key]) !== jcs(was)) v.push({ invariant: 'own', detail: `${key}: a record of the stock changed` }); continue }
+    if (!key.startsWith('raw:') || !(op.kind === 'act' && op.command === 'own.take')) v.push({ invariant: 'own', detail: `${key}: a record of the stock left it` })
   }
   for (const [key, was] of Object.entries(before.own.envelopes)) {
     if (!Object.hasOwn(after.own.envelopes, key) || jcs(after.own.envelopes[key]) !== jcs(was)) v.push({ invariant: 'own', detail: `${key}: an envelope of the stock left it or changed` })
