@@ -96,11 +96,12 @@ export type HolderEvent = EventBase & (
    *  of the relationship it arrived on */
   | { type: 'message.received', contactId: string, inboxId: string }
   /** the own devices' stock (own/holder.ts; experimental): what a commit
-   *  changed for one sent record: how it stands among the others, whether
-   *  the stock binds its document to it on a channel this holder holds, and
-   *  whether the counterpart acknowledged the document on that channel.
-   *  Derived from the state before and after; nothing of it is stored, and
-   *  each can change back */
+   *  changed for one act of a device (a row of `ownSent`): how the act
+   *  stands, whether the stock binds the document of its assigned statement
+   *  to it on a channel this holder holds, and whether the counterpart
+   *  acknowledged the document on that channel; `digest` where the row
+   *  speaks of one statement. Derived from the state before and after;
+   *  nothing of it is stored, and each can change back */
   | { type: 'own.assignment', device: string, act: string, digest?: string, stands: 'assigned' | 'waiting' | 'contradicted' | 'without-ground', bound: boolean, acknowledged: boolean }
   /** the form of codec 13, as a journal of that codec holds it: one event per sent record */
   | { type: 'own.assignment', digest: string, record: string, stands: 'assigned' | 'waiting' | 'contradicted' | 'without-ground', bound: boolean, acknowledged: boolean }

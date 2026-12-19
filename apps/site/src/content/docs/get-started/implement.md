@@ -57,11 +57,16 @@ per own receive key id, so what one counterpart acknowledges takes no room of
 another's. Three limits are stated: an acknowledgement that arrives before the
 stock holds an admission is refused; one that arrives when its channel is gone
 is refused, while one that came before stays a fact; and a document this
-holder sent itself is acknowledged through its own outbox item. `ownSent`
-shows what the stock says: per message whether it is bound and whether the
-counterpart acknowledged it. The event `own.assignment` says what a commit
-changed for one sent record, also where only the outbox changed (a delivery, a
-retention). The stock is part of the state from codec 13 on; codec 12 added
+holder sent itself is acknowledged through its own outbox item. The records
+are of the profile `x-own-log` in its version 0.1 or 0.2, which says the same
+in another encoding; the stock holds both, and two records that say the same
+are one statement. What a holder of 0.50.0 kept unchecked (a record of 0.2) is
+read by the next `takeOwn`, and counts from the time it was checked. `ownSent`
+shows what the stock says: one row per act of a device, whether it is bound
+and whether the counterpart acknowledged it, with the records under it. The
+event `own.assignment` says what a commit changed for one act, also where only
+the outbox changed (a delivery, a retention). The stock is part of the state
+from codec 13 on, and codec 14 holds records of both versions; codec 12 added
 the optional recognition register, which no act an app runs writes yet; a
 holder whose state carries it keeps it. The library still
 exchanges nothing between the two holders: the app carries the records.

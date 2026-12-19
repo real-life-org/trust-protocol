@@ -550,6 +550,7 @@
   "MIGRATIONS.10",
   "MIGRATIONS.11",
   "MIGRATIONS.12",
+  "MIGRATIONS.13",
   "MIGRATIONS.3",
   "MIGRATIONS.4",
   "MIGRATIONS.5",
@@ -572,6 +573,7 @@
   "VALIDATORS.11",
   "VALIDATORS.12",
   "VALIDATORS.13",
+  "VALIDATORS.14",
   "VALIDATORS.3",
   "VALIDATORS.4",
   "VALIDATORS.5",
@@ -761,6 +763,8 @@
  ],
  "./own-log": [
   "OWN_LOG",
+  "OWN_LOG_2",
+  "OWN_LOG_VERSIONS",
   "OWN_RECORD_BOUND",
   "envelopeHash",
   "formOf",
@@ -771,7 +775,8 @@
   "relate",
   "signRecord",
   "signingInput",
-  "standsAlone"
+  "standsAlone",
+  "wireOf"
  ],
  "./testing": [
   "InMemoryStore",
