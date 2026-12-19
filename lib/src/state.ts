@@ -679,16 +679,15 @@ export interface OutboxItem {
   /** the sender lifetime its type declares (Delivery RLTP-DEL-7020):
    *  from then on failed(task-expired), never handed out again (6110, 6115) */
   expiresAt?: Millis
-  /** the document was sealed and handed out by another device of the same
-   *  person; this holder holds it to judge the counterpart's
-   *  acknowledgement and never hands it out: resume does not re-emit it,
+  /** an item of a state written before codec 12: a document another device
+   *  of the same person sealed and handed out, held here to judge the
+   *  counterpart's acknowledgement. No such item is made any more (what the
+   *  own devices sent is in the stock, state.own, and nothing derived from
+   *  it is stored); those that exist stay until they are terminal and
+   *  retained, and are never handed out: resume does not re-emit one,
    *  pendingTransport and the answerable set do not name it, a report of it
-   *  is refused. It is given up as any item is (the horizon counts from
-   *  when it was adopted, so no earlier than the sending device gives it
-   *  up), and a valid acknowledgement makes it delivered, late after that.
-   *  Set when the item is filed and never changed on it. One that the own
-   *  devices' stock grounds leaves the outbox when that ground is gone
-   *  (own/holder.ts). */
+   *  is refused. It is given up as any item is, and a valid acknowledgement
+   *  makes it delivered, late after that. */
   adopted?: true
 }
 
@@ -954,29 +953,27 @@ export function heldOf (item: Readonly<OutboxItem>): boolean {
  *  nothing. */
 export interface OwnStored { raw: string, v: string, at: Millis }
 /** A verified acknowledgement of the counterpart for a document this
- *  holder had adopted from the stock: the fact stays, whatever becomes of
- *  the assignment of that document to an act. By the acknowledgement's
- *  digest. It names what it was judged on: the document (`ref`), the
- *  thread, the own receive key id, the issuer, the counterpart key and the
- *  form of its proof, and it keeps the document itself. */
-export interface OwnAck { ref: string, threadId: string, rkid: string, issuer: string, keyAgreement: string, form: 'mac' | 'signed', at: Millis, doc: JsonObject }
-/** Why an adopted outbox item stands, by the document's digest: the sent
- *  record of the stock it was adopted for, or `legacy`: adopted before the
- *  holder kept a stock (codec 10, 11), with no record, and never matched to
- *  one. Every adopted outbox item has an entry. An entry of a record whose
- *  outbox item is gone says the holder finished with that document (it
- *  retained the terminal item away): it is not filed again while that
- *  record grounds it. An adoption that loses its ground loses its entry. */
-export type OwnAdoption = { record: string } | { legacy: true }
+ *  holder has no outbox item of: a fact, by the acknowledgement's digest.
+ *  It names what it was judged on: the document (`ref`), the thread, the
+ *  own receive key id it arrived on, the issuer, the counterpart key of
+ *  that tuple and the form of its proof, and it keeps the document itself.
+ *  Which sent record it speaks of is asked of the stock each time
+ *  (own/holder.ts); nothing here says. */
+export interface OwnAck { ref: string, threadId: string, rkid: string, issuer: string, keyAgreement: string, form: 'mac', at: Millis, doc: JsonObject }
 /** The stock: records and original envelopes (by `envelopeHash`) stay as
- *  they came; nothing here is a judgement. How the records stand to each
- *  other, and which document is bound to which act, is derived from the
- *  stock whenever it is asked (own-log `relate`, own/holder.ts `ownBindings`). */
+ *  they came, and the acknowledgements are facts; nothing here is a
+ *  judgement, and nothing derived is stored. How the records stand to each
+ *  other, which document is bound to which act, and whether it was
+ *  acknowledged, is derived from the stock whenever it is asked (own-log
+ *  `relate`, own/holder.ts `ownBindings`, `ownSentView`). `legacy`: the
+ *  digests of the outbox items adopted before codec 12 (OutboxItem.adopted),
+ *  sorted; no record is ever bound to one of them, also after its item is
+ *  gone. */
 export interface OwnState {
   records: Record<string, OwnStored>
   envelopes: Record<string, { envelope: Envelope, at: Millis }>
   acks: Record<string, OwnAck>
-  adoptions: Record<string, OwnAdoption>
+  legacy: string[]
 }
 
 /** Whether an adopted item (OutboxItem.adopted) stands as one can: it was
@@ -1019,7 +1016,7 @@ export function emptyState (codec: number): HolderState {
     encounter: { challenges: {}, records: {}, introductions: {}, offers: {}, designators: {}, declarations: {} },
     sharedConnect: { enactments: {} },
     logins: { services: {} },
-    own: { records: {}, envelopes: {}, acks: {}, adoptions: {} },
+    own: { records: {}, envelopes: {}, acks: {}, legacy: [] },
     joining: { preludes: {}, invites: {}, surfaced: [], declined: [] },
     messages: { blocked: [], rates: {}, ready: [], records: {}, inbox: {} },
   }

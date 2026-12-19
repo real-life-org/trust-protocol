@@ -217,12 +217,15 @@ const takeDef = {
         return { state: { ...state, messages: { ...state.messages, inbox } } };
     },
 };
-/** The channel of a message sent elsewhere, in this holder's state: the
- *  entry it was sent to, or why this holder holds no such channel. The
- *  tuple with that receive key id must be one of the named entry (a
- *  relationship may stand behind two entries, and the message was sent to
- *  the one its tuple names, whichever tuple leads the relationship now),
- *  and the envelope sealed to that tuple's counterpart key. */
+/** The channel of a message another device of the same person sent, in
+ *  this holder's state: the entry it was sent to, or why this holder holds
+ *  no such channel. `rkid` is the own receive key id of the channel,
+ *  `envelope` the envelope as it was handed out. The tuple with that
+ *  receive key id must be one of the named entry (a relationship may stand
+ *  behind two entries, and the message was sent to the one its tuple names,
+ *  whichever tuple leads the relationship now), and the envelope sealed to
+ *  that tuple's counterpart key. Used by the own devices' stock
+ *  (own/holder.ts). */
 export function sentChannel(state, i) {
     if (!UUID4.test(i.threadId))
         return { ok: false, code: 'message-invalid' };
@@ -233,40 +236,6 @@ export function sentChannel(state, i) {
     if (!at || !c.relIds.includes(at.rel.id) || ![c.id, ...c.aliases].includes(at.tuple.entryId) || at.tuple.counterpartKeyAgreement !== i.envelope.rkid)
         return { ok: false, code: 'unknown-channel' };
     return { ok: true, contactId: c.id };
-}
-/** Whether, and as what, this holder can hold such a message: the one rule
- *  for it, used by the own devices' stock (own/holder.ts) and by nothing
- *  else; no command adopts a message on a caller's word. The channel must
- *  be one this holder holds for the contact: the tuple with that receive
- *  key id, a tuple of this entry (a relationship may stand behind two
- *  entries, and the message was sent to the one its tuple names, whichever
- *  tuple leads the relationship now), whose counterpart key the envelope is
- *  sealed to. The holder cannot open the envelope. Returns the draft to
- *  file, `held` where the same document is already adopted, or why not. */
-export function adoptable(state, i, when) {
-    const ch = sentChannel(state, i);
-    if (!ch.ok)
-        return ch;
-    const c = { id: ch.contactId };
-    if (Object.hasOwn(state.outbox, i.digest)) {
-        const held = state.outbox[i.digest];
-        if (held.adopted !== true)
-            return { ok: false, code: 'own-document' };
-        // the same document again: nothing changes; another under its digest is not taken
-        const same = held.type === MESSAGE_TYPE && held.recipient.contactId === c.id && held.threadId === i.threadId && held.recipient.rkid === i.rkid && held.recipient.keyAgreement === i.envelope.rkid && held.expiresAt === i.expiresAt
-            && held.envelope.epk === i.envelope.epk && held.envelope.nonce === i.envelope.nonce && held.envelope.ciphertext === i.envelope.ciphertext;
-        return same ? { ok: true, held: true } : { ok: false, code: 'message-invalid' };
-    }
-    if (i.expiresAt <= when)
-        return { ok: false, code: 'document-expired' };
-    return {
-        ok: true,
-        draft: {
-            digest: i.digest, type: MESSAGE_TYPE, threadId: i.threadId, expiresAt: i.expiresAt,
-            envelope: { rkid: i.envelope.rkid, epk: i.envelope.epk, nonce: i.envelope.nonce, ciphertext: i.envelope.ciphertext },
-            recipient: { contactId: c.id, rkid: i.rkid, keyAgreement: i.envelope.rkid },
-        },
-    };
 }
 /** The tuple a counterpart's document was accepted on is ready (5.1). */
 function markReady(state, doc, arr) {

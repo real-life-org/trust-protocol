@@ -25,4 +25,3 @@ export { introductionModule, INTRODUCTION_COMMANDS, OFFER_TYPE, ACK_DELAY } from
 // the root-derived carrier identities (Identity §7a.4, §13), for vectors and tests: a host takes
 // them from KeyProvider.carrierContext
 export { carrierPrincipal, carrierScopedIdentity, CARRIER_INFO_PREFIX, CONNECTION_INFO_PREFIX } from './carrier-identity.js';
-export { adoptable } from './message/holder.js';

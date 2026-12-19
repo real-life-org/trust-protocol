@@ -6,7 +6,7 @@
 // of these types and state.ts's HolderState against each other.
 import type { Json } from './core.js'
 
-/** NON-NORMATIVE. The stored state of an @real-life/trust-protocol holder at codec 12 (lib/src/codec.ts): the library's storage format, not a protocol artifact. lib/src/holder-state-v12.ts is generated from it (scripts/build-holder-state-types.mjs). Not expressible here and checked by the codec alone: a record's id equals its key (contacts, relationships, groups, duties, rotations, prompts, acts, roster, invitations, records, introductions, offers, challenges, the inbox), an envelope's rkid equals its recipient's keyAgreement, and a set of strings (joining.surfaced, joining.declined, messages.blocked, messages.ready, a tuple's candidates, a kept probe's blinded values) is sorted, a tuple's candidates do not name its own ownPairLabel, and an adopted outbox item has one of four histories (submitted; then delivered; or given up by the holder, failed with expired-by-adapter-policy or task-expired; then delivered late), and no act names it among the documents it issued; a contact's petname is as petnameOf keeps it (NFC, trimmed, no C0, C1 or bidi control characters). Of the own devices' stock (own), the codec alone checks that a record kept under an own: key is a record of the profile in its canonical form and of the version its v names, that a record kept under a raw: key is a record of another version of the profile in its canonical form and of the version its v names, that every adopted outbox item has its entry in adoptions, and that an entry naming a record names a stored sent record for that document. That a record's key is its id or the digest of its text, that an envelope's key is its hash, and the stock's limits (OWN_LIMITS) are kept by the act that fills it (own.take), not by the codec. A stored acknowledgement counts as sent exactly when it names why (sentBy), and only an unsent one may be held by the adapter (held); the schema states both, and that a due answer (answerDue) comes with its number (answers). */
+/** NON-NORMATIVE. The stored state of an @real-life/trust-protocol holder at codec 12 (lib/src/codec.ts): the library's storage format, not a protocol artifact. lib/src/holder-state-v12.ts is generated from it (scripts/build-holder-state-types.mjs). Not expressible here and checked by the codec alone: a record's id equals its key (contacts, relationships, groups, duties, rotations, prompts, acts, roster, invitations, records, introductions, offers, challenges, the inbox), an envelope's rkid equals its recipient's keyAgreement, and a set of strings (joining.surfaced, joining.declined, messages.blocked, messages.ready, a tuple's candidates, a kept probe's blinded values) is sorted, a tuple's candidates do not name its own ownPairLabel, and an adopted outbox item has one of four histories (submitted; then delivered; or given up by the holder, failed with expired-by-adapter-policy or task-expired; then delivered late), and no act names it among the documents it issued; a contact's petname is as petnameOf keeps it (NFC, trimmed, no C0, C1 or bidi control characters). Of the own devices' stock (own), the codec alone checks that a record kept under an own: key is a record of the profile in its canonical form and of the version its v names, that a record kept under a raw: key is a record of another version of the profile in its canonical form and of the version its v names, and that legacy is sorted, names no digest twice and names every adopted outbox item. That a record's key is its id or the digest of its text, that an envelope's key is its hash, and the stock's limits (OWN_LIMITS) are kept by the act that fills it (own.take), and that an acknowledgement's key is its digest and the limits of the acknowledgements (ACK_LIMITS) by the receive that keeps it, not by the codec. A stored acknowledgement counts as sent exactly when it names why (sentBy), and only an unsent one may be held by the adapter (held); the schema states both, and that a due answer (answerDue) comes with its number (answers). */
 export type HolderStateV12 = {
   codec: 12
   commitSeq: DecV12
@@ -144,7 +144,7 @@ export type HolderStateV12 = {
   logins: {
     services: Record<string, LoginServiceV12>
   }
-  /** EXPERIMENTAL. The stock of the person's own devices' records (own/holder.ts): records by id (or raw:<digest> for a version this library does not read), original envelopes by their hash, acknowledgements by their digest, and why each adopted outbox item stands. Nothing here is a judgement: how the records stand to each other, and which document is bound to which act, is derived from the stock. */
+  /** EXPERIMENTAL. The stock of the person's own devices' records (own/holder.ts): records by id (or raw:<digest> for a version this library does not read), original envelopes by their hash, the counterpart's acknowledgements of documents this holder has no outbox item of by their digest, and the digests of the outbox items adopted before codec 12 (legacy; no record is ever matched to one). Nothing here is a judgement and nothing derived is stored: how the records stand to each other, which document is bound to which act, and whether it was acknowledged, is derived from the stock each time it is asked. */
   own: {
     records: Record<string, OwnStoredV12>
     envelopes: Record<string, {
@@ -152,7 +152,7 @@ export type HolderStateV12 = {
       at: MillisV12
     }>
     acks: Record<string, OwnAckV12>
-    adoptions: Record<string, OwnAdoptionV12>
+    legacy: string[]
   }
 }
 
@@ -437,7 +437,7 @@ export type OutboxItemV12 = {
   nextAttemptAt?: MillisV12
   /** the sender lifetime its type declares (Delivery RLTP-DEL-7020) */
   expiresAt?: MillisV12
-  /** the document was sealed and handed out by another device of the same person; this holder holds it to judge the counterpart's acknowledgement and never hands it out (resume does not re-emit it, pendingTransport and the answerable set do not name it, a report of it is refused). It is given up as any item is (the horizon counts from when it was adopted), and a valid acknowledgement makes it delivered, late after that. Set when the item is filed and never changed on it; one that the own devices' stock grounds leaves the outbox when that ground is gone (own/holder.ts); an adopted item has attempt 1, no nextAttemptAt, and no accepted or awaiting-transport step */
+  /** an item of a state written before codec 12: a document another device of the same person sealed and handed out, held to judge the counterpart's acknowledgement and never handed out (resume does not re-emit it, pendingTransport and the answerable set do not name it, a report of it is refused). No such item is made any more; one that exists is given up as any item is, and a valid acknowledgement makes it delivered, late after that. Its digest is named in own.legacy; an adopted item has attempt 1, no nextAttemptAt, and no accepted or awaiting-transport step */
   adopted?: true
 }
 
@@ -767,8 +767,9 @@ export type EventV12 = ({
   actId?: string
   digest: string
   record: string
-  assigned: boolean
-  adopted: boolean
+  stands: "assigned" | "waiting" | "contradicted" | "without-ground"
+  bound: boolean
+  acknowledged: boolean
 }) | ({
   type: "group.joining"
   eventId: string
@@ -1107,21 +1108,14 @@ export type OwnStoredV12 = {
   at: MillisV12
 }
 
-/** a verified acknowledgement of the counterpart for a document this holder had adopted from the stock; the fact stays whatever becomes of the document's assignment to an act. It names what it was judged on (the document ref, the thread, the own receive key id, the issuer, the counterpart key, the form of its proof) and keeps the document itself */
+/** a verified acknowledgement of the counterpart for a document this holder has no outbox item of: a fact. It names what it was judged on (the document ref, the thread, the own receive key id it arrived on, the issuer, the counterpart key of that tuple, the form of its proof) and keeps the document itself; which sent record it speaks of is asked of the stock each time */
 export type OwnAckV12 = {
   ref: string
   threadId: string
   rkid: string
   issuer: string
   keyAgreement: string
-  form: "mac" | "signed"
+  form: "mac"
   at: MillisV12
   doc: { [k: string]: Json }
 }
-
-/** why an adopted outbox item stands, by the document's digest: the sent record of the stock it was adopted for, or legacy: adopted before the holder kept a stock (codec 10, 11), never matched to a record. An entry whose outbox item is gone says the holder finished with the document */
-export type OwnAdoptionV12 = ({
-  record: string
-}) | ({
-  legacy: true
-})

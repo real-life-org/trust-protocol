@@ -13,12 +13,13 @@
 //
 // Codec 12 is the format of 0.50.0: codec 11 plus the slice `own`, the
 // stock of the person's own devices' records (own/holder.ts): records as
-// they came, original envelopes, the acknowledgement facts, and why each
-// adopted outbox item stands (`adoptions`: its record, or `legacy`); and
-// the event `own.assignment`. Beyond the shape, the codec checks that the
-// stock reads and grounds its adoptions (ownStockReads). MIGRATIONS[11]
-// sets the version, adds the empty stock and marks every adopted outbox
-// item of codec 10 or 11 `legacy`; the item stays as it is. Its fixtures are
+// they came, original envelopes, the acknowledgement facts, and the
+// digests of the outbox items adopted before this codec (`legacy`); and
+// the event `own.assignment`. Nothing derived from the stock is stored.
+// Beyond the shape, the codec checks that the stock reads and names every
+// adopted outbox item (ownStockReads). MIGRATIONS[11] sets the version,
+// adds the empty stock and names every adopted outbox item of codec 10 or
+// 11 in `legacy`; the item stays as it is. Its fixtures are
 // lib/test/fixtures/state-v12*.json (test/fixtures/gen-state-v12.mjs);
 // those of codec 11 are kept as written and decode through the migration.
 //
@@ -106,12 +107,11 @@ export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.
   // codec 11: a contact and a shared-connect enactment may carry `petname`, the person's local name; the version alone
   10: (state: any) => ({ ...state, codec: 11 }),
   // codec 12: the stock of the own devices' records, empty on a migrated state. An adopted outbox
-  // item of codec 10 or 11 stays as it is and is marked as adopted before there was a stock
-  // (`legacy`): no record names it, and none is made up
+  // item of codec 10 or 11 stays as it is and is named in `legacy`: no record is ever matched to it
   11: (state: any) => ({
     ...state,
     codec: 12,
-    own: { records: {}, envelopes: {}, acks: {}, adoptions: Object.fromEntries(Object.entries(state.outbox as Record<string, any>).filter(([, it]) => it.adopted === true).map(([d]) => [d, { legacy: true }])) },
+    own: { records: {}, envelopes: {}, acks: {}, legacy: Object.entries(state.outbox as Record<string, any>).filter(([, it]) => it.adopted === true).map(([d]) => d).sort() },
   }),
   // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
   8: (state: any) => {
@@ -431,7 +431,7 @@ const EVENT_FIELDS: Record<HolderEventType, [Record<string, V>, Record<string, V
   'contact.renamed': [{ contactId: str }],
   'message.sent': [{ contactId: str, mid: str, digest: str }],
   'message.received': [{ contactId: str, inboxId: str }],
-  'own.assignment': [{ digest: str, record: str, assigned: bool, adopted: bool }],
+  'own.assignment': [{ digest: str, record: str, stands: lit('assigned', 'waiting', 'contradicted', 'without-ground'), bound: bool, acknowledged: bool }],
   'sharedconnect.shown': [{ id: str, link: str, did: str }],
   'sharedconnect.proposed': [{ id: str, did: str }],
   'sharedconnect.send': [{ id: str, to: str, docs: arr(anyObj) }],
@@ -596,8 +596,8 @@ const codecShape = (n: number): V => obj({
   ...(n >= 12 ? { own: obj({
     records: rec(obj({ raw: str, v: str, at: millis })),
     envelopes: rec(obj({ envelope, at: millis })),
-    acks: rec(obj({ ref: str, threadId: str, rkid: str, issuer: str, keyAgreement: str, form: lit('mac', 'signed'), at: millis, doc: anyObj })),
-    adoptions: rec((x, p) => { if (isObj(x) && Object.hasOwn(x, 'legacy')) obj({ legacy: lit(true) })(x, p); else obj({ record: str })(x, p) }),
+    acks: rec(obj({ ref: str, threadId: str, rkid: str, issuer: str, keyAgreement: str, form: lit('mac'), at: millis, doc: anyObj })),
+    legacy: arr(str),
   }) } : {}),
 })
 /** a non-empty array */
@@ -650,14 +650,13 @@ function adoptedNotJournaled (raw: unknown, path: string): void {
 /** codec 12: the own devices' stock reads. What it holds under a record id
  *  is a record of the profile in its canonical form, of the version it
  *  says; what it holds under `raw:` is JSON of another version of the
- *  profile. Every adopted outbox item has its entry in `adoptions`, and an
- *  entry that names a record names a sent record of the stock for that
- *  document. (That an id is the digest of its record, and a hash that of
- *  its envelope, is checked where they are written, own.take: the digest is
- *  asynchronous.) A stock that does not read is not loaded: nothing later
- *  has to guard it. */
+ *  profile. `legacy` is sorted, names nothing twice, and names every
+ *  adopted outbox item. (That an id is the digest of its record, a hash
+ *  that of its envelope, and a key of `acks` that of its document, is
+ *  checked where they are written: the digest is asynchronous.) A stock
+ *  that does not read is not loaded: nothing later has to guard it. */
 function ownStockReads (raw: unknown, path: string): void {
-  const s = raw as { outbox: Record<string, { adopted?: true }>, own: { records: Record<string, { raw: string, v: string }>, adoptions: Record<string, { record?: string, legacy?: true }> } }
+  const s = raw as { outbox: Record<string, { adopted?: true }>, own: { records: Record<string, { raw: string, v: string }>, legacy: string[] } }
   for (const [key, r] of Object.entries(s.own.records)) {
     const at = `${path}.own.records.${key}`
     if (key.startsWith('raw:')) {
@@ -665,13 +664,10 @@ function ownStockReads (raw: unknown, path: string): void {
     } else if (!key.startsWith('own:') || ownRecordOf(r.raw) === null) fail(`${at}.raw`, 'no record of the profile in its canonical form')
     else if (ownRecordOf(r.raw)!.v !== r.v) fail(`${at}.v`, 'not the version of the record')
   }
+  const l = s.own.legacy
+  for (let i = 1; i < l.length; i++) if (!(l[i - 1] < l[i])) fail(`${path}.own.legacy`, 'sorted, each digest once')
   for (const [d, it] of Object.entries(s.outbox)) {
-    if (it.adopted === true && !Object.hasOwn(s.own.adoptions, d)) fail(`${path}.own.adoptions`, `the adopted item ${d} has no entry`)
-  }
-  for (const [d, a] of Object.entries(s.own.adoptions)) {
-    if (a.record === undefined) continue
-    const r = Object.hasOwn(s.own.records, a.record) ? ownRecordOf(s.own.records[a.record].raw) : null
-    if (r === null || r.kind !== 'message.sent' || r.body.digest !== d) fail(`${path}.own.adoptions.${d}.record`, 'names no sent record of the stock for this document')
+    if (it.adopted === true && !l.includes(d)) fail(`${path}.own.legacy`, `the adopted item ${d} is not named`)
   }
 }
 export const VALIDATORS: Readonly<Record<number, StateValidator>> = Object.freeze({

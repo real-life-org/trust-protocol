@@ -2,8 +2,8 @@
 // it may change or go without a major version, and no application should
 // build on it yet. The private profile `x-own-log/0.1` (own-log/record.ts):
 // the records the devices of one person keep for each other and how a set
-// of them is judged. A holder keeps such records in its own stock and
-// adopts from it (Holder.takeOwn, own/holder.ts); nothing here adopts.
+// of them is judged. A holder keeps such records in its own stock
+// (Holder.takeOwn, own/holder.ts) and derives from it each time it is asked.
 export { OWN_LOG, OWN_RECORD_BOUND, signingInput, recordId, signRecord, envelopeHash, read, formOf, standsAlone, relate, judge } from './own-log/record.js'
 export type { AdmitBody, SentBody, OwnRecord, Unsigned, OwnRoot, Verdict, Judged, Read } from './own-log/record.js'
 export { ownRootOf } from './own-log/root.js'

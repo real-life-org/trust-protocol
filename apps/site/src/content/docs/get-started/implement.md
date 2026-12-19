@@ -41,17 +41,18 @@ a main device, linked devices and generated keys
 One experimental act concerns a second device, and no application should
 build on it yet: `takeOwn` hands a holder the signed records another holder
 over the same root seed keeps of its acts, and the envelopes it sent. The
-holder keeps what stands by itself in its stock and judges the whole stock
-anew each time. A message another device sent is adopted while the stock
-binds it to one act of an admitted device: the admission, the record of the
-act and the envelope are in the stock, the channel is one this holder holds
-for the contact, and the message's lifetime has not passed. The holder then
-judges the counterpart's acknowledgement of that message itself and hands
-nothing out for it, and `pendingTransport` never names it. An adoption whose
-ground is gone is withdrawn. An acknowledgement that arrives before the
-message is adopted is refused. `ownSent` shows what the stock says. The
-library still exchanges nothing between the two holders: the app carries the
-records.
+holder keeps what stands by itself in its stock and derives the rest anew
+each time it is asked. A message another device sent has no outbox item in
+this holder: the holder transports nothing of it and gives nothing up, and
+`pendingTransport` never names it. The stock binds the message to one act of
+an admitted device where the admission, the record of the act and the
+envelope are in the stock and the channel is one this holder holds for the
+contact. Once the stock holds an admission, the holder judges an
+acknowledgement of a document it has no outbox item of against the channel
+it arrived on and keeps it as a fact; before that, such an acknowledgement is
+refused. `ownSent` shows what the stock says: per message whether it is bound
+and whether the counterpart acknowledged it. The library still exchanges
+nothing between the two holders: the app carries the records.
 
 ```ts
 import { createHolder, seedKeys } from '@real-life/trust-protocol'

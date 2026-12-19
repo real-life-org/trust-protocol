@@ -1,30 +1,18 @@
 // own/holder — EXPERIMENTAL. The stock of the person's own devices' records
 // in the holder (state.own), and what follows from it.
 //
-// Three things are kept apart:
-//   1. a document and its original envelope are in the stock;
-//   2. the counterpart's verified acknowledgement of a document this holder
-//      had adopted is a fact (state.own.acks), whatever comes later;
-//   3. the stock as it stands binds the document to one act of an admitted
-//      device: one sent record, with its thread, its channel and its
-//      envelope (`ownBindings`).
-// (3) is derived, each time, from the whole stock: the records are kept as
-// they came, and nothing stored here is a judgement. The adopted outbox
-// item (state.ts OutboxItem.adopted) of a document is derived too, and the
-// one rule for it is the binding: an adopted item stands exactly while the
-// stock binds its document to the record it was adopted for, in every
-// member the acknowledgement is judged on (thread, own receive key id,
-// counterpart key, envelope, contact, lifetime). When the binding is gone,
-// or is another record's, or names another thread or channel, the item is
-// withdrawn, also where it was delivered; when a binding is there and no
-// item, one is filed, as delivered where the acknowledgement of exactly
-// that binding is held already. (1) and (2) stay throughout.
-//
-// Why an adopted item stands is written beside it (state.own.adoptions):
-// the record, or `legacy` for one adopted before there was a stock, which
-// no record is ever matched to. An entry whose item is gone says the holder
-// finished with the document (it retained the terminal item away): it is
-// not filed again while the same record grounds it.
+// The holder keeps facts only:
+//   1. the records of the own devices' log, as they came;
+//   2. the original envelopes of what those devices sent;
+//   3. the counterpart's verified acknowledgements of documents this holder
+//      has no outbox item of (state.own.acks).
+// Nothing derived from them is stored. What the stock binds a document to
+// (`ownBindings`: one sent record of an admitted device, with its thread,
+// its channel and its envelope), how the records stand to each other, and
+// whether a sent message was acknowledged (`ownSentView`), is asked of the
+// state each time: a pure function of the stock and of the channels the
+// holder holds at that moment. A message another device sent has no outbox
+// item here; this holder transports nothing of it and gives nothing up.
 //
 //   not human   own.take {records, envelopes}
 //
@@ -36,30 +24,45 @@
 // apart, in a budget of its own, and grounds nothing. The root is the
 // holder's own (`ownRootOf` of the snapshot); no caller names one.
 //
-// What is equal whatever the order in which the same pieces arrive, within
-// the limits: the stock, how its records stand to each other, the
-// bindings, and the adopted documents with what they are bound to. What is
-// not: events already given, times, and an acknowledgement that came while
-// no adopted item stood for its document (it is refused as before; holding
-// it back is the next part, and until then such an order ends without the
-// acknowledgement that another order has).
+// The acknowledgement (receive.ts, the engine's `elsewhere`): where the
+// outbox holds an item under the acknowledged digest, that item decides
+// alone, as ever. Where it holds none, and the stock holds an admission of
+// a device (one that stands by itself; before that the holder receives as
+// one without other devices does), a MAC-form acknowledgement is judged against the arrival tuple (issuer
+// its counterpart anchor, MAC under the channel key of the arrival rkid and
+// the tuple's counterpart key): it is a document of the counterpart
+// accepted on that tuple, whether or not a sent record names its document
+// yet. It is kept as a fact with what it was judged on, in the commit that
+// completes it; where it cannot be kept (ACK_LIMITS) nothing completes and
+// the receive answers failed(rate-limited): the carrier keeps it.
 //
-// Limits (OWN_LIMITS), stated and not yet measured against use. A piece
-// over a limit is not kept and says so in the result; the sender keeps its
-// copy. Nothing is dropped to make room. Sent records whose admission is
-// not in the stock, and envelopes no record names, have small budgets of
-// their own, so that what cannot be completed yet does not take the room
-// of what can.
-import type { CommandDef, EventDraft, HolderModule, OutboundDraft, Refusal } from '../engine.js'
-import type { HolderState, Millis, OwnAdoption, OwnStored, OwnState, OutboxItem, OutboxStatus } from '../state.js'
+// A fact is alive while a sent record of the stock names its document, the
+// record taken no later than ACK_LIMITS.unnamedMs after the fact; or, named
+// by none, until that time has passed. Only a fact alive counts, in the
+// view and in the limits; tick lets the others go. So when retention runs
+// changes nothing that can be asked.
+//
+// What is equal whatever the order in which the same pieces and the same
+// acknowledgements arrive, within the limits and the time above: the
+// stock, the facts, the bindings and the view. What is not: events already
+// given, and times. One order is left out: a document this holder sent
+// itself (an outbox item of its own under the digest) that a sent record of
+// another device also claims. While the item stands the acknowledgement is
+// the item's; the view counts a delivered item of that channel, but once it
+// is retained the delivery is no longer known here.
+//
+// Limits (OWN_LIMITS, ACK_LIMITS), stated and not yet measured against use.
+// A piece over a limit is not kept and says so in the result; the sender
+// keeps its copy. Nothing is dropped to make room. Sent records whose
+// admission is not in the stock, and envelopes no record names, have small
+// budgets of their own, so that what cannot be completed yet does not take
+// the room of what can.
+import type { CommandDef, ElsewhereAcks, EventDraft, HolderModule, Refusal } from '../engine.js'
+import type { HolderState, Millis, OwnAck, OwnStored, OwnState, OutboxStatus } from '../state.js'
 import { triasOf } from '../state.js'
 import type { Envelope } from '../delivery.js'
-import type { Arrival, ReceivedDocument } from '../receive.js'
-import { ACK_TYPE, ackProofForm } from '../ack.js'
-import { jcs, toU } from '../core.js'
-import type { JsonObject } from '../core.js'
+import { jcs } from '../core.js'
 import { digestBytes } from '../crypto.js'
-import { MESSAGE_TYPE } from '../message.js'
 import { sentChannel } from '../message/holder.js'
 import { OWN_LOG, envelopeHash, read, relate, standsAlone } from '../own-log/record.js'
 import type { OwnRecord, Verdict } from '../own-log/record.js'
@@ -79,6 +82,12 @@ export const OWN_LIMITS = Object.freeze({
   /** records, and envelopes, in one call */
   perCall: 64,
 })
+
+/** The limits of the acknowledgement facts. `perRef`: facts alive of one
+ *  document a sent record names. `unnamed`: facts alive, per own receive
+ *  key id, of documents no sent record names; `unnamedMs`: how long such a
+ *  fact waits for its record. */
+export const ACK_LIMITS = Object.freeze({ perRef: 8, unnamed: 8, unnamedMs: 30 * 24 * 60 * 60 * 1000 })
 
 export interface TakeInput { records?: readonly unknown[], envelopes?: readonly unknown[] }
 /** What became of one thing handed in. */
@@ -106,7 +115,8 @@ export function boundPieces (pieces: unknown): TakeInput | 'own-too-many' {
     if (!Array.isArray(x)) throw new TypeError('takeOwn needs {records?: unknown[], envelopes?: unknown[]}')
     if (x.length > OWN_LIMITS.perCall) return 'own-too-many'
     const out: unknown[] = []
-    for (let i = 0; i < x.length; i++) { try { out.push(JSON.parse(jcs(x[i] === undefined ? null : x[i]))) } catch { out.push(null) } }
+    // (each piece is read from the list once)
+    for (let i = 0; i < x.length; i++) { try { const piece: unknown = x[i]; out.push(JSON.parse(jcs(piece === undefined ? null : piece))) } catch { out.push(null) } }
     return out
   }
   if (p === null || typeof p !== 'object') throw new TypeError('takeOwn needs {records?: unknown[], envelopes?: unknown[]}')
@@ -168,11 +178,13 @@ export interface OwnBinding { record: string, contactId: string, threadId: strin
  *  one sent record is assigned to it (own-log `relate`), its envelope is in
  *  the stock under the hash the record names and sealed to the key it
  *  names, and the channel is one of the holder's (message `sentChannel`).
- *  The one rule for adopting, withdrawing, the view and the invariants. */
+ *  A document adopted before codec 12 (`legacy`) is bound to no record.
+ *  The one rule for the view and the events. */
 export function ownBindings (state: Readonly<HolderState>, own: OwnState = state.own): Map<string, OwnBinding> {
   const out = new Map<string, OwnBinding>()
   for (const s of relate(standingOf(own.records)).sent) {
     const b = s.body
+    if (own.legacy.includes(b.digest)) continue
     const env = Object.hasOwn(own.envelopes, b.envelope) ? own.envelopes[b.envelope].envelope : undefined
     if (env === undefined || env.rkid !== b.keyAgreement) continue
     const ch = sentChannel(state, { contactId: b.contactId, threadId: b.threadId, rkid: b.rkid, envelope: env })
@@ -182,27 +194,67 @@ export function ownBindings (state: Readonly<HolderState>, own: OwnState = state
   return out
 }
 
-/** Whether an adopted outbox item is the document of this binding, in every member. */
-const itemIs = (it: Readonly<OutboxItem>, b: OwnBinding): boolean =>
-  it.adopted === true && it.type === MESSAGE_TYPE && it.threadId === b.threadId && it.recipient.contactId === b.contactId && it.recipient.rkid === b.rkid && it.recipient.keyAgreement === b.keyAgreement
-  && it.expiresAt === b.expiresAt && it.envelope.rkid === b.envelope.rkid && it.envelope.epk === b.envelope.epk && it.envelope.nonce === b.envelope.nonce && it.envelope.ciphertext === b.envelope.ciphertext
-
-/** Where a state's adoptions do not stand on their ground (the invariant
- *  of the stock; empty for every state the holder writes): an adopted item
- *  without its entry; an adopted item of a record that the stock does not
- *  bind to that record now, or binds otherwise. */
-export function ownMisfits (state: Readonly<HolderState>): string[] {
-  const out: string[] = []
-  const bindings = ownBindings(state)
-  for (const [d, it] of Object.entries(state.outbox)) {
-    if (it.adopted !== true) continue
-    const a: OwnAdoption | undefined = Object.hasOwn(state.own.adoptions, d) ? state.own.adoptions[d] : undefined
-    if (a === undefined) { out.push(`${d}: an adopted item without its entry in the stock`); continue }
-    if ('legacy' in a) continue
-    const b = bindings.get(d)
-    if (b === undefined || b.record !== a.record || !itemIs(it, b)) out.push(`${d}: an adopted item the stock does not bind to its record`)
+/** Per document digest, when the stock first took a sent record naming it
+ *  (however that record stands). */
+function namedAt (records: OwnState['records']): Map<string, Millis> {
+  const out = new Map<string, Millis>()
+  for (const [key, r] of standingOf(records)) {
+    if (r.kind !== 'message.sent') continue
+    const at = records[key].at, was = out.get(r.body.digest)
+    if (was === undefined || at < was) out.set(r.body.digest, at)
   }
   return out
+}
+/** A fact a sent record names in time: it stays, and it counts. */
+const named = (f: Readonly<OwnAck>, names: ReadonlyMap<string, Millis>): boolean => {
+  const at = names.get(f.ref)
+  return at !== undefined && at <= f.at + ACK_LIMITS.unnamedMs
+}
+/** A fact no record names in time, still waiting for one at `when`. */
+const waiting = (f: Readonly<OwnAck>, names: ReadonlyMap<string, Millis>, when: Millis): boolean =>
+  !named(f, names) && f.at + ACK_LIMITS.unnamedMs >= when
+
+/** Whether a fact is alive at `when` in a stock (the header): the one rule
+ *  for the view, the limits, retention and the invariants. */
+export const ackAlive = (own: OwnState, f: Readonly<OwnAck>, when: Millis): boolean => {
+  const names = namedAt(own.records)
+  return named(f, names) || waiting(f, names, when)
+}
+
+/** The acknowledgements of documents this holder has no outbox item of
+ *  (engine.ts ElsewhereAcks). */
+const elsewhere: ElsewhereAcks = {
+  admits (state, ref) {
+    if (state.own.legacy.includes(ref)) return false
+    // (an admission that stands by itself, however it stands among the others: records never leave, so this never turns back)
+    for (const r of standingOf(state.own.records).values()) if (r.kind === 'device.admit') return true
+    return false
+  },
+  keep (state, fact, digest, when) {
+    const own = state.own
+    const names = namedAt(own.records)
+    const alive = Object.values(own.acks).filter((f) => named(f, names) || waiting(f, names, when))
+    // one alive that was judged on the same says the same: nothing new is kept (so also the same
+    // acknowledgement again, after its cache entry was retained: a fact is alive at least as long)
+    if (alive.some((f) => f.ref === fact.ref && f.threadId === fact.threadId && f.rkid === fact.rkid && f.keyAgreement === fact.keyAgreement && f.issuer === fact.issuer)) return { state: state as HolderState }
+    const isNamed = names.has(fact.ref)
+    const full = isNamed
+      ? alive.filter((f) => f.ref === fact.ref).length >= ACK_LIMITS.perRef
+      : alive.filter((f) => f.rkid === fact.rkid && !named(f, names)).length >= ACK_LIMITS.unnamed
+    if (full) return 'full'
+    return { state: { ...state, own: { ...own, acks: { ...own.acks, [digest]: { ...fact, form: 'mac', at: when } } } } }
+  },
+}
+
+/** tick: the facts that are not alive go (the header). */
+function retainAcks (state: Readonly<HolderState>, when: Millis): HolderState {
+  const names = namedAt(state.own.records)
+  const keep = Object.entries(state.own.acks).filter(([, f]) => named(f, names) || waiting(f, names, when))
+  return keep.length === Object.keys(state.own.acks).length ? state as HolderState : { ...state, own: { ...state.own, acks: Object.fromEntries(keep) } }
+}
+function ackDeadlines (state: Readonly<HolderState>): Millis[] {
+  const names = namedAt(state.own.records)
+  return Object.values(state.own.acks).filter((f) => !named(f, names)).map((f) => f.at + ACK_LIMITS.unnamedMs + 1)
 }
 
 type PreparedRecord =
@@ -284,87 +336,10 @@ const takeDef: CommandDef<TakeInput, Prepared | Refusal> = {
       envBytes += e.bytes
       detail.envelopes.push({ outcome: 'kept', key: e.hash })
     }
-    // 2 — the adoptions are brought to what the stock binds now (the one rule: ownBindings)
-    const stock: OwnState = { ...own, records, envelopes }
-    const bindings = ownBindings(state, stock)
-    const adoptions: Record<string, OwnAdoption> = { ...own.adoptions }
-    const unadopt: string[] = []
-    for (const [d, a] of Object.entries(own.adoptions)) {
-      if ('legacy' in a) continue
-      const b = bindings.get(d)
-      const it = Object.hasOwn(state.outbox, d) ? state.outbox[d] : undefined
-      // the entry stays while the same record grounds it, and its item, where there is one, is that binding's
-      if (b !== undefined && b.record === a.record && (it === undefined || itemIs(it, b))) continue
-      delete adoptions[d]
-      if (it !== undefined && it.adopted === true) unadopt.push(d)
-    }
-    const adopted: Array<OutboundDraft & { acknowledged?: true }> = []
-    const events: EventDraft[] = []
-    for (const [d, b] of bindings) {
-      // held or finished for this record, adopted before there was a stock, or a document of this holder's own
-      if (Object.hasOwn(adoptions, d) || (Object.hasOwn(state.outbox, d) && !unadopt.includes(d))) continue
-      if (b.expiresAt <= when) continue
-      const acknowledged = Object.values(own.acks).some((k) => k.ref === d && k.threadId === b.threadId && k.rkid === b.rkid && k.keyAgreement === b.keyAgreement)
-      adopted.push({
-        digest: d, type: MESSAGE_TYPE, threadId: b.threadId, expiresAt: b.expiresAt,
-        envelope: { rkid: b.envelope.rkid, epk: b.envelope.epk, nonce: b.envelope.nonce, ciphertext: b.envelope.ciphertext },
-        recipient: { contactId: b.contactId, rkid: b.rkid, keyAgreement: b.keyAgreement },
-        ...(acknowledged ? { acknowledged: true as const } : {}),
-      })
-      adoptions[d] = { record: b.record }
-      if (acknowledged) events.push({ type: 'delivery.status', digest: d, threadId: b.threadId, status: 'delivered', late: false })
-    }
-    // 3 — what changed for a sent record is said: whether the stock assigns its document, and whether an item stands for it
-    const standsBefore = standsNow(state, own, state.outbox, new Set()), standsAfter = standsNow(state, { ...stock, adoptions }, state.outbox, new Set(unadopt), new Set(adopted.map((x) => x.digest)))
-    for (const [id, now] of standsAfter) {
-      const was = standsBefore.get(id) ?? { digest: now.digest, assigned: false, adopted: false }
-      if (was.assigned !== now.assigned || was.adopted !== now.adopted) events.push({ type: 'own.assignment', digest: now.digest, record: id, assigned: now.assigned, adopted: now.adopted })
-    }
-    const changed = Object.keys(records).length !== Object.keys(own.records).length || Object.keys(envelopes).length !== Object.keys(own.envelopes).length || jcs(adoptions) !== jcs(own.adoptions)
-    return {
-      state: changed ? { ...state, own: { ...own, records, envelopes, adoptions } } : state as HolderState,
-      ...(adopted.length ? { adopted } : {}), ...(unadopt.length ? { unadopt } : {}), ...(events.length ? { events } : {}),
-      detail,
-    }
+    const changed = Object.keys(records).length !== Object.keys(own.records).length || Object.keys(envelopes).length !== Object.keys(own.envelopes).length
+    // (what this changes for a sent record is said by `changed` below, run by the engine on the commit)
+    return { state: changed ? { ...state, own: { ...own, records, envelopes } } : state as HolderState, detail }
   },
-}
-
-/** Per sent record of a stock: its document, whether the stock assigns it
- *  to an act, and whether an adopted item stands for it. */
-function standsNow (state: Readonly<HolderState>, own: OwnState, outbox: HolderState['outbox'], gone: ReadonlySet<string>, filed: ReadonlySet<string> = new Set()): Map<string, { digest: string, assigned: boolean, adopted: boolean }> {
-  const standing = standingOf(own.records)
-  const assigned = new Set(relate(standing).sent.map((s) => s.id))
-  const out = new Map<string, { digest: string, assigned: boolean, adopted: boolean }>()
-  for (const [id, r] of standing) {
-    if (r.kind !== 'message.sent') continue
-    const d = r.body.digest
-    const a = Object.hasOwn(own.adoptions, d) ? own.adoptions[d] : undefined
-    const mine = a !== undefined && 'record' in a && a.record === id
-    out.set(id, { digest: d, assigned: assigned.has(id), adopted: mine && (filed.has(d) || (Object.hasOwn(outbox, d) && outbox[d].adopted === true && !gone.has(d))) })
-  }
-  void state
-  return out
-}
-
-/** A verified acknowledgement of the counterpart for a document this
- *  holder adopted from the stock is kept as a fact, with what it was
- *  judged on (run by the engine for every accepted acknowledgement, in its
- *  transaction, after the item is delivered). One fact per document,
- *  thread and channel: a further acknowledgement of the same says nothing
- *  new, so the facts are bounded by the bindings the stock ever had. */
-function keepAck (state: Readonly<HolderState>, doc: ReceivedDocument, arrival: Arrival): HolderState {
-  if (doc.type !== ACK_TYPE) return state as HolderState
-  const given = (doc.payload as { ref?: unknown } | null)?.ref
-  const ref = toU(given) ?? (typeof given === 'string' ? given : null)
-  if (ref === null || !Object.hasOwn(state.outbox, ref) || !Object.hasOwn(state.own.adoptions, ref)) return state as HolderState
-  const it = state.outbox[ref], a = state.own.adoptions[ref]
-  if (it.adopted !== true || 'legacy' in a || Object.hasOwn(state.own.acks, arrival.digest)) return state as HolderState
-  const same = Object.values(state.own.acks).some((k) => k.ref === ref && k.threadId === it.threadId && k.rkid === it.recipient.rkid && k.keyAgreement === it.recipient.keyAgreement)
-  if (same) return state as HolderState
-  const form = ackProofForm(doc)
-  if (form === null) return state as HolderState
-  const fact = { ref, threadId: it.threadId, rkid: it.recipient.rkid, issuer: String(doc.issuer), keyAgreement: it.recipient.keyAgreement, form, at: arrival.when, doc: JSON.parse(jcs(doc)) as JsonObject }
-  return { ...state, own: { ...state.own, acks: { ...state.own.acks, [arrival.digest]: fact } } }
 }
 
 /** What the stock says of the messages the person's devices sent. */
@@ -377,13 +352,17 @@ export interface OwnSentView {
     why?: string
     /** the original envelope is in the stock */
     envelope: boolean
-    /** the holder's status of the document, where an item adopted for this record stands */
-    status: OutboxStatus | null
-    /** the counterpart acknowledged the document on the thread and channel this record names: a fact, whatever the assignment */
+    /** the stock binds the document to this record, on a channel this holder holds (ownBindings) */
+    bound: boolean
+    /** the counterpart acknowledged the document on the thread and channel of that binding */
     acknowledged: boolean
+    /** the document's sender lifetime, as the sending device set it. This
+     *  holder transports nothing of it and gives nothing up: past this time
+     *  an unacknowledged message is one whose lifetime has passed */
+    expiresAt: Millis
   }>
-  /** adopted outbox items from before there was a stock: no record is matched to them */
-  legacy: string[]
+  /** documents adopted before codec 12, with the status of the outbox item while it stands: no record is matched to them */
+  legacy: Array<{ digest: string, status: OutboxStatus | null }>
   /** records of a version this library does not read: kept, grounding nothing */
   unread: number
 }
@@ -391,29 +370,52 @@ export interface OwnSentView {
 export function ownSentView (state: Readonly<HolderState>): OwnSentView {
   const standing = standingOf(state.own.records)
   const { verdicts, devices } = relate(standing)
+  const bindings = ownBindings(state)
+  const names = namedAt(state.own.records)
+  const facts = Object.values(state.own.acks).filter((f) => named(f, names))
   const standsOf = (v: Verdict): OwnSentView['sent'][number]['stands'] => v.status === 'valid' ? 'assigned' : v.status === 'held' ? 'waiting' : v.status === 'conflict' ? 'contradicted' : 'without-ground'
   const sent: OwnSentView['sent'] = []
   for (const [id, r] of standing) {
     if (r.kind !== 'message.sent') continue
     const v = verdicts.get(id)!
     const b = r.body
-    const a = Object.hasOwn(state.own.adoptions, b.digest) ? state.own.adoptions[b.digest] : undefined
-    const item = a !== undefined && 'record' in a && a.record === id && Object.hasOwn(state.outbox, b.digest) && state.outbox[b.digest].adopted === true ? state.outbox[b.digest] : undefined
+    const bind = bindings.get(b.digest)
+    const bound = bind !== undefined && bind.record === id
+    // (the one order the header leaves out: a document of this holder's own outbox, delivered on that channel)
+    const item = Object.hasOwn(state.outbox, b.digest) ? state.outbox[b.digest] : undefined
+    const mine = item !== undefined && item.adopted !== true && triasOf(item) === 'delivered' && item.threadId === b.threadId && item.recipient.rkid === b.rkid && item.recipient.keyAgreement === b.keyAgreement
     sent.push({
       record: id, device: r.signer, act: b.act, contactId: b.contactId, digest: b.digest,
       stands: standsOf(v), ...('why' in v ? { why: v.why } : {}),
       envelope: Object.hasOwn(state.own.envelopes, b.envelope),
-      status: item ? triasOf(item) : null,
-      acknowledged: Object.values(state.own.acks).some((k) => k.ref === b.digest && k.threadId === b.threadId && k.rkid === b.rkid && k.keyAgreement === b.keyAgreement),
+      bound,
+      acknowledged: bound && (mine || facts.some((k) => k.ref === b.digest && k.threadId === bind.threadId && k.rkid === bind.rkid && k.keyAgreement === bind.keyAgreement)),
+      expiresAt: b.expiresAt,
     })
   }
   sent.sort((x, y) => (x.record < y.record ? -1 : x.record > y.record ? 1 : 0))
   return {
     devices: Object.entries(devices).map(([device, d]) => ({ device, deviceId: d.deviceId, admit: d.admit })).sort((x, y) => (x.device < y.device ? -1 : 1)),
     sent,
-    legacy: Object.entries(state.own.adoptions).filter(([, a]) => 'legacy' in a).map(([d]) => d).sort(),
+    legacy: state.own.legacy.map((digest) => ({ digest, status: Object.hasOwn(state.outbox, digest) && state.outbox[digest].adopted === true ? triasOf(state.outbox[digest]) : null })),
     unread: Object.keys(state.own.records).filter((k) => k.startsWith('raw:')).length,
   }
+}
+
+/** What a commit changed for the sent records of the stock: one event per
+ *  record that is new to the view or stands, is bound or is acknowledged
+ *  otherwise than before (run by the engine on every commit that changes
+ *  the stock, the contacts or the relationships). Nothing of it is stored. */
+function changed (before: Readonly<HolderState>, after: Readonly<HolderState>): EventDraft[] {
+  if (Object.keys(after.own.records).length === 0) return []
+  const was = new Map(ownSentView(before).sent.map((r) => [r.record, r]))
+  const out: EventDraft[] = []
+  for (const now of ownSentView(after).sent) {
+    const w = was.get(now.record)
+    if (w !== undefined && w.stands === now.stands && w.bound === now.bound && w.acknowledged === now.acknowledged) continue
+    out.push({ type: 'own.assignment', digest: now.digest, record: now.record, stands: now.stands, bound: now.bound, acknowledged: now.acknowledged })
+  }
+  return out
 }
 
 /** The own devices' module createHolder registers. */
@@ -421,7 +423,10 @@ export function ownModule (): HolderModule {
   return Object.freeze({
     name: 'own',
     commands: Object.freeze({ [OWN_COMMANDS.take]: takeDef }),
-    accepted: keepAck,
+    elsewhere,
+    changed,
+    retain: retainAcks,
+    deadlines: ackDeadlines,
   })
 }
 void OWN_LOG

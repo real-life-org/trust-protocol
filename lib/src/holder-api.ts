@@ -305,14 +305,13 @@ export interface Holder {
   takeMessages (ids: string[], opts: { when: Millis }): Promise<ActResult>
   /** EXPERIMENTAL (own devices; may change or go without a major
    *  version): hands the holder records of the profile x-own-log and
-   *  original envelopes, in any order and any number of times. The holder
-   *  keeps what stands by itself in its stock, judges the whole stock anew,
-   *  adopts every message a sent record of an admitted device names once
-   *  its envelope is there (it then judges the counterpart's
-   *  acknowledgement, and never hands anything out for it), and withdraws
-   *  an adoption whose ground is gone. `detail` says what became of each
-   *  thing handed in; events `own.assignment`. Refusals: no-community (the
-   *  holder founded no personal community), own-too-many; not human */
+   *  original envelopes of what the person's other devices sent, in any
+   *  order and any number of times. The holder keeps what stands by itself
+   *  and derives the rest each time it is asked (`ownSent`); it files no
+   *  outbox item and transports nothing of them. `detail` says what became
+   *  of each thing handed in; events `own.assignment`. Refusals:
+   *  no-community (the holder founded no personal community),
+   *  own-too-many; not human */
   takeOwn (pieces: { records?: readonly unknown[], envelopes?: readonly unknown[] }, opts: { when: Millis }): Promise<ActResult>
   /** EXPERIMENTAL: what the stock says of the messages the person's
    *  devices sent: per sent record its device, act and document, how the

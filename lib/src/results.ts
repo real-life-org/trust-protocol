@@ -62,12 +62,6 @@ export type ActError =
   | 'unknown-digest'
   /** own.take: more records or envelopes in one call than it takes */
   | 'own-too-many'
-  /** the own devices' stock: the channel a sent record names is not one this holder holds for the contact */
-  | 'unknown-channel'
-  /** the own devices' stock: this holder sent the document itself */
-  | 'own-document'
-  /** the own devices' stock: the document's sender lifetime has passed */
-  | 'document-expired'
   /** prompt.decide: no open prompt has this id */
   | 'unknown-prompt'
   /** prompt.decide: the prompt's expiresAt is not after when; tick removes it */
