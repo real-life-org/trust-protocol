@@ -476,7 +476,7 @@ const isHalt = (r) => r?.halt === true;
 const actResult = (r) => {
     if (isHalt(r))
         throw new Error('engine: an act does not halt');
-    return r.ok ? { ok: true, outbound: r.outbound, events: r.events, ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}) } : r;
+    return r.ok ? { ok: true, outbound: r.outbound, events: r.events, ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) } : r;
 };
 // ── the engine ─────────────────────────────────────────────────────────
 class HolderEngine {
@@ -500,6 +500,8 @@ class HolderEngine {
     #keepKeys;
     #retain;
     #accepted;
+    #changed;
+    #elsewhere;
     #deadlines;
     #builtins;
     #check;
@@ -611,6 +613,8 @@ class HolderEngine {
         const keepKeys = [];
         const retain = [];
         const accepted = [];
+        const changed = [];
+        let elsewhere = null;
         const deadlines = [];
         const names = new Set();
         for (const m of modules) {
@@ -701,6 +705,18 @@ class HolderEngine {
                     throw new TypeError(`deadlines (module ${m.name}) must be a function`);
                 deadlines.push(m.deadlines);
             }
+            if (m.changed !== undefined) {
+                if (typeof m.changed !== 'function')
+                    throw new TypeError(`changed (module ${m.name}) must be a function`);
+                changed.push(m.changed);
+            }
+            if (m.elsewhere !== undefined) {
+                if (typeof m.elsewhere?.admits !== 'function' || typeof m.elsewhere.keep !== 'function')
+                    throw new TypeError(`elsewhere (module ${m.name}) must be {admits, keep}`);
+                if (elsewhere !== null)
+                    throw new Error(`elsewhere is registered twice (module ${m.name})`);
+                elsewhere = m.elsewhere;
+            }
             if (m.accepted !== undefined) {
                 if (typeof m.accepted !== 'function')
                     throw new TypeError(`accepted (module ${m.name}) must be a function`);
@@ -722,6 +738,8 @@ class HolderEngine {
         this.#deadlines = Object.freeze(deadlines);
         this.#retain = Object.freeze(retain);
         this.#accepted = Object.freeze(accepted);
+        this.#changed = Object.freeze(changed);
+        this.#elsewhere = elsewhere;
         this.#builtins = Object.freeze({ tick: this.#tickDef(), resume: this.#resumeDef(), report: this.#reportDef(), receive: this.#receiveDef() });
         this.registry = Object.freeze({
             commands: Object.freeze([...commands.keys()]),
@@ -944,8 +962,11 @@ class HolderEngine {
                 return refusal;
             }
             const drafts = r.outbound ?? [];
-            const adopted = r.adopted ?? [];
-            const eventDrafts = r.events ?? [];
+            // what the commit changes in what a module derives (HolderModule.changed), said with it
+            const eventDrafts = [...(r.events ?? [])];
+            if (r.state.own !== state.own || r.state.contacts !== state.contacts || r.state.relationships !== state.relationships || r.state.outbox !== state.outbox)
+                for (const f of this.#changed)
+                    eventDrafts.push(...f(state, r.state));
             const newDuties = r.duties ?? [];
             const emit = r.emit ?? [];
             const release = r.release ?? [];
@@ -953,7 +974,7 @@ class HolderEngine {
             // work it opened or unblocked, the app's cue to call resume
             const wake = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, r.state, newDuties, at));
             const extra = { ...(wake !== undefined ? { nextDueAt: wake } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) };
-            if (!def.human && r.state === state && !r.renames?.length && at === state.lastWhen && !drafts.length && !adopted.length && !eventDrafts.length && !newDuties.length && !emit.length) {
+            if (!def.human && r.state === state && !r.renames?.length && at === state.lastWhen && !drafts.length && !eventDrafts.length && !newDuties.length && !emit.length) {
                 return { ok: true, outbound: [...release], events: [], ...extra };
             }
             const seq = inc(state.commitSeq);
@@ -971,20 +992,6 @@ class HolderEngine {
                     type: o.type, threadId: o.threadId, recipient: o.recipient, envelope: o.envelope, attempt: 1,
                     history: [{ status: 'submitted', at, attempt: 1 }], nextAttemptAt: dueAt(at, this.#policy.backoff(1)),
                     ...(life !== undefined ? { expiresAt: life } : {}),
-                };
-            }
-            // an adopted document: in the outbox from now on, as submitted once (by
-            // the device that sent it), with no retry time; never in `outbound`
-            for (const o of adopted) {
-                if (Object.hasOwn(outbox, o.digest))
-                    throw new Error(`engine: adopted ${o.digest} is already in the outbox`);
-                if (o.expiresAt !== undefined && (!Number.isSafeInteger(o.expiresAt) || o.expiresAt <= at))
-                    throw new Error(`engine: adopted ${o.digest} expires at ${o.expiresAt}, not after ${at}`);
-                outbox[o.digest] = {
-                    type: o.type, threadId: o.threadId, recipient: o.recipient, envelope: o.envelope, attempt: 1,
-                    history: [{ status: 'submitted', at, attempt: 1 }],
-                    ...(o.expiresAt !== undefined ? { expiresAt: o.expiresAt } : {}),
-                    adopted: true,
                 };
             }
             const duties = { ...r.state.duties };
@@ -1011,9 +1018,6 @@ class HolderEngine {
                     soon(outbox[o.digest].nextAttemptAt);
                     soon(notAfterOf(outbox[o.digest], this.#policy.horizonMs));
                 }
-                // an adopted document: its send deadline (it has no retry)
-                for (const o of adopted)
-                    soon(notAfterOf(outbox[o.digest], this.#policy.horizonMs));
             }
             const fullExtra = { ...(full !== undefined ? { nextDueAt: full } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) };
             if (this.#check) {
@@ -1633,9 +1637,10 @@ class HolderEngine {
         const acks = () => this.#acks;
         const acceptedHooks = () => this.#accepted;
         const policy = () => this.#policy;
+        const elsewhere = () => this.#elsewhere;
         return {
             human: false,
-            prepare: (ctx, env) => prepareReceive(ctx, env, tasks()),
+            prepare: (ctx, env) => prepareReceive(ctx, env, tasks(), elsewhere() ? (s, ref) => elsewhere().admits(s, ref) : null),
             apply(state, prepared, _env, when) {
                 const plan = prepared.value;
                 const cached = (ack) => ({ ack, expiresAt: Math.min(when + policy().retentionMs, Number.MAX_SAFE_INTEGER) });
@@ -1654,6 +1659,28 @@ class HolderEngine {
                         return { state: next, release: a ? [ackOutbound(a, a.attempt + 1)] : [], detail: { disposition: 'duplicate-known', digest: plan.digest } };
                     }
                     case 'ack': {
+                        if (plan.elsewhere !== undefined || !Object.hasOwn(state.outbox, plan.ref)) {
+                            // a document sent elsewhere (receive.ts): the module keeps the acknowledgement in
+                            // this commit, with the cache entry and the accepted hooks, or nothing completes
+                            const keeper = elsewhere();
+                            if (plan.elsewhere === undefined || keeper === null || Object.hasOwn(state.outbox, plan.ref))
+                                throw new Error('engine: the acknowledgement was judged against a state that is not this one');
+                            const kept = keeper.keep(state, {
+                                ref: plan.ref, threadId: plan.arrival.threadId, rkid: plan.arrival.rkid, issuer: plan.doc.issuer, keyAgreement: plan.elsewhere.keyAgreement,
+                            }, when);
+                            // it cannot be kept: no effect, no cache entry; the carrier keeps it (as a document beyond a bound, RLTP-DEL-5820)
+                            if (kept === 'full')
+                                return { halt: true, detail: { disposition: 'failed', reason: 'rate-limited', stage: 9, digest: plan.digest } };
+                            let next = kept.state;
+                            if (next.effects !== state.effects || next.outbox !== state.outbox)
+                                throw new Error('engine: keeping an acknowledgement wrote the effect cache or the outbox');
+                            for (const hook of acceptedHooks()) {
+                                next = hook(next, plan.doc, plan.arrival);
+                                if (next.effects !== state.effects)
+                                    throw new Error('engine: an accepted hook wrote the effect cache');
+                            }
+                            return { state: { ...next, effects: { ...next.effects, [plan.digest]: cached(null) } }, detail: { disposition: 'unique', digest: plan.digest, type: ACK_TYPE, ref: plan.ref } };
+                        }
                         // terminal: the sender-status update and its cache entry, no ack;
                         // the issuing module's ack handler runs in the same transaction
                         const m = markDelivered(state, plan.ref, when);

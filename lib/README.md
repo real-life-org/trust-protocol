@@ -235,16 +235,12 @@ anyway. The mark holds no history: where what was joined in has left
 again, it is the mark from before and the act runs. Not
 human: `receive`, `report`, `resume`, `tick`, `recover`, `takeMessages`,
 `syncGroups` (ask the group's members for the log when the app comes back
-online), and, experimental, `adoptSentMessage` (`message.adopt`: a message
-another device of the same person sealed and handed out is filed as an
-adopted outbox item, so that this holder judges the counterpart's
-acknowledgement of it in `deliveryStatus` and never hands anything out for
-it; the caller answers for the digest, the thread and the lifetime;
-refusals `message-invalid`, `unknown-contact`, `unknown-channel`,
-`own-document`, `document-expired`).
+online), and, experimental, `takeOwn` (`own.take`: records of the own
+devices and original envelopes go into the holder's stock, see
+[The own devices' records](#the-own-devices-records-experimental)).
 Reads: `contacts`, `contact`, `groups`, `pendingJoins`, `groupProvenance`,
 `profile`,
-`prompts`, `inbox`, `deliveryStatus`, `deviceKey`, `replay`, `snapshot`,
+`prompts`, `inbox`, `deliveryStatus`, `deviceKey`, `ownSent`, `replay`, `snapshot`,
 `subscribe`.
 
 **Who a member is.** `groups()` lists each group's members by member
@@ -350,6 +346,8 @@ journal, and acting anew is the human's decision. Custody:
   login signs with): the public key and a signing callback, the key stays inside. `service` is a
   `VerifiedService` from `./login` (the type is in the root export); anything else, and a
   deactivated service, is refused. See [The login's building blocks](#the-logins-building-blocks-experimental).
+- Experimental: the limits of the own devices' stock, `OWN_LIMITS` and `ACK_LIMITS`, and the types
+  `OwnSentView`, `TakeDetail`, `TakeOutcome`. See [The own devices' records](#the-own-devices-records-experimental).
 - The views: `ContactView` (with `sharedConnect`: the origin and class of a
   shared-connect contact, and `joined`: what the contact is made of, the mark a caller passes to a contact act as `ifJoined`), `GroupView`, `PromptView`, `ProfileView`,
   `InboxMessageView`, `DeliveryStatusView`, `SharedConnectView` and their parts.
@@ -451,8 +449,9 @@ if (checked.ok) {
 `x-own-log/0.1`: the records the devices of one person keep for each
 other in the log of the person's own community. It may change or go
 without a major version, and no application should build on it yet. The
-library exchanges nothing between two holders; this entry point judges
-records an application carries from one device to the other.
+library exchanges nothing between two holders; an application carries
+the records from one device to the other and hands them to the holder
+(`takeOwn`).
 
 - `device.admit`: the founding member of the personal community admits a
   device: its key, its key for agreement, an id and the pairing attempt.
@@ -470,7 +469,13 @@ records an application carries from one device to the other.
   `unsupported` (another version of the profile; the caller keeps what it
   was handed). It never throws. `signRecord` signs through a capability
   and returns only what `read` takes.
-- `judge(root, records)` is a pure function of the set: the same records
+- `standsAlone(root, read)` says whether one record stands by itself:
+  its community, its signature, and for an admission the founder; it
+  gives the record's id. `relate(standing)` says how the records that
+  stand by themselves stand to each other; synchronous, a function of the
+  set.
+- `judge(root, records)` reads, checks each record by itself and relates
+  them: a pure function of the set, the same records
   in any order give each the same verdict. `valid`; `held` (its parent is
   not in the set, or it is of another version of the profile);
   `conflict` (two admissions of one device id or key, two sent records of
@@ -480,22 +485,93 @@ records an application carries from one device to the other.
   `not-the-founder`, `unbound-writer`). A rendering whose signature does
   not hold takes nothing from one of the same id that stands. Nothing is
   remembered between calls: the whole stock goes in every time.
-- `adoptJudged(holder, root, records, envelopes, when)` judges and has
-  the holder adopt (`adoptSentMessage`) every sent record with an effect
-  whose envelope is at hand under the hash the record names; without the
-  envelope nothing is adopted. It returns `nextDueAt`, the earliest time
-  the holder named for what it adopted in the call: the application's
-  timer calls `tick` and `resume` then, as after every act, and an
-  adopted document without an acknowledgement is given up. The caller answers for the root (it is the
-  holder's own, `ownRootOf` of its state) and for handing in everything
-  it holds.
 
-With one seed on every device, every device can derive every device key
-and the founder's: a signature here attributes a record to a device and
-binds its fields to each other, and proves no exclusive possession. Two
-stated limits: a contradicting record that comes after the first had its
-effect adopts nothing more, and what the holder adopted before stays,
-also as delivered; and records handed in apart are judged apart.
+The holder keeps the own devices' records in its state (`state.own`,
+codec 13): the records as they came, the original envelopes, the
+counterpart's verified acknowledgements of documents the holder has no
+outbox item of, as facts, and the digests of the outbox items adopted
+before codec 13 (`legacy`). Nothing derived from the stock is stored.
+
+- `takeOwn({records, envelopes}, {when})` (`own.take`, not human) takes
+  records and envelopes in any order and any number of times. Each is
+  read once; a record is kept where it stands by itself, a record of
+  another version of the profile is kept apart and grounds nothing. The
+  root is the holder's own personal community (refused `no-community`
+  without one). `detail` says what became of each thing handed in
+  (`kept`, `duplicate`, `invalid` with its reason, `full` with the
+  limit).
+- A message another device of the person sent has no outbox item in this
+  holder: the holder transports nothing of it, gives nothing up, and
+  `resume`, `pendingTransport` and `report` do not know it. What the
+  stock says of it is derived each time it is asked, from the stock and
+  the channels the holder holds at that moment: the stock binds a
+  document to one sent record of an admitted device, with its thread, own
+  receive key id, counterpart key, envelope, contact and lifetime, where
+  the envelope is in the stock and the channel is one the holder holds
+  for the contact.
+- The acknowledgement: where the outbox holds an item under the
+  acknowledged digest, that item decides alone. Where it holds none and
+  the stock holds an admission of a device, a MAC-form acknowledgement is
+  judged against the arrival tuple (issuer the tuple's counterpart
+  anchor, MAC under the channel key of the arrival key and the tuple's
+  counterpart key), whether or not a sent record names its document yet.
+  Before the stock holds an admission the holder receives as one without
+  other devices.
+- The fact kept of it is what it was judged on and nothing else:
+  `{ ref, threadId, rkid, issuer, keyAgreement, at }` (the document, the
+  thread, the own receive key id it arrived on, the issuer, the tuple's
+  counterpart key, and the time of the last acknowledgement judged on
+  exactly that), kept under those five. Two acknowledgements judged on
+  the same are one fact, whichever came first; the acknowledgement
+  document is not kept. The fact is kept in the commit that completes
+  the receive; where it cannot be kept the receive answers
+  `failed(rate-limited)` and nothing completes.
+- `ACK_LIMITS` (`{ waiting, perDocument, waitMs }`), each of one own
+  receive key id, so that what one counterpart acknowledges takes no room
+  of another's: a fact counts while a sent record of the stock names its
+  document on the channel it arrived on, the record taken no later than
+  30 days after the fact; named by none, it waits 30 days and then goes
+  (`tick`). Eight facts wait per channel; eight are kept per document a
+  record names on that channel.
+- `OWN_LIMITS` bounds the stock: records, records of another version,
+  sent records whose admission is not in the stock (`pending`),
+  envelopes, envelopes no sent record names (`loose`), the bytes of
+  records and envelopes, and the pieces of one call (refused
+  `own-too-many`). A piece over a limit is not kept and says so; the
+  sender keeps its copy. Nothing is dropped to make room.
+- `ownSent()` reads what the stock says of the messages the devices
+  sent: per sent record its device, act and document, how it stands
+  among the others (`stands`: `assigned`, `waiting`, `contradicted`,
+  `without-ground`), whether its envelope is there, whether the stock
+  binds the document to it on a channel the holder holds (`bound`),
+  whether the counterpart acknowledged the document on the thread and
+  channel of that binding (`acknowledged`), and the document's lifetime
+  as the sending device set it (`expiresAt`); the documents adopted
+  before codec 13 with the status of their outbox item while it stands
+  (`legacy`); and how many records of another version are kept.
+- Event `own.assignment` (`stands`, `bound`, `acknowledged`): what a
+  commit changed for one sent record, said by every act or receive that
+  changes the stock, the contacts or the relationships (taking pieces, an
+  acknowledgement, a merge, a departure) or the outbox as the transition
+  leaves it (a delivery, a retention). Each can change back.
+
+What is equal whatever the order in which the same pieces and the same
+acknowledgements arrive, within the limits and the 30 days: the stock,
+the facts but for their times, and everything `ownSent()` answers, also
+across a change of the contacts in between. Events already given and
+times are not. Stated limits: an acknowledgement that arrives before the
+stock holds any admission is refused; one that arrives when its channel
+is gone (the contact left) is refused, while one that came before stays
+a fact; and a document this holder sent itself that a sent record of
+another device also claims is acknowledged through its own outbox item,
+which the view counts while that item stands. While the holder
+still knows an acknowledgement by its digest (its effect-cache entry), the
+same one again is a duplicate: it is not judged again and changes no fact.
+Once that entry is retained, it completes again when it comes again, as
+the same fact of the later time. With one seed on
+every device, every device can derive every device key and the
+founder's: a signature here attributes a record to a device and binds
+its fields to each other, and proves no exclusive possession.
 
 ## The login's building blocks (experimental)
 
@@ -982,7 +1058,18 @@ A holder's state is pure JSON under a codec version. The Store port takes
 the state as opaque JSON and gives it back; the library decodes it
 (`decodeState`), the adapter never migrates.
 
-- **Codec 12** is the format this library writes: codec 11, and the
+- **Codec 13** is the format this library writes: codec 12, and the
+  slice `own`, the stock of the own devices' records (`takeOwn`): the
+  records as they came, the original envelopes, the acknowledgement
+  facts, and the digests of the outbox items adopted before this codec
+  (`legacy`); and the event `own.assignment`. Nothing derived from the
+  stock is stored. Codec 12 is read through a migration that adds the
+  empty stock and names every adopted outbox item in `legacy`; the item
+  stays as it is, and no record is ever matched to it. A stock that does
+  not read is not loaded: a stored record is a record of the version it
+  names in its canonical form, an acknowledgement fact is kept under what
+  it was judged on, and `legacy` is sorted and names every adopted item.
+- **Codec 12** (the same release): codec 11, and the
   state may carry `recognition`, the pair register (`trust/pair-register.ts`)
   with the own pair anchor of each tuple it holds. It is the state of
   recognition as a rule over facts (trust-protocol#271); `recognitionOf` and
@@ -1000,7 +1087,9 @@ the state as opaque JSON and gives it back; the library decodes it
 - **Codec 10** (lib 0.44.0 to 0.48.0): codec 9, and an
   outbox item may carry `adopted: true` (another device of the same
   person sealed and handed out the document; this holder judges the
-  counterpart's acknowledgement of it and never hands it out). An adopted
+  counterpart's acknowledgement of it and never hands it out). This
+  library makes no such item; one a state of codec 10, 11 or 12 holds is
+  read, named in `legacy`, and ends as any item does. An adopted
   item has one attempt and no retry time; its history is `submitted`,
   then `delivered`, or the holder's own give-up and after that `delivered`
   late: no transport reports of it. No act names it among the documents it
@@ -1073,17 +1162,20 @@ the state as opaque JSON and gives it back; the library decodes it
   invitation, the invite and accept of buffered evidence); text a person
   wrote never refuses a state. The app discards such a state and starts
   afresh.
-- `schemas/holder-state-v12.schema.json` (and `-v3` to `-v11` for the
+- `schemas/holder-state-v13.schema.json` (and `-v3` to `-v12` for the
   codecs it reads) describes the codec as a non-normative JSON Schema
-  (published with the package). The types `HolderStateV12` to
+  (published with the package). The types `HolderStateV13` to
   `HolderStateV3` (`./internal`) are generated from them
-  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV12`
+  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV13`
   against the library's `HolderState`, and the tests hold each schema
   against the codec's validator on the fixtures and on mutations of them.
   Rules only the codec states: a record's id equals its key, an
   envelope's `rkid` equals its recipient's `keyAgreement`, a set of
   strings is sorted, a tuple is no candidate of itself, an adopted outbox
-  item has one of its four histories and is named by no act, and a service of
+  item has one of its four histories and is named by no act, what the own
+  devices' stock holds reads, an acknowledgement fact lies under what it
+  was judged on, and `legacy` is sorted, names each digest
+  once and names every adopted item (as above), and a service of
   `logins` keeps the rules of `login/state` (`serviceViolations`: the DID
   names the SCID it stands
   under, the head is the `versionId` of entry `versions`, the identifier's

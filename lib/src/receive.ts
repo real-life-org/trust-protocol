@@ -37,6 +37,19 @@
 // below). A valid ack marks the item delivered (late after failed) and
 // earns a terminal cache entry, no ack of its own.
 //
+// Where the outbox holds an item under `ref`, that item decides alone:
+// an ack that fails against it is not tried otherwise. Where it holds
+// none, the ack is validation-failed, unless a module keeps the
+// acknowledgements of documents sent elsewhere (engine.ts ElsewhereAcks:
+// another device of the same person sent the document) and admits this
+// one. Then a MAC-form ack is judged against the arrival tuple: its issuer
+// is the tuple's counterpart anchor and its MAC holds under the channel
+// ack key of the arrival rkid and the tuple's counterpart key. Such an ack
+// is a document of the counterpart accepted on that tuple; which document
+// of which device it speaks of is the module's to say, from what it holds.
+// The engine keeps it with the module in the commit that completes it, or
+// completes nothing.
+//
 // The stage-9 lock set (Delivery 6.2): the engine serializes every
 // operation of a holder in one queue and commits by CAS — a strictly
 // stronger serialization than the lock set asks for (it holds every key
@@ -224,7 +237,8 @@ type Failed = Extract<ReceiveResult, { disposition: 'failed' }>
 export type ReceivePlan =
   | { kind: 'failed', result: Failed }
   | { kind: 'duplicate', digest: string }
-  | { kind: 'ack', digest: string, ref: string, doc: ReceivedDocument, arrival: Arrival }
+  /** `elsewhere`: the outbox held no item under `ref`; the ack was judged against the arrival tuple, whose counterpart key this is */
+  | { kind: 'ack', digest: string, ref: string, doc: ReceivedDocument, arrival: Arrival, elsewhere?: { keyAgreement: string } }
   | { kind: 'task', digest: string, type: string, doc: ReceivedDocument, arrival: Arrival, value: unknown, ack: SealedAck }
 
 /** The handler surface the core needs (engine.ts TaskHandler). */
@@ -270,7 +284,7 @@ async function ackKey (ctx: PrepareCtx, rkid: string, counterpartKeyAgreement: s
  * Stages 1–8 against the preparation's snapshot. Never throws for
  * anything the envelope carries; port failures surface as InfraError.
  */
-export async function prepareReceive (ctx: PrepareCtx, env: unknown, tasks: ReadonlyMap<string, TaskEntry>): Promise<ReceivePlan> {
+export async function prepareReceive (ctx: PrepareCtx, env: unknown, tasks: ReadonlyMap<string, TaskEntry>, elsewhere: ((state: Readonly<HolderState>, ref: string) => boolean) | null = null): Promise<ReceivePlan> {
   const S = ctx.crypto.subtle
   const state = ctx.snapshot
   // 1–4
@@ -304,7 +318,15 @@ export async function prepareReceive (ctx: PrepareCtx, env: unknown, tasks: Read
     // the ref in either rendering (u or z, 4.2) names the outbox item by its digest bytes
     const ref = toU(f.ref) ?? f.ref
     const item: OutboxItem | undefined = Object.hasOwn(state.outbox, ref) ? state.outbox[ref] : undefined
-    if (!item || item.threadId !== f.threadId || item.recipient.rkid !== rkid || SIGNATURE_CLASS.has(item.type) !== signed) return failed('validation-failed', 8, { digest })
+    if (!item) {
+      // no item of this holder's: a document sent elsewhere, judged against the arrival tuple (the header)
+      if (signed || elsewhere === null || !at || doc.issuer !== at.tuple.counterpartAnchor || !elsewhere(state, ref)) return failed('validation-failed', 8, { digest })
+      const key = await ackKey(ctx, rkid, at.tuple.counterpartKeyAgreement, doc.issuer as string, doc.recipient as string)
+      if (!key || !(await macAckValid(doc, key, S))) return failed('validation-failed', 8, { digest })
+      const arrival: Arrival = Object.freeze({ rkid, threadId: doc.threadId as string, digest, when: ctx.when })
+      return { kind: 'ack', digest, ref, doc: Object.freeze({ ...doc }) as unknown as ReceivedDocument, arrival, elsewhere: Object.freeze({ keyAgreement: at.tuple.counterpartKeyAgreement }) }
+    }
+    if ( item.threadId !== f.threadId || item.recipient.rkid !== rkid || SIGNATURE_CLASS.has(item.type) !== signed) return failed('validation-failed', 8, { digest })
     const expected = at ? at.tuple.counterpartAnchor : item.recipient.anchor
     if (expected === undefined || doc.issuer !== expected) return failed('validation-failed', 8, { digest })
     if (signed) {

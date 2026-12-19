@@ -193,6 +193,7 @@
 //     and an open assembly lies above both
 import { MESSAGE_LIFETIME_MS } from './message.js';
 import { jcs } from './core.js';
+import { ackAlive, ackFactKey } from './own/holder.js';
 import { adoptedStands, triasOf } from './state.js';
 import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, tuplesOf as pairTuples } from './trust/recognition.js';
 import { termsFor } from './trust/recognition-wire.js';
@@ -1241,8 +1242,9 @@ export function transitionViolations(before, after, op) {
         if (!was) {
             if (it.history.length !== 1 || it.history[0].status !== 'submitted')
                 v.push({ invariant: 'outbox', detail: `${digest}: a new item starts submitted` });
-            if (it.adopted === true && !adoptedStands(it))
-                v.push({ invariant: 'outbox', detail: `${digest}: an adopted item starts with one attempt and no retry` });
+            // (what another device sent is in the stock, state.own; no item is made of it)
+            if (it.adopted === true)
+                v.push({ invariant: 'outbox', detail: `${digest}: a new item is adopted` });
             continue;
         }
         // an adopted item stays one, and is never handed out here: no second
@@ -1257,6 +1259,52 @@ export function transitionViolations(before, after, op) {
         if (triasOf(was) === 'delivered' && triasOf(it) !== 'delivered')
             v.push({ invariant: 'outbox', detail: `${digest}: stepped back from delivered` });
     }
+    // an item leaves the outbox only when it is terminal
+    for (const [digest, was] of Object.entries(before.outbox)) {
+        if (Object.hasOwn(after.outbox, digest))
+            continue;
+        const t = triasOf(was);
+        if (t !== 'delivered' && t !== 'failed')
+            v.push({ invariant: 'outbox', detail: `${digest}: left the outbox before it was terminal` });
+    }
+    // the own devices' stock holds facts: a record's bytes and an envelope stay as they came, and
+    // none leaves; an acknowledgement stays as it came, and leaves only when it is not alive
+    // (own/holder.ts: named by no sent record in time, its waiting over)
+    for (const [key, was] of Object.entries(before.own.records)) {
+        if (!Object.hasOwn(after.own.records, key) || jcs(after.own.records[key]) !== jcs(was))
+            v.push({ invariant: 'own', detail: `${key}: a record of the stock left it or changed` });
+    }
+    for (const [key, was] of Object.entries(before.own.envelopes)) {
+        if (!Object.hasOwn(after.own.envelopes, key) || jcs(after.own.envelopes[key]) !== jcs(was))
+            v.push({ invariant: 'own', detail: `${key}: an envelope of the stock left it or changed` });
+    }
+    // (a fact changes only in its time, forward, by the receive that judged another acknowledgement on the same)
+    const fresh = Object.keys(after.own.acks).filter((k) => !Object.hasOwn(before.own.acks, k));
+    for (const [key, was] of Object.entries(before.own.acks)) {
+        if (!Object.hasOwn(after.own.acks, key)) {
+            if (ackAlive(after.own, was, after.lastWhen))
+                v.push({ invariant: 'own', detail: `${key}: an acknowledgement of the stock left it alive` });
+            continue;
+        }
+        const now = after.own.acks[key];
+        if (jcs(now) === jcs(was))
+            continue;
+        if (jcs({ ...now, at: 0 }) !== jcs({ ...was, at: 0 }) || now.at < was.at)
+            v.push({ invariant: 'own', detail: `${key}: an acknowledgement of the stock changed` });
+        fresh.push(key);
+    }
+    // an acknowledgement enters the stock, or is of a later time, only by the receive that verified one
+    if (fresh.length && !(op.kind === 'receive' && op.disposition === 'unique' && fresh.length === 1 && op.ref !== undefined && after.own.acks[fresh[0]].ref === op.ref))
+        v.push({ invariant: 'own', detail: `${jcs(fresh)} entered the acknowledgements by ${op.kind}` });
+    for (const [key, f] of Object.entries(after.own.acks))
+        if (key !== ackFactKey(f))
+            v.push({ invariant: 'own', detail: `${key}: an acknowledgement not under what it was judged on` });
+    // the documents adopted before codec 13 stay named, and every adopted item is one of them
+    if (jcs(after.own.legacy) !== jcs(before.own.legacy))
+        v.push({ invariant: 'own', detail: 'the documents adopted before the stock changed' });
+    for (const [d, it] of Object.entries(after.outbox))
+        if (it.adopted === true && !after.own.legacy.includes(d))
+            v.push({ invariant: 'own', detail: `${d}: an adopted item the stock does not name` });
     // no act names an adopted item among the documents it issued: a repeated
     // act hands its documents out again
     for (const a of Object.values(after.acts)) {
