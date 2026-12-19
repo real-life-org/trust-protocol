@@ -62,8 +62,8 @@ shows what the stock says: per message whether it is bound and whether the
 counterpart acknowledged it. The event `own.assignment` says what a commit
 changed for one sent record, also where only the outbox changed (a delivery, a
 retention). The stock is part of the state from codec 13 on; codec 12 added
-the optional recognition register, which no path of the library writes yet
-and which a holder of this version does not open. The library still
+the optional recognition register, which no act an app runs writes yet; a
+holder whose state carries it keeps it. The library still
 exchanges nothing between the two holders: the app carries the records.
 
 ```ts

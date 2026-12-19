@@ -85,9 +85,10 @@
   change of the contacts in between. Stated limits: an acknowledgement that arrives before the stock holds any
   admission is refused as before; one that arrives when its channel is gone (the contact left) is refused, while
   one that came before stays a fact; and a document this holder sent itself that a sent record of another device
-  also claims is acknowledged through its own outbox item, which the view counts while that item stands. An
-  acknowledgement whose cache entry the holder retained completes again when it comes again, as the same fact of
-  the later time.
+  also claims is acknowledged through its own outbox item, which the view counts while that item stands. While
+  the holder still knows an acknowledgement by its digest (its effect-cache entry), the same one again is a
+  duplicate: it is not judged again and changes no fact. Once that entry is retained, it completes again when it
+  comes again, as the same fact of the later time.
 
 ## 0.49.0
 

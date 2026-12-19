@@ -564,8 +564,10 @@ stock holds any admission is refused; one that arrives when its channel
 is gone (the contact left) is refused, while one that came before stays
 a fact; and a document this holder sent itself that a sent record of
 another device also claims is acknowledged through its own outbox item,
-which the view counts while that item stands. An acknowledgement whose
-cache entry the holder retained completes again when it comes again, as
+which the view counts while that item stands. While the holder
+still knows an acknowledgement by its digest (its effect-cache entry), the
+same one again is a duplicate: it is not judged again and changes no fact.
+Once that entry is retained, it completes again when it comes again, as
 the same fact of the later time. With one seed on
 every device, every device can derive every device key and the
 founder's: a signature here attributes a record to a device and binds

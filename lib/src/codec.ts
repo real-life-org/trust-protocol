@@ -456,11 +456,12 @@ const EVENT_FIELDS: Record<HolderEventType, [Record<string, V>, Record<string, V
   'sharedconnect.refused': [{ id: str, docType: str, reason: str }],
 }
 /** a journaled event of a type this library emits, in codec n: from
- *  codec 4 on, `delivery.status` may carry `held: true` */
+ *  codec 4 on, `delivery.status` may carry `held: true`; `own.assignment`
+ *  is an event of codec 13 on (no state before it holds a stock) */
 const eventOf = (n: number): V => (x, p) => {
   if (!isObj(x)) fail(p, 'object expected')
   const t = (x as Record<string, unknown>).type
-  if (typeof t !== 'string' || !Object.hasOwn(EVENT_FIELDS, t) ) fail(`${p}.type`, 'unknown event type')
+  if (typeof t !== 'string' || !Object.hasOwn(EVENT_FIELDS, t) || (t === 'own.assignment' && n < 13)) fail(`${p}.type`, 'unknown event type')
   const [req, opt = {}] = EVENT_FIELDS[t as HolderEventType]
   const more: Record<string, V> = n >= 4 && t === 'delivery.status' ? { held: lit(true) } : {}
   obj({ type: str, eventId: str, commitSeq: dec, ...req }, { actId: str, ...opt, ...more })(x, p)
