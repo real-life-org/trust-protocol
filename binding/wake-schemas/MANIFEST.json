@@ -13,8 +13,14 @@
       "registry/specs/messaging/wake/request/0.1/payload.schema.json": "8946b00c305493991a10c7df2aa77d845323e393b71b5ca2b4910773ca307926",
       "registry/specs/messaging/wake/set/0.1/payload.invalid-examples.json": "7308fa678004214a06dba492a30fbd76e236a9373e0710cb17b40a3b4512df4b",
       "registry/specs/messaging/wake/set/0.1/payload.schema.json": "e436f5e9e7c082be2161e9a6330f3ee6c79d8cbec6c25df747f5a36f6ae0735e",
+      "registry/specs/push/provision/0.2/payload.invalid-examples.json": "9f24d8f4324638882ff378eef5e3b58a63d2976047e667d9fd3a732218eb74b1",
+      "registry/specs/push/provision/0.2/payload.schema.json": "3a6ce8bcc92e9932c5aa495d4df80736f7de46d276bf315571193289b75501d9",
+      "registry/specs/push/register/0.2/payload.invalid-examples.json": "6f78220c726fc8f613a4766a7beda03c58c23e912595441540fe4a6f2c2dc3b0",
+      "registry/specs/push/register/0.2/payload.schema.json": "70aa4d585e394266d4adf59da3f107b3673f2b6a48d4823913aab2da5ffe1360",
       "registry/specs/push/wake/0.2/payload.invalid-examples.json": "5b09ecbdfd11f455b4efe0327d8ec511a005a537b44d90b6860fe88c5f281d13",
-      "registry/specs/push/wake/0.2/payload.schema.json": "c8297d6c739a199f2cf77b924bc68f099c8b6380c735f4226c0d6bee9f5378cc"
+      "registry/specs/push/wake/0.2/payload.schema.json": "c8297d6c739a199f2cf77b924bc68f099c8b6380c735f4226c0d6bee9f5378cc",
+      "registry/specs/trust-task-error/0.6/payload.invalid-examples.json": "762280cf103545cbe9ed8b96174024720564601534f710b22fc52c28b6cd5579",
+      "registry/specs/trust-task-error/0.6/payload.schema.json": "47ff559781c7858d2c40910dfb257fc8558623b162c627fe9f0eab0f40679f64"
     }
   },
   "mediator": {

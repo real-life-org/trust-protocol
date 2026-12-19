@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { schemas, TASKS } from "../wake-check.mjs";
+import { schemas, TASKS, ERROR } from "../wake-check.mjs";
 
 const DIR = new URL("../wake-schemas/", import.meta.url);
 const read = (p) => JSON.parse(readFileSync(new URL(p, DIR), "utf8"));
@@ -76,4 +76,13 @@ test("formats are checked: a timestamp and a URI that are not", () => {
   assert.equal(envelope({ ...doc, issuedAt: "2026-12-18T10:00:00Z" }), true);
   assert.equal(envelope({ ...doc, issuedAt: "18.12.2026" }), false);
   assert.equal(envelope({ ...doc, type: "not a uri" }), false);
+});
+
+test("the gateway's tasks: every invalid example of the registry is refused (register, provision, trust-task-error 0.6)", () => {
+  const ajv = schemas();
+  for (const [p, id] of [["push/register/0.2", TASKS.register.type], ["push/provision/0.2", TASKS.provision.type], ["trust-task-error/0.6", ERROR.type]]) {
+    const examples = read(`registry/specs/${p}/payload.invalid-examples.json`);
+    assert.ok(examples.length > 0);
+    for (const ex of examples) assert.equal(ajv.getSchema(ex.variant === "response" ? `${id}#response` : id)(ex.payload), false, `${p} ${ex.variant ?? "request"}: ${ex.note}`);
+  }
 });

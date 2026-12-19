@@ -8,7 +8,8 @@ import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { unpack, jwk, multibase } from "@openvtc/vti-didcomm-js";
 import { pack as tspPack } from "@openvtc/vti-tsp-js";
 import { Party, newPeer2, newDidKey, keysOf, gatewayIdentity, docKey, signAuthentication, until, echoReport, T } from "../wake-kit.mjs";
-import { judgeEffect, judgeSetIssued } from "../wake-judge.mjs";
+import { judgeEffect, judgeSetIssued, judgeAnswer } from "../wake-judge.mjs";
+import { checkAnswer, ERROR } from "../wake-check.mjs";
 import { b64uOf } from "../../lib/dist/crypto.js";
 
 const seed = (n) => new Uint8Array(32).fill(n);
@@ -226,4 +227,73 @@ test("a party that talks to the gateway records each HTTP answer's body as recei
   const F = new Party("F", C_ID, MED.did, { origin: "127.0.0.1:8300", fetch });
   await F.post("http://127.0.0.1:8300/trust-tasks", "{}", "application/json", { id: "d1" });
   assert.equal("body" in F.log.find((e) => e.kind === "http-in"), false);
+});
+
+// ── G2: the gateway's answers to direct POST /trust-tasks, against its profile ──────────────────
+// answers as the gateway writes them (trust-tasks-rs 0.41.2: unsigned; errors trust-task-error/0.6)
+const gwAnswer = (req, payload, extra = {}) => ({ id: `urn:uuid:a-${req.id.slice(9)}`, issuedAt: AT, payload, threadId: req.id, type: `${req.type}#response`, ...(req.issuer ? { issuer: GW.did, recipient: req.issuer } : {}), ...extra });
+const gwError = (req, code, extra = {}) => ({ id: `urn:uuid:e-${req.id.slice(9)}`, issuedAt: AT, payload: { code, inResponseTo: { id: req.id, typeUri: req.type }, message: "m", retryable: false }, threadId: req.id, type: ERROR.type, ...(req.issuer ? { issuer: GW.did, recipient: req.issuer } : {}), ...extra });
+const REG = REGISTER, PROV = PROVISION, WAKE = wake("urn:uuid:w9");
+const okReg = gwAnswer(REG, { wakeHandle: { gateway: GW.did, handle: "h" } });
+const okProv = gwAnswer(PROV, { handle: "h", policy: { allowedTriggers: [C_ID.did] } });
+const okWake = gwAnswer(WAKE, { status: "delivered" });
+
+test("answer profile: the gateway's success and error answers as it writes them pass", async () => {
+  for (const [a, req, want] of [[okReg, REG, "success"], [okProv, PROV, "success"], [okWake, WAKE, "success"], [gwError(WAKE, "permissionDenied"), WAKE, { error: "permissionDenied" }], [gwError(REG, "malformedRequest"), REG, { error: "malformedRequest" }]]) {
+    assert.deepEqual(await checkAnswer(a, { request: req, gatewayDid: GW.did, want }), [], `${a.type} for ${req.type}`);
+  }
+});
+
+test("answer profile: each departure gives a reason", async () => {
+  const faults = [
+    ["a proof", { ...okWake, proof: { type: "DataIntegrityProof" } }, WAKE, "success"],
+    ["another thread", { ...okWake, threadId: "urn:uuid:x" }, WAKE, "success"],
+    ["the request's id", { ...okWake, id: WAKE.id }, WAKE, "success"],
+    ["another issuer", { ...okWake, issuer: OTHER.did }, WAKE, "success"],
+    ["another recipient", { ...okWake, recipient: OTHER.did }, WAKE, "success"],
+    ["parties for an anonymous request", { ...okReg, issuer: GW.did, recipient: C_ID.did }, REG, "success"],
+    ["another type", { ...okWake, type: `${T.provision}#response` }, WAKE, "success"],
+    ["an extra member", { ...okWake, extra: 1 }, WAKE, "success"],
+    ["an extra payload member", { ...okWake, payload: { status: "delivered", count: 1 } }, WAKE, "success"],
+    ["no issuedAt", (({ issuedAt, ...r }) => r)(okWake), WAKE, "success"],
+    ["an impossible date", { ...okWake, issuedAt: "2026-02-31T12:00:00Z" }, WAKE, "success"],
+    ["not delivered", gwAnswer(WAKE, { status: "tokenUnregistered" }), WAKE, "success"],
+    ["another handle", gwAnswer(PROV, { handle: "h2", policy: { allowedTriggers: [C_ID.did] } }), PROV, "success"],
+    ["another policy", gwAnswer(PROV, { handle: "h", policy: { allowedTriggers: [OTHER.did] } }), PROV, "success"],
+    ["another gateway", gwAnswer(REG, { wakeHandle: { gateway: OTHER.did, handle: "h" } }), REG, "success"],
+    ["an error where success is expected", gwError(WAKE, "permissionDenied"), WAKE, "success"],
+    ["success where an error is expected", okWake, WAKE, { error: "permissionDenied" }],
+    ["another code", gwError(WAKE, "taskFailed"), WAKE, { error: "permissionDenied" }],
+    ["no retryable", gwError(WAKE, "permissionDenied", { payload: { code: "permissionDenied", inResponseTo: { id: WAKE.id, typeUri: WAKE.type } } }), WAKE, { error: "permissionDenied" }],
+    ["inResponseTo another document", gwError(WAKE, "permissionDenied", { payload: { code: "permissionDenied", inResponseTo: { id: "urn:uuid:x", typeUri: WAKE.type }, retryable: false } }), WAKE, { error: "permissionDenied" }],
+    ["inResponseTo another type", gwError(WAKE, "permissionDenied", { payload: { code: "permissionDenied", inResponseTo: { id: WAKE.id, typeUri: T.register }, retryable: false } }), WAKE, { error: "permissionDenied" }],
+    ["error of another version", { ...gwError(WAKE, "permissionDenied"), type: "https://trusttasks.org/spec/trust-task-error/0.1" }, WAKE, { error: "permissionDenied" }],
+    ["not a document", "x", WAKE, "success"],
+  ];
+  for (const [what, a, req, want] of faults) {
+    const why = await checkAnswer(a, { request: req, gatewayDid: GW.did, want });
+    assert.ok(why.length > 0, what);
+  }
+});
+
+/** C posts `req` to a fake gateway answering `answer(req)` with HTTP `status`; judged from C's record. */
+async function answered(req, answer, { want = "success", status = 200, posted = req, twice = false, extra = [] } = {}) {
+  const fetch = async (u, init) => new Response(typeof answer === "function" ? JSON.stringify(answer(JSON.parse(init.body))) : answer, { status });
+  const Ch = new Party("C", C_ID, MED.did, { origin: "127.0.0.1:8300", fetch, bodies: true });
+  for (const d of [...extra, posted, ...(twice ? [posted] : [])]) await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(d), "application/json", d);
+  return judgeAnswer({ logs: { C: Ch.log }, http: "C", request: req, want, gatewayDid: GW.did });
+}
+
+test("answer: the one answer to the request as posted, in the profile, passes", async () => {
+  const v = await answered(WAKE, () => okWake);
+  assert.equal(v.status, "pass", v.lines.join(" | "));
+});
+
+test("answer: a contradiction fails, a gap is open", async () => {
+  assert.equal((await answered(WAKE, () => okWake, { status: 400 })).status, "fail", "another HTTP status");
+  assert.equal((await answered(WAKE, () => gwError(WAKE, "taskFailed"), { want: { error: "permissionDenied" } })).status, "fail", "another code");
+  assert.equal((await answered(WAKE, (d) => (d.id === WAKE.id ? okWake : { ...okReg, id: okWake.id }), { extra: [REG] })).status, "fail", "its id used by another answer");
+  assert.equal((await answered(WAKE, () => okWake, { posted: { ...WAKE, payload: { handle: "h2", v: 1 } } })).status, "open", "the body posted is another document");
+  assert.equal((await answered(WAKE, () => okWake, { twice: true })).status, "open", "posted twice");
+  assert.equal((await answered(WAKE, "not json")).status, "open", "no answer readable");
 });

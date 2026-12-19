@@ -18,7 +18,7 @@
 // Each gives pass, fail (an observation contradicts it) or open (evidence missing or ambiguous).
 // Everything else the bench sees (no ring for a wrong id, exactly one ring, accounts, HTTP
 // statuses, relays) is printed as an observation and never judged.
-import { checkDocument, checkRing, checkRefusal, show } from "./wake-check.mjs";
+import { checkDocument, checkRing, checkRefusal, checkAnswer, show } from "./wake-check.mjs";
 import { didHash, docKey } from "./wake-kit.mjs";
 
 const PICKUP_STATUS = "https://didcomm.org/messagepickup/3.0/status";
@@ -60,6 +60,7 @@ function unreadOpens(log, opens, lines) {
   }
 }
 
+const parse = (text) => { try { return JSON.parse(text); } catch { return undefined; } };
 /** Every document id that two different documents of the case carry, sent or received: different
  *  by their canonical content (docKey), not by the frame or envelope they came in. The same
  *  document again, in another envelope, is a repeat and no conflict. */
@@ -68,7 +69,8 @@ export function reusedIds(logs) {
   const add = (id, key) => { if (typeof id === "string") byId.set(id, new Set([...(byId.get(id) ?? []), key])); };
   for (const log of Object.values(logs)) for (const e of log) {
     if (e.kind === "sent" && e.docId !== undefined) { add(e.docId, e.docKey); continue; }
-    const doc = e.kind === "tsp" ? e.doc : e.kind === "didcomm" ? e.message?.body : null;
+    const http = e.kind === "http-out" || e.kind === "http-in" ? parse(e.body) : null; // documents in HTTP bodies count too
+    const doc = e.kind === "tsp" ? e.doc : e.kind === "didcomm" ? e.message?.body : http && typeof http.type === "string" ? http : null;
     if (doc && typeof doc === "object") add(doc.id, docKey(doc));
   }
   return new Set([...byId].filter(([, keys]) => keys.size > 1).map(([id]) => id));
@@ -172,16 +174,16 @@ async function outcome({ log: live, logs: all, request, want, mediatorDid }) {
   return verdict(fails, opens, [...lines, `answered ${(arrived ? arrived.t - out[0].t : NaN).toFixed(0)} ms after the write`]);
 }
 
-const parse = (text) => { try { return JSON.parse(text); } catch { return undefined; } };
 /** The one HTTP exchange for document `doc` in `log`, read from the bodies as written: exactly one
  *  request body is `doc` (by its JCS key), and the first answer after it is threaded to it.
  *  Every reason it is not that is a gap (open). */
 function posted(log, doc, opens) {
   const out = log.filter((e) => e.kind === "http-out" && docKey(parse(e.body)) === docKey(doc));
   if (out.length !== 1) { opens.push(`${show(doc?.id)} was not seen posted once`); return null; }
-  const a = parse(log.find((e) => e.kind === "http-in" && e.seq > out[0].seq)?.body);
+  const back = log.find((e) => e.kind === "http-in" && e.seq > out[0].seq);
+  const a = parse(back?.body);
   if (a?.threadId !== doc.id) { opens.push(`no answer to ${show(doc.id)} on record`); return null; }
-  return { seq: out[0].seq, a };
+  return { seq: out[0].seq, a, status: back.status };
 }
 /** The mediator's own logins, the only requests a judge does not read: at its origin, these paths. */
 const LOGINS = new Set(["/mediator/v1/authenticate/challenge", "/mediator/v1/authenticate"]);
@@ -263,6 +265,22 @@ async function setIssued({ log, logs, http, register, set, gatewayDid, mediatorD
   return { status: "open", lines: [...opens, ...v.lines] };
 }
 
+/** G2: the gateway's one answer to `request`, posted directly by party `http` (read from the bytes:
+ *  the request body as posted, the answer body as received), is in its answer profile
+ *  (checkAnswer) with HTTP 200, and its id is no other document's. */
+async function answerFor({ logs, http, request, want, gatewayDid }) {
+  const fails = [], opens = [], lines = [];
+  unreadOpens(logs[http], opens, lines);
+  const r = posted(logs[http], request, opens);
+  if (r) {
+    if (r.status !== 200) fails.push(`HTTP ${r.status}`);
+    const why = await checkAnswer(r.a, { request, gatewayDid, want });
+    if (why.length) fails.push(why.join("; "));
+    if (reusedIds(logs).has(r.a.id)) fails.push("its id is used by another document");
+  }
+  return verdict(fails, opens, lines);
+}
+
 /** Every judge works on a deep copy of its input, taken when it is called, before it first waits
  *  (rule 6): a record or document changed meanwhile changes nothing in the verdict. This is the
  *  one place the copy is made. */
@@ -272,6 +290,7 @@ export const judgeRings = judge(rings);
 export const judgeOutcome = judge(outcome);
 export const judgeEffect = judge(effect);
 export const judgeSetIssued = judge(setIssued);
+export const judgeAnswer = judge(answerFor);
 
 /**
  * A case's statements, settled. `announced`: the names the case gave before it began;

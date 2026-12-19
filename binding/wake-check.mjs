@@ -21,6 +21,7 @@ const FILES = [
   "_framework/0.5/trust-task.schema.json", "_framework/0.6/trust-task.schema.json",
   "device/_shared/0.2/device-binding.schema.json", "push/wake/0.2/payload.schema.json",
   "messaging/wake/request/0.1/payload.schema.json", "messaging/wake/set/0.1/payload.schema.json",
+  "push/register/0.2/payload.schema.json", "push/provision/0.2/payload.schema.json", "trust-task-error/0.6/payload.schema.json",
 ];
 
 /** Ajv over the fixed copies. A relative `$ref` is resolved against the `$id` of the schema
@@ -52,7 +53,11 @@ export const TASKS = {
   ring: { type: "https://trusttasks.org/spec/push/wake/0.2", framework: "https://trusttasks.org/spec/trust-task/0.5.0", response: false },
   request: { type: "https://trusttasks.org/spec/messaging/wake/request/0.1", framework: "https://trusttasks.org/spec/trust-task/0.6.0", response: true },
   set: { type: "https://trusttasks.org/spec/messaging/wake/set/0.1", framework: "https://trusttasks.org/spec/trust-task/0.6.0", response: true },
+  register: { type: "https://trusttasks.org/spec/push/register/0.2", framework: "https://trusttasks.org/spec/trust-task/0.5.0", response: true },
+  provision: { type: "https://trusttasks.org/spec/push/provision/0.2", framework: "https://trusttasks.org/spec/trust-task/0.5.0", response: true },
 };
+/** The framework's error response, the version trust-tasks-rs 0.41.2 writes. */
+export const ERROR = { type: "https://trusttasks.org/spec/trust-task-error/0.6", framework: "https://trusttasks.org/spec/trust-task/0.6.0" };
 // profile: what a document of this kind carries, and nothing else
 const SIGNED = ["id", "type", "issuer", "recipient", "issuedAt", "payload", "proof"];
 const PROFILE = {
@@ -124,5 +129,46 @@ export function checkRefusal({ from, message }, { mediatorDid, pthid }) {
   if (message?.type !== PROBLEM_REPORT) why.push(`type ${show(message?.type)}`);
   if (message?.pthid !== pthid) why.push("pthid is not the request");
   if (typeof message?.body?.code !== "string" || !/^e\.p\./.test(message.body.code)) why.push("no error code");
+  return why;
+}
+
+/** The gateway's answer profile (vti-push-gateway a29632a over trust-tasks-rs 0.41.2): unsigned;
+ *  issuer (the gateway) and recipient (the requester) exactly when the request named an issuer. */
+const ANSWER = { required: ["id", "type", "threadId", "issuedAt", "payload"], parties: ["issuer", "recipient"] };
+const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]);
+/** Every reason `doc` is not the gateway's answer to `request` posted directly: `want` "success"
+ *  (the task's #response, with its result: the handle of this gateway, the policy as asked, the
+ *  wake delivered) or { error: code } (trust-task-error/0.6 naming the request). Total. */
+export async function checkAnswer(doc, opts) {
+  try { return await answer(doc, opts); } catch (e) { return [`unreadable: ${show(e?.message)}`]; }
+}
+async function answer(doc, { request, gatewayDid, want }) {
+  if (!isObject(doc)) return ["not a document"];
+  const task = Object.values(TASKS).find((t) => t.type === request.type) ?? TASKS.ring;
+  const ok = want === "success", why = [];
+  const envelope = ajv.getSchema(ok ? task.framework : ERROR.framework);
+  if (!envelope(doc)) why.push(`envelope: ${ajv.errorsText(envelope.errors)}`);
+  const payload = ajv.getSchema(ok ? `${request.type}#response` : ERROR.type);
+  if (!payload(doc.payload)) why.push(`payload: ${ajv.errorsText(payload.errors)}`);
+  const named = typeof request.issuer === "string";
+  for (const m of ANSWER.required) if (!(m in doc)) why.push(`no ${m}`);
+  for (const m of Object.keys(doc)) if (!ANSWER.required.includes(m) && !(named && ANSWER.parties.includes(m))) why.push(`member ${show(m)} is not expected`);
+  if (doc.type !== (ok ? `${request.type}#response` : ERROR.type)) why.push(`type ${show(doc.type)}`);
+  if (doc.threadId !== request.id) why.push("threadId");
+  if (doc.id === request.id) why.push("its id is the request's");
+  if (named && doc.issuer !== gatewayDid) why.push("issuer");
+  if (named && doc.recipient !== request.issuer) why.push("recipient");
+  const p = isObject(doc.payload) ? doc.payload : {};
+  if (!ok) {
+    if (p.code !== want.error) why.push(`code ${show(p.code)}`);
+    if (p.inResponseTo?.id !== request.id || p.inResponseTo?.typeUri !== request.type) why.push("inResponseTo");
+  } else if (request.type === TASKS.register.type) {
+    if (p.wakeHandle?.gateway !== gatewayDid) why.push("wakeHandle.gateway");
+  } else if (request.type === TASKS.provision.type) {
+    if (p.handle !== request.payload?.handle) why.push("handle");
+    if (!sameList(p.policy?.allowedTriggers, [...new Set(request.payload?.policy?.allowedTriggers)])) why.push("policy");
+  } else if (request.type === TASKS.ring.type) {
+    if (p.status !== "delivered") why.push(`status ${show(p.status)}`);
+  } else why.push(`no profile for ${show(request.type)}`);
   return why;
 }
