@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- A holder that keeps the recognition register takes a document of the counterpart as a sign of life
+  (trust-protocol#271, step 4b-3b-1): a task it took as `unique`, or a verified acknowledgement of an own document,
+  on a tuple of the register. A pair that rests and has a tuple in the relationship of that tuple is handed over
+  once more, at once or one day after the permission before; a duplicate and a refused document are no sign of
+  life, and neither is a document issued no later than the one that last woke the pair or noted an attempt for it:
+  the pair record keeps that document's time as `sign` (codec 14), apart from the holder's own clock, and the
+  event `life` of the pair register takes `issued`. One document wakes a pair once, whatever the two clocks say of
+  each other; a document issued more than a day ahead of the holder's clock is no sign of life, so the time kept
+  is never further ahead than that. So two holders whose mappings were lost for longer than a pair's term, on both
+  sides or on one, unite when one of them next hears from the other, without meeting again. A task that arrives on
+  a tuple the holder no longer leads is refused as before and wakes nothing.
+
 - A holder that keeps the recognition register hands its mapping over (trust-protocol#271, step 4b-3a-3b-2): two such
   holders that met twice end with one relationship and one contact on both sides, led by the tuple of the same
   encounter, in whatever order each booked the encounters. The duty `recognition` seals every mapping that is due as
@@ -9,8 +21,7 @@
   verified acknowledgement proves the pair; a failure Delivery reports, or a document the outbox let go, frees the
   pair for another hand-over, one day after the last at the earliest. The duty stands while a reading is owed or a
   mapping is to be handed over, with the time where that is later (`dueAt`), and ends when neither is. A pair not
-  acknowledged within 90 days rests; nothing wakes it yet but a new encounter of the two, and where only one side's
-  mapping arrived in that time, that side stays united and the other does not. A state of 0.51.0 that took a hit on
+  acknowledged within 90 days rests. A state of 0.51.0 that took a hit on
   and handed nothing over is taken up by the tick, which sets the duty. New rules: a document a pair has under way is
   in the outbox (state), and no commit leaves a mapping to hand over without the duty.
 
@@ -70,7 +81,9 @@
   takes a **checked** sent record naming it within that wait. A piece kept unchecked extends nothing: a record read
   again counts from the time it was checked, so an acknowledgement whose wait had passed by then has gone or goes,
   whether or not `tick` ran in between.
-- `MIGRATIONS[13]` only sets the version. Codec 14 reads under a record id records of 0.1 and 0.2 (codec 13: of 0.1
+- `MIGRATIONS[13]` sets the version and gives every pair record of the recognition register `sign`, null. A codec-14
+  state with a pair record written by a build before this field (none was released) is not read. Codec 14
+  reads under a record id records of 0.1 and 0.2 (codec 13: of 0.1
   alone), and under `raw:` canonical JSON within the bound of a record naming a version of the profile other than
   0.1, as codec 13 does, whether or not this library reads that version. Fixtures `test/fixtures/state-v14*.json`
   (the transport fixture holds records of both versions, a piece of 0.3 and an assignment of the new form) and

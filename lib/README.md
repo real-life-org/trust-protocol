@@ -1104,8 +1104,10 @@ the state as opaque JSON and gives it back; the library decodes it
   version than 0.1, whether or not this library reads it (the next
   `takeOwn` reads it). The event `own.assignment` is of one act of a
   device (`device`, `act`, `digest`); the form of codec 13 stays readable
-  in a journal. Codec 13 is read through a migration that changes the
-  version alone.
+  in a journal. A pair record of the recognition register carries `sign`,
+  the time the document of its last sign of life says it was issued.
+  Codec 13 is read through a migration that changes the version and
+  gives every pair record `sign`, null.
 - **Codec 13** (lib 0.50.0): codec 12, and the
   slice `own`, the stock of the own devices' records (`takeOwn`): the
   records as they came, the original envelopes, the acknowledgement

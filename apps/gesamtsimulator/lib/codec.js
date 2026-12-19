@@ -128,7 +128,12 @@ export const MIGRATIONS = Object.freeze({
     // codec 14: the stock may hold records of x-own-log/0.2 under their ids, and the journal the
     // event own.assignment by device and act; the version alone. What a codec-13 stock holds
     // unchecked stays unchecked: the next own.take reads it (own/holder.ts)
-    13: (state) => ({ ...state, codec: 14 }),
+    // a pair record of the recognition register gains `sign`, null: no sign of life was taken before
+    13: (state) => ({
+        ...state,
+        codec: 14,
+        ...(state.recognition === undefined ? {} : { recognition: { ...state.recognition, register: { ...state.recognition.register, pairs: Object.fromEntries(Object.entries(state.recognition.register.pairs).map(([p, r]) => [p, { ...r, sign: null }])) } } }),
+    }),
     // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
     8: (state) => {
         // the labels of the held tuples by counterpart anchor, built once
@@ -614,7 +619,7 @@ const filledStr = (x, p) => { str(x, p); if (x.length === 0)
 /** a non-empty array used as a sorted set of strings */
 const filledSet = (x, p) => { sortedSet(x, p); if (x.length < 1)
     fail(p, 'at least one element expected'); };
-const pairRecord = obj({
+const pairRecord = (n) => obj({
     since: millis,
     by: lit('hit', 'verified', 'carried'),
     held: nullable(obj({ revision: (x, p) => { if (typeof x !== 'string' || !/^[1-9][0-9]{0,17}$/.test(x))
@@ -624,9 +629,11 @@ const pairRecord = obj({
     redeliver: lit('none', 'union', 'head-change'),
     woke: nullable(millis),
     wakeAt: nullable(millis),
+    // codec 14: the time the document of the last sign of life says it was issued
+    ...(n >= 14 ? { sign: nullable(millis) } : {}),
     closed: nullable(obj({ at: millis, why: lit('acknowledged', 'path', 'key') })),
 });
-const recognitionShape = obj({
+const recognitionShape = (n) => obj({
     register: obj({
         old: bool,
         facts: obj({
@@ -634,13 +641,13 @@ const recognitionShape = obj({
             acknowledged: sortedSet, chained: rec(str), chainHeads: sortedSet, gone: sortedSet,
         }),
         rest: obj({ dormant: sortedSet, lapsed: sortedSet, awake: sortedSet }),
-        pairs: rec(pairRecord),
+        pairs: rec(pairRecord(n)),
     }),
     anchors: rec(str),
 });
 /** The recognition register of codec 12: its shape, then what it says of itself. */
-const recognition = (x, p) => {
-    recognitionShape(x, p);
+const recognition = (n) => (x, p) => {
+    recognitionShape(n)(x, p);
     const { register: r, anchors } = x;
     const f = r.facts, fp = `${p}.register.facts`, rp = `${p}.register.rest`, pp = `${p}.register.pairs`;
     const own = (o, k) => Object.hasOwn(o, k);
@@ -733,6 +740,9 @@ const recognition = (x, p) => {
         // and so never on a closed record, which does not rest
         if (rec.wakeAt !== null && (!(dormant.includes(q) || lapsed.includes(q)) || awake.includes(q)))
             fail(`${at}.wakeAt`, RG + 'only on a pair that rests and is not awake');
+        // (codec 14) a document's time is kept only of a sign of life that woke the pair or noted an attempt after one that did
+        if (rec.sign != null && rec.woke === null)
+            fail(`${at}.sign`, RG + 'only on a pair that was woken');
     }
 };
 /** the HolderState of codec n (3 to 13): codec 4 adds `held` on an
@@ -796,7 +806,7 @@ const codecShape = (n) => obj({
             acks: rec(obj({ ref: str, threadId: str, rkid: str, issuer: str, keyAgreement: str, at: millis })),
             legacy: arr(str),
         }) } : {}),
-}, n >= 12 ? { recognition } : {});
+}, n >= 12 ? { recognition: recognition(n) } : {});
 /** a non-empty array */
 const filled = (v) => (x, p) => {
     arr(v)(x, p);

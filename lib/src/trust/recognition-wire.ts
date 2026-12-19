@@ -31,7 +31,8 @@
 // with its document. Between two hand-overs of one pair lies the gap. The
 // duty stands while a reading is owed or a mapping is to be handed over,
 // now or at a time it names, and only its handler ends it. A pair whose
-// term ran out rests, and nothing wakes it yet but a new probe that hits.
+// term ran out rests; a sign of life of the counterpart (`withLife`) lets
+// it be handed over once more, and so does a new probe that hits.
 //
 // Projection. The register is the truth about which tuples are one
 // relationship and which leads; the relationships are its projection.
@@ -473,6 +474,30 @@ export function withFlightsEnded (state: Readonly<HolderState>, when: Millis): H
     if (out.register.pairs && Object.values(out.register.pairs).some((r) => r.out.flight === lost)) throw new Error('recognition: a hand-over without its document did not end')
     next = out.state
   }
+}
+
+// ── the sign of life ───────────────────────────────────────────────────
+
+/**
+ * A sign of life: a document of the counterpart this holder took as `unique` on a tuple of the register (a task
+ * its handler applied, or a verified acknowledgement of an own document). A duplicate is answered from the cache
+ * and a refusal commits nothing, and neither comes here; a document taken a second time after its cache entry
+ * went is held back by the time it says it was issued, which must be later than that of the document that last
+ * woke the pair or noted an attempt for it (`sign`, the counterpart's clock, kept apart from this holder's), and
+ * not more than one gap ahead of this holder's clock. A
+ * pair that rests with a tuple in the relationship of the arrival tuple may be handed over once more (`life`):
+ * at once, or one gap after the permission before. Run after the handler of the document itself, so a mapping
+ * verified or acknowledged in this commit has already ended or brought back its pair. Nothing unites by it and
+ * no head moves; where the register stays as it is the state is the one given.
+ */
+export function withLife (state: Readonly<HolderState>, rkid: string, issuedAt: string, when: Millis): HolderState {
+  const rec = recognitionOf(state)
+  if (rec === null) return state as HolderState
+  const at = tupleByRkid(state, rkid)
+  if (!at) return state as HolderState
+  // (a time the register cannot read is an event that does not apply)
+  const out = writtenWithoutKeys(state, rec, { kind: 'life', on: at.tuple.ownPairLabel, issued: Date.parse(issuedAt) }, when, termsFor(state, rec.anchors))
+  return jcs(out.register as unknown as Json) === jcs(rec.register as unknown as Json) ? state as HolderState : out.state
 }
 
 /** The task continuity-mapping/0.2 of a holder with the register (see the header). */

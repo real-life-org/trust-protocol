@@ -127,7 +127,7 @@ function readEvent(e) {
             return null;
         // its own fields only: what an event inherits is not what it says
         const x = {};
-        for (const k of ['kind', 'tuple', 'namedBy', 'on', 'names', 'doc', 'pair', 'other', 'arrival', 'revision', 'body'])
+        for (const k of ['kind', 'tuple', 'namedBy', 'on', 'names', 'doc', 'pair', 'other', 'arrival', 'revision', 'body', 'issued'])
             if (own(e, k))
                 x[k] = e[k];
         const kind = x.kind;
@@ -154,9 +154,16 @@ function readEvent(e) {
             }
             return { kind, names: read };
         }
-        if (kind === 'forgotten' || kind === 'life') {
+        if (kind === 'forgotten') {
             const on = x.on;
             return str(on) ? { kind, on } : null;
+        }
+        if (kind === 'life') {
+            const on = x.on, issued = x.issued;
+            // a time the register keeps (`sign`): whole milliseconds from 1970 on, as the state stores a time
+            if (!str(on) || (issued !== undefined && !(typeof issued === 'number' && Number.isSafeInteger(issued) && issued >= 0)))
+                return null;
+            return issued === undefined ? { kind, on } : { kind, on, issued };
         }
         if (kind === 'gone' || kind === 'unaccepted') {
             const tuple = x.tuple;
@@ -306,11 +313,19 @@ function advance(s, given, now, terms) {
                 const rec = pairs[p];
                 if (!rec || !tuplesOf(p).some((x) => mine.includes(x)) || !wakes(f, r, p))
                     continue;
+                if (e.issued !== undefined && rec.sign !== null && e.issued <= rec.sign)
+                    continue;
+                // a document that says it was issued more than one gap after now is no sign of life: the time kept
+                // (`sign`) is never further ahead of this holder's clock than that, so a counterpart whose clock was
+                // ahead and is set right counts again after one gap at most
+                if (e.issued !== undefined && e.issued > now + t.gap)
+                    continue;
+                const sign = e.issued ?? rec.sign;
                 if (rec.woke !== null && now < rec.woke + t.gap)
-                    pairs[p] = { ...rec, wakeAt: rec.wakeAt ?? rec.woke + t.gap };
+                    pairs[p] = { ...rec, wakeAt: rec.wakeAt ?? rec.woke + t.gap, sign };
                 else {
                     r = woken(r, p);
-                    pairs[p] = { ...rec, woke: now, wakeAt: null };
+                    pairs[p] = { ...rec, woke: now, wakeAt: null, sign };
                 }
             }
         }
@@ -431,7 +446,7 @@ export function commit(s, e, now, t, issued = []) {
         if (artifact === null)
             continue;
         owed[w.pair] = [w.via];
-        pairs[w.pair] = { since: now, by: a.by, held: a.held, answered: a.held ? now : null, out: { artifact, docs: [], flight: null, tried: null }, redeliver: a.redeliver, woke: null, wakeAt: null, closed: null };
+        pairs[w.pair] = { since: now, by: a.by, held: a.held, answered: a.held ? now : null, out: { artifact, docs: [], flight: null, tried: null }, redeliver: a.redeliver, woke: null, wakeAt: null, sign: null, closed: null };
     }
     // a duty that ended for good (acknowledged, a path, a key gone) says when and why, once: nothing brings
     // it back, it rests no more and no later attempt stays noted. This is the one place a duty ends

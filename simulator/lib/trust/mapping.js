@@ -599,5 +599,6 @@ export function trustModule(opts = {}) {
         // in-flight deliveries whose outbox items are all gone leave on tick, and a kept probe after its time
         retain: (state, when) => cont.retain(retainInflight(state), when),
         deadlines: cont.deadlines,
+        accepted: cont.accepted,
     });
 }
