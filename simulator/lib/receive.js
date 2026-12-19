@@ -242,7 +242,7 @@ export async function prepareReceive(ctx, env, tasks) {
     }
     // 6 — the task register, by the full type URI (no prefix, no fallback)
     const h = tasks.get(doc.type);
-    if (!h)
+    if (!h || (h.applies !== undefined && !h.applies(state)))
         return failed('unknown-type', 6, { digest });
     if ((h.proof === 'absent') !== (doc.proof === undefined))
         return failed('validation-failed', 6, { digest });
