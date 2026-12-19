@@ -219,6 +219,113 @@ devices that share a DID change places faster.
     accepts and the receiving adapter drops as over its `payload-bound`
     (acknowledged, so it is not handed again). The sender's adapter holds
     them as `accepted`.
+- `live-http-release-probe.mjs` — the whole round of a device that holds
+  no socket, on the mediator's own routes (`POST /fetch`,
+  `DELETE /delete`, `POST /inbound`), below this binding, whose wire
+  collects and acknowledges on its socket only. The documents are
+  stand-ins for sealed envelopes; the probe opens the TSP message and
+  reads the binding envelope, no holder takes part. On 19 December 2026
+  against the local test mediator (mediator 0.66.0), three runs, and the
+  step with waiting documents also with `COUNT=99` (three runs) and
+  `COUNT=120` (two runs); the same each time but for the times and for
+  how often the mediator repeated a report. The probe keeps apart what
+  it saw, what it saw to be absent and what it could not determine: a
+  failed request is named as such where its result would be read, what
+  rests on a release is measured only where an answer named the id as
+  released, and an answer that comes back after its time of waiting says
+  nothing of that time (`observe.mjs`, tested over a simulated clock in
+  `test/observe.test.mjs`). What was seen:
+  - A device authenticated and never opened a socket; the peer then
+    deposited two documents. Asked for over `/fetch` (policy
+    `DoNotDelete`) both were there, as the bytes the peer deposited, and
+    in each of three further fetches. The id of each message was the
+    SHA-256 of its text, the name this binding's acknowledgement uses.
+    (`live-device-leg-probe.mjs` has the device that never authenticated:
+    nothing is kept for it.)
+  - After a `/delete` of the first (200, the id named as released) the
+    next fetch gave the second alone, and a socket the device then opened
+    with this binding was handed the second and not the first (watched for
+    3 s). A second `/delete` of that id, and one of an id the mediator
+    never held, answered 200 with the id named as failed, both with
+    `w.m.database.message.delete.not_found`.
+  - The acknowledgement of Message Pickup 3.0 (`messages-received`), as
+    this binding sends it on its socket, posted to `/inbound`: 200, and a
+    fetch 500 ms later gave the other document alone.
+  - The delete policies of `/fetch`, each on a document that was there
+    before: under `DoNotDelete` and `OnReceive` a fetch 500 ms later gave
+    it again; under `Optimistic` the fetch gave it and the fetch 500 ms
+    later did not.
+  - Beside a device of the same connection DID that holds the socket, in
+    separate runs: (a) that device collected a document and never
+    concluded it, the other session fetched it and released it over HTTP;
+    closed and opened again, the socket device was not handed it within
+    3 s. In the control, the same in every step but the release (the
+    other session fetched the document too), it was handed it again. (b)
+    Released over HTTP first and concluded on the socket afterwards: the
+    acknowledgement went out, and in the second after it the wire logged
+    no report from the mediator. (c) A document collected on the socket
+    was in the other session's fetch before the conclusion and not in one
+    fetch after it; a `/delete` of it then named it as failed
+    (`not_found`).
+  - A `/fetch` that asks for more than 100 messages and a `/delete` that
+    names more than 100 ids were answered 400
+    (`e.p.api.inbox_fetch.limit`, `e.p.api.message_delete.limit`, each
+    naming 100). With `start_id` set to the `receive_id` of the last
+    message of the page before, pages of ten gave every waiting document
+    once, in the order of deposit, up to an empty page, with nothing
+    released (the entries are checked as they came, nothing removed: no
+    message twice on a page or on two pages; `paging.mjs`, tested in
+    `test/paging.test.mjs`); a fetch without `start_id` afterwards
+    gave the first ten again. Released in lists of at most 100 (99
+    documents in 25 to 77 ms), a count a second later was 0.
+  - Of 120 documents handed to the sender's adapter, which held all as
+    `accepted`, 100 different ones were in the inbox (the stack sets the
+    limit per sender and recipient to 100), and the sender's wire logged
+    `e.p.limits.queue.peer` (16 and 20 times; the report names no
+    deposit).
+  - The probe counted the waiting documents every 100 ms. The first row
+    of eleven equal counts began between 8 ms and 4 s after the last
+    document was handed to the sender's adapter. Where it began late, the
+    first count had been lower (15 of 30, 47 and 54 of 99, about 10 ms
+    after the last deposit): documents the adapter held as `accepted`
+    were not in the recipient's inbox then. When each deposit reached the
+    inbox the probe does not measure.
+  - The round from both ends: the device deposited over `/inbound` (this
+    binding's wire over a stand-in socket, status 200); the peer, asked
+    every 100 ms, held the document at the second asking, concluded and
+    answered; the answer was in the device's fetch within
+    130 ms of the first asking and was released; 455 to 760 ms in all.
+  - A new authentication between a fetch and its release: the new
+    session released the first document by the id the old one had
+    fetched; the old token still fetched afterwards (the second document
+    alone) and released the second.
+  - The device gone between a fetch and its release (`PHASE=leave`, then
+    `PHASE=return`, one run each way): back under a new authentication,
+    with nothing in between, with the mediator restarted, and with the
+    mediator and its Redis restarted (`docker compose restart`), a fetch
+    gave both documents under the ids of the fetch before, and a
+    `/delete` of the first by that id released it.
+  - The access token ended between a fetch and its release (`TOKEN=1`,
+    two runs): 30 s after the end the mediator had named for it, a fetch
+    and a `/delete` under that token were still answered 200 and the
+    `/delete` released; 120 s after, both were answered 401 (`Expired
+    token`), and under a new authentication a fetch gave both documents
+    and a `/delete` by the id fetched under the old token released.
+
+  What follows for a device that works over HTTP, as a reading and not as
+  a measurement: fetch with `DoNotDelete` and release after the document
+  is written (under `Optimistic` a device that ends in between has
+  nothing to ask for again, unless another copy exists); a release may be
+  repeated, the answer does not tell a repeated one from an unknown id;
+  and at a shared address a release by one session ends the document for
+  the other, so which device may release is a rule the devices keep.
+
+  What the probe does not say: no request was broken off while it was
+  under way, and no answer was lost; the mediator was restarted, not
+  killed; every
+  "not handed" and "not in a fetch" holds for the one fetch or the
+  seconds named; the device learned of a document by asking, and no other
+  way of telling it was tried.
 - `live-delivery-probe.mjs` — the full delivery contract live: a
   lib-sealed document, the staged `receive()`, a signed `delivery-ack/0.1`
   back, the trias closing `accepted → delivered`.
