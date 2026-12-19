@@ -1,0 +1,10 @@
+# The rewrap variant of binding/test-gateway beside its production profile (part C1, B4b):
+# the mediator re-wraps relayed forwards and accepts re-wrap layers only from the trusted relay
+# peers listed, here the gateway's DID alone. Only for measuring; the production profile is
+# docker-compose.yml alone. GATEWAY_DID comes from .env (binding/README.md).
+#   docker compose -f docker-compose.yml -f rewrap.yml up -d
+services:
+  mediator:
+    environment:
+      PROCESSOR_FORWARDING_RELAY_MODE: rewrap
+      PROCESSOR_FORWARDING_RELAY_TRUSTED_MEDIATORS: ${GATEWAY_DID:?GATEWAY_DID is not set in .env}

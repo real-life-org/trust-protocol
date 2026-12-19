@@ -1,0 +1,59 @@
+// Part C1 of the gateway bench, offline: the answer a test responder writes the way the gateway's
+// messaging service does (a forward to the mediator whose next hop is the mediator itself, the
+// answer in a base64 attachment, both layers authcrypted to the mediator), and the readings the
+// probe takes of the mediator (its relay settings, an account's wake record). Fixed keys.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { unpack, jwk } from "@openvtc/vti-didcomm-js";
+import { Party, newPeer2, docKey, relaySettings, wakeRecordOf, T } from "../wake-kit.mjs";
+
+const seed = (n) => new Uint8Array(32).fill(n);
+const ORIGIN = "127.0.0.1:7039";
+const MED = newPeer2([{ kind: "didcomm-service", address: `http://${ORIGIN}/mediator/v1` }], { edSecret: seed(40), xSecret: seed(41) });
+const T_ID = newPeer2([{ kind: "didcomm-service", address: MED.did }], { edSecret: seed(42), xSecret: seed(43) });
+class FakeSocket {
+  constructor() { this.readyState = 1; this.written = []; setTimeout(() => this.onopen?.(), 0); }
+  set onmessage(f) { this._m = f; } get onmessage() { return this._m; }
+  send(d) { this.written.push(d); }
+  close() { this.readyState = 3; }
+}
+const medKey = { kid: MED.xKid, privateJwk: jwk.privateJwk("X25519", MED.xSecret, MED.xPub) };
+const from = { publicJwk: jwk.publicJwk("X25519", T_ID.xPub) };
+
+test("forwardTask: a forward to the mediator, next hop the mediator, the answer envelope in a base64 attachment, as the gateway's service writes it", async () => {
+  const p = new Party("T", T_ID, MED.did, { origin: ORIGIN, WebSocket: FakeSocket });
+  p.auth = { mediator: { did: MED.did, kid: MED.xKid, x25519Pub: MED.xPub, wsEndpoint: `ws://${ORIGIN}/mediator/v1/ws` }, accessToken: "t" };
+  await p.connect();
+  const doc = { id: "urn:uuid:ans", type: `${T.pushWake}#response`, threadId: "urn:uuid:ring", issuer: T_ID.did, recipient: MED.did, payload: { status: "tokenUnregistered" } };
+  const sending = p.forwardTask(doc);
+  doc.payload.status = "delivered"; // changed while packing: what is written and recorded stays
+  await sending;
+  const outer = await unpack(p.session.ws.written.at(-1), medKey, from);
+  assert.equal(outer.message.type, "https://didcomm.org/routing/2.0/forward");
+  assert.deepEqual(outer.message.body, { next: MED.did });
+  assert.deepEqual(outer.message.to, [MED.did]);
+  const innerJwe = Buffer.from(outer.message.attachments[0].data.base64, "base64url").toString("utf8");
+  const inner = await unpack(innerJwe, medKey, from);
+  assert.equal(inner.message.type, "https://trusttasks.org/binding/didcomm/0.1/envelope");
+  assert.equal(inner.message.from, T_ID.did);
+  assert.deepEqual(inner.message.to, [MED.did]);
+  assert.equal(inner.message.body.payload.status, "tokenUnregistered");
+  const sent = p.log.filter((e) => e.kind === "sent");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].via, "forward");
+  assert.equal(sent[0].docKey, docKey(inner.message.body));
+  assert.equal(p.log.filter((e) => e.kind === "out" && e.qid === sent[0].frame).length, 1);
+});
+
+test("relaySettings: the relay mode and trusted peers the mediator was started with, from its environment; defaults when unset", () => {
+  assert.deepEqual(relaySettings(["A=1", "PROCESSOR_FORWARDING_RELAY_MODE=rewrap", "PROCESSOR_FORWARDING_RELAY_TRUSTED_MEDIATORS=did:peer:2.x, did:key:y"]), { mode: "rewrap", trusted: ["did:peer:2.x", "did:key:y"] });
+  assert.deepEqual(relaySettings(["A=1"]), { mode: "blind (default)", trusted: [] });
+  assert.deepEqual(relaySettings(null), { mode: "unknown", trusted: [] });
+});
+
+test("wakeRecordOf: present with its record, absent, or a failed reading, never one for another", () => {
+  assert.deepEqual(wakeRecordOf(1, '{"gateway":"did:g","handle":"h","notAllowed":true}'), { state: "present", record: { gateway: "did:g", handle: "h", notAllowed: true } });
+  assert.deepEqual(wakeRecordOf(0, ""), { state: "absent" });
+  assert.equal(wakeRecordOf({ failed: "x" }, "").state, "failed");
+  assert.equal(wakeRecordOf(1, "(error) WRONGTYPE").state, "failed");
+});

@@ -924,3 +924,79 @@ passed, and no echo line followed the G3 request.
   not allowed (`ring.rs`, `verdict`).
 - `push/register/0.2` declares `issuedAt` REQUIRED. The gateway answered
   registrations without it.
+
+### Part C1: the way back of the gateway's answers (B4, B4b)
+
+The gateway answers a ring over DIDComm. Its messaging service sends the
+answer as a forward to MG whose next hop is MG's own DID (see "The way
+back, from the source" above). Part C1 measures what MG does with that
+answer in two variants of `test-gateway/`, each on freshly started
+containers:
+
+- **Production profile:** `docker-compose.yml` alone, relay mode `blind`.
+- **`rewrap`:** with `-f rewrap.yml`, which sets
+  `PROCESSOR_FORWARDING_RELAY_MODE=rewrap` and
+  `PROCESSOR_FORWARDING_RELAY_TRUSTED_MEDIATORS` to the gateway's DID
+  alone. `.env` names the DID as `GATEWAY_DID`.
+
+The probe reads the variant from the environment MG was started with
+(`docker inspect`) and prints it first. Every case of parts A and B ran
+in both variants as well.
+
+All of this is observed, not judged, except the queue id in `ret.tsp`.
+The counters are MG's `wake_rings_total` and `wake_requests_total` per
+outcome, taken as the difference across each step; they are aggregates.
+The wake record is MG's `WAKE_HANDLES` entry for B, read from Redis.
+After each answer the probe waits 16 s, longer than MG's one ring per
+15 s per addressee, and then lets a new sender A2 deposit and ask again.
+
+- `ret.delivered`: the gateway, with MG on the allowlist, answers
+  `delivered`.
+- `ret.not_allowed`: the gateway, with MG not on the allowlist, answers
+  `permissionDenied`.
+- `ret.token`: a test responder T stands in as gateway. T is marked as
+  such and is not the gateway. It answers `tokenUnregistered` and sends
+  the answer exactly as the gateway's service does
+  (`Party.forwardTask`). Under `rewrap`, T is not on the trusted list, so
+  this case is the negative control there.
+- `ret.tsp`: counter-checks of TSP relays. An authenticated routed
+  deposit from A to B is judged by its queue id, as in part 1. An
+  anonymous routed TSP message, posted by F to `/inbound` without a
+  session, is observed.
+
+**Results**, 19 December 2026, one run per variant:
+
+| Case | Production profile (`blind`) | `rewrap`, trusted: the gateway's DID |
+|---|---|---|
+| `ret.delivered` | sent 1, answered 0; MG logged 1 refused forward; record kept; next request rung | sent 1, **answered 1**; no refused forward; record kept; next request rung (answered again) |
+| `ret.not_allowed` | sent 1, not_allowed 0; 1 refused forward; record `notAllowed: false`; next request **rung again** | sent 1, **not_allowed 1**; record `notAllowed: true`; next request `gateway_refused`, **no ring** |
+| `ret.token` (T) | sent 1, token_unregistered 0; T got `e.p.delivery.refused`; record kept; next request rung | negative control: sent 1, token_unregistered 0; T got `e.p.authorization.relay.untrusted_peer`; record kept; next request rung |
+| `ret.tsp`, authenticated routed deposit | queue id pass | queue id pass |
+| `ret.tsp`, anonymous routed TSP via `/inbound` | HTTP 200, stored for B | **HTTP 403, not stored** |
+| parts A and B | 10 of 10 judged statements pass | 10 of 10 pass; `gw.login` still logs 1 refused forward (the gateway's answer to C, a client account) |
+
+What this shows, within its limits:
+
+- **Production profile:** no answer of the gateway reaches MG's wake
+  handling. MG keeps ringing a handle the gateway refuses.
+- **`rewrap` with the gateway trusted:** the answers `delivered` and
+  `permissionDenied` reach it. After `permissionDenied`, MG stops ringing
+  until the account sets a handle again.
+- **The trusted list also governs TSP.** Filling it refuses anonymous
+  routed TSP messages that were accepted before (`tsp.rs`: the list
+  always applies to unauthenticated routed TSP).
+- **Answers to client accounts:** `rewrap` does not change the gateway's
+  answers to client accounts. Those still fail on the client's missing
+  `RECEIVE_FORWARDED`.
+
+**Not measured:**
+
+- **`tokenUnregistered` under `rewrap` as a positive case.** It would
+  need T on the trusted list, which is a further variant.
+- **Delivery between mediators.** Relaying to another mediator needs
+  https or wss to a routable or allow-listed address; the local test
+  mediators speak plain HTTP. The source says that with `rewrap` both
+  mediators of a pair must use it (the mediator's `relay_mode`
+  documentation).
+- **Load and timing.** Each case rang once. The counters are aggregates
+  over a fresh mediator with one case running at a time.

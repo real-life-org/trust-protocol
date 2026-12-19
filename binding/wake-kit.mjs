@@ -277,6 +277,21 @@ export class Party {
     this.session.send(frame);
     return message;
   }
+  /** A Trust Task `doc` (an answer) to the mediator the way the gateway's messaging service sends
+   *  every answer (affinidi-messaging-sdk 0.51 `forward_and_send_message`): the DIDComm envelope
+   *  authcrypted to the mediator, base64 in a `forward` whose next hop is the mediator itself,
+   *  authcrypted to it again. One state packed and recorded (rule 6). */
+  async forwardTask(doc) {
+    const body = JSON.stringify(doc), sent = JSON.parse(body);
+    const me = { kid: this.id.xKid, privateJwk: jwk.privateJwk("X25519", this.id.xSecret, this.id.xPub) };
+    const med = keysOf(this.mediatorDid), to = { kid: med.xKid, publicJwk: jwk.publicJwk("X25519", med.xPub) };
+    const now = Math.floor(Date.now() / 1000);
+    const inner = await didcommPack({ message: { id: crypto.randomUUID(), type: "https://trusttasks.org/binding/didcomm/0.1/envelope", from: this.id.did, to: [this.mediatorDid], created_time: now, body: sent }, sender: me, recipient: to });
+    const forward = { id: crypto.randomUUID(), type: "https://didcomm.org/routing/2.0/forward", from: this.id.did, to: [this.mediatorDid], created_time: now, body: { next: this.mediatorDid }, attachments: [{ data: { base64: b64uOf(te.encode(inner)) } }] };
+    const frame = await didcommPack({ message: forward, sender: me, recipient: to });
+    this.note({ kind: "sent", via: "forward", docId: sent.id, docKey: docKey(sent), type: sent.type, body, frame: frameIdOut(frame) });
+    this.session.send(frame);
+  }
   resend(bytes, predicted) { this.note({ kind: "sent", via: "deposit", predicted, frame: frameIdOut(bytes) }); this.session.sendBinary(bytes); }
   /** POST a request over HTTP without a session; `sent` names the document it carries (id and
    *  content key; required, also where it is sealed in the body) and the body the transport then
@@ -337,6 +352,30 @@ export async function account(redisContainer, did, docker = DOCKER()) {
     const [role, acls] = execFileSync(docker[0], [...docker.slice(1), "exec", redisContainer, "redis-cli", "HMGET", key, "ROLE_TYPE", "ACLS"], { encoding: "utf8" }).split("\n");
     return { key, state: "present", role, acls };
   } catch (e) { return { key, state: "failed", why: e.message.slice(0, 120) }; }
+}
+/** The relay settings a mediator was started with, from its container's environment (a list of
+ *  `NAME=value`): mode (default blind) and trusted relay peers. */
+export function relaySettings(env) {
+  if (!Array.isArray(env)) return { mode: "unknown", trusted: [] };
+  const v = (n) => env.find((e) => e.startsWith(`${n}=`))?.slice(n.length + 1);
+  return { mode: v("PROCESSOR_FORWARDING_RELAY_MODE") ?? "blind (default)", trusted: (v("PROCESSOR_FORWARDING_RELAY_TRUSTED_MEDIATORS") ?? "").split(",").map((x) => x.trim()).filter(Boolean) };
+}
+/** An account's wake record from HEXISTS (a number, or a failed reading) and HGET of WAKE_HANDLES. */
+export function wakeRecordOf(exists, text) {
+  if (typeof exists !== "number") return { state: "failed", why: exists?.failed };
+  if (exists === 0) return { state: "absent" };
+  try { return { state: "present", record: JSON.parse(text) }; } catch { return { state: "failed", why: String(text).slice(0, 120) }; }
+}
+/** The wake record the mediator holds for `did` (mediator store: HSET WAKE_HANDLES <hash of did>). */
+export async function wakeRecord(redisContainer, did, docker = DOCKER()) {
+  const h = await didHash(did);
+  const exists = await redisInt(redisContainer, ["HEXISTS", "WAKE_HANDLES", h], docker);
+  let text = "";
+  if (exists === 1) {
+    const { execFileSync } = await import("node:child_process");
+    try { text = execFileSync(docker[0], [...docker.slice(1), "exec", redisContainer, "redis-cli", "--raw", "HGET", "WAKE_HANDLES", h], { encoding: "utf8" }).trim(); } catch (e) { text = e.message; }
+  }
+  return wakeRecordOf(exists, text);
 }
 /** A container's log since `since` (ISO): each line with docker's receive time, ANSI stripped;
  *  or why it could not be read (never an empty log). */
