@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.50.0
 
 - **Codec 12:** the state may carry `recognition`, the pair register of `trust/pair-register.ts` with the own pair
-  anchor of each tuple it holds (`RecognitionState`). No path of the library writes or reads it yet
-  (trust-protocol#271); `recognitionOf` and `withRecognition` (`./internal`) read and set it. The codec checks its
+  anchor of each tuple it holds (`RecognitionState`). No act an app runs writes it yet (trust-protocol#271;
+  the next entry says what a holder does with a state that carries it); `recognitionOf` and `withRecognition` (`./internal`) read and set it. The codec checks its
   form closed: every field of the facts, the rest and a pair's record, the sets sorted, a pair two different held
   tuples in canonical order, the lists naming held tuples and pairs taken on, a start carried over in the form of
   `carriedOver`, and the record's bookkeeping (what rests has an open record, a later waking only on a resting pair,
@@ -26,6 +26,69 @@
   read at all, so a store that forms the state on access (a getter, `ports.ts`) parses nothing on such a read.
 - After its own commit the engine takes the state it wrote under the new token, from the canonical text it
   encoded (`decodeEncoded`, internal), instead of decoding the stored copy again on the next read.
+
+- **Codec 13:** codec 12, and the holder keeps the own devices' stock, `state.own`: the records of the profile `x-own-log` as they
+  came (`records`), the original envelopes (`envelopes`), that the counterpart acknowledged a document this holder has
+  no outbox item of, as facts under what each acknowledgement was judged on (`acks`), and the digests of the outbox items adopted before this codec
+  (`legacy`). Nothing derived from the stock is stored. `MIGRATIONS[12]` adds the empty stock and names every adopted
+  outbox item of codec 10, 11 or 12 in `legacy`; the item stays as it is, and no record is ever matched to it. The codec
+  loads a stock only where it reads: a stored record is a record of the version it names in its canonical form (of
+  this profile under its id, of another version under `raw:`), an acknowledgement fact is kept under what it was judged on, and `legacy` is sorted and names every adopted item.
+  Fixtures `test/fixtures/state-v13*.json` (the transport fixture holds a stock made by a run), schema
+  `schemas/holder-state-v13.schema.json`.
+- New act `takeOwn` (`own.take`, not human, experimental): takes records and envelopes in any order and any number
+  of times, reads each once, and keeps what stands by itself (a record of another version of the profile is kept
+  apart and grounds nothing). Refused `no-community` (no personal community) and `own-too-many`.
+  `ActResult.detail` says what became of each piece handed in (`kept`, `duplicate`, `invalid`, `full`).
+- A message another device of the person sent has **no outbox item** in this holder: the holder transports nothing
+  of it, gives nothing up, and `resume`, `pendingTransport` and `report` do not know it. What the stock says of it is
+  derived each time it is asked, a pure function of the stock and of the channels the holder holds at that moment:
+  the stock binds a document to one sent record of an admitted device, with its thread, own receive key id,
+  counterpart key, envelope, contact and lifetime, where the envelope is in the stock and the channel is one this
+  holder holds for the contact.
+- The acknowledgement of such a message: where the outbox holds an item under the acknowledged digest, that item
+  decides alone, as before. Where it holds none and the stock holds an admission of a device, a MAC-form
+  acknowledgement is judged against the arrival tuple (issuer the tuple's counterpart anchor, MAC under the channel
+  key of the arrival key and the tuple's counterpart key). It is then a document of the counterpart accepted on that
+  tuple (the tuple is ready from it, as from any), whether or not a sent record names its document yet. Before the
+  stock holds an admission a holder receives as before.
+- The fact kept of it is what it was judged on and nothing else: the document, the thread, the own receive key id
+  it arrived on, the tuple's counterpart key and the issuer, with the time of the last acknowledgement judged on
+  exactly that. Two acknowledgements judged on the same are one fact, whichever came first; the acknowledgement
+  document is not kept. The fact is kept in the commit that completes the receive; where it cannot be kept the
+  receive answers `failed(rate-limited)` at stage 9 and nothing completes.
+- `ACK_LIMITS`, each of one own receive key id, so that what one counterpart acknowledges takes no room of
+  another's: a fact counts while a sent record of the stock names its document on the channel it arrived on, the
+  record taken no later than 30 days after the fact; named by none, it waits 30 days and then goes (tick). Eight
+  facts wait per channel; eight are kept per document a record names on that channel.
+- `OWN_LIMITS` bounds the stock: records and their bytes, records of another version and their bytes, sent records
+  whose admission is not in the stock (`pending`), envelopes and their bytes, envelopes no sent record names
+  (`loose`), and the pieces of one call. A piece over a limit is not kept and says so; nothing is dropped to make
+  room.
+- New view `ownSent()`: per sent record its device, act and document, how it stands among the others (`stands`),
+  whether its envelope is there, whether the stock binds the document to it on a channel this holder holds
+  (`bound`), whether the counterpart acknowledged the document on the thread and channel of that binding
+  (`acknowledged`), and the document's lifetime as the sending device set it (`expiresAt`); the documents adopted
+  before codec 13 with the status of their outbox item while it stands (`legacy`); the number of records of another
+  version.
+- Event `own.assignment` (`stands`, `bound`, `acknowledged`): what a commit changed for one sent record, said by
+  every act or receive that changes the stock, the contacts or the relationships (taking pieces, an
+  acknowledgement, a merge, a departure) or the outbox as the transition leaves it (a delivery, a retention). Each
+  can change back.
+- `own-log` exports `standsAlone` (one record by itself) and `relate` (how the records of a stock stand to each
+  other).
+- Removed, experimental surface of 0.44.0 and of `own-log`: `adoptSentMessage` (`message.adopt`, type
+  `AdoptInput`) and `adoptJudged`. No outbox item is adopted any more; `OutboxItem.adopted` stays readable for the
+  items a state of codec 10, 11 or 12 holds, which are never handed out and end as any item does.
+- What is equal whatever the order in which the same pieces and the same acknowledgements arrive, within the limits
+  and the 30 days: the stock, the facts but for their times, and everything `ownSent()` answers; also across a
+  change of the contacts in between. Stated limits: an acknowledgement that arrives before the stock holds any
+  admission is refused as before; one that arrives when its channel is gone (the contact left) is refused, while
+  one that came before stays a fact; and a document this holder sent itself that a sent record of another device
+  also claims is acknowledged through its own outbox item, which the view counts while that item stands. While
+  the holder still knows an acknowledgement by its digest (its effect-cache entry), the same one again is a
+  duplicate: it is not judged again and changes no fact. Once that entry is retained, it completes again when it
+  comes again, as the same fact of the later time.
 
 ## 0.49.0
 

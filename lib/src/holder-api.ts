@@ -51,9 +51,11 @@
 //   unblock(contactId, opts)                  message.block {blocked: false}  human
 //   recover({when})                           trust.recover          not human
 //   takeMessages(ids, {when})                 message.take           not human
-//   adoptSentMessage(sent, {when})            message.adopt          not human (experimental)
+//   takeOwn({records?, envelopes?}, {when})   own.take               not human (experimental)
 // and the read deviceKey(name, contextLabel): the device key of a held,
-// unrevoked name under an own anchor context (identity-state.ts).
+// unrevoked name under an own anchor context (identity-state.ts); and the
+// view ownSent(): what the own devices' stock says of the messages they
+// sent (own/holder.ts).
 // A missing actId is refused at runtime as actid-missing.
 //
 // One actId, one result: replay(actId, when) reads the journaled result of
@@ -126,7 +128,7 @@ import { MEMBERSHIP_COMMANDS, localAccess, membershipModule } from './membership
 import { provenanceOf } from './membership/replica.js'
 import { INTRODUCTION_COMMANDS, introductionModule } from './introduction/holder.js'
 import { MESSAGE_COMMANDS, messageModule } from './message/holder.js'
-import type { AdoptInput } from './message/holder.js'
+import { boundPieces, ownModule, ownSentView, OWN_COMMANDS, type OwnSentView } from './own/holder.js'
 import type { Json } from './core.js'
 import { b64uOf } from './core.js'
 import { contactView, contactsView, deliveryStatusView, groupsView, inboxView, pendingJoinsView, profileView, promptsView } from './views.js'
@@ -302,14 +304,21 @@ export interface Holder {
    *  (4420); their completion record stays (4350); not human */
   takeMessages (ids: string[], opts: { when: Millis }): Promise<ActResult>
   /** EXPERIMENTAL (own devices; may change or go without a major
-   *  version): adopts a message another device of the same person sealed
-   *  and handed out, so that this holder judges the counterpart's
-   *  acknowledgement of it (deliveryStatus(digest)) and never hands anything
-   *  out for it. The caller answers for the digest, the thread and the
-   *  lifetime: the holder cannot open the envelope. Refusals:
-   *  message-invalid, unknown-contact, unknown-channel, own-document,
-   *  document-expired; not human */
-  adoptSentMessage (sent: AdoptInput, opts: { when: Millis }): Promise<ActResult>
+   *  version): hands the holder records of the profile x-own-log and
+   *  original envelopes of what the person's other devices sent, in any
+   *  order and any number of times. The holder keeps what stands by itself
+   *  and derives the rest each time it is asked (`ownSent`); it files no
+   *  outbox item and transports nothing of them. `detail` says what became
+   *  of each thing handed in; events `own.assignment`. Refusals:
+   *  no-community (the holder founded no personal community),
+   *  own-too-many; not human */
+  takeOwn (pieces: { records?: readonly unknown[], envelopes?: readonly unknown[] }, opts: { when: Millis }): Promise<ActResult>
+  /** EXPERIMENTAL: what the stock says of the messages the person's
+   *  devices sent: per sent record its device, act and document, how the
+   *  record stands among the others, whether the envelope is there, the
+   *  holder's status of the document, and whether the counterpart
+   *  acknowledged it */
+  ownSent (): Promise<OwnSentView>
   /** the block (Message Tasks 6): set on every relationship of the
    *  contact's entry. Messages, invitations and the holder's own offers on
    *  them stop; the protocol steps owed continue; the contact observes
@@ -385,7 +394,7 @@ export interface Holder {
  *  here and also feeds the default entropy; an app that injects one
  *  passes the same handle to seedKeys(seed, crypto). */
 export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}): Promise<Holder> {
-  const modules = [identityModule(), trustModule(), encounterModule(), membershipModule(), introductionModule(), messageModule(), sharedConnectModule(), ...(opts.modules ?? [])]
+  const modules = [identityModule(), trustModule(), encounterModule(), membershipModule(), introductionModule(), messageModule(), ownModule(), sharedConnectModule(), ...(opts.modules ?? [])]
   const check = opts.invariants === true
     ? (before: Readonly<HolderState>, after: Readonly<HolderState>, op: CommitOp) => {
         const v = commitViolations(before, after, op)
@@ -453,7 +462,13 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
     sendMessage: (contactId: string, text: string, o: HumanActOptions & { replyTo?: string }) =>
       human(MESSAGE_COMMANDS.send, o?.replyTo === undefined ? { contactId, text } : { contactId, text, replyTo: o.replyTo }, o),
     takeMessages: (ids: string[], o: { when: Millis }) => engine.act(MESSAGE_COMMANDS.take, { ids }, o?.when as Millis),
-    adoptSentMessage: (sent: AdoptInput, o: { when: Millis }) => engine.act(MESSAGE_COMMANDS.adopt, sent, o?.when as Millis),
+    takeOwn: (pieces: { records?: readonly unknown[], envelopes?: readonly unknown[] }, o: { when: Millis }) => {
+      // bound here, piece by piece and before the engine reads the whole: one bad piece is that piece's
+      let bound: ReturnType<typeof boundPieces>
+      try { bound = boundPieces(pieces) } catch (e) { return Promise.reject(e) }
+      return bound === 'own-too-many' ? Promise.resolve({ ok: false as const, code: 'own-too-many' as const }) : engine.act(OWN_COMMANDS.take, bound, o?.when as Millis)
+    },
+    ownSent: async () => ownSentView(await read()),
     block: (contactId: string, o: ContactActOptions) => human(MESSAGE_COMMANDS.block, { contactId, blocked: true, ...mark(o) }, o),
     unblock: (contactId: string, o: ContactActOptions) => human(MESSAGE_COMMANDS.block, { contactId, blocked: false, ...mark(o) }, o),
     addDevice: (name: string, o: HumanActOptions) => human(IDENTITY_COMMANDS.addDevice, { name }, o),

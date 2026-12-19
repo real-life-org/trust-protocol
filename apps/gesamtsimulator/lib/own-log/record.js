@@ -99,8 +99,11 @@ export function read(x) {
         const c = JSON.parse(whole);
         if (!isObj(c) || typeof c.v !== 'string')
             return { form: 'malformed' };
-        if (c.v !== OWN_LOG)
-            return { form: FAMILY.test(c.v) ? 'unsupported' : 'malformed' };
+        if (c.v !== OWN_LOG) {
+            if (!FAMILY.test(c.v))
+                return { form: 'malformed' };
+            return te.encode(whole).length > OWN_RECORD_BOUND ? { form: 'oversize' } : { form: 'unsupported', v: c.v, raw: whole };
+        }
         if (!keysAre(c, 'v', 'kind', 'group', 'parents', 'signer', 'body', 'sig'))
             return { form: 'malformed' };
         if (!digest(c.group) || !text(c.signer) || edRawOfAnchor(c.signer) === null || !text(c.sig, 128) || !isObj(c.body))
@@ -125,7 +128,7 @@ export function read(x) {
         if (te.encode(whole).length > OWN_RECORD_BOUND)
             return { form: 'oversize' };
         const record = c;
-        return { form: 'ok', record, bytes: signingInput(record) };
+        return { form: 'ok', record, bytes: signingInput(record), raw: whole };
     }
     catch {
         return { form: 'malformed' };
@@ -146,17 +149,75 @@ async function signatureHolds(r, bytes, subtle) {
         return false;
     }
 }
+/** Whether one record stands by itself against the root: its community,
+ *  its signature, and who may sign an admission. Its id, and the fault or
+ *  null. What stands by itself is what a stock keeps; how the records of a
+ *  stock stand to each other is `relate`. */
+export async function standsAlone(root, x, subtle = globalThis.crypto.subtle) {
+    const group = String(root?.group), founder = String(root?.founder);
+    const r = x.record;
+    const id = 'own:' + await digestBytes(x.bytes, subtle);
+    const fault = r.group !== group ? { status: 'invalid', why: 'other-group' }
+        : !(await signatureHolds(r, x.bytes, subtle)) ? { status: 'invalid', why: 'signature' }
+            : r.kind === 'device.admit' && r.signer !== founder ? { status: 'invalid', why: 'not-the-founder' } : null;
+    return { id, fault };
+}
+/** How the records of a stock stand to each other: every one of them
+ *  stands by itself (`standsAlone`), by its id. Synchronous and pure: a
+ *  function of the set. */
+export function relate(standing) {
+    const verdicts = new Map();
+    for (const id of standing.keys())
+        verdicts.set(id, { status: 'valid' });
+    // admissions: one per device id and one per device key, or none of them
+    const admits = [...standing].filter(([, r]) => r.kind === 'device.admit');
+    const devices = {};
+    for (const [id, r] of admits) {
+        if (admits.some(([other, o]) => other !== id && (o.body.deviceId === r.body.deviceId || o.body.device === r.body.device))) {
+            verdicts.set(id, { status: 'conflict', why: 'device' });
+            continue;
+        }
+        devices[r.body.device] = { admit: id, deviceId: r.body.deviceId, keyAgreement: r.body.keyAgreement };
+    }
+    // sent records: the parent is the admission of the signing key
+    const sents = [];
+    for (const [id, r] of standing) {
+        if (r.kind !== 'message.sent')
+            continue;
+        const parent = r.parents[0];
+        if (!standing.has(parent)) {
+            verdicts.set(id, { status: 'held', why: 'missing-parent' });
+            continue;
+        }
+        if (devices[r.signer]?.admit !== parent) {
+            verdicts.set(id, { status: 'invalid', why: 'unbound-writer' });
+            continue;
+        }
+        sents.push([id, r]);
+    }
+    // one record per act of a device, and one per document, or none of them
+    const sent = [];
+    for (const [id, r] of sents) {
+        const act = sents.some(([other, o]) => other !== id && o.signer === r.signer && o.body.act === r.body.act);
+        const doc = sents.some(([other, o]) => other !== id && o.body.digest === r.body.digest);
+        if (act || doc) {
+            verdicts.set(id, { status: 'conflict', why: act ? 'act' : 'document' });
+            continue;
+        }
+        sent.push({ id, device: r.signer, body: r.body });
+    }
+    return { verdicts, devices, sent };
+}
 /** Judges a set of records against the root. A pure function of the set:
  *  the same records in any order give the same verdict for each. */
 export async function judge(root, handedIn, subtle = globalThis.crypto.subtle) {
     // everything handed in is read now, before anything waits: from here on only the copies are used
-    const group = String(root?.group), founder = String(root?.founder);
+    const fixed = { group: String(root?.group), founder: String(root?.founder) };
     const reads = handedIn.map((x) => read(x));
     const verdicts = [];
-    // 1 — each rendering by itself: the form, the community, the signature, who may sign an admission.
-    // Only what stands by itself is known by its id: a rendering whose signature does not hold takes
-    // nothing from one that does
-    const first = new Map();
+    // each rendering by itself first. Only what stands by itself is known by its id: a rendering
+    // whose signature does not hold takes nothing from one that does
+    const at = new Map();
     const standing = new Map();
     for (const [i, x] of reads.entries()) {
         if (x.form === 'unsupported') {
@@ -167,11 +228,7 @@ export async function judge(root, handedIn, subtle = globalThis.crypto.subtle) {
             verdicts.push({ id: null, verdict: { status: 'invalid', why: x.form } });
             continue;
         }
-        const r = x.record;
-        const id = 'own:' + await digestBytes(x.bytes, subtle);
-        const fault = r.group !== group ? { status: 'invalid', why: 'other-group' }
-            : !(await signatureHolds(r, x.bytes, subtle)) ? { status: 'invalid', why: 'signature' }
-                : r.kind === 'device.admit' && r.signer !== founder ? { status: 'invalid', why: 'not-the-founder' } : null;
+        const { id, fault } = await standsAlone(fixed, x, subtle);
         if (fault !== null) {
             verdicts.push({ id, verdict: fault });
             continue;
@@ -180,52 +237,12 @@ export async function judge(root, handedIn, subtle = globalThis.crypto.subtle) {
             verdicts.push({ id, verdict: { status: 'duplicate' } });
             continue;
         }
-        first.set(id, { r, at: i });
-        standing.set(id, r);
+        at.set(id, i);
+        standing.set(id, x.record);
         verdicts.push({ id, verdict: { status: 'valid' } }); // provisional
     }
-    const set = (id, verdict) => { verdicts[first.get(id).at].verdict = verdict; };
-    // 2 — admissions: one per device id and one per device key, or none of them
-    const admits = [...standing].filter(([, r]) => r.kind === 'device.admit');
-    const contradicted = new Set();
-    for (const [id, r] of admits) {
-        if (admits.some(([other, o]) => other !== id && (o.body.deviceId === r.body.deviceId || o.body.device === r.body.device)))
-            contradicted.add(id);
-    }
-    const devices = {};
-    for (const [id, r] of admits) {
-        if (contradicted.has(id)) {
-            set(id, { status: 'conflict', why: 'device' });
-            continue;
-        }
-        devices[r.body.device] = { admit: id, deviceId: r.body.deviceId, keyAgreement: r.body.keyAgreement };
-    }
-    // 3 — sent records: the parent is the admission of the signing key
-    const sents = [];
-    for (const [id, r] of standing) {
-        if (r.kind !== 'message.sent')
-            continue;
-        const parent = r.parents[0];
-        if (!standing.has(parent)) {
-            set(id, { status: 'held', why: 'missing-parent' });
-            continue;
-        }
-        if (devices[r.signer]?.admit !== parent) {
-            set(id, { status: 'invalid', why: 'unbound-writer' });
-            continue;
-        }
-        sents.push([id, r]);
-    }
-    // 4 — one record per act of a device, and one per document, or none of them
-    const sent = [];
-    for (const [id, r] of sents) {
-        const act = sents.some(([other, o]) => other !== id && o.signer === r.signer && o.body.act === r.body.act);
-        const doc = sents.some(([other, o]) => other !== id && o.body.digest === r.body.digest);
-        if (act || doc) {
-            set(id, { status: 'conflict', why: act ? 'act' : 'document' });
-            continue;
-        }
-        sent.push({ id, device: r.signer, body: r.body });
-    }
-    return { verdicts, devices, sent };
+    const related = relate(standing);
+    for (const [id, v] of related.verdicts)
+        verdicts[at.get(id)].verdict = v;
+    return { verdicts, devices: related.devices, sent: related.sent };
 }

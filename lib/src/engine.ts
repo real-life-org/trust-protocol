@@ -353,13 +353,11 @@ export interface IdentityRename { from: string[], to: string, rkids: string[] | 
 export interface Applied {
   state: HolderState
   outbound?: OutboundDraft[]
-  /** documents another device of the same person sealed and handed out:
-   *  the engine files each in the outbox as `adopted` (state.ts) and never
-   *  hands it out, in this result or later. Not journaled with the act. */
-  adopted?: OutboundDraft[]
   events?: EventDraft[]
   duties?: Duty[]
   renames?: IdentityRename[]
+  /** passed through to the caller: what became of each thing handed in */
+  detail?: unknown
 }
 
 /** A refused act: nothing commits — except an Encounter aging latch
@@ -559,6 +557,29 @@ export interface HolderModule {
    *  not write the effect cache (the readiness of a tuple, Message Tasks
    *  5.1) */
   accepted?: (state: Readonly<HolderState>, doc: ReceivedDocument, arrival: Arrival) => HolderState
+  /** the acknowledgements of documents this holder holds no outbox item
+   *  of; at most one module */
+  elsewhere?: ElsewhereAcks
+  /** run on every commit that changes the stock of the own devices, the
+   *  contacts, the relationships or the outbox as the transition left it
+   *  (a delivery, a retention; not a document the commit issues), with the state
+   *  before and the state the transition left: the events of what the
+   *  module derives from them. Pure and synchronous; it stores nothing */
+  changed?: (before: Readonly<HolderState>, after: Readonly<HolderState>) => EventDraft[]
+}
+
+/** A module that keeps the counterpart's acknowledgements of documents
+ *  another device of the same person sent (own/holder.ts). `admits`: on the
+ *  preparation's snapshot, whether an acknowledgement of `ref`, of which the
+ *  outbox holds no item, is judged at all. `keep`: in the transaction, the
+ *  state with the verified acknowledgement kept; `full` where it cannot be
+ *  kept, and then nothing completes. Such an acknowledgement completes
+ *  again when it comes again after its cache entry was retained: the
+ *  accepted hooks run again, so they are idempotent. Pure and synchronous; it must not
+ *  write the effect cache or the outbox. */
+export interface ElsewhereAcks {
+  admits (state: Readonly<HolderState>, ref: string): boolean
+  keep (state: Readonly<HolderState>, fact: { ref: string, threadId: string, rkid: string, issuer: string, keyAgreement: string }, when: Millis): { state: HolderState } | 'full'
 }
 
 /** The ports of a holder (note §3); retry fields fall back to ENGINE_DEFAULTS. */
@@ -974,7 +995,7 @@ const isHalt = (r: unknown): r is Halt => (r as Halt)?.halt === true
 
 const actResult = (r: RunResult): ActResult => {
   if (isHalt(r)) throw new Error('engine: an act does not halt')
-  return r.ok ? { ok: true, outbound: r.outbound, events: r.events, ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}) } : r
+  return r.ok ? { ok: true, outbound: r.outbound, events: r.events, ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) } : r
 }
 
 /** A commit whose outcome is unknown: what #settle needs to tell whether it landed. */
@@ -1005,6 +1026,8 @@ class HolderEngine implements Engine {
   readonly #keepKeys: ReadonlyArray<(state: Readonly<HolderState>, when: Millis) => Iterable<string>>
   readonly #retain: ReadonlyArray<(state: Readonly<HolderState>, when: Millis) => HolderState>
   readonly #accepted: ReadonlyArray<NonNullable<HolderModule['accepted']>>
+  readonly #changed: ReadonlyArray<NonNullable<HolderModule['changed']>>
+  readonly #elsewhere: ElsewhereAcks | null
   readonly #deadlines: ReadonlyArray<(state: Readonly<HolderState>) => Iterable<Millis>>
   readonly #builtins: Readonly<Record<typeof BUILTIN[number], InternalDef>>
   readonly #check?: EngineOptions['check']
@@ -1108,6 +1131,8 @@ class HolderEngine implements Engine {
     const keepKeys: Array<(state: Readonly<HolderState>, when: Millis) => Iterable<string>> = []
     const retain: Array<(state: Readonly<HolderState>, when: Millis) => HolderState> = []
     const accepted: Array<NonNullable<HolderModule['accepted']>> = []
+    const changed: Array<NonNullable<HolderModule['changed']>> = []
+    let elsewhere: ElsewhereAcks | null = null
     const deadlines: Array<(state: Readonly<HolderState>) => Iterable<Millis>> = []
     const names = new Set<string>()
     for (const m of modules) {
@@ -1171,6 +1196,15 @@ class HolderEngine implements Engine {
         if (typeof m.deadlines !== 'function') throw new TypeError(`deadlines (module ${m.name}) must be a function`)
         deadlines.push(m.deadlines)
       }
+      if (m.changed !== undefined) {
+        if (typeof m.changed !== 'function') throw new TypeError(`changed (module ${m.name}) must be a function`)
+        changed.push(m.changed)
+      }
+      if (m.elsewhere !== undefined) {
+        if (typeof m.elsewhere?.admits !== 'function' || typeof m.elsewhere.keep !== 'function') throw new TypeError(`elsewhere (module ${m.name}) must be {admits, keep}`)
+        if (elsewhere !== null) throw new Error(`elsewhere is registered twice (module ${m.name})`)
+        elsewhere = m.elsewhere
+      }
       if (m.accepted !== undefined) {
         if (typeof m.accepted !== 'function') throw new TypeError(`accepted (module ${m.name}) must be a function`)
         accepted.push(m.accepted)
@@ -1190,6 +1224,8 @@ class HolderEngine implements Engine {
     this.#deadlines = Object.freeze(deadlines)
     this.#retain = Object.freeze(retain)
     this.#accepted = Object.freeze(accepted)
+    this.#changed = Object.freeze(changed)
+    this.#elsewhere = elsewhere
     this.#builtins = Object.freeze({ tick: this.#tickDef(), resume: this.#resumeDef(), report: this.#reportDef(), receive: this.#receiveDef() })
     this.registry = Object.freeze({
       commands: Object.freeze([...commands.keys()]),
@@ -1373,8 +1409,9 @@ class HolderEngine implements Engine {
         return refusal
       }
       const drafts = r.outbound ?? []
-      const adopted = r.adopted ?? []
-      const eventDrafts = r.events ?? []
+      // what the commit changes in what a module derives (HolderModule.changed), said with it
+      const eventDrafts = [...(r.events ?? [])]
+      if (r.state.own !== state.own || r.state.contacts !== state.contacts || r.state.relationships !== state.relationships || r.state.outbox !== state.outbox) for (const f of this.#changed) eventDrafts.push(...f(state, r.state))
       const newDuties = r.duties ?? []
       const emit = r.emit ?? []
       const release = r.release ?? []
@@ -1382,7 +1419,7 @@ class HolderEngine implements Engine {
       // work it opened or unblocked, the app's cue to call resume
       const wake = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, r.state, newDuties, at))
       const extra = { ...(wake !== undefined ? { nextDueAt: wake } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) }
-      if (!def.human && r.state === state && !r.renames?.length && at === state.lastWhen && !drafts.length && !adopted.length && !eventDrafts.length && !newDuties.length && !emit.length) {
+      if (!def.human && r.state === state && !r.renames?.length && at === state.lastWhen && !drafts.length && !eventDrafts.length && !newDuties.length && !emit.length) {
         return { ok: true, outbound: [...release], events: [], ...extra }
       }
       const seq = inc(state.commitSeq)
@@ -1398,18 +1435,6 @@ class HolderEngine implements Engine {
           type: o.type, threadId: o.threadId, recipient: o.recipient, envelope: o.envelope, attempt: 1,
           history: [{ status: 'submitted', at, attempt: 1 }], nextAttemptAt: dueAt(at, this.#policy.backoff(1)),
           ...(life !== undefined ? { expiresAt: life } : {}),
-        }
-      }
-      // an adopted document: in the outbox from now on, as submitted once (by
-      // the device that sent it), with no retry time; never in `outbound`
-      for (const o of adopted) {
-        if (Object.hasOwn(outbox, o.digest)) throw new Error(`engine: adopted ${o.digest} is already in the outbox`)
-        if (o.expiresAt !== undefined && (!Number.isSafeInteger(o.expiresAt) || o.expiresAt <= at)) throw new Error(`engine: adopted ${o.digest} expires at ${o.expiresAt}, not after ${at}`)
-        outbox[o.digest] = {
-          type: o.type, threadId: o.threadId, recipient: o.recipient, envelope: o.envelope, attempt: 1,
-          history: [{ status: 'submitted', at, attempt: 1 }],
-          ...(o.expiresAt !== undefined ? { expiresAt: o.expiresAt } : {}),
-          adopted: true,
         }
       }
       const duties: Record<string, Duty> = { ...r.state.duties }
@@ -1431,8 +1456,6 @@ class HolderEngine implements Engine {
         const soon = (t: Millis | null | undefined): void => { if (t !== undefined && t !== null) full = full === undefined ? t : Math.min(full, t) }
         // each document's first retry or its send deadline, whichever comes first
         for (const o of outbound) { soon(outbox[o.digest].nextAttemptAt); soon(notAfterOf(outbox[o.digest], this.#policy.horizonMs)) }
-        // an adopted document: its send deadline (it has no retry)
-        for (const o of adopted) soon(notAfterOf(outbox[o.digest], this.#policy.horizonMs))
       }
       const fullExtra = { ...(full !== undefined ? { nextDueAt: full } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) }
       if (this.#check) {
@@ -1963,9 +1986,10 @@ class HolderEngine implements Engine {
     const acks = (): ReadonlyMap<string, AckHandler> => this.#acks
     const acceptedHooks = (): ReadonlyArray<NonNullable<HolderModule['accepted']>> => this.#accepted
     const policy = (): Policy => this.#policy
+    const elsewhere = (): ElsewhereAcks | null => this.#elsewhere
     return {
       human: false,
-      prepare: (ctx, env) => prepareReceive(ctx, env, tasks()),
+      prepare: (ctx, env) => prepareReceive(ctx, env, tasks(), elsewhere() ? (s, ref) => elsewhere()!.admits(s, ref) : null),
       apply (state, prepared, _env, when) {
         const plan = prepared.value as ReceivePlan
         const cached = (ack: Effect['ack']): Effect => ({ ack, expiresAt: Math.min(when + policy().retentionMs, Number.MAX_SAFE_INTEGER) })
@@ -1984,6 +2008,24 @@ class HolderEngine implements Engine {
             return { state: next, release: a ? [ackOutbound(a, a.attempt + 1)] : [], detail: { disposition: 'duplicate-known', digest: plan.digest } }
           }
           case 'ack': {
+            if (plan.elsewhere !== undefined || !Object.hasOwn(state.outbox, plan.ref)) {
+              // a document sent elsewhere (receive.ts): the module keeps the acknowledgement in
+              // this commit, with the cache entry and the accepted hooks, or nothing completes
+              const keeper = elsewhere()
+              if (plan.elsewhere === undefined || keeper === null || Object.hasOwn(state.outbox, plan.ref)) throw new Error('engine: the acknowledgement was judged against a state that is not this one')
+              const kept = keeper.keep(state, {
+                ref: plan.ref, threadId: plan.arrival.threadId, rkid: plan.arrival.rkid, issuer: plan.doc.issuer, keyAgreement: plan.elsewhere.keyAgreement,
+              }, when)
+              // it cannot be kept: no effect, no cache entry; the carrier keeps it (as a document beyond a bound, RLTP-DEL-5820)
+              if (kept === 'full') return { halt: true, detail: { disposition: 'failed', reason: 'rate-limited', stage: 9, digest: plan.digest } }
+              let next = kept.state
+              if (next.effects !== state.effects || next.outbox !== state.outbox) throw new Error('engine: keeping an acknowledgement wrote the effect cache or the outbox')
+              for (const hook of acceptedHooks()) {
+                next = hook(next, plan.doc, plan.arrival)
+                if (next.effects !== state.effects) throw new Error('engine: an accepted hook wrote the effect cache')
+              }
+              return { state: { ...next, effects: { ...next.effects, [plan.digest]: cached(null) } }, detail: { disposition: 'unique', digest: plan.digest, type: ACK_TYPE, ref: plan.ref } }
+            }
             // terminal: the sender-status update and its cache entry, no ack;
             // the issuing module's ack handler runs in the same transaction
             const m = markDelivered(state, plan.ref, when)

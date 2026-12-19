@@ -13,10 +13,23 @@
 // versions and the codec are independent; a migration never re-issues
 // stored documents, outbound or acks.
 //
-// Codec 12 is the format of the first release after 0.49.0 that carries it: codec 11 plus the
+// Codec 13 is the format of 0.50.0: codec 12 plus the slice `own`, the
+// stock of the person's own devices' records (own/holder.ts): records as
+// they came, original envelopes, the acknowledgement facts, and the
+// digests of the outbox items adopted before this codec (`legacy`); and
+// the event `own.assignment`. Nothing derived from the stock is stored.
+// Beyond the shape, the codec checks that the stock reads and names every
+// adopted outbox item (ownStockReads). MIGRATIONS[12] sets the version,
+// adds the empty stock and names every adopted outbox item of codec 10, 11
+// or 12 in `legacy`; the item stays as it is. Its fixtures are
+// lib/test/fixtures/state-v13*.json (test/fixtures/gen-state-v13.mjs);
+// those of codec 12 are kept as written and decode through the migration.
+//
+// Codec 12 is codec 11 plus the
 // optional `recognition` of the state (the pair register of trust/pair-register.ts and the own anchor of each
-// tuple it holds), its form checked closed here (`recognition`). No path of the library writes or reads it yet,
-// and a holder of this version does not open a state that carries it (engine.ts, trust-protocol#271).
+// tuple it holds), its form checked closed here (`recognition`). Only the testing command `recognition.begin` writes
+// the field, on a fresh state; a holder whose state carries it opens the state and keeps the register
+// (trust/recognition-holder.ts, trust-protocol#271).
 // MIGRATIONS[11] only sets the version. Its fixtures are lib/test/fixtures/state-v12*.json
 // (test/fixtures/gen-state-v12.mjs); those of codec 11 are kept as written and decode through the migration.
 //
@@ -60,10 +73,11 @@
 import { jcs } from './core.js';
 import { TASK_NAMESPACE } from './task-uri.js';
 import { adoptedStands, petnameOf } from './state.js';
+import { ackFactKey, ownRecordOf, unreadVersionOf } from './own/holder.js';
 import { serviceViolations } from './login/state.js';
 import { pairOf, tuplesOf } from './trust/recognition.js';
 /** The codec this library writes. */
-export const CODEC = 12;
+export const CODEC = 13;
 /**
  * Migrations keyed by the codec they read: MIGRATIONS[n] maps a valid
  * codec-n state to a codec-(n+1) state. Pure, never async, never keys.
@@ -78,6 +92,7 @@ export const CODEC = 12;
  * 9 → 10 is the version alone: codec 10 only adds an optional field.
  * 10 → 11 is the version alone: codec 11 only adds an optional field.
  * 11 → 12 is the version alone: codec 12 only adds an optional field.
+ * 12 → 13 adds the empty stock of the own devices (`own`).
  */
 export const MIGRATIONS = Object.freeze({
     3: (state) => ({ ...state, codec: 4 }),
@@ -101,6 +116,13 @@ export const MIGRATIONS = Object.freeze({
     10: (state) => ({ ...state, codec: 11 }),
     // codec 12: the state may carry `recognition`, the pair register; the version alone
     11: (state) => ({ ...state, codec: 12 }),
+    // codec 13: the stock of the own devices' records, empty on a migrated state. An adopted outbox
+    // item of codec 10, 11 or 12 stays as it is and is named in `legacy`: no record is ever matched to it
+    12: (state) => ({
+        ...state,
+        codec: 13,
+        own: { records: {}, envelopes: {}, acks: {}, legacy: Object.entries(state.outbox).filter(([, it]) => it.adopted === true).map(([d]) => d).sort() },
+    }),
     // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
     8: (state) => {
         // the labels of the held tuples by counterpart anchor, built once
@@ -429,6 +451,7 @@ const EVENT_FIELDS = {
     'contact.renamed': [{ contactId: str }],
     'message.sent': [{ contactId: str, mid: str, digest: str }],
     'message.received': [{ contactId: str, inboxId: str }],
+    'own.assignment': [{ digest: str, record: str, stands: lit('assigned', 'waiting', 'contradicted', 'without-ground'), bound: bool, acknowledged: bool }],
     'sharedconnect.shown': [{ id: str, link: str, did: str }],
     'sharedconnect.proposed': [{ id: str, did: str }],
     'sharedconnect.send': [{ id: str, to: str, docs: arr(anyObj) }],
@@ -442,12 +465,13 @@ const EVENT_FIELDS = {
     'sharedconnect.refused': [{ id: str, docType: str, reason: str }],
 };
 /** a journaled event of a type this library emits, in codec n: from
- *  codec 4 on, `delivery.status` may carry `held: true` */
+ *  codec 4 on, `delivery.status` may carry `held: true`; `own.assignment`
+ *  is an event of codec 13 on (no state before it holds a stock) */
 const eventOf = (n) => (x, p) => {
     if (!isObj(x))
         fail(p, 'object expected');
     const t = x.type;
-    if (typeof t !== 'string' || !Object.hasOwn(EVENT_FIELDS, t))
+    if (typeof t !== 'string' || !Object.hasOwn(EVENT_FIELDS, t) || (t === 'own.assignment' && n < 13))
         fail(`${p}.type`, 'unknown event type');
     const [req, opt = {}] = EVENT_FIELDS[t];
     const more = n >= 4 && t === 'delivery.status' ? { held: lit(true) } : {};
@@ -694,7 +718,7 @@ const recognition = (x, p) => {
             fail(`${at}.wakeAt`, RG + 'only on a pair that rests and is not awake');
     }
 };
-/** the HolderState of codec n (3 to 12): codec 4 adds `held` on an
+/** the HolderState of codec n (3 to 13): codec 4 adds `held` on an
  *  accepted outbox step and on its delivery.status event; the later
  *  codecs' additions are marked where they apply */
 const codecShape = (n) => obj({
@@ -748,6 +772,13 @@ const codecShape = (n) => obj({
     ...(n >= 6 ? { sharedConnect: obj({ enactments: keyed(sharedConnectEnactmentOf(n), 'id') }) } : {}),
     // codec 7: the services the person logged into, keyed by SCID, which the value does not repeat (login/state.ts)
     ...(n >= 7 ? { logins: obj({ services: loginServices }) } : {}),
+    // codec 13: the stock of the own devices (own/holder.ts)
+    ...(n >= 13 ? { own: obj({
+            records: rec(obj({ raw: str, v: str, at: millis })),
+            envelopes: rec(obj({ envelope, at: millis })),
+            acks: rec(obj({ ref: str, threadId: str, rkid: str, issuer: str, keyAgreement: str, at: millis })),
+            legacy: arr(str),
+        }) } : {}),
 }, n >= 12 ? { recognition } : {});
 /** a non-empty array */
 const filled = (v) => (x, p) => {
@@ -788,6 +819,7 @@ const codec9 = codecShape(9);
 const codec10 = codecShape(10);
 const codec11 = codecShape(11);
 const codec12 = codecShape(12);
+const codec13 = codecShape(13);
 /** codec 10 on: no act names an adopted item among the documents it issued.
  *  An act's documents are handed out again when the act is repeated; an
  *  adopted one was issued by no act of this holder. */
@@ -797,6 +829,41 @@ function adoptedNotJournaled(raw, path) {
         for (const d of a.outboundDigests)
             if (Object.hasOwn(s.outbox, d) && s.outbox[d].adopted === true)
                 fail(`${path}.acts.${id}.outboundDigests`, 'an act names an adopted item as a document it issued');
+    }
+}
+/** codec 13: the own devices' stock reads. What it holds under a record id
+ *  is a record of the profile in its canonical form, of the version it
+ *  says; what it holds under `raw:` is JSON of another version of the
+ *  profile. An acknowledgement fact is kept under what it was judged on.
+ *  `legacy` is sorted, names nothing twice, and names every adopted outbox
+ *  item. (That an id is the digest of its record, and a hash that of its
+ *  envelope, is checked where they are written: the digest is
+ *  asynchronous.) A stock
+ *  that does not read is not loaded: nothing later has to guard it. */
+function ownStockReads(raw, path) {
+    const s = raw;
+    for (const [key, r] of Object.entries(s.own.records)) {
+        const at = `${path}.own.records.${key}`;
+        if (key.startsWith('raw:')) {
+            if (unreadVersionOf(r.raw) !== r.v)
+                fail(`${at}.raw`, 'no record of another version of the profile, or not of the version named');
+        }
+        else if (!key.startsWith('own:') || ownRecordOf(r.raw) === null)
+            fail(`${at}.raw`, 'no record of the profile in its canonical form');
+        else if (ownRecordOf(r.raw).v !== r.v)
+            fail(`${at}.v`, 'not the version of the record');
+    }
+    for (const [key, f] of Object.entries(raw.own.acks)) {
+        if (key !== ackFactKey(f))
+            fail(`${path}.own.acks.${key}`, 'not under what it was judged on');
+    }
+    const l = s.own.legacy;
+    for (let i = 1; i < l.length; i++)
+        if (!(l[i - 1] < l[i]))
+            fail(`${path}.own.legacy`, 'sorted, each digest once');
+    for (const [d, it] of Object.entries(s.outbox)) {
+        if (it.adopted === true && !l.includes(d))
+            fail(`${path}.own.legacy`, `the adopted item ${d} is not named`);
     }
 }
 export const VALIDATORS = Object.freeze({
@@ -810,6 +877,7 @@ export const VALIDATORS = Object.freeze({
     10: (raw) => { codec10(raw, '$'); adoptedNotJournaled(raw, '$'); },
     11: (raw) => { codec11(raw, '$'); adoptedNotJournaled(raw, '$'); },
     12: (raw) => { codec12(raw, '$'); adoptedNotJournaled(raw, '$'); },
+    13: (raw) => { codec13(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$'); },
 });
 // ── the codec ──────────────────────────────────────────────────────────
 /** Canonical JSON text of a JSON-pure value, or not-json. */
