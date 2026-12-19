@@ -219,6 +219,64 @@ devices that share a DID change places faster.
     accepts and the receiving adapter drops as over its `payload-bound`
     (acknowledged, so it is not handed again). The sender's adapter holds
     them as `accepted`.
+- `live-http-release-probe.mjs` — the whole round of a device that holds
+  no socket, on the mediator's own routes (`POST /fetch`,
+  `DELETE /delete`, `POST /inbound`), below this binding, whose wire
+  collects and acknowledges on its socket only. On 19 December 2026
+  against the local test mediator (mediator 0.66.0), three runs, the same
+  each time, and the step with waiting documents also with `COUNT=99`
+  (three runs) and `COUNT=120` (two runs):
+  - A device that authenticated and never opened a socket is kept
+    documents: authenticating is enough to have opened the address
+    (`live-device-leg-probe.mjs` has the device that never did). `/fetch`
+    hands it the bytes the peer deposited, and hands them again at every
+    fetch until they are released. The id of a message is the SHA-256 of
+    its text, the name this binding's acknowledgement uses.
+  - `/delete` releases: the document is in no later fetch and is not
+    handed to a socket the device opens afterwards (watched for 3 s). A
+    second `/delete` of the same id, and one of an id the mediator never
+    held, answer 200 and name the id as failed
+    (`w.m.database.message.delete.not_found`): a release that is repeated
+    after a lost answer is told so and does no harm.
+  - The acknowledgement of Message Pickup 3.0 (`messages-received`), as
+    this binding sends it on its socket, releases as well when it is
+    posted to `/inbound`.
+  - Of the three delete policies of `/fetch`, `DoNotDelete` and
+    `OnReceive` leave the document (it is in a fetch 500 ms later);
+    `Optimistic` removes it with the fetch, so a device that ends between
+    the fetch and its own write has lost it. A round that must survive
+    that fetches with `DoNotDelete` and releases after it wrote.
+  - Beside a device of the same connection DID that holds the socket: a
+    document that device collected and has not concluded is in the other
+    session's fetch; released there over HTTP, it is not handed to the
+    socket device when it opens again (watched for 3 s), and the socket
+    device's own later acknowledgement of it goes out with no report from
+    the mediator. The other way round, a document the socket device
+    concluded is in no later fetch, and a `/delete` of it names it as
+    failed. Either session's release ends the document for both: who may
+    release is a rule for the devices, the mediator has none.
+  - One `/fetch` gives at most 100 messages and one `/delete` takes at
+    most 100 ids (`e.p.api.inbox_fetch.limit`,
+    `e.p.api.message_delete.limit`, each answered 400 with the bound).
+    `/fetch` gives the oldest first, in the order of deposit; with
+    `start_id` set to the `receive_id` of the last message of the page
+    before, the next page begins after it, with nothing repeated and
+    nothing released. 99 waiting documents were read in pages of ten and
+    released in one list in under 100 ms; of 120 deposited the mediator
+    kept 100 (the stack's per-peer limit) and told the sender
+    `e.p.limits.queue.peer`.
+  - A deposit the sender's adapter holds as `accepted` was handed to the
+    socket; the mediator had all of them in the recipient's inbox between
+    0.4 s and 4 s after the last of 99 deposits. A fetch right after a
+    deposit can miss it.
+  - The round from both ends: the device deposits over `/inbound` (this
+    binding's wire over a stand-in socket), the peer gets the document
+    after 100 ms, concludes and answers, the device fetches the answer and
+    releases it; about 750 ms in all.
+  What this does not say: nothing here ran longer than a token lives (15
+  minutes in the stack's settings), the mediator was not restarted between
+  a fetch and its release, and a device without a socket learns of a new
+  document only by asking.
 - `live-delivery-probe.mjs` — the full delivery contract live: a
   lib-sealed document, the staged `receive()`, a signed `delivery-ack/0.1`
   back, the trias closing `accepted → delivered`.
