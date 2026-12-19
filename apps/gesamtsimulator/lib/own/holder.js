@@ -165,7 +165,8 @@ export function ownBindings(state) {
         const ch = sentChannel(state, { contactId: b.contactId, threadId: b.threadId, rkid: b.rkid, envelope: env });
         if (!ch.ok)
             continue;
-        out.set(b.digest, { device: s.device, act: b.act, records: s.records, contactId: ch.contactId, threadId: b.threadId, rkid: b.rkid, keyAgreement: b.keyAgreement, envelope: env, expiresAt: b.expiresAt });
+        // (the reading is remembered: what leaves here is a copy, never one of its lists)
+        out.set(b.digest, { device: s.device, act: b.act, records: [...s.records], contactId: ch.contactId, threadId: b.threadId, rkid: b.rkid, keyAgreement: b.keyAgreement, envelope: env, expiresAt: b.expiresAt });
     }
     return out;
 }
@@ -447,8 +448,10 @@ export function ownSentView(state) {
             envelope: b !== undefined && Object.hasOwn(state.own.envelopes, b.envelope),
             bound,
             acknowledged: bound && (mine || facts.some((k) => k.ref === b.digest && k.threadId === bind.threadId && k.rkid === bind.rkid && k.keyAgreement === bind.keyAgreement)),
+            // (the reading is remembered by the stock's records, and this answer is the caller's: every
+            // object and list in it is made here, none is the reading's)
             statements: a.statements.map((st) => ({
-                body: st.body,
+                body: { ...st.body },
                 envelope: Object.hasOwn(state.own.envelopes, st.body.envelope),
                 records: st.records.map((id) => { const v = verdicts.get(id), r = standing.get(id); return { id, v: r.v, parent: r.parents[0], stands: standsOf(v), ...('why' in v ? { why: v.why } : {}) }; }),
             })),
@@ -459,7 +462,7 @@ export function ownSentView(state) {
         if (k.startsWith('raw:'))
             unreadVersions[r.v] = (unreadVersions[r.v] ?? 0) + 1;
     return {
-        devices: Object.entries(devices).map(([device, d]) => ({ device, deviceId: d.deviceId, admits: d.admits })).sort((x, y) => (x.device < y.device ? -1 : 1)),
+        devices: Object.entries(devices).map(([device, d]) => ({ device, deviceId: d.deviceId, admits: [...d.admits] })).sort((x, y) => (x.device < y.device ? -1 : 1)),
         sent,
         legacy: state.own.legacy.map((digest) => ({ digest, status: Object.hasOwn(state.outbox, digest) && state.outbox[digest].adopted === true ? triasOf(state.outbox[digest]) : null })),
         unread: Object.keys(state.own.records).filter((k) => k.startsWith('raw:')).length,
