@@ -498,7 +498,8 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
 
 /** The register from one commit to the next: a state that keeps one keeps it; one begins only on a fresh state
  *  (no relationship, contact, outbox item, effect or duty); no tuple leaves it and no group splits; two groups
- *  are one only where a pair over them was verified in this commit; a tuple that is new was opened with the
+ *  are one only where a pair over them was verified in this commit, one pair a commit, and a pair once united
+ *  stays so; a tuple that is new was opened with the
  *  heads the holder had before as its candidates (R1: read from the state before, not from the two lists the
  *  state after holds, which could be wrong alike); an own anchor once held stays; a record that ended keeps
  *  when and why. */
@@ -520,6 +521,9 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
   const gb = recognitionGroups(fb)
   for (const g of gb) if (new Set(g.map((t) => groupOf.get(t))).size > 1) say(`the group ${jcs(g)} split`)
   const fresh = fa.united.filter((p) => !fb.united.includes(p))
+  // a pair once united stays united, and one commit unites one pair: a document verified is one mapping
+  for (const p of fb.united) if (!fa.united.includes(p)) say(`${p} was united and is not any more`)
+  if (fresh.length > 1) say(`${jcs(fresh)} were united in one commit: one mapping unites one pair`)
   const indexBefore = new Map<string, number>()
   gb.forEach((g, i) => { for (const t of g) indexBefore.set(t, i) })
   const joined = new Set(fresh.map((p) => pairTuples(p).map((t) => indexBefore.get(t)).sort().join('+')))
