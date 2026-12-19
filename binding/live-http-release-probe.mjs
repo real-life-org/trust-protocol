@@ -169,7 +169,7 @@ async function conclude (d, c) {
   await sleep(300);
   await d.adapter.settle();
   const unacked = d.adapter.ackState().pending.filter((id) => ids.includes(id)).length;
-  return unacked ? `${unacked} acknowledgement(s) did not go out` : "its acknowledgement went out";
+  return { out: unacked === 0, text: unacked ? `${unacked} acknowledgement(s) did not go out` : "its acknowledgement went out" };
 }
 
 /** A device without a socket: authenticated at the mediator, then HTTP alone. It never opens the
@@ -391,7 +391,7 @@ try {
     const again = [await A.fetch(10), await A.fetch(10), await A.fetch(10)];
     note(1, `three more fetches without a release in between: ${again.map((f) => holds(f, docs)).join(" | ")}`);
     const id1 = idOf(f1, docs[0]);
-    if (!id1) note(1, `no measurement of /delete: ${f1.ok ? "the first document was not in the fetch above" : "no fetch gave an id to release"}`);
+    if (!id1) note(1, `no measurement of /delete: ${f1.ok ? "the first document was not in the first fetch, the one the id is taken from" : "the first round of fetches, the one the id is taken from, did not succeed"}`);
     else {
       const r = await A.release([id1]);
       note(1, `/delete of an id the mediator never held: ${answer(await A.release([hex(rand(32))]))}`);
@@ -515,7 +515,8 @@ try {
       const ack = await conclude(A1, g1.c);
       await sleep(1000);
       if (!did(r, id1)) note(4, undone("(b), an acknowledgement after a release", r));
-      else note(4, `(b) the other session released a document over HTTP (${answer(r)}) and the socket device concluded it afterwards: ${ack}; in the second after it the mediator told the socket device: ${toldText(A1, from)}`);
+      else if (!ack.out) note(4, `no measurement of (b): the other session released the document (${answer(r)}), and the socket device concluded it, but ${ack.text}`);
+      else note(4, `(b) the other session released a document over HTTP (${answer(r)}) and the socket device concluded it afterwards: ${ack.text}; in the second after it the mediator told the socket device: ${toldText(A1, from)}`);
     }
     // (c) the other way round: concluded on the socket, then asked for over HTTP
     await deposit(B, d2);
@@ -524,10 +525,13 @@ try {
     if (!g2 || !w2.all) note(4, `no measurement of the other direction: the socket device ${g2 ? "collected" : "did not get"} the second document; over /fetch it was ${arrived(w2, [d2])}`);
     else {
       const ack2 = await conclude(A1, g2.c);
-      const f2 = await A2.fetch(10);
-      note(4, `(c) another document, collected on the socket, is in the other session's fetch before the conclusion; one fetch after the socket device concluded it (${ack2}) gives it: ${one(f2, d2)}`);
-      const id2 = idOf(w2.f, d2);
-      note(4, `(c) /delete by the other session of what the socket device acknowledged: ${answer(await A2.release([id2]))}`);
+      // what follows is said of an acknowledged document only where the acknowledgement went out
+      if (!ack2.out) note(4, `no measurement of (c): the document was in the other session's fetch before the conclusion; the socket device concluded it, but ${ack2.text}, so nothing is said of a fetch or a /delete after an acknowledgement`);
+      else {
+        const f2 = await A2.fetch(10);
+        note(4, `(c) another document, collected on the socket, is in the other session's fetch before the conclusion; one fetch after the socket device concluded it (${ack2.text}) gives it: ${one(f2, d2)}`);
+        note(4, `(c) /delete by the other session of what the socket device acknowledged: ${answer(await A2.release([idOf(w2.f, d2)]))}`);
+      }
     }
     close(A1); close(B);
   }
@@ -618,7 +622,7 @@ try {
     const gx = await waitsFor(B, x);
     let line = `deposit over /inbound: ${posted.length ? posted.map((s) => `status ${s}`).join(", ") : "nothing posted"}${refused ? `; the adapter says ${refused}` : ""}; the peer, asked every 100 ms from the answer to the post on, ${gx ? `held it at ${gx.ms} ms` : "did not get it within 8 s"}`;
     if (gx) {
-      line += ` and concluded it (${await conclude(B, gx.c)})`;
+      line += ` and concluded it (${(await conclude(B, gx.c)).text})`;
       const answered = await deposit(B, y);
       const w = await awaits(Ahttp, [y]);
       line += `; the peer's answer (${answered === null ? "its adapter holds it as accepted" : `its adapter says ${answered}`}), asked for over /fetch, was ${arrived(w, [y])}`;
