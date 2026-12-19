@@ -264,7 +264,8 @@ function readEvent (e: unknown): RegisterEvent | null {
     if (kind === 'forgotten') { const on = x.on; return str(on) ? { kind, on } : null }
     if (kind === 'life') {
       const on = x.on, issued = x.issued
-      if (!str(on) || (issued !== undefined && !(typeof issued === 'number' && Number.isFinite(issued)))) return null
+      // a time the register keeps (`sign`): whole milliseconds from 1970 on, as the state stores a time
+      if (!str(on) || (issued !== undefined && !(typeof issued === 'number' && Number.isSafeInteger(issued) && issued >= 0))) return null
       return issued === undefined ? { kind, on } : { kind, on, issued }
     }
     if (kind === 'gone' || kind === 'unaccepted') { const tuple = x.tuple; return str(tuple) ? { kind, tuple } : null }

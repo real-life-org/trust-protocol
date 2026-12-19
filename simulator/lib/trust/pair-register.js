@@ -160,7 +160,8 @@ function readEvent(e) {
         }
         if (kind === 'life') {
             const on = x.on, issued = x.issued;
-            if (!str(on) || (issued !== undefined && !(typeof issued === 'number' && Number.isFinite(issued))))
+            // a time the register keeps (`sign`): whole milliseconds from 1970 on, as the state stores a time
+            if (!str(on) || (issued !== undefined && !(typeof issued === 'number' && Number.isSafeInteger(issued) && issued >= 0)))
                 return null;
             return issued === undefined ? { kind, on } : { kind, on, issued };
         }
