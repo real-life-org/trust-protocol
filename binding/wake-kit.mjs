@@ -247,10 +247,10 @@ export class Party {
     return { predicted, innerHash: hex(await sha(inner.bytes)), outerBytes: out };
   }
   resend(bytes, predicted) { this.note({ kind: "sent", via: "deposit", predicted, frame: frameIdOut(bytes) }); this.session.sendBinary(bytes); }
-  /** POST a request over HTTP without a session; `sent` names its document id and the body the
-   *  transport then logs as `http-out`. */
-  async post(url, body, type, docId) {
-    this.note({ kind: "sent", via: "http", docId, frame: frameIdOut(body) });
+  /** POST a request over HTTP without a session; `sent` names the document it carries (id and
+   *  content key) and the body the transport then logs as `http-out`. */
+  async post(url, body, type, doc) {
+    this.note({ kind: "sent", via: "http", docId: doc?.id, docKey: docKey(doc), frame: frameIdOut(body) });
     return this.transport.fetch(url, { method: "POST", headers: { "content-type": type }, body, redirect: "error" });
   }
 }

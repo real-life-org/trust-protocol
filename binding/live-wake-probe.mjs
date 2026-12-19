@@ -183,7 +183,7 @@ if (M2) {
     // over TSP first, while G's id is not spent
     const viaTsp = await k.taskDoc(k.T.request, { addressee: B.id.did, msgIds: [dep.predicted] }, F, M2.did);
     let mark = k.currentSeq();
-    await Fp.post(inbound, (await tspPack(new TextEncoder().encode(JSON.stringify(viaTsp)), F.did, M2.did, { senderSigningKey: F.edSecret, receiverEncryptionKey: k.keysOf(M2.did).xPub })).bytes, "application/octet-stream", viaTsp.id);
+    await Fp.post(inbound, (await tspPack(new TextEncoder().encode(JSON.stringify(viaTsp)), F.did, M2.did, { senderSigningKey: F.edSecret, receiverEncryptionKey: k.keysOf(M2.did).xPub })).bytes, "application/octet-stream", viaTsp);
     const sentTsp = Fp.log.filter((e) => e.kind === "http-out").at(-1);
     c.note(`F's first request, read from the body as sent (#${sentTsp.seq}): ${sentAs(sentTsp)}; of the generated request, sealed in it: document ${viaTsp.id}, queue id ${dep.predicted.slice(0, 12)}`);
     await sleep(QUIET);
@@ -191,7 +191,7 @@ if (M2) {
     const viaDidcomm = await k.taskDoc(k.T.request, { addressee: B.id.did, msgIds: [dep.predicted] }, F, M2.did);
     const { id: messageId, jwe } = await k.didcommTask(viaDidcomm, F, M2.did);
     mark = k.currentSeq();
-    await Fp.post(inbound, jwe, "application/didcomm-encrypted+json", viaDidcomm.id);
+    await Fp.post(inbound, jwe, "application/didcomm-encrypted+json", viaDidcomm);
     const sentDidcomm = Fp.log.filter((e) => e.kind === "http-out").at(-1);
     c.note(`F's second request, read from the body as sent (#${sentDidcomm.seq}): ${sentAs(sentDidcomm)}; of the generated request, sealed in it: message ${messageId}, document ${viaDidcomm.id}, queue id ${dep.predicted.slice(0, 12)}`);
     await next(R, mark, isRing);

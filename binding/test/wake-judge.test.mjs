@@ -215,7 +215,7 @@ test("outcome: a second, different answer handed in and not yet read keeps the v
 
 test("rings: a ring with the document id of a request posted over HTTP fails", async () => {
   const F = new Party("F", newDidKey(seed(16)), MED.did, { origin: ORIGIN, fetch: async () => ({ status: 200 }) });
-  await F.post(`http://${ORIGIN}/mediator/v1/inbound`, "{}", "application/didcomm-encrypted+json", RING.id);
+  await F.post(`http://${ORIGIN}/mediator/v1/inbound`, "{}", "application/didcomm-encrypted+json", await request(RING.id));
   const R = await party("R", R_ID);
   await handIn(R, await didcommFrom(R_ID, await ringMsg()));
   const v = await judgeRings({ log: R.log, logs: logsOf(R, F), mediatorDid: MED.did, receiverDid: R_ID.did });
