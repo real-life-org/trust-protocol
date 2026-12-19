@@ -86,11 +86,12 @@ async function effect({ answers = [registered(), refused("permissionDenied"), de
   for (const step of order) {
     if (step === "provision") await Cm.task(taskTo, docs.provision);
     else if (step === "provision-http") await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(docs.provision), "application/json", docs.provision);
+    else if (step === "provision-at-gateway-authenticate") await Ch.post("http://127.0.0.1:8300/authenticate", JSON.stringify(docs.provision), "application/json", docs.provision);
     else if (step === "elsewhere") await Ch.post("http://127.0.0.1:8300/inbound", "sealed", "application/octet-stream", { id: "urn:uuid:sealed" });
     else if (step === "provision-http-labelled") await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(docs.provision), "application/json", { id: "urn:uuid:label", type: "https://example.org/label" });
     else await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(posted[step] ?? docs[step]), "application/json", docs[step]);
   }
-  return judgeEffect({ logs: { C: Ch.log, "C@MG": Cm.log }, http: "C", didcomm: "C@MG", gatewayDid: GW.did, ...docs, ...judged });
+  return judgeEffect({ logs: { C: Ch.log, "C@MG": Cm.log }, http: "C", didcomm: "C@MG", gatewayDid: GW.did, mediatorOrigin: ORIGIN, ...docs, ...judged });
 }
 
 test("effect: refused before the provision over DIDComm, delivered after it, passes", async () => {
@@ -113,6 +114,7 @@ test("effect: without the evidence it stays open", async () => {
     "the first wake refused for another reason": { answers: [registered(), refused("taskFailed"), delivered] },
     "an answer to another document": { answers: [registered(), (d) => refused("permissionDenied")({ ...d, id: "urn:uuid:x" }), delivered] },
     "a provision over HTTP as well, under another document's label (read from the body)": { answers: [registered(), refused("permissionDenied"), (d) => d, delivered], order: ["register", "before", "provision-http-labelled", "provision", "after"] },
+    "a provision posted to the gateway's /authenticate (only the mediator's own logins are skipped)": { answers: [registered(), refused("permissionDenied"), (d) => ({}), delivered], order: ["register", "before", "provision-at-gateway-authenticate", "provision", "after"] },
     "a request elsewhere the judge cannot read": { answers: [registered(), refused("permissionDenied"), (d) => ({}), delivered], order: ["register", "before", "elsewhere", "provision", "after"] },
     "a provision over HTTP as well": { answers: [registered(), refused("permissionDenied"), (d) => d, delivered], order: ["register", "before", "provision-http", "provision", "after"] },
     // the binding of handle, provision, controller and gateway (astra 13)
@@ -139,7 +141,7 @@ const B_ID = newDidKey(seed(30));
 const tsp = async (payload) => b64uOf((await tspPack(new TextEncoder().encode(payload), MED.did, B_ID.did, { senderSigningKey: MED.edSecret, receiverEncryptionKey: B_ID.xPub })).bytes);
 const setDoc = (handle = "h", gateway = GW.did) => signAuthentication({ id: "urn:uuid:s", type: T.set, issuer: B_ID.did, recipient: MED.did, issuedAt: AT, payload: { wakeHandle: { gateway, handle } } }, B_ID, { created: AT });
 const setAnswer = (q) => signAuthentication({ id: "urn:uuid:sa", type: `${T.set}#response`, threadId: q.id, issuer: MED.did, recipient: B_ID.did, issuedAt: AT, payload: { wakeCapable: true } }, MED, { created: AT });
-async function issuedSet({ sent, judged = sent, issued = "h" } = {}) {
+async function issuedSet({ sent, judged = sent, issued = "h", meanwhile } = {}) {
   const fetch = async (u, init) => new Response(JSON.stringify(registered(issued)(JSON.parse(init.body))), { status: 200 });
   const Ch = new Party("C", C_ID, MED.did, { origin: "127.0.0.1:8300", fetch, bodies: true });
   await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(REGISTER), "application/json", REGISTER);
@@ -147,8 +149,16 @@ async function issuedSet({ sent, judged = sent, issued = "h" } = {}) {
   await B.send(await sent);
   B.session.ws.onmessage({ data: await tsp(JSON.stringify(await setAnswer(await sent))) });
   await until(() => B.log.some((e) => e.kind === "tsp"), 2000, 5);
-  return judgeSetIssued({ log: B.log, logs: { C: Ch.log, B: B.log }, http: "C", register: REGISTER, set: await judged, gatewayDid: GW.did, mediatorDid: MED.did });
+  const set = await judged;
+  const verdict = judgeSetIssued({ log: B.log, logs: { C: Ch.log, B: B.log }, http: "C", register: REGISTER, set, gatewayDid: GW.did, mediatorDid: MED.did });
+  meanwhile?.(set); // the caller changes its input while the judge runs
+  return verdict;
 }
+
+test("set: the judge works on its inputs as they were when it was called", async () => {
+  const v = await issuedSet({ sent: setDoc("h2"), meanwhile: (set) => { set.payload.wakeHandle.handle = "h"; } });
+  assert.equal(v.status, "open", v.lines.join(" | "));
+});
 
 test("set: the answer to a set naming the handle the gateway issued passes", async () => {
   const v = await issuedSet({ sent: setDoc() });

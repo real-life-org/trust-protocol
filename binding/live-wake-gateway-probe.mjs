@@ -133,7 +133,7 @@ await kase("gw.login", "the gateway is logged in at MG and acts on a DIDComm mes
   c.note(`the gateway counted an applied provision after C@MG wrote it: ${Boolean(counted)}`);
   const after = await k.taskDoc(k.T.pushWake, { handle, v: 1 }, C.id, GW.did);
   await post(after);
-  c.judge(EFFECT_S, (logs) => judgeEffect({ logs, http: "C", didcomm: "C@MG", gatewayDid: GW.did, register, provision, before, after }));
+  c.judge(EFFECT_S, (logs) => judgeEffect({ logs, http: "C", didcomm: "C@MG", gatewayDid: GW.did, mediatorOrigin: MG.origin, register, provision, before, after }));
   c.note(`MG refused delivering a forwarded message (its log, since the case began): ${await refusals(c.since)}`);
   const log = await k.readLog(GW.container, "1970-01-01T00:00:00Z", docker);
   if (!log.ok) c.note(`the gateway's log could not be read: ${log.why}`);

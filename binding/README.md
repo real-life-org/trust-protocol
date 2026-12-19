@@ -789,8 +789,10 @@ The judges read every document from the bytes recorded, not from notes
 about them: each HTTP body as written to the gateway's endpoint, and each
 document as packed for DIDComm or TSP. The recorder serializes a document
 once, before its first wait, and packs and records that same text. A
-request the judge cannot read (another path, a sealed body) leaves the
-statement open. A provision sent any other way than the one DIDComm frame
+request the judge cannot read (a sealed body) leaves the statement open.
+Only the mediator's own logins are skipped, at its origin and at exactly
+those two paths. Every judge works on a deep copy of its input, taken when
+it is called (`judge` in `wake-judge.mjs`). A provision sent any other way than the one DIDComm frame
 also leaves it open, whatever the request was labelled.
 
 The provision is the evidence because only the gateway can open it (its
