@@ -143,6 +143,7 @@ export async function judgeOutcome({ log: live, logs: all, request, want, mediat
   if (sent.length !== 1) return verdict(sent.length ? [`the request was sent ${sent.length}×`] : [], sent.length ? [] : ["the request was not seen sent"]);
   const out = log.filter((e) => e.kind === "out" && e.qid === sent[0].frame);
   if (out.length !== 1) return verdict(out.length > 1 ? [`its frame was written ${out.length}×`] : [], out.length ? [] : ["its frame was not seen written"]);
+  if (sent[0].docKey !== docKey(request)) return verdict(["the request judged is not the document sent under its id"], []);
   const answers = log.filter((e) => (e.kind === "tsp" && e.doc?.threadId === request.id) || (e.kind === "didcomm" && e.message?.pthid === request.id));
   const distinct = [...new Map(answers.map((e) => [e.qid, e])).values()];
   if (distinct.length === 0) return verdict([], [...opens, "no answer seen"], lines);
@@ -171,37 +172,81 @@ export async function judgeOutcome({ log: live, logs: all, request, want, mediat
   return verdict(fails, opens, [...lines, `answered ${(arrived ? arrived.t - out[0].t : NaN).toFixed(0)} ms after the write`]);
 }
 
-/** The one HTTP answer to document `doc` in `log`: its request written once, the first answer
- *  after it, parsed. Every reason it is not that is a gap (open). */
-function httpAnswer(log, doc, opens) {
-  const sent = log.filter((e) => e.kind === "sent" && e.via === "http" && e.docId === doc.id);
+/** The one HTTP exchange for document `doc` in `log`: posted once, with a body that is `doc`
+ *  (by its JCS key, read from the body as written), and the first answer after it, threaded to it.
+ *  Every reason it is not that is a gap (open). */
+function posted(log, doc, opens) {
+  const sent = log.filter((e) => e.kind === "sent" && e.via === "http" && e.docId === doc?.id);
   const out = sent.length === 1 ? log.filter((e) => e.kind === "http-out" && e.qid === sent[0].frame) : [];
-  if (out.length !== 1) { opens.push(`${show(doc.id)} was not seen posted once`); return null; }
+  if (out.length !== 1) { opens.push(`${show(doc?.id)} was not seen posted once`); return null; }
+  let body = null;
+  try { body = JSON.parse(out[0].body); } catch { /* not JSON */ }
+  if (docKey(body) !== docKey(doc)) { opens.push(`the body posted for ${show(doc.id)} is not the document judged`); return null; }
   const back = log.find((e) => e.kind === "http-in" && e.seq > out[0].seq);
   let a = null;
   try { a = JSON.parse(back?.body); } catch { /* no body */ }
   if (a?.threadId !== doc.id) { opens.push(`no answer to ${show(doc.id)} on record`); return null; }
   return { seq: out[0].seq, a };
 }
+/** The handle the gateway issued for `register` (its answer as received over HTTP, naming
+ *  `gatewayDid`), and the controller the registration named; null and a gap otherwise. The one
+ *  place both gateway statements bind a handle to the gateway that issued it. */
+function issued(log, register, gatewayDid, opens) {
+  const r = posted(log, register, opens);
+  if (!r) return null;
+  const wh = r.a.payload?.wakeHandle;
+  if (r.a.type !== "https://trusttasks.org/spec/push/register/0.2#response" || typeof wh?.handle !== "string" || wh.gateway !== gatewayDid) {
+    opens.push(`the register answer names no handle of this gateway: ${show(r.a.payload)}`);
+    return null;
+  }
+  return { handle: wh.handle, controller: register.payload?.controllerVtaDid };
+}
 const refusedWith = (a, code) => typeof a?.type === "string" && a.type.startsWith("https://trusttasks.org/spec/trust-task-error/") && a.payload?.code === code;
 const deliveredBy = (a) => a?.type === "https://trusttasks.org/spec/push/wake/0.2#response" && a.payload?.status === "delivered";
 
-export async function judgeEffect({ logs: all, http, didcomm, provision, before, after }) {
+export async function judgeEffect({ logs: all, http, didcomm, gatewayDid, register, provision, before, after }) {
   const { logs } = snapshot([], all);
   const fails = [], opens = [], lines = [];
   for (const name of [http, didcomm]) unreadOpens(logs[name], opens, lines);
+  const iss = issued(logs[http], register, gatewayDid, opens);
+  // the provision: written once over DIDComm, as judged, by the controller, to this gateway, for
+  // the issued handle, allowing the controller
   const viaDidcomm = logs[didcomm].filter((e) => e.kind === "sent" && e.via === "didcomm" && e.docId === provision.id);
   const written = viaDidcomm.length === 1 ? logs[didcomm].filter((e) => e.kind === "out" && e.qid === viaDidcomm[0].frame) : [];
   if (written.length !== 1) opens.push("the provision was not seen written once over DIDComm");
+  else {
+    const w = viaDidcomm[0], why = [];
+    if (w.docKey !== docKey(provision)) why.push("it is not the document judged");
+    if (w.to !== gatewayDid) why.push("it went to another DID");
+    if (!iss || w.from !== iss.controller || provision.issuer !== iss.controller) why.push("it is not the controller's");
+    if (!iss || provision.payload?.handle !== iss.handle) why.push("it is for another handle");
+    if (!iss || !provision.payload?.policy?.allowedTriggers?.includes(iss.controller)) why.push("it does not allow the controller");
+    if (why.length) opens.push(`the provision written: ${why.join(", ")}`);
+  }
   const otherWays = Object.values(logs).flat().filter((e) => e.kind === "sent" && e.type === provision.type && e.via !== "didcomm");
   if (otherWays.length) opens.push(`a provision was also sent ${otherWays.map((e) => e.via).join(", ")}`);
-  const b = httpAnswer(logs[http], before, opens), a = httpAnswer(logs[http], after, opens);
+  for (const [what, w] of [["first", before], ["second", after]]) {
+    if (!iss || w.payload?.handle !== iss.handle || w.issuer !== iss.controller || w.recipient !== gatewayDid) opens.push(`the ${what} wake is not the controller's, for the issued handle, to this gateway`);
+  }
+  const b = posted(logs[http], before, opens), a = posted(logs[http], after, opens);
   if (b && written[0] && b.seq > written[0].seq) opens.push("the first wake was posted after the provision was written");
   if (a && written[0] && a.seq < written[0].seq) opens.push("the second wake was posted before the provision was written");
   if (b && deliveredBy(b.a)) fails.push("the wake before the provision was delivered");
   else if (b && !refusedWith(b.a, "permissionDenied")) opens.push(`the wake before the provision: ${show(b.a?.payload)}`);
   if (a && !deliveredBy(a.a)) opens.push(`the wake after the provision was not delivered: ${show(a.a?.payload)}`);
   return verdict(fails, opens, lines);
+}
+
+/** judgeOutcome for a wake/set expected `wakeCapable: true`, and the set names the handle the
+ *  gateway issued for `register` (C's records) and that gateway. */
+export async function judgeSetIssued({ log, logs, http, register, set, gatewayDid, mediatorDid }) {
+  const v = await judgeOutcome({ log, logs, request: set, want: { set: true }, mediatorDid });
+  const opens = [];
+  const iss = issued(snapshot([], logs).logs[http], register, gatewayDid, opens);
+  const wh = set.payload?.wakeHandle;
+  if (iss && (wh?.handle !== iss.handle || wh?.gateway !== gatewayDid)) opens.push("the set names another handle or gateway than the one issued");
+  if (v.status === "fail" || !opens.length) return { ...v, lines: [...v.lines, ...opens] };
+  return { status: "open", lines: [...opens, ...v.lines] };
 }
 
 /**

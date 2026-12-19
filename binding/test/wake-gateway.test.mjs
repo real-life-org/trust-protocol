@@ -6,14 +6,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { unpack, jwk, multibase } from "@openvtc/vti-didcomm-js";
-import { Party, newPeer2, newDidKey, keysOf, gatewayIdentity, docKey, T } from "../wake-kit.mjs";
-import { judgeEffect } from "../wake-judge.mjs";
+import { pack as tspPack } from "@openvtc/vti-tsp-js";
+import { Party, newPeer2, newDidKey, keysOf, gatewayIdentity, docKey, signAuthentication, until, echoReport, T } from "../wake-kit.mjs";
+import { judgeEffect, judgeSetIssued } from "../wake-judge.mjs";
+import { b64uOf } from "../../lib/dist/crypto.js";
 
 const seed = (n) => new Uint8Array(32).fill(n);
 const ORIGIN = "127.0.0.1:7039";
 const MED = newPeer2([{ kind: "didcomm-service", address: `http://${ORIGIN}/mediator/v1` }], { edSecret: seed(20), xSecret: seed(21) });
 const GW = newPeer2([{ kind: "didcomm-service", address: MED.did }], { edSecret: seed(22), xSecret: seed(23) });
 const C_ID = newDidKey(seed(24));
+const AT = "2026-12-18T10:00:00Z";
 
 test("gateway identity: the file's secrets are the keys its DID names, as ed25519-priv and x25519-priv multikeys, under the DID's ids", () => {
   const { did, json } = gatewayIdentity(MED.did, GW);
@@ -67,21 +70,25 @@ test("task: the frame written is a Trust Task envelope authcrypted from the part
 });
 
 // the gateway as a fake behind fetch: each POST answered by the next function, from the document posted
-const wake = (id) => ({ id, type: T.pushWake, issuer: C_ID.did, recipient: GW.did, payload: { handle: "h", v: 1 } });
+const OTHER = newPeer2([{ kind: "didcomm-service", address: MED.did }], { edSecret: seed(26), xSecret: seed(27) });
+const wake = (id, handle = "h") => ({ id, type: T.pushWake, issuer: C_ID.did, recipient: GW.did, payload: { handle, v: 1 } });
+const registered = (handle = "h", gateway = GW.did) => (d) => ({ id: `r-${d.id}`, type: `${T.register}#response`, threadId: d.id, payload: { wakeHandle: { gateway, handle } } });
 const refused = (code) => (d) => ({ id: `e-${d.id}`, type: "https://trusttasks.org/spec/trust-task-error/0.6", threadId: d.id, payload: { code } });
-const delivered = (d) => ({ id: `r-${d.id}`, type: `${T.pushWake}#response`, threadId: d.id, payload: { status: "delivered" } });
-async function effect({ answers = [refused("permissionDenied"), delivered], order = ["before", "provision", "after"], extra = [] } = {}) {
+const delivered = (d) => ({ id: `d-${d.id}`, type: `${T.pushWake}#response`, threadId: d.id, payload: { status: "delivered" } });
+const REGISTER = { id: "urn:uuid:reg", type: T.register, payload: { registration: { platform: "fcm", token: "t" }, controllerVtaDid: C_ID.did } };
+const PROVISION = { id: "urn:uuid:p", type: T.provision, issuer: C_ID.did, recipient: GW.did, payload: { handle: "h", policy: { allowedTriggers: [C_ID.did] } } };
+async function effect({ answers = [registered(), refused("permissionDenied"), delivered], order = ["register", "before", "provision", "after"], docs: d = {}, taskTo = GW.did, from = C_ID, judged = {}, posted = {} } = {}) {
   const queue = [...answers];
   const fetch = async (u, init) => new Response(JSON.stringify(queue.shift()(JSON.parse(init.body))), { status: 200 });
   const Ch = new Party("C", C_ID, MED.did, { origin: "127.0.0.1:8300", fetch, bodies: true });
-  const Cm = await party("C@MG", C_ID);
-  const docs = { before: wake("urn:uuid:w1"), after: wake("urn:uuid:w2"), provision: { id: "urn:uuid:p", type: T.provision, issuer: C_ID.did, payload: { handle: "h", policy: { allowedTriggers: [C_ID.did] } } } };
-  for (const step of [...order, ...extra]) {
-    if (step === "provision") await Cm.task(GW.did, docs.provision);
+  const Cm = await party("C@MG", from);
+  const docs = { register: REGISTER, before: wake("urn:uuid:w1"), after: wake("urn:uuid:w2"), provision: PROVISION, ...d };
+  for (const step of order) {
+    if (step === "provision") await Cm.task(taskTo, docs.provision);
     else if (step === "provision-http") await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(docs.provision), "application/json", docs.provision);
-    else await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(docs[step]), "application/json", docs[step]);
+    else await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(posted[step] ?? docs[step]), "application/json", docs[step]);
   }
-  return judgeEffect({ logs: { C: Ch.log, "C@MG": Cm.log }, http: "C", didcomm: "C@MG", ...docs });
+  return judgeEffect({ logs: { C: Ch.log, "C@MG": Cm.log }, http: "C", didcomm: "C@MG", gatewayDid: GW.did, ...docs, ...judged });
 }
 
 test("effect: refused before the provision over DIDComm, delivered after it, passes", async () => {
@@ -89,26 +96,83 @@ test("effect: refused before the provision over DIDComm, delivered after it, pas
   assert.equal(v.status, "pass", v.lines.join(" | "));
 });
 
-test("effect: a wake delivered before the provision fails", async () => {
-  const v = await effect({ answers: [delivered, delivered] });
+test("effect: a wake for the handle delivered before the provision fails", async () => {
+  const v = await effect({ answers: [registered(), delivered, delivered] });
   assert.equal(v.status, "fail", v.lines.join(" | "));
 });
 
 test("effect: without the evidence it stays open", async () => {
   const cases = {
-    "still refused after": { answers: [refused("permissionDenied"), refused("permissionDenied")] },
-    "the provision never written": { order: ["before", "after"] },
-    "the second wake before the provision": { order: ["before", "after", "provision"] },
-    "the first wake after the provision": { order: ["provision", "before", "after"] },
-    "the first wake posted twice": { answers: [refused("permissionDenied"), refused("permissionDenied"), delivered], order: ["before", "before", "provision", "after"] },
-    "the first wake refused for another reason": { answers: [refused("taskFailed"), delivered] },
-    "an answer to another document": { answers: [(d) => refused("permissionDenied")({ ...d, id: "urn:uuid:x" }), delivered] },
-    "a provision over HTTP as well": { answers: [refused("permissionDenied"), (d) => d, delivered], order: ["before", "provision-http", "provision", "after"] },
+    "still refused after": { answers: [registered(), refused("permissionDenied"), refused("permissionDenied")] },
+    "the provision never written": { order: ["register", "before", "after"] },
+    "the second wake before the provision": { order: ["register", "before", "after", "provision"] },
+    "the first wake after the provision": { order: ["register", "provision", "before", "after"] },
+    "the first wake posted twice": { answers: [registered(), refused("permissionDenied"), refused("permissionDenied"), delivered], order: ["register", "before", "before", "provision", "after"] },
+    "the first wake refused for another reason": { answers: [registered(), refused("taskFailed"), delivered] },
+    "an answer to another document": { answers: [registered(), (d) => refused("permissionDenied")({ ...d, id: "urn:uuid:x" }), delivered] },
+    "a provision over HTTP as well": { answers: [registered(), refused("permissionDenied"), (d) => d, delivered], order: ["register", "before", "provision-http", "provision", "after"] },
+    // the binding of handle, provision, controller and gateway (astra 13)
+    "the second wake for another, already allowed handle": { docs: { after: wake("urn:uuid:w2", "h2") } },
+    "the first wake for another handle": { docs: { before: wake("urn:uuid:w1", "h2") } },
+    "the provision for another handle": { docs: { provision: { ...PROVISION, payload: { ...PROVISION.payload, handle: "h2" } } } },
+    "the provision that does not allow the controller": { docs: { provision: { ...PROVISION, payload: { handle: "h", policy: { allowedTriggers: [OTHER.did] } } } } },
+    "the provision written to another DID": { taskTo: OTHER.did },
+    "the provision written by another party": { from: newDidKey(seed(29)) },
+    "the gateway issued another handle": { answers: [registered("h9"), refused("permissionDenied"), delivered] },
+    "the register answer names another gateway": { answers: [registered("h", OTHER.did), refused("permissionDenied"), delivered] },
+    "no register on record": { answers: [refused("permissionDenied"), delivered], order: ["before", "provision", "after"] },
+    "the body posted is not the document judged": { posted: { after: wake("urn:uuid:w2", "h2") } },
+    "the provision judged is not the one written": { judged: { provision: { ...PROVISION, payload: { ...PROVISION.payload, policy: { allowedTriggers: [C_ID.did, OTHER.did] } } } } },
   };
   for (const [what, f] of Object.entries(cases)) {
     const v = await effect(f);
     assert.equal(v.status, "open", `${what}: ${v.lines.join(" | ")}`);
   }
+});
+
+// ── the set at MG names the handle the gateway issued (gw.echo) ───────────────────────────────
+const B_ID = newDidKey(seed(30));
+const tsp = async (payload) => b64uOf((await tspPack(new TextEncoder().encode(payload), MED.did, B_ID.did, { senderSigningKey: MED.edSecret, receiverEncryptionKey: B_ID.xPub })).bytes);
+const setDoc = (handle = "h", gateway = GW.did) => signAuthentication({ id: "urn:uuid:s", type: T.set, issuer: B_ID.did, recipient: MED.did, issuedAt: AT, payload: { wakeHandle: { gateway, handle } } }, B_ID, { created: AT });
+const setAnswer = (q) => signAuthentication({ id: "urn:uuid:sa", type: `${T.set}#response`, threadId: q.id, issuer: MED.did, recipient: B_ID.did, issuedAt: AT, payload: { wakeCapable: true } }, MED, { created: AT });
+async function issuedSet({ sent, judged = sent, issued = "h" } = {}) {
+  const fetch = async (u, init) => new Response(JSON.stringify(registered(issued)(JSON.parse(init.body))), { status: 200 });
+  const Ch = new Party("C", C_ID, MED.did, { origin: "127.0.0.1:8300", fetch, bodies: true });
+  await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(REGISTER), "application/json", REGISTER);
+  const B = await party("B", B_ID);
+  await B.send(await sent);
+  B.session.ws.onmessage({ data: await tsp(JSON.stringify(await setAnswer(await sent))) });
+  await until(() => B.log.some((e) => e.kind === "tsp"), 2000, 5);
+  return judgeSetIssued({ log: B.log, logs: { C: Ch.log, B: B.log }, http: "C", register: REGISTER, set: await judged, gatewayDid: GW.did, mediatorDid: MED.did });
+}
+
+test("set: the answer to a set naming the handle the gateway issued passes", async () => {
+  const v = await issuedSet({ sent: setDoc() });
+  assert.equal(v.status, "pass", v.lines.join(" | "));
+});
+
+test("set: the document sent under the id is not the one judged fails; another handle or gateway is open", async () => {
+  const v = await issuedSet({ sent: setDoc("h2"), judged: setDoc("h") });
+  assert.equal(v.status, "fail", v.lines.join(" | "));
+  for (const [what, sent] of Object.entries({ "another handle": setDoc("h2"), "another gateway": setDoc("h", OTHER.did) })) {
+    const w = await issuedSet({ sent });
+    assert.equal(w.status, "open", `${what}: ${w.lines.join(" | ")}`);
+  }
+});
+
+// ── the echo, observed: window from the write, failed reads apart, every line shown ─────────────
+test("echo report: the window starts at the request's write; every echo line is shown; a failed read is not zero lines", () => {
+  const line = (at, mediator) => ({ at, text: `2026-12-19T00:00:00Z  INFO vti_push_gateway::sender: echo-sender: contentless wake (dev; no real push sent) platform="fcm" mediator="${mediator}" count=0` });
+  const notes = echoReport({ ok: true, lines: [line(990, MED.did), line(1000, MED.did), line(1050, OTHER.did), { at: 1060, text: "other" }] }, 1000, { [MED.did]: "MG's DID" });
+  const text = notes.join("\n");
+  assert.match(text, /3 echo lines/);
+  assert.match(text, /1 before the request was written, 2 at or after it/);
+  assert.match(text, /-10 ms: platform fcm, mediator MG's DID/);
+  assert.match(text, /\+50 ms: platform fcm, mediator did:peer:2/);
+  const failed = echoReport({ ok: false, why: "no such container" }, 1000, {}).join("\n");
+  assert.match(failed, /could not be read: no such container/);
+  assert.doesNotMatch(failed, /\b0 echo lines/);
+  assert.match(echoReport({ ok: true, lines: [] }, undefined, {}).join("\n"), /write is not on record/);
 });
 
 test("a party that talks to the gateway records each HTTP answer's body as received; one that does not, only the status", async () => {

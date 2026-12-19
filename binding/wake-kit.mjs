@@ -270,7 +270,7 @@ export class Party {
     const to = keysOf(toDid);
     const message = { id: crypto.randomUUID(), type: "https://trusttasks.org/binding/didcomm/0.1/envelope", from: this.id.did, to: [toDid], created_time: Math.floor(Date.now() / 1000), body: doc };
     const frame = await didcommPack({ message, sender: { kid: this.id.xKid, privateJwk: jwk.privateJwk("X25519", this.id.xSecret, this.id.xPub) }, recipient: { kid: to.xKid, publicJwk: jwk.publicJwk("X25519", to.xPub) } });
-    this.note({ kind: "sent", via: "didcomm", docId: doc.id, docKey: docKey(doc), type: doc.type, msgId: message.id, to: toDid, frame: frameIdOut(frame) });
+    this.note({ kind: "sent", via: "didcomm", docId: doc.id, docKey: docKey(doc), type: doc.type, msgId: message.id, from: this.id.did, to: toDid, frame: frameIdOut(frame) });
     this.session.send(frame);
     return message;
   }
@@ -332,6 +332,26 @@ export async function account(redisContainer, did, docker = DOCKER()) {
     const [role, acls] = execFileSync(docker[0], [...docker.slice(1), "exec", redisContainer, "redis-cli", "HMGET", key, "ROLE_TYPE", "ACLS"], { encoding: "utf8" }).split("\n");
     return { key, state: "present", role, acls };
   } catch (e) { return { key, state: "failed", why: e.message.slice(0, 120) }; }
+}
+/** A container's log since `since` (ISO): each line with docker's receive time, ANSI stripped;
+ *  or why it could not be read (never an empty log). */
+export async function readLog(container, since, docker = DOCKER()) {
+  const { spawnSync } = await import("node:child_process");
+  const r = spawnSync(docker[0], [...docker.slice(1), "logs", "--timestamps", "--since", since, container], { encoding: "utf8", maxBuffer: 1 << 28 });
+  if (r.error || r.status !== 0) return { ok: false, why: (r.error?.message ?? r.stderr ?? `exit ${r.status}`).trim().slice(0, 120) };
+  return { ok: true, lines: `${r.stdout}${r.stderr}`.replace(/\x1b\[[0-9;]*m/g, "").split("\n").filter(Boolean).map((l) => { const i = l.indexOf(" "); return { at: Date.parse(l.slice(0, i)), text: l.slice(i + 1) }; }) };
+}
+/** The echo sender's lines in a log read (vti-push-gateway sender.rs logs platform, mediator,
+ *  count), all of them, each with its time from `writtenAt` (the request's write on the socket):
+ *  notes for the record. `names` labels known DIDs. A failed read is said so, never as zero lines. */
+export function echoReport(read, writtenAt, names = {}) {
+  if (!read.ok) return [`the gateway's log could not be read: ${read.why}`];
+  if (!Number.isFinite(writtenAt)) return ["the request's write is not on record: no window"];
+  const echo = read.lines.filter((l) => l.text.includes("echo-sender:"));
+  const field = (t, f) => new RegExp(`${f}="?([^\\s"]+)`).exec(t)?.[1];
+  const after = echo.filter((l) => l.at >= writtenAt).length;
+  return [`${echo.length} echo lines in the gateway's log since the case began: ${echo.length - after} before the request was written, ${after} at or after it (${new Date(writtenAt).toISOString()})`,
+    ...echo.map((l) => { const m = field(l.text, "mediator"); return `  echo ${l.at >= writtenAt ? "+" : ""}${l.at - writtenAt} ms: platform ${field(l.text, "platform")}, mediator ${names[m] ?? m?.slice(0, 40)}, count ${field(l.text, "count")}`; })];
 }
 /** Wait until `fn()` gives something truthy, at most `timeoutMs`; its value, or null. */
 export async function until(fn, timeoutMs, everyMs = 20) {

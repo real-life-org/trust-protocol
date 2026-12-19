@@ -22,10 +22,9 @@
 // Every party's network ways are bound before the first contact (wake-kit localTransport): to
 // 127.0.0.1:7039 (MG) for the parties at MG, to 127.0.0.1:8300 (the gateway's POST /trust-tasks)
 // for the controller C, which also logs in at MG as C@MG.
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import * as k from "./wake-kit.mjs";
-import { judgeEffect, judgeOutcome, settle, summary } from "./wake-judge.mjs";
+import { judgeEffect, judgeSetIssued, settle, summary } from "./wake-judge.mjs";
 
 if (process.env.RLTP_LIVE_MEDIATOR !== "1") { console.log("live-wake-gateway-probe: skipped (set RLTP_LIVE_MEDIATOR=1)"); process.exit(0); }
 const env = process.env;
@@ -42,16 +41,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const bytes = (s) => Buffer.byteLength(s);
 say(`MG: ${MG.origin}, DID ${bytes(MG.did)} B; gateway: DID ${bytes(GW.did)} B, POST ${GW.url}`);
 
-/** The gateway's log since `since` (ISO), each line with docker's receive time, ANSI stripped. */
-function gatewayLog(since) {
-  const r = spawnSync(docker[0], [...docker.slice(1), "logs", "--timestamps", "--since", since, GW.container], { encoding: "utf8", maxBuffer: 1 << 28 });
-  return `${r.stdout}${r.stderr}`.replace(/\x1b\[[0-9;]*m/g, "").split("\n").filter(Boolean)
-    .map((l) => { const i = l.indexOf(" "); return { at: Date.parse(l.slice(0, i)), text: l.slice(i + 1) }; });
-}
-/** The echo sender's lines: its three fields, as it logs them (sender.rs EchoSender). */
-const echoes = (lines) => lines.filter((l) => l.text.includes("echo-sender:")).map((l) => ({
-  at: l.at, platform: /platform="?([^\s"]+)/.exec(l.text)?.[1], mediator: /mediator="?([^\s"]+)/.exec(l.text)?.[1], count: /count=(\d+)/.exec(l.text)?.[1],
-}));
 const gatewayMetrics = async () => { try { return Object.fromEntries([...(await k.scrape(GW.container, 9300, "/metrics", docker)).matchAll(/^(gateway_\w+(?:\{[^}]*\})?) (\d+)/gm)].map(([, n, v]) => [n, Number(v)])); } catch (e) { return { unavailable: e.message.slice(0, 80) }; } };
 const mediatorMetrics = async () => { try { return await k.metrics(MG.container, docker, MG.port); } catch (e) { return { unavailable: e.message.slice(0, 80) }; } };
 
@@ -105,11 +94,13 @@ const posting = (c, C) => async (doc) => {
   return answer;
 };
 const token = () => `rltp-test-${k.hex(crypto.getRandomValues(new Uint8Array(16)))}`;
-/** How often MG logged refusing a forwarded message since `since` (its JSON log). */
-function refusals(since) {
-  const r = spawnSync(docker[0], [...docker.slice(1), "logs", "--since", since, MG.container], { encoding: "utf8", maxBuffer: 1 << 28 });
-  return `${r.stdout}${r.stderr}`.split("\n").filter((l) => l.includes("recipient is not accepting forwarded messages")).length;
+/** How often MG logged refusing a forwarded message since `since` (its JSON log), or why its log could not be read. */
+async function refusals(since) {
+  const r = await k.readLog(MG.container, since, docker);
+  return r.ok ? `${r.lines.filter((l) => l.text.includes("recipient is not accepting forwarded messages")).length}×` : `unknown, its log could not be read: ${r.why}`;
 }
+/** When the frame that carried `doc` was written on `p`'s socket (wall clock), if on record. */
+const writtenAt = (p, doc) => { const sent = p.log.find((e) => e.kind === "sent" && e.docId === doc.id); return p.log.find((e) => e.kind === "out" && e.qid === sent?.frame)?.at; };
 async function send(p, doc) { const mark = lastSeq(p); await p.send(doc); await next(p, mark, answerOf(doc.id), 5000); return doc; }
 
 // ── B7: the gateway's identity, login and reception ──────────────────────────────────────────
@@ -122,7 +113,8 @@ await kase("gw.login", "the gateway is logged in at MG and acts on a DIDComm mes
   const C = (c.parties.C = new k.Party("C", k.newDidKey(), MG.did, { origin: GW.origin, bodies: true }));
   const Cm = await c.party("C@MG", C.id);
   const post = posting(c, C);
-  const reg = await post({ id: `urn:uuid:${crypto.randomUUID()}`, type: k.T.register, payload: { registration: { platform: "fcm", token: token() }, controllerVtaDid: C.id.did } });
+  const register = { id: `urn:uuid:${crypto.randomUUID()}`, type: k.T.register, payload: { registration: { platform: "fcm", token: token() }, controllerVtaDid: C.id.did } };
+  const reg = await post(register);
   const handle = reg?.payload?.wakeHandle?.handle;
   if (typeof handle !== "string") throw new Error("no handle in the register answer");
   const before = await k.taskDoc(k.T.pushWake, { handle, v: 1 }, C.id, GW.did);
@@ -136,9 +128,11 @@ await kase("gw.login", "the gateway is logged in at MG and acts on a DIDComm mes
   c.note(`the gateway counted an applied provision after C@MG wrote it: ${Boolean(counted)}`);
   const after = await k.taskDoc(k.T.pushWake, { handle, v: 1 }, C.id, GW.did);
   await post(after);
-  c.judge(EFFECT_S, (logs) => judgeEffect({ logs, http: "C", didcomm: "C@MG", provision, before, after }));
-  c.note(`MG refused delivering a forwarded message (its log, since the case began): ${refusals(c.since)}×`);
-  for (const l of gatewayLog("1970-01-01T00:00:00Z").filter((l) => / WARN /.test(l.text) && !/^\S+\s+WARN vti_push_gateway::tsp/.test(l.text))) c.note(`gateway log: ${l.text.replace(/did:peer:\S+/g, "did:peer:…").slice(0, 200)}`);
+  c.judge(EFFECT_S, (logs) => judgeEffect({ logs, http: "C", didcomm: "C@MG", gatewayDid: GW.did, register, provision, before, after }));
+  c.note(`MG refused delivering a forwarded message (its log, since the case began): ${await refusals(c.since)}`);
+  const log = await k.readLog(GW.container, "1970-01-01T00:00:00Z", docker);
+  if (!log.ok) c.note(`the gateway's log could not be read: ${log.why}`);
+  for (const l of (log.lines ?? []).filter((l) => / WARN /.test(l.text) && !/^\S+\s+WARN vti_push_gateway::tsp/.test(l.text))) c.note(`gateway log: ${l.text.replace(/did:peer:\S+/g, "did:peer:…").slice(0, 200)}`);
 });
 
 // ── G1, observed: register, provision, set at MG, a wake request, the echo ───────────────────
@@ -147,7 +141,8 @@ await kase("gw.echo", "a handle registered, provisioned for MG and set at MG; A'
   const C = (c.parties.C = new k.Party("C", k.newDidKey(), MG.did, { origin: GW.origin, bodies: true }));
   c.note(`controller C: did:key, ${bytes(C.id.did)} B (the gateway takes at most 512 for controllerVtaDid)`);
   const post = posting(c, C);
-  const reg = await post({ id: `urn:uuid:${crypto.randomUUID()}`, type: k.T.register, payload: { registration: { platform: "fcm", token: token() }, controllerVtaDid: C.id.did } });
+  const register = { id: `urn:uuid:${crypto.randomUUID()}`, type: k.T.register, payload: { registration: { platform: "fcm", token: token() }, controllerVtaDid: C.id.did } };
+  const reg = await post(register);
   const handle = reg?.payload?.wakeHandle?.handle;
   if (typeof handle !== "string") throw new Error("no handle in the register answer");
   c.note(`the answer names as gateway ${reg.payload.wakeHandle.gateway === GW.did ? "the gateway's DID" : JSON.stringify(reg.payload.wakeHandle.gateway).slice(0, 80)}`);
@@ -155,18 +150,18 @@ await kase("gw.echo", "a handle registered, provisioned for MG and set at MG; A'
   const B = await c.party("B");
   const set = await send(B, await k.taskDoc(k.T.set, { wakeHandle: { gateway: GW.did, handle } }, B.id, MG.did));
   B.close();
-  c.judge(SET_S, (logs) => judgeOutcome({ log: logs.B, logs, request: set, want: { set: true }, mediatorDid: MG.did }));
+  c.judge(SET_S, (logs) => judgeSetIssued({ log: logs.B, logs, http: "C", register, set, gatewayDid: GW.did, mediatorDid: MG.did }));
   const A = await c.party("A");
   const dep = await A.deposit(B.id.did, "mail");
-  const asked = Date.now();
-  c.note(`echo lines before A's request, since the case began: ${echoes(gatewayLog(c.since)).filter((e) => e.at < asked).length}`);
-  await send(A, await k.taskDoc(k.T.request, { addressee: B.id.did, msgIds: [dep.predicted] }, A.id, MG.did));
-  await k.until(() => echoes(gatewayLog(c.since)).some((e) => e.at >= asked), WAIT, 250);
+  const request = await k.taskDoc(k.T.request, { addressee: B.id.did, msgIds: [dep.predicted] }, A.id, MG.did);
+  await send(A, request);
+  // the window starts when the request's frame was written on A's socket; every echo line of the
+  // case is printed, before and after it, and a log that could not be read is said so
+  const at = writtenAt(A, request);
+  await k.until(async () => { const r = await k.readLog(GW.container, c.since, docker); return !r.ok || r.lines.some((l) => l.text.includes("echo-sender:") && l.at >= at); }, WAIT, 250);
   await sleep(QUIET);
-  const after = echoes(gatewayLog(c.since)).filter((e) => e.at >= asked);
-  c.note(`echo lines from A's request (${new Date(asked).toISOString()}) to ${new Date().toISOString()}: ${after.length}`);
-  for (const e of after) c.note(`  echo +${e.at - asked} ms: platform ${e.platform}, mediator ${e.mediator === MG.did ? "MG's DID" : e.mediator?.slice(0, 40)}, count ${e.count}`);
-  c.note(`MG refused delivering a forwarded message (its log, since A's request): ${refusals(new Date(asked).toISOString())}×`);
+  for (const n of k.echoReport(await k.readLog(GW.container, c.since, docker), at, { [MG.did]: "MG's DID" })) c.note(n);
+  c.note(`MG refused delivering a forwarded message (its log, since the request was written): ${Number.isFinite(at) ? await refusals(new Date(at).toISOString()) : "no window"}`);
 });
 
 const tally = summary(judged);
