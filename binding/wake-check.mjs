@@ -12,6 +12,7 @@
 import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020.js";
 import { verifyProof } from "./wake-kit.mjs";
+import { calOK } from "../lib/dist/core.js";
 
 const SPECS = new URL("./wake-schemas/registry/specs/", import.meta.url);
 const read = (path) => JSON.parse(readFileSync(new URL(path, SPECS), "utf8"));
@@ -21,13 +22,14 @@ const FILES = [
   "device/_shared/0.2/device-binding.schema.json", "push/wake/0.2/payload.schema.json",
   "messaging/wake/request/0.1/payload.schema.json", "messaging/wake/set/0.1/payload.schema.json",
 ];
-const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
 /** Ajv over the fixed copies. A relative `$ref` is resolved against the `$id` of the schema
  *  it stands in, as a validator does; the file it names is registered under that URL too. */
 export function schemas() {
   const ajv = new Ajv2020({ strict: false, allowUnionTypes: true, allErrors: true });
-  ajv.addFormat("date-time", { validate: (s) => RFC3339.test(s) && !Number.isNaN(Date.parse(s)) });
+  // the library's timestamp reader (calOK): UTC (`Z` or `+00:00`), whole calendar check, so
+  // 2026-02-31 is no date; narrower than RFC 3339, and what the mediator writes
+  ajv.addFormat("date-time", { validate: calOK });
   ajv.addFormat("uri", { validate: (s) => { try { return /^[a-z][a-z0-9+.-]*:/i.test(s) && Boolean(new URL(s)); } catch { return false; } } });
   const byUrl = new Map();
   const visit = (file) => {
@@ -54,25 +56,39 @@ export const TASKS = {
 // profile: what a document of this kind carries, and nothing else
 const SIGNED = ["id", "type", "issuer", "recipient", "issuedAt", "payload", "proof"];
 const PROFILE = {
-  ring: { required: SIGNED, allowed: [...SIGNED, "x-errorFormat"] },       // the mediator's push/wake (ring.rs)
+  // the mediator's push/wake (ring.rs push_wake_document): handle, v, mediator, urgency — no ext,
+  // no count, nothing about the request
+  ring: { required: SIGNED, allowed: [...SIGNED, "x-errorFormat"], payload: { required: ["handle", "v", "mediator"], allowed: ["handle", "v", "mediator", "urgency"] } },
   answer: { required: [...SIGNED, "threadId"], allowed: [...SIGNED, "threadId"] }, // its #response
 };
+/** Shown in a reason whatever the value is, and never throwing. */
+export const show = (x) => { try { return JSON.stringify(x)?.slice(0, 80) ?? String(typeof x); } catch { return typeof x; } };
+const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
 
 /**
  * Every reason `doc` is not the document expected: `task` ("ring", "request", "set"), `answer`
  * (true: its `#response`), and the parties: `issuer`, `recipient`, `threadId` (answers).
+ * Total: any JSON value gives reasons, never a throw.
  */
-export async function checkDocument(doc, { task, answer = false, issuer, recipient, threadId }) {
+export async function checkDocument(doc, opts) {
+  try { return await check(doc, opts); } catch (e) { return [`unreadable: ${show(e?.message)}`]; }
+}
+async function check(doc, { task, answer = false, issuer, recipient, threadId }) {
   const t = TASKS[task], why = [];
-  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return ["not a document"];
+  if (!isObject(doc)) return ["not a document"];
   const envelope = ajv.getSchema(t.framework);
   if (!envelope(doc)) why.push(`envelope: ${ajv.errorsText(envelope.errors)}`);
   const payload = ajv.getSchema(answer ? `${t.type}#response` : t.type);
   if (!payload(doc.payload)) why.push(`payload: ${ajv.errorsText(payload.errors)}`);
   const p = PROFILE[answer ? "answer" : "ring"];
   for (const m of p.required) if (!(m in doc)) why.push(`no ${m}`);
-  for (const m of Object.keys(doc)) if (!p.allowed.includes(m)) why.push(`member ${m} is not expected`);
-  if (doc.type !== (answer ? `${t.type}#response` : t.type)) why.push(`type ${doc.type}`);
+  for (const m of Object.keys(doc)) if (!p.allowed.includes(m)) why.push(`member ${show(m)} is not expected`);
+  if (doc.type !== (answer ? `${t.type}#response` : t.type)) why.push(`type ${show(doc.type)}`);
+  if (p.payload) {
+    const pl = isObject(doc.payload) ? doc.payload : {};
+    for (const m of p.payload.required) if (!(m in pl)) why.push(`payload has no ${m}`);
+    for (const m of Object.keys(pl)) if (!p.payload.allowed.includes(m)) why.push(`payload member ${show(m)} is not expected`);
+  }
   if (task === "ring" && doc["x-errorFormat"] !== undefined && doc["x-errorFormat"] !== "trust-task-error") why.push("x-errorFormat");
   if (task === "ring" && doc.payload?.mediator !== issuer) why.push("payload.mediator is not the issuer");
   if (doc.issuer !== issuer) why.push("issuer");
@@ -82,13 +98,29 @@ export async function checkDocument(doc, { task, answer = false, issuer, recipie
   return why;
 }
 
+export const ENVELOPE = "https://trusttasks.org/binding/didcomm/0.1/envelope";
+/** Every reason a DIDComm message R was handed (with the DID that authenticated it and the
+ *  unix second it arrived) is not a valid ring: the outer message (sender, `to` = R alone, type,
+ *  `expires_time` after its arrival) and the document inside. */
+export async function checkRing({ from, message }, { mediatorDid, receiverDid, arrived }) {
+  const why = [];
+  if (!isObject(message)) return ["not a message"];
+  if (from !== mediatorDid) why.push("not sent by the mediator");
+  if (message.from !== mediatorDid) why.push("from is not the mediator");
+  if (!Array.isArray(message.to) || message.to.length !== 1 || message.to[0] !== receiverDid) why.push(`to ${show(message.to)}`);
+  if (message.type !== ENVELOPE) why.push(`type ${show(message.type)}`);
+  if (!Number.isInteger(message.expires_time) || message.expires_time <= arrived) why.push(`expires_time ${show(message.expires_time)}`);
+  return [...why, ...(await checkDocument(message.body, { task: "ring", issuer: mediatorDid, recipient: receiverDid }))];
+}
+
 export const PROBLEM_REPORT = "https://didcomm.org/report-problem/2.0/problem-report";
 /** Every reason `message` (with the DID that authenticated it) is not the mediator's refusal of
  *  the request `pthid` with a code; the code itself is the caller's to compare. */
 export function checkRefusal({ from, message }, { mediatorDid, pthid }) {
   const why = [];
+  if (!isObject(message)) return ["not a message"];
   if (from !== mediatorDid) why.push("not sent by the mediator");
-  if (message?.type !== PROBLEM_REPORT) why.push(`type ${message?.type}`);
+  if (message?.type !== PROBLEM_REPORT) why.push(`type ${show(message?.type)}`);
   if (message?.pthid !== pthid) why.push("pthid is not the request");
   if (typeof message?.body?.code !== "string" || !/^e\.p\./.test(message.body.code)) why.push("no error code");
   return why;
