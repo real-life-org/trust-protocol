@@ -56,3 +56,16 @@ test("a refusal: from the mediator, a problem report for the request, with a cod
   assert.notDeepEqual(checkRefusal(ok, { mediatorDid: MED.did, pthid: "urn:uuid:q2" }), []);
   assert.notDeepEqual(checkRefusal({ ...ok, message: { ...ok.message, body: {} } }, { mediatorDid: MED.did, pthid: "urn:uuid:q1" }), []);
 });
+
+test("any JSON value gives reasons, never a throw", async () => {
+  const odd = [null, [], "x", 1, true, { type: { toString: 0 } }, { payload: [] }, { proof: "x" }, { proof: { proofValue: 5, verificationMethod: {} } },
+    { id: {}, type: [], issuer: 1, recipient: null, issuedAt: {}, payload: { handle: {}, v: "1", mediator: [] } }, JSON.parse("[".repeat(50) + "]".repeat(50))];
+  for (const doc of odd) {
+    for (const opts of [ring, ans]) {
+      const why = await checkDocument(doc, opts);
+      assert.ok(Array.isArray(why) && why.length > 0, JSON.stringify(doc)?.slice(0, 40));
+    }
+  }
+  const refusalWhy = checkRefusal({ from: MED.did, message: { type: { toString: 0 }, pthid: [], body: "x" } }, { mediatorDid: MED.did, pthid: "q" });
+  assert.ok(refusalWhy.length > 0);
+});
