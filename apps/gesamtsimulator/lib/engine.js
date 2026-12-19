@@ -284,7 +284,7 @@
 //     queue. The check is this engine's, as with handOver: one opening per
 //     store at a time is the app's to keep
 import { jcs, b64uOf } from './core.js';
-import { CODEC, decodeState, encodeState, StateCodecError } from './codec.js';
+import { CODEC, decodeEncoded, decodeState, encodeState, StateCodecError } from './codec.js';
 import { emptyState, heldOf, toOpaque, triasOf } from './state.js';
 import { CryptoUnavailableError, InfraError } from './results.js';
 import { randomEntropy } from './entropy.js';
@@ -756,11 +756,13 @@ class HolderEngine {
     #decoded = null;
     async #read() {
         const snap = await this.#readRaw();
-        if (snap.state === null)
-            throw new Error('engine: the store holds no state');
+        // the version first: under the token decoded last, the snapshot's state is not read at all, so a store
+        // that forms it on access (ports.ts) parses nothing
         const kept = this.#decoded;
         if (kept !== null && snap.version !== null && kept.version === snap.version)
             return { state: kept.state, version: snap.version };
+        if (snap.state === null)
+            throw new Error('engine: the store holds no state');
         const state = freezeDeep(openable(snap.state));
         this.#decoded = snap.version === null ? null : { version: snap.version, state };
         return { state, version: snap.version };
@@ -836,13 +838,25 @@ class HolderEngine {
         const opaque = toOpaque(next);
         if (gate)
             gate.open();
+        let res;
         try {
-            return await this.#store.commit(version, opaque);
+            res = await this.#store.commit(version, opaque);
         }
         catch (e) {
             this.#unsettled = unsettled;
             throw new InfraError('unknown-commit-outcome', undefined, { cause: e });
         }
+        // the state just written, under its new token: the next read takes it without decoding the store's copy.
+        // `text` is encodeState(next), so this is the state decodeState would return for it
+        if (res.ok) {
+            try {
+                this.#decoded = { version: res.version, state: freezeDeep(decodeEncoded(unsettled.text)) };
+            }
+            catch {
+                this.#decoded = null;
+            }
+        }
+        return res;
     }
     // ── the four steps ───────────────────────────────────────────────────
     /** `input` is already bound (bindInput); `inputHash` its journal hash for human acts. */

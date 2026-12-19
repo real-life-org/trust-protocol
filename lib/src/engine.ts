@@ -282,7 +282,7 @@
 //     queue. The check is this engine's, as with handOver: one opening per
 //     store at a time is the app's to keep
 import { jcs, b64uOf } from './core.js'
-import { CODEC, decodeState, encodeState, StateCodecError } from './codec.js'
+import { CODEC, decodeEncoded, decodeState, encodeState, StateCodecError } from './codec.js'
 import { emptyState, heldOf, toOpaque, triasOf } from './state.js'
 import type { ActRecord, Dec, Duty, Effect, HolderState, Millis, OutboxItem, OutboxStep, Prompt, PromptChoice, PromptKind, StoredAck } from './state.js'
 import type { Access, CarrierKey, DeliveryReport, KeyProvider, KeyRelease, Log, Outbound, PreTransportReason, Recipient, RetryPolicy, Store, StoreSnapshot } from './ports.js'
@@ -1218,9 +1218,11 @@ class HolderEngine implements Engine {
 
   async #read (): Promise<{ state: Readonly<HolderState>, version: string | null }> {
     const snap = await this.#readRaw()
-    if (snap.state === null) throw new Error('engine: the store holds no state')
+    // the version first: under the token decoded last, the snapshot's state is not read at all, so a store
+    // that forms it on access (ports.ts) parses nothing
     const kept = this.#decoded
     if (kept !== null && snap.version !== null && kept.version === snap.version) return { state: kept.state, version: snap.version }
+    if (snap.state === null) throw new Error('engine: the store holds no state')
     const state = freezeDeep(openable(snap.state))
     this.#decoded = snap.version === null ? null : { version: snap.version, state }
     return { state, version: snap.version }
@@ -1285,10 +1287,17 @@ class HolderEngine implements Engine {
   async #write (version: string | null, next: HolderState, unsettled: Unsettled, gate?: GateRun): Promise<Awaited<ReturnType<Store['commit']>>> {
     const opaque = toOpaque(next)
     if (gate) gate.open()
-    try { return await this.#store.commit(version, opaque) } catch (e) {
+    let res: Awaited<ReturnType<Store['commit']>>
+    try { res = await this.#store.commit(version, opaque) } catch (e) {
       this.#unsettled = unsettled
       throw new InfraError('unknown-commit-outcome', undefined, { cause: e })
     }
+    // the state just written, under its new token: the next read takes it without decoding the store's copy.
+    // `text` is encodeState(next), so this is the state decodeState would return for it
+    if (res.ok) {
+      try { this.#decoded = { version: res.version, state: freezeDeep(decodeEncoded(unsettled.text)) } } catch { this.#decoded = null }
+    }
+    return res
   }
 
   // ── the four steps ───────────────────────────────────────────────────

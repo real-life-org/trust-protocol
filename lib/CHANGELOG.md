@@ -14,6 +14,10 @@
 - A holder of this version does not open a state that carries `recognition`: `createHolder` refuses it with
   `StateCodecError` code `recognition-unsupported` (new). The codec reads and writes such a state; a later version
   opens it.
+- The engine reads a store snapshot's version first: under the token it decoded last, the snapshot's state is not
+  read at all, so a store that forms the state on access (a getter, `ports.ts`) parses nothing on such a read.
+- After its own commit the engine takes the state it wrote under the new token, from the canonical text it
+  encoded (`decodeEncoded`, internal), instead of decoding the stored copy again on the next read.
 
 ## 0.49.0
 
