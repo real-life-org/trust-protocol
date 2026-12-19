@@ -16,6 +16,8 @@
 //   · `localTransport` — every network way bound to one host:port before contact.
 //   · `queueIdOf` — the id the mediator stores a TSP message under,
 //     hex(SHA-256(UTF-8(base64url(inner bytes)))).
+//   · for the gateway (live-wake-gateway-probe.mjs): `gatewayIdentity`, its identity file;
+//     `Party.task`, a Trust Task over DIDComm to another local account; `scrape`, a metrics page.
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { WebSocket } from "ws";
 import { createHash } from "node:crypto";
@@ -39,7 +41,6 @@ export const T = {
   register: "https://trusttasks.org/spec/push/register/0.2",
   provision: "https://trusttasks.org/spec/push/provision/0.2",
 };
-
 /** Only the local instances: http/ws on 127.0.0.1, nothing else (vti-didcomm-js net-guard). */
 export const LOCAL_ONLY = Object.freeze({ allowInsecure: true, allowPrivate: true, allowHosts: ["127.0.0.1"] });
 

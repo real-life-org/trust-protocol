@@ -704,12 +704,12 @@ on, until one appears and for a quiet period after that.
   over DIDComm, in a forward, and the parties of this bench cannot receive
   that answer. That is why no trust ping is used to show reception.
 
-**Results**, 19 December 2026, one run on freshly started containers:
+**Results**, 19 December 2026, two runs with the same results (the second on freshly started containers):
 
 | Case | Judged | Observed, not judged |
 |---|---|---|
 | `gw.login` | effect pass | register answered with a handle and the gateway's DID; the wake before the provision `trust-task-error/0.6` `permissionDenied`, after it `push/wake/0.2#response` `delivered`; no answer carries a proof; MG logged one refused forward (the gateway's answer to C, by its time); the gateway's account at MG present with the compose's default ACL |
-| `gw.echo` | set pass | no echo line before A's request; one after it (+61 ms): `platform fcm`, `mediator` MG's DID, `count 0`; MG counted the request `rung` and the ring `sent`, not `answered`; the gateway counted one wake `delivered`; MG logged one refused forward in the window |
+| `gw.echo` | set pass | no echo line before A's request; one after it (+61 ms and +58 ms): `platform fcm`, `mediator` MG's DID, `count 0`; MG counted the request `rung` and the ring `sent`, not `answered`; the gateway counted one wake `delivered`; MG logged one refused forward in the window |
 
 What the last row suggests and does not yet show: the gateway's answer to
 the ring does not reach MG under the production ACL. In that case MG
