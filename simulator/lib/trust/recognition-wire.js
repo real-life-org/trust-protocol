@@ -33,7 +33,8 @@
 // with its document. Between two hand-overs of one pair lies the gap. The
 // duty stands while a reading is owed or a mapping is to be handed over,
 // now or at a time it names, and only its handler ends it. A pair whose
-// term ran out rests, and nothing wakes it yet but a new probe that hits.
+// term ran out rests; a sign of life of the counterpart (`withLife`) lets
+// it be handed over once more, and so does a new probe that hits.
 //
 // Projection. The register is the truth about which tuples are one
 // relationship and which leads; the relationships are its projection.
@@ -497,6 +498,26 @@ export function withFlightsEnded(state, when) {
             throw new Error('recognition: a hand-over without its document did not end');
         next = out.state;
     }
+}
+// ── the sign of life ───────────────────────────────────────────────────
+/**
+ * A sign of life: a document of the counterpart this holder took as `unique` on a tuple of the register (a task
+ * its handler applied, or a verified acknowledgement of an own document). It is fresh by what the reception
+ * says: a duplicate is answered from the cache and a refusal commits nothing, and neither comes here. A pair
+ * that rests with a tuple in the relationship of the arrival tuple may be handed over once more (`life`): at
+ * once, or one gap after the permission before. Run after the handler of the document itself, so a mapping
+ * verified or acknowledged in this commit has already ended or brought back its pair. Nothing unites by it and
+ * no head moves; where nothing rests the state is the one given.
+ */
+export function withLife(state, rkid, when) {
+    const rec = recognitionOf(state);
+    if (rec === null)
+        return state;
+    const at = tupleByRkid(state, rkid);
+    if (!at)
+        return state;
+    const out = writtenWithoutKeys(state, rec, { kind: 'life', on: at.tuple.ownPairLabel }, when, termsFor(state, rec.anchors));
+    return jcs(out.register) === jcs(rec.register) ? state : out.state;
 }
 /** The task continuity-mapping/0.2 of a holder with the register (see the header). */
 export function mapping2Task(bound) {

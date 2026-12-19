@@ -27,8 +27,9 @@
 //     (trust/recognition-wire.ts)
 //   - the duty hands every mapping that is due over as a document of the
 //     type 0.2, again after a failure and one gap; two holders with the
-//     register recognise each other. A pair whose term ran out rests: no
-//     sign of life wakes it yet
+//     register recognise each other. A pair whose term ran out rests,
+//     and a document taken from the counterpart on a tuple of its
+//     relationship lets it be handed over once more (the sign of life)
 // The invariants (invariants.ts, `recognitionViolations`,
 // `recognitionTransition`) hold the register against the relationships in
 // every state and every commit.

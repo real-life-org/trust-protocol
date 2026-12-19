@@ -280,7 +280,7 @@ import { ADMISSION_BOUND, activeTuple, entryOf, liveRel, tupleByLabel } from './
 import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared } from './star.js';
 import { unite } from './unite.js';
 import { begun, recognitionOf } from './recognition-holder.js';
-import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withForgotten, withOpened, written } from './recognition-wire.js';
+import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withForgotten, withLife, withOpened, written } from './recognition-wire.js';
 import { plan } from './pair-register.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
 /** The registered task types of 6a (Delivery §4.4, 6810). */
@@ -1129,6 +1129,8 @@ export function keptDeadlines(state) {
 /** What trustModule registers for continuity. */
 export function continuityParts(bound, limit) {
     return {
+        // a holder with the register: every document taken on a tuple is a sign of life of its counterpart
+        accepted: (state, _doc, arrival) => withLife(state, arrival.rkid, arrival.when),
         // the kept probes, then (a holder with the register) the hand-overs whose document the outbox let go, and the
         // duty where a mapping is to be handed over and none stands (a state the version before wrote)
         retain: (state, when) => withDuty(withFlightsEnded(retainKept(state, when), when), when),

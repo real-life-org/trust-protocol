@@ -620,6 +620,7 @@ export function trustModule (opts: TrustModuleOptions = {}): HolderModule {
     // in-flight deliveries whose outbox items are all gone leave on tick, and a kept probe after its time
     retain: (state: Readonly<HolderState>, when: Millis) => cont.retain!(retainInflight(state), when),
     deadlines: cont.deadlines,
+    accepted: cont.accepted,
   })
 }
 

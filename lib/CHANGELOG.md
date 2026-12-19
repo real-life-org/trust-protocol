@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- A holder that keeps the recognition register takes a document of the counterpart as a sign of life
+  (trust-protocol#271, step 4b-3b-1): a task it took as `unique`, or a verified acknowledgement of an own document,
+  on a tuple of the register. A pair that rests and has a tuple in the relationship of that tuple is handed over
+  once more, at once or one day after the permission before; a duplicate and a refused document are no sign of
+  life. So two holders whose mappings were lost for longer than a pair's term, on both sides or on one, unite
+  when one of them next hears from the other, without meeting again. A document that arrives on a tuple the
+  holder no longer leads is refused as before and wakes nothing.
+
 - A holder that keeps the recognition register hands its mapping over (trust-protocol#271, step 4b-3a-3b-2): two such
   holders that met twice end with one relationship and one contact on both sides, led by the tuple of the same
   encounter, in whatever order each booked the encounters. The duty `recognition` seals every mapping that is due as
@@ -9,8 +17,7 @@
   verified acknowledgement proves the pair; a failure Delivery reports, or a document the outbox let go, frees the
   pair for another hand-over, one day after the last at the earliest. The duty stands while a reading is owed or a
   mapping is to be handed over, with the time where that is later (`dueAt`), and ends when neither is. A pair not
-  acknowledged within 90 days rests; nothing wakes it yet but a new encounter of the two, and where only one side's
-  mapping arrived in that time, that side stays united and the other does not. A state of 0.51.0 that took a hit on
+  acknowledged within 90 days rests. A state of 0.51.0 that took a hit on
   and handed nothing over is taken up by the tick, which sets the duty. New rules: a document a pair has under way is
   in the outbox (state), and no commit leaves a mapping to hand over without the duty.
 
