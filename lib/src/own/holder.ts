@@ -48,8 +48,10 @@
 // the channel it arrived on (the record's own receive key id), the record
 // taken no later than ACK_LIMITS.waitMs after the fact; or, named by none,
 // until that time has passed. Only a fact alive counts, in the view and in
-// the limits; tick lets the others go. So when retention runs changes
-// nothing that can be asked. Both limits are of one channel: what one
+// the limits; tick lets the others go. So when tick lets a fact go changes
+// nothing that can be asked. (The holder's retention of its effect cache
+// is another matter, as everywhere: an acknowledgement it still knows by
+// its digest is a duplicate and is not judged again; see below.) Both limits are of one channel: what one
 // counterpart acknowledges takes no room of another's.
 //
 // What is equal whatever the order in which the same pieces and the same
