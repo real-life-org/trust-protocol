@@ -1,11 +1,52 @@
 # Changelog
 
-## Unreleased
+## 0.50.0
+
+- **Codec 12:** the holder keeps the own devices' stock, `state.own`: the records of the profile `x-own-log` as they
+  came, the original envelopes, the counterpart's verified acknowledgements as facts (`acks`), and why each adopted
+  outbox item stands (`adoptions`: the sent record it was adopted for, or `legacy`). `MIGRATIONS[11]` adds the empty
+  stock and marks every adopted outbox item of codec 10 or 11 `{ legacy: true }`; the item stays as it is, and no
+  record is ever matched to it. The codec loads a stock only where it reads: a stored record is a record of the
+  version it names in its canonical form (of this profile under its id, of another version under `raw:`), every
+  adopted item has its entry, and an entry that names a record names a stored sent record for that document.
+  Fixtures `test/fixtures/state-v12*.json` (the transport fixture holds a stock made by a run), schema
+  `schemas/holder-state-v12.schema.json`.
+- New act `takeOwn` (`own.take`, not human, experimental): takes records and envelopes in any order and any number
+  of times, reads each once, and keeps what stands by itself (a record of another version of the profile is kept
+  apart and grounds nothing). The stock binds a document to one sent record of an admitted device, with its thread,
+  own receive key id, counterpart key, envelope, contact and lifetime, where the envelope is in the stock and the
+  channel is one this holder holds for the contact. An adopted item stands exactly while the stock binds its document
+  to the record it was adopted for. When a binding is there and no item, one is filed, as delivered where the
+  acknowledgement of exactly that binding is held already; a document past its lifetime is not filed. When the
+  binding is gone, is another record's, or names another thread or channel, the item is withdrawn, also a delivered
+  one; the records, the envelope and the acknowledgement fact stay. Event `own.assignment` (`assigned`, `adopted`);
+  refused `no-community` (no personal community) and `own-too-many`. `ActResult.detail` says what became of each
+  piece handed in (`kept`, `duplicate`, `invalid`, `full`).
+- The acknowledgement fact: kept for a document adopted from the stock (not for a `legacy` adoption), one per
+  document, thread and channel, with what it was judged on (document, thread, own receive key id, issuer,
+  counterpart key, the form of its proof) and the acknowledgement itself.
+- `OWN_LIMITS` bounds the stock: records and their bytes, records of another version and their bytes, sent records
+  whose admission is not in the stock (`pending`), envelopes and their bytes, envelopes no sent record names
+  (`loose`), and the pieces of one call. A piece over a limit is not kept and says so; nothing is dropped to make
+  room.
+- New view `ownSent()`: per sent record its device, act and document, how it stands among the others, whether its
+  envelope is there, the holder's status of the document where an item adopted for this record stands, and whether
+  the counterpart acknowledged it on the thread and channel the record names; the `legacy` adoptions; the number of
+  records of another version.
+- `own-log` exports `standsAlone` (one record by itself) and `relate` (how the records of a stock stand to each
+  other).
+- Removed, experimental surface of 0.44.0 and of `own-log`: `adoptSentMessage` (`message.adopt`, type
+  `AdoptInput`) and `adoptJudged`. A message is adopted only from the stock.
+- What is equal whatever the order in which the same pieces arrive, within the limits: the stock, how its records
+  stand to each other, the bindings, and the adopted documents with what they are bound to. Stated limit: an
+  acknowledgement that arrives while no adopted item stands for its document is refused, so such an order ends
+  without the acknowledgement another order has; holding it back is the next part.
 
 - The engine reads a store snapshot's version first: under the token it decoded last, the snapshot's state is not
   read at all, so a store that forms the state on access (a getter, `ports.ts`) parses nothing on such a read.
 - After its own commit the engine takes the state it wrote under the new token, from the canonical text it
   encoded (`decodeEncoded`, internal), instead of decoding the stored copy again on the next read.
+
 
 ## 0.49.0
 

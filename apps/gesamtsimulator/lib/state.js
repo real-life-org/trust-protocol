@@ -62,6 +62,7 @@ export function emptyState(codec) {
         encounter: { challenges: {}, records: {}, introductions: {}, offers: {}, designators: {}, declarations: {} },
         sharedConnect: { enactments: {} },
         logins: { services: {} },
+        own: { records: {}, envelopes: {}, acks: {}, adoptions: {} },
         joining: { preludes: {}, invites: {}, surfaced: [], declined: [] },
         messages: { blocked: [], rates: {}, ready: [], records: {}, inbox: {} },
     };

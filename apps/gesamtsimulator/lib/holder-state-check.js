@@ -8,4 +8,6 @@ const items = true;
 void items;
 const contacts = true;
 void contacts;
+const stored = true;
+void stored;
 export {};

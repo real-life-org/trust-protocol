@@ -476,7 +476,7 @@ const isHalt = (r) => r?.halt === true;
 const actResult = (r) => {
     if (isHalt(r))
         throw new Error('engine: an act does not halt');
-    return r.ok ? { ok: true, outbound: r.outbound, events: r.events, ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}) } : r;
+    return r.ok ? { ok: true, outbound: r.outbound, events: r.events, ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) } : r;
 };
 // ── the engine ─────────────────────────────────────────────────────────
 class HolderEngine {
@@ -945,6 +945,7 @@ class HolderEngine {
             }
             const drafts = r.outbound ?? [];
             const adopted = r.adopted ?? [];
+            const unadopt = r.unadopt ?? [];
             const eventDrafts = r.events ?? [];
             const newDuties = r.duties ?? [];
             const emit = r.emit ?? [];
@@ -953,7 +954,7 @@ class HolderEngine {
             // work it opened or unblocked, the app's cue to call resume
             const wake = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, r.state, newDuties, at));
             const extra = { ...(wake !== undefined ? { nextDueAt: wake } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) };
-            if (!def.human && r.state === state && !r.renames?.length && at === state.lastWhen && !drafts.length && !adopted.length && !eventDrafts.length && !newDuties.length && !emit.length) {
+            if (!def.human && r.state === state && !r.renames?.length && at === state.lastWhen && !drafts.length && !adopted.length && !unadopt.length && !eventDrafts.length && !newDuties.length && !emit.length) {
                 return { ok: true, outbound: [...release], events: [], ...extra };
             }
             const seq = inc(state.commitSeq);
@@ -973,6 +974,13 @@ class HolderEngine {
                     ...(life !== undefined ? { expiresAt: life } : {}),
                 };
             }
+            // an adopted document whose ground is gone leaves the outbox (before any is filed: a
+            // document may be withdrawn and filed in one commit only as two different documents)
+            for (const d of unadopt) {
+                if (!Object.hasOwn(outbox, d) || outbox[d].adopted !== true)
+                    throw new Error(`engine: ${d} is no adopted document, and only one can be withdrawn`);
+                delete outbox[d];
+            }
             // an adopted document: in the outbox from now on, as submitted once (by
             // the device that sent it), with no retry time; never in `outbound`
             for (const o of adopted) {
@@ -982,7 +990,8 @@ class HolderEngine {
                     throw new Error(`engine: adopted ${o.digest} expires at ${o.expiresAt}, not after ${at}`);
                 outbox[o.digest] = {
                     type: o.type, threadId: o.threadId, recipient: o.recipient, envelope: o.envelope, attempt: 1,
-                    history: [{ status: 'submitted', at, attempt: 1 }],
+                    // (one whose acknowledgement the holder holds as a fact already is filed as delivered)
+                    history: [{ status: 'submitted', at, attempt: 1 }, ...(o.acknowledged === true ? [{ status: 'delivered', at, late: false }] : [])],
                     ...(o.expiresAt !== undefined ? { expiresAt: o.expiresAt } : {}),
                     adopted: true,
                 };
