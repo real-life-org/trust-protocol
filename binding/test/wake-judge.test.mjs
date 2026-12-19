@@ -212,3 +212,12 @@ test("outcome: a second, different answer handed in and not yet read keeps the v
   const late = await judgeOutcome({ log: A.log, logs: logsOf(A), request: q, want: "uniform", mediatorDid: MED.did });
   assert.equal(late.status, "fail", late.lines.join(" | "));
 });
+
+test("outcome: the same answer bytes once before the write and once after fail (DIDComm and TSP)", async () => {
+  for (const [want, make] of [[{ refusal: "e.p.proofInvalid" }, (q) => refusal(q, "e.p.proofInvalid")], ["uniform", async (q) => tspFrom(MED, A_ID, JSON.stringify(await answerTo(q)))]]) {
+    const q = await request();
+    const frame = await make(q);
+    const v = await outcome({ q, want, before: [() => frame], after: [() => frame] });
+    assert.equal(v.status, "fail", `${JSON.stringify(want)}: ${v.lines.join(" | ")}`);
+  }
+});

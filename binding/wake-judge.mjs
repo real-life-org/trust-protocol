@@ -25,6 +25,8 @@ const READ = new Set(["tsp", "didcomm", "unopened", "error"]);
 /**
  * The one pairing of arrivals and readings: the n-th reading of a frame belongs to its n-th
  * arrival at the socket. `arrivalOf(e)` is a reading's own arrival (or none on record);
+ * `arrivalsOf(qid)` every arrival of a frame, read or not, for the rules that depend on time
+ * (a repeat is reported, but its arrival counts);
  * `unread` lists the frames that came in more often than they were read, with `read` the number
  * of readings (0: never read, its content unknown; more: the same bytes again, which the client
  * library hands over only once for a TSP frame).
@@ -42,7 +44,7 @@ export function pairing(log) {
     const came = ingressOf(log, q).length, read = count.get(q) ?? 0;
     if (came > read) unread.push({ qid: q, came, read });
   }
-  return { arrivalOf: (e) => arrival.get(e) ?? null, unread };
+  return { arrivalOf: (e) => arrival.get(e) ?? null, arrivalsOf: (qid) => ingressOf(log, qid), unread };
 }
 /** Frames of a party that came in and were never read: their content is unknown, so a judgement that
  *  rests on that party's record stays open. Repeats of bytes already read are only reported. */
@@ -117,7 +119,9 @@ export async function judgeRings({ log: live, logs: all, mediatorDid, receiverDi
     if (why.length) fails.push(`ring ${show(e.message?.body?.id)}: ${why.join("; ")}`);
   }
   // a ring is checked at each arrival (its expiry depends on it), and every DIDComm arrival is
-  // read: any arrival without its reading is open
+  // read: any arrival without its reading is open, so no arrival escapes the expiry rule. Whether
+  // a ring came before or after a request is not part of this statement (it names no request):
+  // that is an observation
   for (const u of pairs.unread) opens.push(`frame ${u.qid.slice(0, 12)} came in ${u.came}×, read ${u.read}×`);
   return verdict(fails, opens, lines);
 }
@@ -137,9 +141,11 @@ export async function judgeOutcome({ log: live, logs: all, request, want, mediat
   if (distinct.length === 0) return verdict([], [...opens, "no answer seen"], lines);
   if (distinct.length > 1) return verdict([`${distinct.length} different answers`], opens, lines);
   const [a] = distinct;
-  const arrived = pairing(log).arrivalOf(a);
+  // every arrival of the answer's frame counts, a repeat of the same bytes too: any of them before
+  // the request was written is a contradiction
+  const arrivals = pairing(log).arrivalsOf(a.qid), arrived = arrivals[0];
   if (!arrived) opens.push("the answer's frame is not on record");
-  else if (arrived.seq < out[0].seq) fails.push("the answer arrived before the request was written");
+  else if (arrivals.some((x) => x.seq < out[0].seq)) fails.push("the answer arrived before the request was written");
   if (reusedIds(logs).has(a.doc?.id ?? a.message?.id)) fails.push("the answer's id is used by another document");
   if (want.refusal) {
     if (a.kind !== "didcomm") fails.push(`answered, expected the refusal ${want.refusal}`);
