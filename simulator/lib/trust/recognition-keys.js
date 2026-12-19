@@ -3,8 +3,11 @@
 // Which tuples recognition still needs the keys of, and until when (Trust
 // 6a, rule 6245 of the 0.32 inventory; the register: trust/pair-register.ts).
 // Pure. A holder that keeps the register (trust-protocol#271) gives the
-// tick these as the keys to keep (`recognitionKeys`, trust/recognition-wire.ts)
-// and names the times below to its caller (`keyDeadlines`).
+// tick these as the keys to keep (`recognitionKeys`, trust/recognition-wire.ts).
+// It names no time of its own to its caller: a reason that ends by time
+// ends one term after a document was taken or acknowledged, the instant
+// the engine names for that document's cache entry, or it holds a tuple
+// that leads and is kept anyway.
 //
 // This answers for recognition alone. That a tuple is the head of its
 // relationship, that its address key was shown lately (Delivery §5, the

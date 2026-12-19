@@ -1700,6 +1700,8 @@ class HolderEngine implements Engine {
         // what a module holds about a tuple whose key just became a tombstone leaves with it, in this commit
         if (fell.length) {
           const rkids = Object.freeze([...fell])
+          // neither is the hook's to write: frozen, so a write in place fails as one that replaces them does
+          freezeDeep(next.addresses); freezeDeep(next.effects)
           for (const r of releasers()) {
             const after = r(next, rkids, when)
             if (after.addresses !== next.addresses || after.effects !== next.effects) throw new Error('engine: a module\'s released wrote the addresses or the effect cache')

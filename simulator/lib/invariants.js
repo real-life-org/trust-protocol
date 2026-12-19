@@ -1209,9 +1209,10 @@ export function transitionViolations(before, after, op) {
         if (b.probeIn.kept !== null && a.probeIn.kept !== null && big(a.probeIn.kept.probe) < big(b.probeIn.kept.probe))
             v.push({ invariant: 'salts', detail: `${label}: the kept probe fell` });
         // it leaves with a tick after its time (trust/continuity.ts retainKept), or with the tick that makes the
-        // tuple's address key a tombstone (a holder with the register, trust/recognition-wire.ts withReleased), and
-        // by nothing else
-        const keyFell = Object.hasOwn(before.addresses.keys, b.rkid) && !Object.hasOwn(after.addresses.keys, b.rkid) && after.addresses.tombstones.includes(b.rkid);
+        // tuple's address key a tombstone and counts the tuple as gone in the register (a holder that keeps one,
+        // trust/recognition-wire.ts withReleased), and by nothing else
+        const keyFell = Object.hasOwn(before.addresses.keys, b.rkid) && !Object.hasOwn(after.addresses.keys, b.rkid) && after.addresses.tombstones.includes(b.rkid) &&
+            before.recognition !== undefined && !before.recognition.register.facts.gone.includes(b.ownPairLabel) && after.recognition !== undefined && after.recognition.register.facts.gone.includes(b.ownPairLabel);
         if (b.probeIn.kept !== null && a.probeIn.kept === null && !(op.kind === 'tick' && (b.probeIn.kept.at + KEPT_PROBE_MS < after.lastWhen || keyFell)))
             v.push({ invariant: 'salts', detail: `${label}: the kept probe was dropped before its time` });
         // and only a probe that completes in the commit is kept: while the highest completed sequence stands, the

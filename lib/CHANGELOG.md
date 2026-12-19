@@ -7,8 +7,7 @@
   what `keysKept` names (`trust/recognition-keys.ts`): a tuple that no longer leads keeps its key while a tuple of
   another relationship names it or it that one as a candidate, while a mapping over it is owed, and one term (90
   days) after its last pair ended. The tuple whose key the tick makes a tombstone is counted as gone in the register
-  in the same commit, and the probe it kept goes with the key; its candidates stay. The holder names the time a
-  reason ends in `nextDueAt`. A tuple that leads keeps its key as before, so the contact and what the two send each
+  in the same commit, and the probe it kept goes with the key; its candidates stay. A tuple that leads keeps its key as before, so the contact and what the two send each
   other are untouched. What this leaves: where the counterpart's last acknowledgement was lost, the counterpart may
   hand its mapping over once more after the key went; it is no longer taken, and the counterpart's pair stays at
   rest.

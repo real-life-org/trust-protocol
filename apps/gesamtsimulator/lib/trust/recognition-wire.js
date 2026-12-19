@@ -63,7 +63,7 @@ import { checkMapping, hitEntry, issueMapping, keptNames, mapping2FormOk } from 
 import { checkInputOf, commit, due, plan } from './pair-register.js';
 import { groups, heads, outstanding } from './recognition.js';
 import { RECOGNITION_GAP, RECOGNITION_RETENTION, recognitionOf, withRecognition } from './recognition-holder.js';
-import { holds, keysKept } from './recognition-keys.js';
+import { keysKept } from './recognition-keys.js';
 import { probeDutyOf } from './continuity.js';
 import { pairShared } from './star.js';
 import { lead, unite } from './unite.js';
@@ -588,11 +588,6 @@ export function recognitionKeys(state, when) {
         return [];
     const kept = new Set(keysKept(rec.register, when, RECOGNITION_RETENTION));
     return [...tuplesByLabel(state).values()].filter((x) => kept.has(x.tuple.ownPairLabel)).map((x) => x.tuple.rkid);
-}
-/** When a reason recognition holds a key for ends (the timer contract): at that time the tick may let it go. */
-export function keyDeadlines(state) {
-    const rec = recognitionOf(state);
-    return rec === null ? [] : holds(rec.register, RECOGNITION_RETENTION).flatMap((h) => (h.until === null ? [] : [h.until]));
 }
 /**
  * The tick made the address keys `rkids` tombstones: every tuple of the register among them is counted as gone
