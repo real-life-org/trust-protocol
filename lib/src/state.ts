@@ -14,6 +14,7 @@ import { channelOf } from './shared-connect.js'
 import type { Envelope } from './delivery.js'
 import type { HolderEvent } from './events.js'
 import type { DeliveryFailure, LogHead, PreTransportReason, ReceiverRefusalCode, Recipient } from './ports.js'
+import type { Register as PairRegister } from './trust/pair-register.js'
 
 /** Canonical decimal integer: "0" or no leading zero, at most 18 digits (2.1). */
 export type Dec = string
@@ -78,6 +79,16 @@ export interface HolderState {
   /** the services the person logged into, keyed by SCID: the head of each service's DID log and the
    *  person's identifier toward it (login/state.ts). Experimental; no act fills it yet */
   logins: LoginsState
+  /** the recognition register (codec 12, trust/recognition-holder.ts): no path of the library writes or reads it
+   *  yet, and a holder of this version does not open a state that carries it (engine.ts, trust-protocol#271) */
+  recognition?: RecognitionState
+}
+
+/** What a holder keeps for recognition across its tuples (codec 12): the pair register (trust/pair-register.ts)
+ *  and, per tuple the register holds (keyed by its own pair label), the own pair anchor of that tuple. */
+export interface RecognitionState {
+  register: PairRegister
+  anchors: Record<string, string>
 }
 
 /** One shared-connect enactment on the holder. `flow` is the step machine's snapshot

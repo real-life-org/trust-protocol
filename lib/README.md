@@ -982,7 +982,16 @@ A holder's state is pure JSON under a codec version. The Store port takes
 the state as opaque JSON and gives it back; the library decodes it
 (`decodeState`), the adapter never migrates.
 
-- **Codec 11** is the format this library writes: codec 10, and a contact
+- **Codec 12** is the format this library writes: codec 11, and the
+  state may carry `recognition`, the pair register (`trust/pair-register.ts`)
+  with the own pair anchor of each tuple it holds. No path of the library
+  writes or reads it yet (trust-protocol#271); `recognitionOf` and
+  `withRecognition` (`./internal`) read and set it. A holder of this version
+  does not open a state that carries it: `createHolder` refuses it as
+  `recognition-unsupported`, while `decodeState` and the codec read and
+  write it. Codec 11 is read through a migration that changes the version
+  alone.
+- **Codec 11** (lib 0.49.0): codec 10, and a contact
   and a shared-connect enactment may carry `petname`, the person's own local
   name (`rename`, `sharedConnectRename`; checked with `petnameOf`, never
   sent). Codec 10 is read through a migration that changes the version alone.
@@ -1054,7 +1063,9 @@ the state as opaque JSON and gives it back; the library decodes it
   (lib 0.4.0, 0.5.0) never held a rolled-out app's state: a state of
   either is `codec-unknown`.
 - A newer codec is refused as `codec-newer`, a codec without a validator
-  as `codec-unknown`; nothing is read best-effort.
+  as `codec-unknown`; nothing is read best-effort. A valid state this
+  version of the holder does not open is refused when the holder loads it,
+  with its own code (`recognition-unsupported`, above).
 - A codec-3 state written by lib 0.8 names its Trust Task types without
   the `/spec/` segment of Delivery RLTP-DEL-3010 and is refused as
   `codec-type-uri`: a clean cut, no migration. Only the places that hold
@@ -1062,11 +1073,11 @@ the state as opaque JSON and gives it back; the library decodes it
   invitation, the invite and accept of buffered evidence); text a person
   wrote never refuses a state. The app discards such a state and starts
   afresh.
-- `schemas/holder-state-v11.schema.json` (and `-v3` to `-v10` for the
+- `schemas/holder-state-v12.schema.json` (and `-v3` to `-v11` for the
   codecs it reads) describes the codec as a non-normative JSON Schema
-  (published with the package). The types `HolderStateV11` to
+  (published with the package). The types `HolderStateV12` to
   `HolderStateV3` (`./internal`) are generated from them
-  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV11`
+  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV12`
   against the library's `HolderState`, and the tests hold each schema
   against the codec's validator on the fixtures and on mutations of them.
   Rules only the codec states: a record's id equals its key, an
@@ -1077,7 +1088,12 @@ the state as opaque JSON and gives it back; the library decodes it
   names the SCID it stands
   under, the head is the `versionId` of entry `versions`, the identifier's
   log has numbered entries with the members of a log entry, the key counter
-  is no greater than the entries after the first).
+  is no greater than the entries after the first); a contact's `petname` is
+  as `petnameOf` keeps it; and of the recognition register, what refers from
+  one of its fields to another (the lists name held tuples and pairs in
+  canonical order, `candidates` and `anchors` have the keys of the tuples,
+  the records are those of the pairs taken on, a start carried over holds
+  what `carriedOver` gives, and the record's bookkeeping).
 
 **Writing a Store adapter.** Implement `read(): Promise<{state, version}>`
 (a deep, independent copy; `null` state and version for an empty store) and
