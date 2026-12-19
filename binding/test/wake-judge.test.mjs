@@ -230,3 +230,11 @@ test("outcome: the same answer bytes once before the write and once after fail (
     assert.equal(v.status, "fail", `${JSON.stringify(want)}: ${v.lines.join(" | ")}`);
   }
 });
+
+test("rings: the same signed ring in two envelopes is a repeat, not a reused id; other content under its id fails", async () => {
+  const m = await ringMsg();
+  const again = await rings([m, { ...m, id: "m2" }]);
+  assert.equal(again.status, "pass", again.lines.join(" | "));
+  const other = await rings([m, await ringMsg({ doc: { ...RING, payload: { ...RING.payload, handle: "h-2" } }, outer: { id: "m2" } })]);
+  assert.equal(other.status, "fail", other.lines.join(" | "));
+});

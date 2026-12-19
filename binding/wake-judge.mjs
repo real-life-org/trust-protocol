@@ -14,7 +14,7 @@
 // Everything else the bench sees (no ring for a wrong id, exactly one ring, accounts, HTTP
 // statuses, relays) is printed as an observation and never judged.
 import { checkDocument, checkRing, checkRefusal, show } from "./wake-check.mjs";
-import { didHash } from "./wake-kit.mjs";
+import { didHash, docKey } from "./wake-kit.mjs";
 
 const PICKUP_STATUS = "https://didcomm.org/messagepickup/3.0/status";
 const STATUS_BODY = new Set(["recipient_did", "message_count", "total_bytes", "live_delivery", "longest_waited_seconds", "newest_received_time", "oldest_received_time"]);
@@ -55,16 +55,18 @@ function unreadOpens(log, opens, lines) {
   }
 }
 
-/** Every document id that two different documents of the case use, sent or received. */
+/** Every document id that two different documents of the case carry, sent or received: different
+ *  by their canonical content (docKey), not by the frame or envelope they came in. The same
+ *  document again, in another envelope, is a repeat and no conflict. */
 export function reusedIds(logs) {
   const byId = new Map();
-  const add = (id, source) => { if (typeof id === "string") byId.set(id, new Set([...(byId.get(id) ?? []), source])); };
+  const add = (id, key) => { if (typeof id === "string") byId.set(id, new Set([...(byId.get(id) ?? []), key])); };
   for (const log of Object.values(logs)) for (const e of log) {
-    if (e.kind === "sent" && e.docId !== undefined) { add(e.docId, `sent ${e.frame}`); continue; }
+    if (e.kind === "sent" && e.docId !== undefined) { add(e.docId, e.docKey); continue; }
     const doc = e.kind === "tsp" ? e.doc : e.kind === "didcomm" ? e.message?.body : null;
-    if (doc && typeof doc === "object") add(doc.id, e.qid);
+    if (doc && typeof doc === "object") add(doc.id, docKey(doc));
   }
-  return new Set([...byId].filter(([, qids]) => qids.size > 1).map(([id]) => id));
+  return new Set([...byId].filter(([, keys]) => keys.size > 1).map(([id]) => id));
 }
 
 /** The records as they are now: a judge never sees an entry written while it runs. */

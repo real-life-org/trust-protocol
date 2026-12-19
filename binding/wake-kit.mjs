@@ -130,6 +130,9 @@ export function localTransport(origin, { fetch: f = globalThis.fetch, WebSocket:
   };
 }
 const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+/** A document's identity of content: SHA-256 of its JCS (RFC 8785). The same document in another
+ *  envelope or frame has the same key; any other content under the same id has another. */
+export const docKey = (doc) => { try { return sha256(jcs(doc)); } catch { return sha256(String(typeof doc)); } };
 /** A frame handed in, as the client library reads it: its text (a TSP frame arrives as base64url
  *  text), and the id it acknowledges it under: SHA-256 of that text. */
 export const frameIdIn = (data) => sha256(typeof data === "string" ? data : td.decode(data));
@@ -228,7 +231,7 @@ export class Party {
    *  then records as `out`. */
   async send(doc) {
     const m = await tspPack(te.encode(JSON.stringify(doc)), this.id.did, this.mediatorDid, { senderSigningKey: this.id.edSecret, receiverEncryptionKey: this.auth.mediator.x25519Pub });
-    this.note({ kind: "sent", via: "tsp", docId: doc.id, frame: frameIdOut(m.bytes) });
+    this.note({ kind: "sent", via: "tsp", docId: doc.id, docKey: docKey(doc), frame: frameIdOut(m.bytes) });
     this.session.sendBinary(m.bytes);
   }
   /** Deposit `text` for `peerDid` as vti-wire.mjs does; the queue id is predicted from the inner bytes before the send
