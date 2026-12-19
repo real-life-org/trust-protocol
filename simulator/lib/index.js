@@ -105,5 +105,7 @@ export { ENTROPY_PURPOSES, EntropyError, randomEntropy } from './entropy.js';
 export { storeContract } from './store-contract.js';
 export { seedKeys, CONTENT_KEY_STAGE1_PREFIX, SERVICE_IDENTITY_STAGE1_PREFIX } from './keys-seed.js';
 export { createHolder } from './holder-api.js';
+// experimental (the own devices' stock, own/holder.ts): its limits and the types of takeOwn's detail and of ownSent
+export { ACK_LIMITS, OWN_LIMITS } from './own/holder.js';
 // the group log (Access 3.1, 3.3–3.5), stage 1
 export * as access from './access/index.js';

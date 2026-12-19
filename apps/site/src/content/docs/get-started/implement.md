@@ -39,12 +39,32 @@ a main device, linked devices and generated keys
 ([direction note](https://github.com/real-life-org/trust-protocol/blob/main/spec/direction/identity.md)). <!-- now:direction-identity:long -->The library's holder has neither linked devices, generated personal keys nor guardians, and the person's own identity has no identifier with a log. Experimental: a holder built with `login` keeps one identifier with a log for each service the person logs into, under keys derived from the root ([D8](https://github.com/real-life-org/trust-protocol/blob/main/lib/DEVIATIONS.md)), and no act changes the key of such an identifier.<!-- /now:direction-identity -->
 
 One experimental act concerns a second device, and no application should
-build on it yet: `adoptSentMessage` lets a holder keep a message that another
-holder over the same root seed sealed and sent. The holder then judges the
-counterpart's acknowledgement of that message itself and hands nothing out
-for it; `pendingTransport` never names it. The holder cannot open the
-envelope and takes the message's digest, thread and lifetime on the caller's
-word. The library still exchanges nothing between the two holders.
+build on it yet: `takeOwn` hands a holder the signed records another holder
+over the same root seed keeps of its acts, and the envelopes it sent. The
+holder keeps what stands by itself in its stock and derives the rest anew
+each time it is asked. A message another device sent has no outbox item in
+this holder: the holder transports nothing of it and gives nothing up, and
+`pendingTransport` never names it. The stock binds the message to one act of
+an admitted device where the admission, the record of the act and the
+envelope are in the stock and the channel is one this holder holds for the
+contact. Once the stock holds an admission, the holder judges an
+acknowledgement of a document it has no outbox item of against the channel
+it arrived on and keeps it as a fact; before that, such an acknowledgement is
+refused. The fact is what the acknowledgement was judged on and nothing else
+(`{ ref, threadId, rkid, issuer, keyAgreement, at }`); the acknowledgement
+document is not kept. `ACK_LIMITS` (`{ waiting, perDocument, waitMs }`) counts
+per own receive key id, so what one counterpart acknowledges takes no room of
+another's. Three limits are stated: an acknowledgement that arrives before the
+stock holds an admission is refused; one that arrives when its channel is gone
+is refused, while one that came before stays a fact; and a document this
+holder sent itself is acknowledged through its own outbox item. `ownSent`
+shows what the stock says: per message whether it is bound and whether the
+counterpart acknowledged it. The event `own.assignment` says what a commit
+changed for one sent record, also where only the outbox changed (a delivery, a
+retention). The stock is part of the state from codec 13 on; codec 12 added
+the optional recognition register, which no act an app runs writes yet; a
+holder whose state carries it keeps it. The library still
+exchanges nothing between the two holders: the app carries the records.
 
 ```ts
 import { createHolder, seedKeys } from '@real-life/trust-protocol'

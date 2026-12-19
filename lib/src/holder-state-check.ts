@@ -1,17 +1,17 @@
-// holder-state-check — the generated HolderStateV12 (holder-state-v12.ts,
-// from lib/schemas/holder-state-v12.schema.json, the current codec) and the hand-written
+// holder-state-check — the generated HolderStateV13 (holder-state-v13.ts,
+// from lib/schemas/holder-state-v13.schema.json, the current codec) and the hand-written
 // HolderState (state.ts) held against each other at compile time: every
 // schema-shaped state is a HolderState, and every HolderState is
 // schema-shaped, but for `codec`, which state.ts keeps a number (the codec
-// chain reads states of every version) and the schema pins to 12. A drift
+// chain reads states of every version) and the schema pins to 13. A drift
 // between the schema and state.ts fails the build. Type-only.
 import type { HolderState } from './state.js'
-import type { HolderStateV12 } from './holder-state-v12.js'
+import type { HolderStateV13 } from './holder-state-v13.js'
 
 type Assignable<A, B> = A extends B ? true : false
 type Both<A, B> = [Assignable<A, B>, Assignable<B, A>]
-export type HolderStateMatchesSchema = Both<Omit<HolderState, 'codec' | 'recognition'>, Omit<HolderStateV12, 'codec' | 'recognition'>> extends [true, true]
-  ? Assignable<HolderStateV12['codec'], HolderState['codec']> extends true ? true : never
+export type HolderStateMatchesSchema = Both<Omit<HolderState, 'codec' | 'recognition'>, Omit<HolderStateV13, 'codec' | 'recognition'>> extends [true, true]
+  ? Assignable<HolderStateV13['codec'], HolderState['codec']> extends true ? true : never
   : never
 const holds: HolderStateMatchesSchema = true
 void holds
@@ -21,24 +21,30 @@ void holds
 // name: a member the schema drops, or state.ts adds alone, fails the build.
 type RecordOf<S> = S extends { encounter: { records: Record<string, infer R> } } ? R : never
 type SameKeys<A, B> = [keyof A] extends [keyof B] ? ([keyof B] extends [keyof A] ? true : never) : never
-export type EncounterRecordMembersMatch = SameKeys<RecordOf<HolderState>, RecordOf<HolderStateV12>>
+export type EncounterRecordMembersMatch = SameKeys<RecordOf<HolderState>, RecordOf<HolderStateV13>>
 const members: EncounterRecordMembersMatch = true
 void members
 
 // The same for an outbox item, whose `adopted` (codec 10) is optional.
 type OutboxItemOf<S> = S extends { outbox: Record<string, infer I> } ? I : never
-export type OutboxItemMembersMatch = SameKeys<OutboxItemOf<HolderState>, OutboxItemOf<HolderStateV12>>
+export type OutboxItemMembersMatch = SameKeys<OutboxItemOf<HolderState>, OutboxItemOf<HolderStateV13>>
 const items: OutboxItemMembersMatch = true
 void items
 
 // The same for a contact, whose `petname` (codec 11) is optional.
 type ContactOf<S> = S extends { contacts: Record<string, infer C> } ? C : never
-export type ContactMembersMatch = SameKeys<ContactOf<HolderState>, ContactOf<HolderStateV12>>
+export type ContactMembersMatch = SameKeys<ContactOf<HolderState>, ContactOf<HolderStateV13>>
 const contacts: ContactMembersMatch = true
 void contacts
 
+// The same for a stored record of the own devices' stock (codec 13).
+type OwnStoredOf<S> = S extends { own: { records: Record<string, infer R> } } ? R : never
+export type OwnStoredMembersMatch = SameKeys<OwnStoredOf<HolderState>, OwnStoredOf<HolderStateV13>>
+const stored: OwnStoredMembersMatch = true
+void stored
+
 // The members of the state itself, whose `recognition` (codec 12) is optional.
-export type HolderStateMembersMatch = SameKeys<HolderState, HolderStateV12>
+export type HolderStateMembersMatch = SameKeys<HolderState, HolderStateV13>
 const top: HolderStateMembersMatch = true
 void top
 
@@ -48,10 +54,10 @@ void top
 // difference allowed. The members of a pair's record also by name.
 type Writable<T> = T extends readonly (infer E)[] ? Array<Writable<E>> : T extends object ? { -readonly [K in keyof T]: Writable<T[K]> } : T
 type RecognitionOf<S> = S extends { recognition?: infer R } ? Exclude<R, undefined> : never
-export type RecognitionMatchesSchema = Both<Writable<RecognitionOf<HolderState>>, RecognitionOf<HolderStateV12>> extends [true, true] ? true : never
+export type RecognitionMatchesSchema = Both<Writable<RecognitionOf<HolderState>>, RecognitionOf<HolderStateV13>> extends [true, true] ? true : never
 const recognition: RecognitionMatchesSchema = true
 void recognition
 type PairRecordOf<S> = RecognitionOf<S> extends { register: { pairs: Readonly<Record<string, infer P>> } } ? P : never
-export type PairRecordMembersMatch = SameKeys<PairRecordOf<HolderState>, PairRecordOf<HolderStateV12>>
+export type PairRecordMembersMatch = SameKeys<PairRecordOf<HolderState>, PairRecordOf<HolderStateV13>>
 const pairRecords: PairRecordMembersMatch = true
 void pairRecords

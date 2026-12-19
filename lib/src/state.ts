@@ -79,8 +79,11 @@ export interface HolderState {
   /** the services the person logged into, keyed by SCID: the head of each service's DID log and the
    *  person's identifier toward it (login/state.ts). Experimental; no act fills it yet */
   logins: LoginsState
-  /** the recognition register (codec 12, trust/recognition-holder.ts): no path of the library writes or reads it
-   *  yet, and a holder of this version does not open a state that carries it (engine.ts, trust-protocol#271) */
+  /** the stock of the person's own devices' records (own/holder.ts; experimental) */
+  own: OwnState
+  /** the recognition register (codec 12, trust/recognition-holder.ts): only the testing command
+   *  `recognition.begin` writes the field, on a fresh state, so no holder an app runs carries it; a holder whose
+   *  state carries it opens the state and keeps the register (trust-protocol#271) */
   recognition?: RecognitionState
 }
 
@@ -688,14 +691,15 @@ export interface OutboxItem {
   /** the sender lifetime its type declares (Delivery RLTP-DEL-7020):
    *  from then on failed(task-expired), never handed out again (6110, 6115) */
   expiresAt?: Millis
-  /** the document was sealed and handed out by another device of the same
-   *  person; this holder holds it to judge the counterpart's
-   *  acknowledgement and never hands it out: resume does not re-emit it,
+  /** an item of a state written before codec 13: a document another device
+   *  of the same person sealed and handed out, held here to judge the
+   *  counterpart's acknowledgement. No such item is made any more (what the
+   *  own devices sent is in the stock, state.own, and nothing derived from
+   *  it is stored); those that exist stay until they are terminal and
+   *  retained, and are never handed out: resume does not re-emit one,
    *  pendingTransport and the answerable set do not name it, a report of it
-   *  is refused. It is given up as any item is (the horizon counts from
-   *  when it was adopted, so no earlier than the sending device gives it
-   *  up), and a valid acknowledgement makes it delivered, late after that.
-   *  Set when the item is filed and never changed. */
+   *  is refused. It is given up as any item is, and a valid acknowledgement
+   *  makes it delivered, late after that. */
   adopted?: true
 }
 
@@ -952,6 +956,39 @@ export function heldOf (item: Readonly<OutboxItem>): boolean {
   return triasOf(item) === 'accepted' && item.history.some((s) => s.status === 'accepted' && s.held === true)
 }
 
+// ── the own devices' stock (own/holder.ts; experimental) ───────────────
+
+/** One record of the profile x-own-log as it was handed in: the whole
+ *  signed original in its canonical form. Kept where it stands by itself
+ *  (form, community, signature), under its id; or, of a version this
+ *  library does not read, under `raw:<digest of raw>`: such a one grounds
+ *  nothing. */
+export interface OwnStored { raw: string, v: string, at: Millis }
+/** That the counterpart acknowledged a document this holder has no outbox
+ *  item of, verified: a fact, and all of it is what the acknowledgement was
+ *  judged on: the document (`ref`), the thread, the own receive key id it
+ *  arrived on, the issuer and the counterpart key of that tuple; `at`, when
+ *  the last acknowledgement judged on exactly that was accepted. Kept under
+ *  those five (own/holder.ts ackFactKey), so two acknowledgements judged on
+ *  the same are one fact. Which sent record it speaks of is asked of the
+ *  stock each time; nothing here says. */
+export interface OwnAck { ref: string, threadId: string, rkid: string, issuer: string, keyAgreement: string, at: Millis }
+/** The stock: records and original envelopes (by `envelopeHash`) stay as
+ *  they came, and the acknowledgements are facts; nothing here is a
+ *  judgement, and nothing derived is stored. How the records stand to each
+ *  other, which document is bound to which act, and whether it was
+ *  acknowledged, is derived from the stock whenever it is asked (own-log
+ *  `relate`, own/holder.ts `ownBindings`, `ownSentView`). `legacy`: the
+ *  digests of the outbox items adopted before codec 13 (OutboxItem.adopted),
+ *  sorted; no record is ever bound to one of them, also after its item is
+ *  gone. */
+export interface OwnState {
+  records: Record<string, OwnStored>
+  envelopes: Record<string, { envelope: Envelope, at: Millis }>
+  acks: Record<string, OwnAck>
+  legacy: string[]
+}
+
 /** Whether an adopted item (OutboxItem.adopted) stands as one can: it was
  *  never handed out here, so its history is one of four, `submitted`,
  *  `submitted, delivered`, `submitted, failed` or `submitted, failed,
@@ -992,6 +1029,7 @@ export function emptyState (codec: number): HolderState {
     encounter: { challenges: {}, records: {}, introductions: {}, offers: {}, designators: {}, declarations: {} },
     sharedConnect: { enactments: {} },
     logins: { services: {} },
+    own: { records: {}, envelopes: {}, acks: {}, legacy: [] },
     joining: { preludes: {}, invites: {}, surfaced: [], declined: [] },
     messages: { blocked: [], rates: {}, ready: [], records: {}, inbox: {} },
   }

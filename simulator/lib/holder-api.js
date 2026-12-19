@@ -53,9 +53,11 @@
 //   unblock(contactId, opts)                  message.block {blocked: false}  human
 //   recover({when})                           trust.recover          not human
 //   takeMessages(ids, {when})                 message.take           not human
-//   adoptSentMessage(sent, {when})            message.adopt          not human (experimental)
+//   takeOwn({records?, envelopes?}, {when})   own.take               not human (experimental)
 // and the read deviceKey(name, contextLabel): the device key of a held,
-// unrevoked name under an own anchor context (identity-state.ts).
+// unrevoked name under an own anchor context (identity-state.ts); and the
+// view ownSent(): what the own devices' stock says of the messages they
+// sent (own/holder.ts).
 // A missing actId is refused at runtime as actid-missing.
 //
 // One actId, one result: replay(actId, when) reads the journaled result of
@@ -121,6 +123,7 @@ import { MEMBERSHIP_COMMANDS, localAccess, membershipModule } from './membership
 import { provenanceOf } from './membership/replica.js';
 import { INTRODUCTION_COMMANDS, introductionModule } from './introduction/holder.js';
 import { MESSAGE_COMMANDS, messageModule } from './message/holder.js';
+import { boundPieces, ownModule, ownSentView, OWN_COMMANDS } from './own/holder.js';
 import { b64uOf } from './core.js';
 import { contactView, contactsView, deliveryStatusView, groupsView, inboxView, pendingJoinsView, profileView, promptsView } from './views.js';
 /** The views over `state`, each evaluated when called. */
@@ -141,6 +144,7 @@ function viewsAt(state, subtle) {
         inbox: () => freezeDeep(inboxView(state)),
         deliveryStatus: (x) => freezeDeep(deliveryStatusView(state, x)),
         logins: () => freezeDeep(loginsView(state)),
+        ownSent: () => freezeDeep(ownSentView(state)),
     });
 }
 /** The offer as act input: N in canonical base64url (bound and journaled with the act). */
@@ -159,7 +163,7 @@ const withOffer = (input) => {
  *  here and also feeds the default entropy; an app that injects one
  *  passes the same handle to seedKeys(seed, crypto). */
 export async function createHolder(ports, opts = {}) {
-    const modules = [identityModule(), trustModule(), encounterModule(), membershipModule(), introductionModule(), messageModule(), sharedConnectModule(), ...(opts.modules ?? [])];
+    const modules = [identityModule(), trustModule(), encounterModule(), membershipModule(), introductionModule(), messageModule(), ownModule(), sharedConnectModule(), ...(opts.modules ?? [])];
     const check = opts.invariants === true
         ? (before, after, op) => {
             const v = commitViolations(before, after, op);
@@ -223,7 +227,18 @@ export async function createHolder(ports, opts = {}) {
         introduce: (requesterId, targetId, o) => human(INTRODUCTION_COMMANDS.introduce, o?.label === undefined ? { requesterId, targetId } : { requesterId, targetId, label: o.label }, o),
         sendMessage: (contactId, text, o) => human(MESSAGE_COMMANDS.send, o?.replyTo === undefined ? { contactId, text } : { contactId, text, replyTo: o.replyTo }, o),
         takeMessages: (ids, o) => engine.act(MESSAGE_COMMANDS.take, { ids }, o?.when),
-        adoptSentMessage: (sent, o) => engine.act(MESSAGE_COMMANDS.adopt, sent, o?.when),
+        takeOwn: (pieces, o) => {
+            // bound here, piece by piece and before the engine reads the whole: one bad piece is that piece's
+            let bound;
+            try {
+                bound = boundPieces(pieces);
+            }
+            catch (e) {
+                return Promise.reject(e);
+            }
+            return bound === 'own-too-many' ? Promise.resolve({ ok: false, code: 'own-too-many' }) : engine.act(OWN_COMMANDS.take, bound, o?.when);
+        },
+        ownSent: async () => ownSentView(await read()),
         block: (contactId, o) => human(MESSAGE_COMMANDS.block, { contactId, blocked: true, ...mark(o) }, o),
         unblock: (contactId, o) => human(MESSAGE_COMMANDS.block, { contactId, blocked: false, ...mark(o) }, o),
         addDevice: (name, o) => human(IDENTITY_COMMANDS.addDevice, { name }, o),
