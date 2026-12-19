@@ -56,13 +56,17 @@ export function recognitionOf(state) {
 export function withRecognition(state, recognition) {
     return { ...state, recognition };
 }
-/** A holder begins to keep the register: the empty one, on a state that holds no relationship. A state that
- *  keeps one already comes back as it is; one that holds a relationship and no register is not taken (null):
- *  what a holder of the earlier rule carries over is another step's (trust/recognition-start.ts). */
+/** A holder begins to keep the register: the empty one, on a state that never held anyone. A state that keeps
+ *  one already comes back as it is; one without a register that holds a relationship or a contact, or what the
+ *  earlier rule left behind after them (a document in the outbox, a completed effect, a duty), is not taken
+ *  (null). A departure removes relationships and leaves the outbox and the effect cache: a holder that began
+ *  after one would send its mapping 0.1 again and answer a known one from the cache. What a holder of the
+ *  earlier rule carries over is another step's (trust/recognition-start.ts). */
 export function begun(state) {
     if (recognitionOf(state) !== null)
         return state;
-    if (Object.keys(state.relationships).length > 0)
+    const held = [state.relationships, state.contacts, state.outbox, state.effects, state.duties];
+    if (held.some((x) => Object.keys(x).length > 0))
         return null;
     return withRecognition(state, { register: noRegister(), anchors: {} });
 }

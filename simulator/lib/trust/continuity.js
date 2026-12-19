@@ -1136,14 +1136,14 @@ export const continuityTestModule = Object.freeze({
             },
             apply: (state, prepared, input, when) => openTuple(state, input, prepared.value, when),
         },
-        // the holder begins to keep the recognition register (trust/recognition-holder.ts `begun`): only on a state
-        // that holds no relationship; a state that keeps one already is left as it is
+        // the holder begins to keep the recognition register (trust/recognition-holder.ts `begun`): only on a fresh
+        // state; a state that keeps one already is left as it is
         [RECOGNITION_BEGIN]: {
             human: false,
             apply: (state) => {
                 const next = begun(state);
                 if (next === null)
-                    throw new Error(`${RECOGNITION_BEGIN}: the state holds relationships and no register`);
+                    throw new Error(`${RECOGNITION_BEGIN}: the state holds no register and is not a fresh one (a relationship, a contact, an outbox item, an effect or a duty)`);
                 return { state: next };
             },
         },

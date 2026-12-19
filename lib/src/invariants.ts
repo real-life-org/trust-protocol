@@ -431,8 +431,9 @@ export function stateViolations (state: Readonly<HolderState>): Violation[] {
  *     address key is a tombstone
  * and, until the step that takes the continuity mapping 0.2: a
  * relationship has one tuple (nothing unites yet, so no head is chosen by
- * rank), the register names no kept probe, takes no pair on, holds no
- * anchor and is no start carried over.
+ * rank), every tuple's address key is held live, the register names no
+ * kept probe and no chain, takes no pair on, holds no anchor and is no
+ * start carried over.
  */
 function recognitionViolations (v: Violation[], state: Readonly<HolderState>): void {
   const rec = state.recognition
@@ -458,14 +459,24 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
   }
   const retired = held.flatMap((r) => r.tuples).filter((t) => state.addresses.tombstones.includes(t.rkid)).map((t) => t.ownPairLabel).sort(cmp)
   if (jcs(retired) !== jcs(f.gone)) say(`the register counts the keys of ${jcs(f.gone)} as gone, the tombstones name ${jcs(retired)}`)
+  // a tuple whose keys the register counts as there has a key the holder still agrees under: held under its
+  // label and not retired (the engine answers `retired` for a key with retiredAt before any tick removes it)
+  for (const r of held) {
+    for (const t of r.tuples) {
+      if (f.gone.includes(t.ownPairLabel)) continue
+      const k = Object.hasOwn(state.addresses.keys, t.rkid) ? state.addresses.keys[t.rkid] : undefined
+      if (!k || k.label !== t.ownPairLabel || k.retiredAt !== undefined) say(`${t.ownPairLabel}: its address key is not held live, and the register does not count it as gone`)
+    }
+  }
+  if (Object.keys(f.chained).length || f.chainHeads.length) say('the register names chained pairs or chain heads: no step carries a chain over yet')
   if (rec.register.old) say('the register is a start carried over: no step upgrades one yet')
   if (Object.keys(f.probes).length) say(`the register names kept probes on ${jcs(Object.keys(f.probes).sort(cmp))}: no step names one yet`)
   if (Object.keys(f.owed).length) say(`the register took on ${jcs(Object.keys(f.owed).sort(cmp))}: no step takes a pair on yet`)
   if (Object.keys(rec.anchors).length) say(`the register holds anchors of ${jcs(Object.keys(rec.anchors).sort(cmp))}: no step writes one yet`)
 }
 
-/** The register from one commit to the next: a state that keeps one keeps it; one begins only on a state that
- *  holds no relationship; no tuple leaves it; a relationship keeps the tuples it had; and a tuple that is new
+/** The register from one commit to the next: a state that keeps one keeps it; one begins only on a fresh state
+ *  (no relationship, contact, outbox item, effect or duty); no tuple leaves it; a relationship keeps the tuples it had; and a tuple that is new
  *  was opened with the heads the holder had before as its candidates (R1: read from the state before, not
  *  from the two lists the state after holds, which could be wrong alike). */
 function recognitionTransition (v: Violation[], before: Readonly<HolderState>, after: Readonly<HolderState>): void {
@@ -473,7 +484,7 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
   if (before.recognition !== undefined && after.recognition === undefined) { say('the register left the state'); return }
   if (after.recognition === undefined) return
   if (before.recognition === undefined) {
-    if (Object.keys(before.relationships).length) say('the register began on a state that held relationships')
+    if ([before.relationships, before.contacts, before.outbox, before.effects, before.duties].some((x) => Object.keys(x).length > 0)) say('the register began on a state that was not fresh')
     return
   }
   const was = new Set(before.recognition.register.facts.tuples), now = new Set(after.recognition.register.facts.tuples)

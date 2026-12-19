@@ -12,8 +12,8 @@
   `flight` together are valid. `MIGRATIONS[11]` only sets the version; codec-11 states decode as before. Fixtures
   `test/fixtures/state-v12*.json`, schema `schemas/holder-state-v12.schema.json`.
 - A holder whose state carries `recognition` keeps the register (`trust/recognition-holder.ts`; trust-protocol#271,
-  step 4b-3a-2b). Nothing but the testing command `recognition.begin` (`./testing`, on a state without relationships)
-  writes the field, so no holder an app runs is touched. Such a holder enters every tuple it opens into the register
+  step 4b-3a-2b). Nothing but the testing command `recognition.begin` (`./testing`)
+  writes the field, and only on a fresh state, so no holder an app runs is touched. Such a holder enters every tuple it opens into the register
   in the commit that opens it, with the heads it has then as the tuple's candidates. It does not take
   `continuity-mapping/0.1` (failed `unknown-type` at stage 6, no acknowledgement, through the new `applies` of a task
   handler), matches a completed probe against nothing, issues no mapping and chains nothing: it recognises nobody yet,
