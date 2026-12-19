@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The engine reads a store snapshot's version first: under the token it decoded last, the snapshot's state is not
+  read at all, so a store that forms the state on access (a getter, `ports.ts`) parses nothing on such a read.
+- After its own commit the engine takes the state it wrote under the new token, from the canonical text it
+  encoded (`decodeEncoded`, internal), instead of decoding the stored copy again on the next read.
+
 ## 0.47.0
 
 - `sharedConnect.compactLink(link, nowS?)`: the same invitation without the card, about a third shorter, so an app
