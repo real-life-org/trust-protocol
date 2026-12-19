@@ -172,21 +172,33 @@ export async function judgeOutcome({ log: live, logs: all, request, want, mediat
   return verdict(fails, opens, [...lines, `answered ${(arrived ? arrived.t - out[0].t : NaN).toFixed(0)} ms after the write`]);
 }
 
-/** The one HTTP exchange for document `doc` in `log`: posted once, with a body that is `doc`
- *  (by its JCS key, read from the body as written), and the first answer after it, threaded to it.
+const parse = (text) => { try { return JSON.parse(text); } catch { return undefined; } };
+/** The one HTTP exchange for document `doc` in `log`, read from the bodies as written: exactly one
+ *  request body is `doc` (by its JCS key), and the first answer after it is threaded to it.
  *  Every reason it is not that is a gap (open). */
 function posted(log, doc, opens) {
-  const sent = log.filter((e) => e.kind === "sent" && e.via === "http" && e.docId === doc?.id);
-  const out = sent.length === 1 ? log.filter((e) => e.kind === "http-out" && e.qid === sent[0].frame) : [];
+  const out = log.filter((e) => e.kind === "http-out" && docKey(parse(e.body)) === docKey(doc));
   if (out.length !== 1) { opens.push(`${show(doc?.id)} was not seen posted once`); return null; }
-  let body = null;
-  try { body = JSON.parse(out[0].body); } catch { /* not JSON */ }
-  if (docKey(body) !== docKey(doc)) { opens.push(`the body posted for ${show(doc.id)} is not the document judged`); return null; }
-  const back = log.find((e) => e.kind === "http-in" && e.seq > out[0].seq);
-  let a = null;
-  try { a = JSON.parse(back?.body); } catch { /* no body */ }
+  const a = parse(log.find((e) => e.kind === "http-in" && e.seq > out[0].seq)?.body);
   if (a?.threadId !== doc.id) { opens.push(`no answer to ${show(doc.id)} on record`); return null; }
   return { seq: out[0].seq, a };
+}
+/** Every document of `type` that the parties sent, read from the bytes: each HTTP body to the
+ *  gateway's endpoint and each DIDComm body as packed. A request the judge cannot read (another
+ *  path, a body that is no document) is a gap: it may carry one. Mediator logins are known. */
+function sentOfType(logs, type, opens) {
+  const found = [];
+  for (const [name, log] of Object.entries(logs)) for (const e of log) {
+    if (e.kind === "sent" && e.via === "didcomm") { const d = parse(e.body); if (d?.type === type) found.push({ via: "didcomm", party: name, e, d }); continue; }
+    if (e.kind !== "http-out") continue;
+    let path = "";
+    try { path = new URL(e.url).pathname; } catch { /* unreadable */ }
+    if (/\/authenticate(\/challenge)?$/.test(path)) continue;
+    const d = parse(e.body);
+    if (!path.endsWith("/trust-tasks") || d === null || typeof d !== "object") { opens.push(`${name} sent a request the judge cannot read (${show(path)})`); continue; }
+    if (d.type === type) found.push({ via: "http", party: name, e, d });
+  }
+  return found;
 }
 /** The handle the gateway issued for `register` (its answer as received over HTTP, naming
  *  `gatewayDid`), and the controller the registration named; null and a gap otherwise. The one
@@ -209,22 +221,22 @@ export async function judgeEffect({ logs: all, http, didcomm, gatewayDid, regist
   const fails = [], opens = [], lines = [];
   for (const name of [http, didcomm]) unreadOpens(logs[name], opens, lines);
   const iss = issued(logs[http], register, gatewayDid, opens);
-  // the provision: written once over DIDComm, as judged, by the controller, to this gateway, for
-  // the issued handle, allowing the controller
-  const viaDidcomm = logs[didcomm].filter((e) => e.kind === "sent" && e.via === "didcomm" && e.docId === provision.id);
-  const written = viaDidcomm.length === 1 ? logs[didcomm].filter((e) => e.kind === "out" && e.qid === viaDidcomm[0].frame) : [];
+  // the provision, read from the bytes: sent once in all, over DIDComm, as judged, by the
+  // controller, to this gateway, for the issued handle, allowing the controller
+  const provisions = sentOfType(logs, provision.type, opens);
+  const viaDidcomm = provisions.filter((p) => p.via === "didcomm" && p.party === didcomm);
+  if (provisions.length !== viaDidcomm.length || provisions.length > 1) opens.push(`provisions were sent ${provisions.length}×: ${provisions.map((p) => `${p.party} over ${p.via}`).join(", ")}`);
+  const written = viaDidcomm.length === 1 ? logs[didcomm].filter((e) => e.kind === "out" && e.qid === viaDidcomm[0].e.frame) : [];
   if (written.length !== 1) opens.push("the provision was not seen written once over DIDComm");
   else {
-    const w = viaDidcomm[0], why = [];
-    if (w.docKey !== docKey(provision)) why.push("it is not the document judged");
+    const w = viaDidcomm[0].e, why = [];
+    if (docKey(viaDidcomm[0].d) !== docKey(provision)) why.push("it is not the document judged");
     if (w.to !== gatewayDid) why.push("it went to another DID");
     if (!iss || w.from !== iss.controller || provision.issuer !== iss.controller) why.push("it is not the controller's");
     if (!iss || provision.payload?.handle !== iss.handle) why.push("it is for another handle");
     if (!iss || !provision.payload?.policy?.allowedTriggers?.includes(iss.controller)) why.push("it does not allow the controller");
     if (why.length) opens.push(`the provision written: ${why.join(", ")}`);
   }
-  const otherWays = Object.values(logs).flat().filter((e) => e.kind === "sent" && e.type === provision.type && e.via !== "didcomm");
-  if (otherWays.length) opens.push(`a provision was also sent ${otherWays.map((e) => e.via).join(", ")}`);
   for (const [what, w] of [["first", before], ["second", after]]) {
     if (!iss || w.payload?.handle !== iss.handle || w.issuer !== iss.controller || w.recipient !== gatewayDid) opens.push(`the ${what} wake is not the controller's, for the issued handle, to this gateway`);
   }

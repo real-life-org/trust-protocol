@@ -246,8 +246,10 @@ export class Party {
   /** Send a Trust Task document bare over TSP to the mediator; `sent` names the frame the socket
    *  then records as `out`. */
   async send(doc) {
-    const m = await tspPack(te.encode(JSON.stringify(doc)), this.id.did, this.mediatorDid, { senderSigningKey: this.id.edSecret, receiverEncryptionKey: this.auth.mediator.x25519Pub });
-    this.note({ kind: "sent", via: "tsp", docId: doc.id, docKey: docKey(doc), type: doc.type, frame: frameIdOut(m.bytes) });
+    // one fixed state before the first await: the text packed is the text recorded (rule 6)
+    const body = JSON.stringify(doc), sent = JSON.parse(body);
+    const m = await tspPack(te.encode(body), this.id.did, this.mediatorDid, { senderSigningKey: this.id.edSecret, receiverEncryptionKey: this.auth.mediator.x25519Pub });
+    this.note({ kind: "sent", via: "tsp", docId: sent.id, docKey: docKey(sent), type: sent.type, body, frame: frameIdOut(m.bytes) });
     this.session.sendBinary(m.bytes);
   }
   /** Deposit `text` for `peerDid` as vti-wire.mjs does; the queue id is predicted from the inner bytes before the send
@@ -267,17 +269,20 @@ export class Party {
    *  `toDid`. `sent` names the document (id, content key, type) and the frame the socket then
    *  records as `out`. */
   async task(toDid, doc) {
+    const body = JSON.stringify(doc), sent = JSON.parse(body); // the one state packed and recorded (rule 6)
     const to = keysOf(toDid);
-    const message = { id: crypto.randomUUID(), type: "https://trusttasks.org/binding/didcomm/0.1/envelope", from: this.id.did, to: [toDid], created_time: Math.floor(Date.now() / 1000), body: doc };
+    const message = { id: crypto.randomUUID(), type: "https://trusttasks.org/binding/didcomm/0.1/envelope", from: this.id.did, to: [toDid], created_time: Math.floor(Date.now() / 1000), body: sent };
     const frame = await didcommPack({ message, sender: { kid: this.id.xKid, privateJwk: jwk.privateJwk("X25519", this.id.xSecret, this.id.xPub) }, recipient: { kid: to.xKid, publicJwk: jwk.publicJwk("X25519", to.xPub) } });
-    this.note({ kind: "sent", via: "didcomm", docId: doc.id, docKey: docKey(doc), type: doc.type, msgId: message.id, from: this.id.did, to: toDid, frame: frameIdOut(frame) });
+    this.note({ kind: "sent", via: "didcomm", docId: sent.id, docKey: docKey(sent), type: sent.type, body, msgId: message.id, from: this.id.did, to: toDid, frame: frameIdOut(frame) });
     this.session.send(frame);
     return message;
   }
   resend(bytes, predicted) { this.note({ kind: "sent", via: "deposit", predicted, frame: frameIdOut(bytes) }); this.session.sendBinary(bytes); }
   /** POST a request over HTTP without a session; `sent` names the document it carries (id and
-   *  content key) and the body the transport then logs as `http-out`. */
+   *  content key; required, also where it is sealed in the body) and the body the transport then
+   *  logs as `http-out`. A judge reads a plain document from that body, not from this note. */
   async post(url, body, type, doc) {
+    if (!doc || typeof doc !== "object") throw new Error("post: the document the body carries is required");
     this.note({ kind: "sent", via: "http", docId: doc?.id, docKey: docKey(doc), type: doc?.type, frame: frameIdOut(body) });
     return this.transport.fetch(url, { method: "POST", headers: { "content-type": type }, body, redirect: "error" });
   }

@@ -79,13 +79,15 @@ const REGISTER = { id: "urn:uuid:reg", type: T.register, payload: { registration
 const PROVISION = { id: "urn:uuid:p", type: T.provision, issuer: C_ID.did, recipient: GW.did, payload: { handle: "h", policy: { allowedTriggers: [C_ID.did] } } };
 async function effect({ answers = [registered(), refused("permissionDenied"), delivered], order = ["register", "before", "provision", "after"], docs: d = {}, taskTo = GW.did, from = C_ID, judged = {}, posted = {} } = {}) {
   const queue = [...answers];
-  const fetch = async (u, init) => new Response(JSON.stringify(queue.shift()(JSON.parse(init.body))), { status: 200 });
+  const fetch = async (u, init) => { let d = {}; try { d = JSON.parse(init.body); } catch { /* a sealed body */ } return new Response(JSON.stringify(queue.shift()(d)), { status: 200 }); };
   const Ch = new Party("C", C_ID, MED.did, { origin: "127.0.0.1:8300", fetch, bodies: true });
   const Cm = await party("C@MG", from);
   const docs = { register: REGISTER, before: wake("urn:uuid:w1"), after: wake("urn:uuid:w2"), provision: PROVISION, ...d };
   for (const step of order) {
     if (step === "provision") await Cm.task(taskTo, docs.provision);
     else if (step === "provision-http") await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(docs.provision), "application/json", docs.provision);
+    else if (step === "elsewhere") await Ch.post("http://127.0.0.1:8300/inbound", "sealed", "application/octet-stream", { id: "urn:uuid:sealed" });
+    else if (step === "provision-http-labelled") await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(docs.provision), "application/json", { id: "urn:uuid:label", type: "https://example.org/label" });
     else await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(posted[step] ?? docs[step]), "application/json", docs[step]);
   }
   return judgeEffect({ logs: { C: Ch.log, "C@MG": Cm.log }, http: "C", didcomm: "C@MG", gatewayDid: GW.did, ...docs, ...judged });
@@ -110,6 +112,8 @@ test("effect: without the evidence it stays open", async () => {
     "the first wake posted twice": { answers: [registered(), refused("permissionDenied"), refused("permissionDenied"), delivered], order: ["register", "before", "before", "provision", "after"] },
     "the first wake refused for another reason": { answers: [registered(), refused("taskFailed"), delivered] },
     "an answer to another document": { answers: [registered(), (d) => refused("permissionDenied")({ ...d, id: "urn:uuid:x" }), delivered] },
+    "a provision over HTTP as well, under another document's label (read from the body)": { answers: [registered(), refused("permissionDenied"), (d) => d, delivered], order: ["register", "before", "provision-http-labelled", "provision", "after"] },
+    "a request elsewhere the judge cannot read": { answers: [registered(), refused("permissionDenied"), (d) => ({}), delivered], order: ["register", "before", "elsewhere", "provision", "after"] },
     "a provision over HTTP as well": { answers: [registered(), refused("permissionDenied"), (d) => d, delivered], order: ["register", "before", "provision-http", "provision", "after"] },
     // the binding of handle, provision, controller and gateway (astra 13)
     "the second wake for another, already allowed handle": { docs: { after: wake("urn:uuid:w2", "h2") } },
@@ -158,6 +162,35 @@ test("set: the document sent under the id is not the one judged fails; another h
     const w = await issuedSet({ sent });
     assert.equal(w.status, "open", `${what}: ${w.lines.join(" | ")}`);
   }
+});
+
+test("post names the document it carries, or does not post", async () => {
+  let called = 0;
+  const C = new Party("C", C_ID, MED.did, { origin: "127.0.0.1:8300", fetch: async () => { called++; return new Response("{}"); } });
+  await assert.rejects(C.post("http://127.0.0.1:8300/trust-tasks", "{}", "application/json"));
+  assert.equal(called, 0);
+});
+
+test("send and task: the document recorded is the one in the bytes packed, also when the caller changes it while packing", async () => {
+  const B = await party("B", B_ID);
+  const doc = await setDoc("h");
+  const sending = B.send(doc);
+  doc.payload.wakeHandle.handle = "h2"; // replaced while tspPack waits
+  await sending;
+  const { unpack: tspUnpack } = await import("@openvtc/vti-tsp-js");
+  const got = await tspUnpack(new Uint8Array(B.session.ws.written.at(-1)), { receiverDecryptionKey: MED.xSecret, senderSigningKey: B_ID.edPub ?? keysOf(B_ID.did).edPub });
+  const inFrame = JSON.parse(new TextDecoder().decode(got.payload));
+  const sent = B.log.findLast((e) => e.kind === "sent");
+  assert.equal(inFrame.payload.wakeHandle.handle, "h");
+  assert.equal(sent.docKey, docKey(inFrame));
+  const C = await party("C@MG", C_ID);
+  const p = { ...PROVISION, payload: { ...PROVISION.payload } };
+  const tasking = C.task(GW.did, p);
+  p.payload = { handle: "h2", policy: { allowedTriggers: [C_ID.did] } };
+  await tasking;
+  const opened = await unpack(C.session.ws.written.at(-1), priv(GW), { publicJwk: jwk.publicJwk("X25519", C_ID.xPub) });
+  assert.equal(opened.message.body.payload.handle, "h");
+  assert.equal(C.log.findLast((e) => e.kind === "sent").docKey, docKey(opened.message.body));
 });
 
 // ── the echo, observed: window from the write, failed reads apart, every line shown ─────────────

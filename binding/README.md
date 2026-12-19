@@ -785,6 +785,14 @@ secrets are the keys the DID names.
 | The gateway is logged in at MG and acts on DIDComm it takes from there: a `push/provision` that C writes to the gateway's DID over its own socket at MG (and sends no other way) takes effect. C's `push/wake` posted over HTTP before it is refused with `permissionDenied`; one posted after it is delivered. Everything is bound together: the handle is the one the gateway's register answer (naming the gateway's DID) issued for controller C; the provision is the document judged (by its JCS key), written by C to the gateway's DID, for that handle, allowing C; both wakes are C's, for that handle, to the gateway, and each body posted is the document judged. | `gw.login` | C's two records: as `C@MG` the DIDComm frame written, with sender and recipient, as `C` each HTTP request with its body as written and the answer's body as received (`judgeEffect`) |
 | B's `wake/set` has one answer after it, `wakeCapable: true`; the set sent under its id is the document judged (by its JCS key), and it names the gateway's DID and the handle the register answer issued. | `gw.echo` | B's record (`judgeOutcome`, as in part 1) and C's register exchange (`judgeSetIssued`) |
 
+The judges read every document from the bytes recorded, not from notes
+about them: each HTTP body as written to the gateway's endpoint, and each
+document as packed for DIDComm or TSP. The recorder serializes a document
+once, before its first wait, and packs and records that same text. A
+request the judge cannot read (another path, a sealed body) leaves the
+statement open. A provision sent any other way than the one DIDComm frame
+also leaves it open, whatever the request was labelled.
+
 The provision is the evidence because only the gateway can open it (its
 X25519 secret) and it reaches the gateway only through its queue at MG. A
 started listener is not evidence. The probe waits for the gateway's
