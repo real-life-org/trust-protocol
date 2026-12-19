@@ -31,8 +31,11 @@ live probes run, only when `RLTP_LIVE_MEDIATOR=1` is set, against the
 public development instance of the OpenVTC mediator, as agreed
 interoperability testing with that project. The probes send and receive
 the repository's own documents; they test nothing else. The wake test
-bench (`binding/live-wake-probe.mjs`) runs only against local instances
-of that mediator (`binding/test-mediator/`, `binding/test-mediator-2/`).
+bench (`binding/live-wake-probe.mjs`, `binding/live-wake-gateway-probe.mjs`)
+runs only against local instances of that mediator
+(`binding/test-mediator/`, `binding/test-mediator-2/`) and of the OpenVTC
+push gateway beside one of them (`binding/test-gateway/`), with no
+platform push credentials.
 
 Consequently, the following are **normal, expected, defensive
 specification work** in this repository, on the authors' own protocol:
@@ -116,8 +119,10 @@ binding/       dev-only wire binding of the VTI mediator adapter
                (spec/adapter-vti-mediator.md §7) over vti-didcomm-js and
                vti-tsp-js; never a dependency of lib/; with its live
                probes, two local test mediators (binding/test-mediator/,
-               binding/test-mediator-2/) and the wake test bench
-               (binding/live-wake-probe.mjs, binding/wake-kit.mjs,
+               binding/test-mediator-2/), a local push gateway beside a third
+               (binding/test-gateway/) and the wake test bench
+               (binding/live-wake-probe.mjs,
+               binding/live-wake-gateway-probe.mjs, binding/wake-kit.mjs,
                binding/wake-check.mjs, binding/wake-judge.mjs, and the
                fixed registry and mediator schemas in binding/wake-schemas/)
 scripts/       publication checks, vector generators, and the build scripts
