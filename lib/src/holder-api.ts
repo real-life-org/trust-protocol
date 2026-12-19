@@ -354,20 +354,27 @@ export interface Holder {
    *  (4420); their completion record stays (4350); not human */
   takeMessages (ids: string[], opts: { when: Millis }): Promise<ActResult>
   /** EXPERIMENTAL (own devices; may change or go without a major
-   *  version): hands the holder records of the profile x-own-log and
-   *  original envelopes of what the person's other devices sent, in any
-   *  order and any number of times. The holder keeps what stands by itself
-   *  and derives the rest each time it is asked (`ownSent`); it files no
-   *  outbox item and transports nothing of them. `detail` says what became
-   *  of each thing handed in; events `own.assignment`. Refusals:
+   *  version): hands the holder records of the profile x-own-log (of 0.1
+   *  or 0.2, as `signRecord` returns them) and original envelopes of what
+   *  the person's other devices sent, in any order and any number of
+   *  times. The holder keeps what stands by itself and derives the rest
+   *  each time it is asked (`ownSent`); it files no outbox item and
+   *  transports nothing of them. Every call, one with nothing handed in
+   *  too, first reads what the stock kept unchecked and this library
+   *  reads. `detail` (TakeDetail) says what became of each thing handed in
+   *  and of each piece read again; events `own.assignment`, one per act of
+   *  a device whose row changed. Refusals:
    *  no-community (the holder founded no personal community),
    *  own-too-many; not human */
   takeOwn (pieces: { records?: readonly unknown[], envelopes?: readonly unknown[] }, opts: { when: Millis }): Promise<ActResult>
   /** EXPERIMENTAL: what the stock says of the messages the person's
-   *  devices sent: per sent record its device, act and document, how the
-   *  record stands among the others, whether the envelope is there, the
-   *  holder's status of the document, and whether the counterpart
-   *  acknowledged it */
+   *  devices sent: one row per act of a device, with how the act stands,
+   *  the document of its assigned statement, whether the envelope is
+   *  there, whether the stock binds the document to the act, and whether
+   *  the counterpart acknowledged it; under it every statement made of the
+   *  act with the records that say it, each with its version and how it
+   *  stands by itself; the admitted devices, and the pieces kept unchecked
+   *  by version */
   ownSent (): Promise<OwnSentView>
   /** the block (Message Tasks 6): set on every relationship of the
    *  contact's entry. Messages, invitations and the holder's own offers on

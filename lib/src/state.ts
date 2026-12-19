@@ -959,10 +959,12 @@ export function heldOf (item: Readonly<OutboxItem>): boolean {
 // ── the own devices' stock (own/holder.ts; experimental) ───────────────
 
 /** One record of the profile x-own-log as it was handed in: the whole
- *  signed original in its canonical form. Kept where it stands by itself
- *  (form, community, signature), under its id; or, of a version this
- *  library does not read, under `raw:<digest of raw>`: such a one grounds
- *  nothing. */
+ *  signed original in its canonical form, of whatever version it came in
+ *  (`v`). Kept where it stands by itself (form, community, signature),
+ *  under its id; or, of a version the library that took it did not read,
+ *  under `raw:<digest of raw>`, unchecked: such a one grounds nothing, and
+ *  the next `own.take` of a library that reads its version checks it
+ *  (own/holder.ts). */
 export interface OwnStored { raw: string, v: string, at: Millis }
 /** That the counterpart acknowledged a document this holder has no outbox
  *  item of, verified: a fact, and all of it is what the acknowledgement was
@@ -975,7 +977,9 @@ export interface OwnStored { raw: string, v: string, at: Millis }
 export interface OwnAck { ref: string, threadId: string, rkid: string, issuer: string, keyAgreement: string, at: Millis }
 /** The stock: records and original envelopes (by `envelopeHash`) stay as
  *  they came, and the acknowledgements are facts; nothing here is a
- *  judgement, and nothing derived is stored. How the records stand to each
+ *  judgement, and nothing derived is stored. What is kept unchecked leaves
+ *  by `own.take` alone, which reads it: a record is then in the stock under
+ *  its id, and what is no record is gone. How the records stand to each
  *  other, which document is bound to which act, and whether it was
  *  acknowledged, is derived from the stock whenever it is asked (own-log
  *  `relate`, own/holder.ts `ownBindings`, `ownSentView`). `legacy`: the

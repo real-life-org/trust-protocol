@@ -1464,7 +1464,7 @@ class HolderEngine implements Engine {
         this.#check(state, next,
           op.kind === 'receive' ? { kind: 'receive', ...pick('disposition'), ...pick('digest'), ...pick('type'), ...pick('ref'), ...pick('rkid') }
             : op.kind === 'resume' ? { kind: 'resume', fulfilled: d.fulfilled ?? [] }
-              : op.kind === 'act' ? { ...op, events } : op)
+              : op.kind === 'act' ? { ...op, events, ...(r.detail !== undefined ? { detail: r.detail } : {}) } : op)
       }
       const res = await this.#write(version, next, { text, commitSeq: seq, events, ...(def.human ? { actId } : {}) }, gate)
       if (!res.ok) continue

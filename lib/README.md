@@ -355,7 +355,7 @@ journal, and acting anew is the human's decision. Custody:
   `VerifiedService` from `./login` (the type is in the root export); anything else, and a
   deactivated service, is refused. See [The login's building blocks](#the-logins-building-blocks-experimental).
 - Experimental: the limits of the own devices' stock, `OWN_LIMITS` and `ACK_LIMITS`, and the types
-  `OwnSentView`, `TakeDetail`, `TakeOutcome`. See [The own devices' records](#the-own-devices-records-experimental).
+  `OwnSentView`, `TakeDetail`, `TakeOutcome`, `RereadOutcome`. See [The own devices' records](#the-own-devices-records-experimental).
 - The views: `ContactView` (with `sharedConnect`: the origin and class of a
   shared-connect contact, and `joined`: what the contact is made of, the mark a caller passes to a contact act as `ifJoined`), `GroupView`, `PromptView`, `ProfileView`,
   `InboxMessageView`, `DeliveryStatusView`, `SharedConnectView` and their parts.
@@ -454,8 +454,9 @@ if (checked.ok) {
 ## The own devices' records (experimental)
 
 `@real-life/trust-protocol/own-log` holds the private profile
-`x-own-log/0.1`: the records the devices of one person keep for each
-other in the log of the person's own community. It may change or go
+`x-own-log`, in its versions 0.1 (`OWN_LOG`) and 0.2 (`OWN_LOG_2`;
+`OWN_LOG_VERSIONS` lists both): the records the devices of one person
+keep for each other in the log of the person's own community. It may change or go
 without a major version, and no application should build on it yet. The
 library exchanges nothing between two holders; an application carries
 the records from one device to the other and hands them to the holder
@@ -469,25 +470,38 @@ the records from one device to the other and hands them to the holder
   of the envelope as handed out (`envelopeHash`), its lifetime. Signed by
   the device's key (`deviceKey(name, context)`); its one parent is the
   admission of that key.
+- Version 0.2 says the same in another encoding: other member names
+  (`type`, `community`, `prev`, `by`, `claims`, `proof`), the kinds
+  `admit` and `sent`, the lifetime as `expiresAtMs`, and signed bytes that
+  begin with the version and a line feed. A record names its parent by the
+  parent's id, whatever version the parent is of.
 - `recordId` is the digest of the canonical bytes that are signed
-  (`signingInput`: every member but `sig`). `read` is the one way in: a
-  copy in the closed form with its canonical bytes, or `malformed` (also
+  (`signingInput`: every member but the signature, in the encoding of the
+  version). `read` is the one way in: of either version a copy in one
+  form (`OwnRecord`, in the names of 0.1, `v` the version it came in) with
+  its canonical bytes, or `malformed` (also
   what cannot be written canonically), `oversize` (more than
   `OWN_RECORD_BOUND` bytes in its canonical form with the signature) or
   `unsupported` (another version of the profile; the caller keeps what it
-  was handed). It never throws. `signRecord` signs through a capability
-  and returns only what `read` takes.
+  was handed). It never throws. `signRecord` signs a draft through a
+  capability in the version the draft names and returns the record as it
+  travels (`OwnWire`; `wireOf` gives that form of a read record), only
+  what `read` takes.
 - `standsAlone(root, read)` says whether one record stands by itself:
   its community, its signature, and for an admission the founder; it
-  gives the record's id. `relate(standing)` says how the records that
+  gives the record's id. Where the signature could not be verified at
+  all, the fault is `unchecked`: nothing is known of the record. `relate(standing)` says how the records that
   stand by themselves stand to each other; synchronous, a function of the
-  set.
+  set. Two records with the same signing device and content are one
+  statement; an admission may be said by several records (`admits`), a
+  statement by several (`records`), and `acts` lists every act of a
+  device with its statements.
 - `judge(root, records)` reads, checks each record by itself and relates
   them: a pure function of the set, the same records
   in any order give each the same verdict. `valid`; `held` (its parent is
   not in the set, or it is of another version of the profile);
-  `conflict` (two admissions of one device id or key, two sent records of
-  one device for one act, or two for one document whichever admitted
+  `conflict` (two admissions of one device id or key, two grounded
+  statements of one device for one act, or two for one document whichever admitted
   devices signed them: neither has an effect); `invalid` with its reason
   (`malformed`, `oversize`, `other-group`, `signature`,
   `not-the-founder`, `unbound-writer`). A rendering whose signature does
@@ -495,7 +509,7 @@ the records from one device to the other and hands them to the holder
   remembered between calls: the whole stock goes in every time.
 
 The holder keeps the own devices' records in its state (`state.own`,
-codec 13): the records as they came, the original envelopes, the
+codec 13 on; codec 14 holds records of both versions): the records as they came, the original envelopes, the
 counterpart's verified acknowledgements of documents the holder has no
 outbox item of, as facts, and the digests of the outbox items adopted
 before codec 13 (`legacy`). Nothing derived from the stock is stored.
@@ -503,11 +517,20 @@ before codec 13 (`legacy`). Nothing derived from the stock is stored.
 - `takeOwn({records, envelopes}, {when})` (`own.take`, not human) takes
   records and envelopes in any order and any number of times. Each is
   read once; a record is kept where it stands by itself, a record of
-  another version of the profile is kept apart and grounds nothing. The
-  root is the holder's own personal community (refused `no-community`
-  without one). `detail` says what became of each thing handed in
-  (`kept`, `duplicate`, `invalid` with its reason, `full` with the
-  limit).
+  another version of the profile is kept apart, unchecked, and grounds
+  nothing. The root is the holder's own personal community (refused
+  `no-community` without one). `detail` says what became of each thing
+  handed in (`kept`, `duplicate`, `invalid` with its reason, `full` with
+  the limit).
+- Every `takeOwn`, one with nothing handed in too, first reads what the
+  stock kept unchecked and this library reads (a record of 0.2 a holder
+  of 0.50.0 kept): a record goes into the stock under its id, unchanged,
+  of the time of that act; what is no record leaves the stock; at a limit
+  or where the check could not run the piece stays. `detail.reread`
+  (`RereadOutcome`) says what became of each. A record read again counts
+  from the time it was checked: an acknowledgement that waits for its
+  sent record stays where the holder takes a checked record naming it
+  within the wait, and a piece kept unchecked extends nothing.
 - A message another device of the person sent has no outbox item in this
   holder: the holder transports nothing of it, gives nothing up, and
   `resume`, `pendingTransport` and `report` do not know it. What the
@@ -548,20 +571,29 @@ before codec 13 (`legacy`). Nothing derived from the stock is stored.
   `own-too-many`). A piece over a limit is not kept and says so; the
   sender keeps its copy. Nothing is dropped to make room.
 - `ownSent()` reads what the stock says of the messages the devices
-  sent: per sent record its device, act and document, how it stands
-  among the others (`stands`: `assigned`, `waiting`, `contradicted`,
-  `without-ground`), whether its envelope is there, whether the stock
-  binds the document to it on a channel the holder holds (`bound`),
-  whether the counterpart acknowledged the document on the thread and
-  channel of that binding (`acknowledged`), and the document's lifetime
-  as the sending device set it (`expiresAt`); the documents adopted
-  before codec 13 with the status of their outbox item while it stands
-  (`legacy`); and how many records of another version are kept.
-- Event `own.assignment` (`stands`, `bound`, `acknowledged`): what a
-  commit changed for one sent record, said by every act or receive that
+  sent: one row per act of a device (`device`, `act`), how the act stands
+  (`stands`: `assigned`, `waiting`, `contradicted`, `without-ground`),
+  the document of its assigned statement and its lifetime as the sending
+  device set it (`contactId`, `digest`, `expiresAt`; absent where no
+  statement is assigned to the act), whether that statement's envelope
+  is there, whether the stock binds the document to the act on
+  a channel the holder holds (`bound`), whether the counterpart
+  acknowledged the document on the thread and channel of that binding
+  (`acknowledged`), and under `statements` each statement made of the act
+  with its records (`id`, `v`, `parent`, how each stands by itself); the
+  admitted devices with the records of each admission (`admits`); the
+  documents adopted before codec 13 with the status of their outbox item
+  while it stands (`legacy`); and how many pieces are kept unchecked
+  (`unread`, by version `unreadVersions`).
+- Event `own.assignment` (`device`, `act`, `digest` where the row has
+  one, `stands`, `bound`, `acknowledged`): what a commit changed for one
+  act of a device, said by every act or receive that
   changes the stock, the contacts or the relationships (taking pieces, an
   acknowledgement, a merge, a departure) or the outbox as the transition
-  leaves it (a delivery, a retention). Each can change back.
+  leaves it (a delivery, a retention). Each can change back. A record that
+  says again what another said changes nothing and says nothing. A
+  journal of codec 13 holds the form of that codec (`digest`, `record`),
+  which stays readable, `replay` included.
 
 What is equal whatever the order in which the same pieces and the same
 acknowledgements arrive, within the limits and the 30 days: the stock,
@@ -1066,7 +1098,15 @@ A holder's state is pure JSON under a codec version. The Store port takes
 the state as opaque JSON and gives it back; the library decodes it
 (`decodeState`), the adapter never migrates.
 
-- **Codec 13** is the format this library writes: codec 12, and the
+- **Codec 14** is the format this library writes: codec 13, and the
+  stock holds records of `x-own-log/0.2` beside 0.1 under their ids; what
+  it keeps unchecked under `raw:` is, as in codec 13, a piece of another
+  version than 0.1, whether or not this library reads it (the next
+  `takeOwn` reads it). The event `own.assignment` is of one act of a
+  device (`device`, `act`, `digest`); the form of codec 13 stays readable
+  in a journal. Codec 13 is read through a migration that changes the
+  version alone.
+- **Codec 13** (lib 0.50.0): codec 12, and the
   slice `own`, the stock of the own devices' records (`takeOwn`): the
   records as they came, the original envelopes, the acknowledgement
   facts, and the digests of the outbox items adopted before this codec
@@ -1074,8 +1114,9 @@ the state as opaque JSON and gives it back; the library decodes it
   stock is stored. Codec 12 is read through a migration that adds the
   empty stock and names every adopted outbox item in `legacy`; the item
   stays as it is, and no record is ever matched to it. A stock that does
-  not read is not loaded: a stored record is a record of the version it
-  names in its canonical form, an acknowledgement fact is kept under what
+  not read is not loaded: a record under its id is one of x-own-log/0.1
+  in its canonical form, a piece under `raw:` canonical and of another
+  version, an acknowledgement fact is kept under what
   it was judged on, and `legacy` is sorted and names every adopted item.
 - **Codec 12** (the same release): codec 11, and the
   state may carry `recognition`, the pair register (`trust/pair-register.ts`)

@@ -73,11 +73,12 @@
 import { jcs } from './core.js';
 import { TASK_NAMESPACE } from './task-uri.js';
 import { adoptedStands, petnameOf } from './state.js';
-import { ackFactKey, ownRecordOf, unreadVersionOf } from './own/holder.js';
+import { ackFactKey, ownRecordOf, uncheckedVersionOf } from './own/holder.js';
+import { OWN_LOG } from './own-log/record.js';
 import { serviceViolations } from './login/state.js';
 import { pairOf, tuplesOf } from './trust/recognition.js';
 /** The codec this library writes. */
-export const CODEC = 13;
+export const CODEC = 14;
 /**
  * Migrations keyed by the codec they read: MIGRATIONS[n] maps a valid
  * codec-n state to a codec-(n+1) state. Pure, never async, never keys.
@@ -93,6 +94,7 @@ export const CODEC = 13;
  * 10 → 11 is the version alone: codec 11 only adds an optional field.
  * 11 → 12 is the version alone: codec 12 only adds an optional field.
  * 12 → 13 adds the empty stock of the own devices (`own`).
+ * 13 → 14 is the version alone: codec 14 only widens what the stock and the journal may hold.
  */
 export const MIGRATIONS = Object.freeze({
     3: (state) => ({ ...state, codec: 4 }),
@@ -123,6 +125,10 @@ export const MIGRATIONS = Object.freeze({
         codec: 13,
         own: { records: {}, envelopes: {}, acks: {}, legacy: Object.entries(state.outbox).filter(([, it]) => it.adopted === true).map(([d]) => d).sort() },
     }),
+    // codec 14: the stock may hold records of x-own-log/0.2 under their ids, and the journal the
+    // event own.assignment by device and act; the version alone. What a codec-13 stock holds
+    // unchecked stays unchecked: the next own.take reads it (own/holder.ts)
+    13: (state) => ({ ...state, codec: 14 }),
     // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
     8: (state) => {
         // the labels of the held tuples by counterpart anchor, built once
@@ -451,7 +457,7 @@ const EVENT_FIELDS = {
     'contact.renamed': [{ contactId: str }],
     'message.sent': [{ contactId: str, mid: str, digest: str }],
     'message.received': [{ contactId: str, inboxId: str }],
-    'own.assignment': [{ digest: str, record: str, stands: lit('assigned', 'waiting', 'contradicted', 'without-ground'), bound: bool, acknowledged: bool }],
+    'own.assignment': [{ stands: lit('assigned', 'waiting', 'contradicted', 'without-ground'), bound: bool, acknowledged: bool }, { digest: str, record: str, device: str, act: str }],
     'sharedconnect.shown': [{ id: str, link: str, did: str }],
     'sharedconnect.proposed': [{ id: str, did: str }],
     'sharedconnect.send': [{ id: str, to: str, docs: arr(anyObj) }],
@@ -466,7 +472,10 @@ const EVENT_FIELDS = {
 };
 /** a journaled event of a type this library emits, in codec n: from
  *  codec 4 on, `delivery.status` may carry `held: true`; `own.assignment`
- *  is an event of codec 13 on (no state before it holds a stock) */
+ *  is an event of codec 13 on (no state before it holds a stock): in codec
+ *  13 of one sent record (`digest`, `record`), from codec 14 on of one act
+ *  of a device (`device`, `act`, and `digest` where the act has one), and a
+ *  journal of codec 14 may still hold events in the form of codec 13 */
 const eventOf = (n) => (x, p) => {
     if (!isObj(x))
         fail(p, 'object expected');
@@ -476,6 +485,14 @@ const eventOf = (n) => (x, p) => {
     const [req, opt = {}] = EVENT_FIELDS[t];
     const more = n >= 4 && t === 'delivery.status' ? { held: lit(true) } : {};
     obj({ type: str, eventId: str, commitSeq: dec, ...req }, { actId: str, ...opt, ...more })(x, p);
+    if (t === 'own.assignment') {
+        const e = x;
+        const has = (k) => Object.hasOwn(e, k);
+        const of13 = has('record') && has('digest') && !has('device') && !has('act');
+        const of14 = n >= 14 && has('device') && has('act') && !has('record');
+        if (!of13 && !of14)
+            fail(p, 'an assignment of one sent record (digest, record) or, from codec 14 on, of one act (device, act) expected');
+    }
 };
 const rosterEntry = obj({ anchor: str, op: str, keyAgreement: str, addedAt: millis }, { name: str, contactId: str, rkid: str });
 const openInvitation = obj({ invitee: str, keyAgreement: str, contactId: str, rkid: str, threadId: str, credDigest: str, invite: anyObj, validUntil: millis });
@@ -820,6 +837,7 @@ const codec10 = codecShape(10);
 const codec11 = codecShape(11);
 const codec12 = codecShape(12);
 const codec13 = codecShape(13);
+const codec14 = codecShape(14);
 /** codec 10 on: no act names an adopted item among the documents it issued.
  *  An act's documents are handed out again when the act is repeated; an
  *  adopted one was issued by no act of this holder. */
@@ -831,27 +849,33 @@ function adoptedNotJournaled(raw, path) {
                 fail(`${path}.acts.${id}.outboundDigests`, 'an act names an adopted item as a document it issued');
     }
 }
-/** codec 13: the own devices' stock reads. What it holds under a record id
- *  is a record of the profile in its canonical form, of the version it
- *  says; what it holds under `raw:` is JSON of another version of the
- *  profile. An acknowledgement fact is kept under what it was judged on.
+/** codec 13 on: the own devices' stock reads. What it holds under a record
+ *  id is a record of the profile in its canonical form, of the version it
+ *  says: in codec 13 of x-own-log/0.1, from codec 14 on of any version this
+ *  library reads. What it holds under `raw:` is unchecked: canonical JSON
+ *  that names another version of the profile than 0.1, whether or not this
+ *  library reads that version (a codec-13 state was written by a library
+ *  that read 0.1 alone, and what it kept unchecked is read by the next
+ *  own.take, not here). An acknowledgement fact is kept under what it was judged on.
  *  `legacy` is sorted, names nothing twice, and names every adopted outbox
  *  item. (That an id is the digest of its record, and a hash that of its
  *  envelope, is checked where they are written: the digest is
  *  asynchronous.) A stock
  *  that does not read is not loaded: nothing later has to guard it. */
-function ownStockReads(raw, path) {
+function ownStockReads(raw, path, n) {
     const s = raw;
     for (const [key, r] of Object.entries(s.own.records)) {
         const at = `${path}.own.records.${key}`;
         if (key.startsWith('raw:')) {
-            if (unreadVersionOf(r.raw) !== r.v)
+            if (uncheckedVersionOf(r.raw) !== r.v)
                 fail(`${at}.raw`, 'no record of another version of the profile, or not of the version named');
         }
         else if (!key.startsWith('own:') || ownRecordOf(r.raw) === null)
             fail(`${at}.raw`, 'no record of the profile in its canonical form');
         else if (ownRecordOf(r.raw).v !== r.v)
             fail(`${at}.v`, 'not the version of the record');
+        else if (n === 13 && r.v !== OWN_LOG)
+            fail(`${at}.v`, 'codec 13 holds records of x-own-log/0.1 alone under an id');
     }
     for (const [key, f] of Object.entries(raw.own.acks)) {
         if (key !== ackFactKey(f))
@@ -877,7 +901,8 @@ export const VALIDATORS = Object.freeze({
     10: (raw) => { codec10(raw, '$'); adoptedNotJournaled(raw, '$'); },
     11: (raw) => { codec11(raw, '$'); adoptedNotJournaled(raw, '$'); },
     12: (raw) => { codec12(raw, '$'); adoptedNotJournaled(raw, '$'); },
-    13: (raw) => { codec13(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$'); },
+    13: (raw) => { codec13(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 13); },
+    14: (raw) => { codec14(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 14); },
 });
 // ── the codec ──────────────────────────────────────────────────────────
 /** Canonical JSON text of a JSON-pure value, or not-json. */

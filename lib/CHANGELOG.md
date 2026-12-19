@@ -12,8 +12,6 @@
   (also where it held none: a probe kept by 0.50.0 or 0.51.0, which named none), then it reads; no term begins anew
   and no lapsed pair comes back. The mapping is not sent yet; a holder without the register does what it did.
 
-## 0.51.0
-
 - A holder that keeps the recognition register takes `continuity-mapping/0.2` (`trust/recognition-wire.ts`;
   trust-protocol#271, step 4b-3a-3a). The mapping is checked by `checkMapping` against what the register holds; every
   refusal is one (`validation-failed`, RLTP-TRU-6945, no acknowledgement). One that verifies unites: the commit writes
@@ -25,6 +23,51 @@
   its register counts as there, and of the requests of one relationship only the newest can be confirmed
   (`standingRequest`), on the tuple of its record, leading or not. A holder without the register answers
   `unknown-type` as before.
+- **Codec 14:** the profile `x-own-log` has a version 0.2 beside 0.1, and the stock holds records of both. A record
+  of 0.2 says the same two things as one of 0.1 in another encoding: other member names (`type`, `community`, `prev`,
+  `by`, `claims`, `proof`), other kind names (`admit`, `sent`), the lifetime as `expiresAtMs`, and signed bytes that
+  begin with the version and a line feed; so it has another id than a record of 0.1 that says the same. A record
+  names its parent by the parent's id, whatever version the parent is of. `read` takes both and gives one form
+  (`OwnRecord`, in the names of 0.1, with `v` the version it came in); `signRecord` signs in the version the draft
+  names and returns the record as it travels (`OwnWire`: of 0.1 the read form, of 0.2 `OwnRecord2`); `wireOf` gives
+  that form of a read record. New exports of `./own-log`: `OWN_LOG_2`, `OWN_LOG_VERSIONS`, `wireOf`, types
+  `OwnRecord2`, `OwnWire`, `OwnLogVersion`, `Related`, `SentStatement`.
+- Records, statements, acts: two records with the same signing device and content are one statement, said twice;
+  two grounded statements of one act of a device contradict each other. `relate` answers `devices[key].admits` (the
+  records of one admission, a list), `sent[].records` (the grounded records of a statement, a list) and `acts`
+  (every act with its statements); `judge` answers the first two in the same form. Where a signature could not
+  be verified at all (the verification itself failed) nothing is known of the record, and every entrance says the
+  same: `standsAlone` gives the fault `{status: 'unchecked'}`, `judge` that verdict, `takeOwn` the outcome
+  `unchecked` for a piece handed in (not kept; hand it in again) and for a piece read again (it stays).
+- `ownSent()` has one row per act of a device (`device`, `act`), no longer one per record: how the act stands, the
+  document of its assigned statement (`contactId`, `digest`, `expiresAt`, absent where no statement is assigned
+  to the act), `envelope` (of that statement), `bound`, `acknowledged`, and under `statements[]` each statement
+  with its records (`id`, `v`, `parent`, how each stands by itself). `devices[].admits` is a list;
+  `unreadVersions` counts the pieces kept unchecked by version.
+- Event `own.assignment` is of one act: `{device, act, digest?, stands, bound, acknowledged}`, one per act whose row
+  changed. A record that says again what another said changes nothing and says nothing. The form of codec 13
+  (`{digest, record, …}`) is not written; a journal of codec 13 holds it, and it stays readable there and after
+  the migration (`replay` answers it as it was journaled).
+- Reading again: what a holder of 0.50.0 kept unchecked (`raw:`), a record of 0.2 among it, is checked by every
+  `takeOwn` of this library, one with nothing handed in too, before what is handed in. A record goes into the stock
+  under its id, unchanged, of the time of that act; one the stock holds already leaves as a copy; what is no record
+  (form, community, signature, founder) leaves the stock; where the stock is at a limit, or the check could not run,
+  the piece stays. The invariants hold every commit to this: an unchecked piece leaves only by the `own.take` whose
+  result names it, a record only with its original under the id named, a piece of a version not read never. A piece of a version still not read stays as it is. `TakeDetail.reread` (`RereadOutcome`, a new
+  type export) says what became of each.
+- A named limit: an acknowledgement that waits for its sent record (`ACK_LIMITS.waitMs`) stays where the holder
+  takes a **checked** sent record naming it within that wait. A piece kept unchecked extends nothing: a record read
+  again counts from the time it was checked, so an acknowledgement whose wait had passed by then has gone or goes,
+  whether or not `tick` ran in between.
+- `MIGRATIONS[13]` only sets the version. Codec 14 reads under a record id records of 0.1 and 0.2 (codec 13: of 0.1
+  alone), and under `raw:` canonical JSON within the bound of a record naming a version of the profile other than
+  0.1, as codec 13 does, whether or not this library reads that version. Fixtures `test/fixtures/state-v14*.json`
+  (the transport fixture holds records of both versions, a piece of 0.3 and an assignment of the new form) and
+  `test/fixtures/state-v13-lib-0.50.json` (a state the published 0.50.0 wrote, its stock with pieces of 0.2 and 0.3
+  kept unchecked), schema `schemas/holder-state-v14.schema.json`.
+
+## 0.51.0
+
 - `Holder.views()`: every view from one read of the store, all at one commit (`HolderViews`, a new type export).
   Its methods (`contacts`, `contact`, `prompts`, `inbox`, `profile`, `sharedConnect`, `groups`, `pendingJoins`,
   `deliveryStatus`, `logins`, `ownSent`, and the asynchronous `groupProvenance`) answer as the single reads do on the same
