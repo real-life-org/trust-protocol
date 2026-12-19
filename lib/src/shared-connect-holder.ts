@@ -37,7 +37,7 @@
 // machines holds here by construction: the snapshot is in the commit before the event is released.
 import type { HolderModule, CommandDef, DecisionDef, PrepareCtx, Applied, Refusal } from './engine.js'
 import type { HolderState, SharedConnectEnactment, Prompt, Millis } from './state.js'
-import { metInEnactment, theirChannelOf } from './state.js'
+import { metInEnactment, petnameOf, theirChannelOf } from './state.js'
 import type { Json, JsonObject } from './core.js'
 import type { ActError } from './results.js'
 import type { EventDraft } from './engine.js'
@@ -50,7 +50,7 @@ import * as sc from './shared-connect.js'
 import type { Party, Relay, Channel } from './shared-connect.js'
 import { Inviter, Responder, type FlowResult, type InviterSnapshot, type ResponderSnapshot, type FlowOptions, Machine } from './shared-connect-flow.js'
 
-export const SC_COMMANDS = Object.freeze({ show: 'sharedconnect.show', propose: 'sharedconnect.propose', receive: 'sharedconnect.receive', back: 'sharedconnect.back', readBack: 'sharedconnect.readBack' })
+export const SC_COMMANDS = Object.freeze({ show: 'sharedconnect.show', propose: 'sharedconnect.propose', receive: 'sharedconnect.receive', back: 'sharedconnect.back', readBack: 'sharedconnect.readBack', rename: 'sharedconnect.rename' })
 export const SC_PROMPT = 'shared-connect-confirm' as const
 export const promptIdOf = (id: string): string => 'sharedconnect:' + id
 /** a declined, failed or never answered enactment is kept this long after it closed (or its link expired);
@@ -359,6 +359,35 @@ const receiveDef: CommandDef<ReceiveInput, Refusal | Step> = {
   },
 }
 
+// ── the local name of another app's party ─────────────────────────────
+
+/** `name: null` clears the local name */
+export interface RenameInput { id: string, name: string | null }
+
+/** The person names the counterpart of a complete enactment that opened no contact (another app's party, whose
+ *  credentials stay in the enactment), or clears that name: local state only, nothing is sent. An enactment with a
+ *  contact is renamed through the contact (`trust.rename`); one that did not complete has no party to name. */
+const renameDef: CommandDef<RenameInput, null> = {
+  human: true,
+  apply (state, _p, input) {
+    if (typeof input?.id !== 'string' || (input.name !== null && typeof input.name !== 'string')) throw new TypeError('sharedconnect.rename needs {id, name: string | null}')
+    const e = state.sharedConnect.enactments[input.id]
+    if (!e) return no('enactment-unknown')
+    if (e.contactId !== null) return no('has-contact')
+    if (e.status !== 'complete') return no('not-complete')
+    let name: string | undefined
+    if (input.name !== null) {
+      const n = petnameOf(input.name)
+      if (n === null) return no('bad-name')
+      name = n
+    }
+    if (name === e.petname) return { state: state as HolderState }
+    const { petname: _old, ...rest } = e
+    const next: SharedConnectEnactment = name === undefined ? rest as SharedConnectEnactment : { ...rest, petname: name }
+    return { state: { ...state, sharedConnect: { enactments: { ...state.sharedConnect.enactments, [e.id]: next } } }, events: [{ type: 'sharedconnect.renamed', id: e.id }] }
+  },
+}
+
 // ── the offline path: the back-code ────────────────────────────────────
 
 const acceptTaken = (e: SharedConnectEnactment): boolean => { const a = (e.flow as unknown as ResponderSnapshot).accept; return a !== null && a !== undefined }
@@ -481,7 +510,7 @@ function retain (state: Readonly<HolderState>, when: Millis): HolderState {
 export function sharedConnectModule (): HolderModule {
   return Object.freeze({
     name: 'shared-connect',
-    commands: Object.freeze({ [SC_COMMANDS.show]: showDef, [SC_COMMANDS.propose]: proposeDef, [SC_COMMANDS.receive]: receiveDef, [SC_COMMANDS.back]: backDef, [SC_COMMANDS.readBack]: readBackDef }),
+    commands: Object.freeze({ [SC_COMMANDS.show]: showDef, [SC_COMMANDS.propose]: proposeDef, [SC_COMMANDS.receive]: receiveDef, [SC_COMMANDS.back]: backDef, [SC_COMMANDS.readBack]: readBackDef, [SC_COMMANDS.rename]: renameDef }),
     decisions: Object.freeze({ [SC_PROMPT]: confirmDecision }),
     keepKeys: (state: Readonly<HolderState>) => Object.entries(state.addresses.keys).filter(([, k]) => Object.values(state.sharedConnect.enactments).some((e) => e.label === k.label)).map(([rkid]) => rkid),
     retain,
@@ -545,6 +574,8 @@ export interface SharedConnectView {
    *  does not mark it reads as a person's decline), `message` its free text as sent (unverified, plain text).
    *  Inviter: its own person's decline (`spent: false`). Read from the stored decline document. */
   decline: { spent: boolean, message: string | null } | null
+  /** the person's own local name for the counterpart of an enactment that opened no contact (`sharedconnect.rename`) */
+  petname?: string
   /** the own documents to send again after a restart */
   outbox: JsonObject[]
   openedAt: Millis
@@ -575,6 +606,7 @@ export function sharedConnectView (state: Readonly<HolderState>): SharedConnectV
       carrierNonce: canonicalCarrierNonce(state.register, idsOf(e.label).relId)?.nonce ?? null,
       failure: f.failed ? { code: f.failed.code, step: f.failed.step, message: f.failed.message } : null,
       decline: f.decline ? { spent: e.role === 'responder' && sc.isSpentDecline(f.decline), message: sc.declineMessage(f.decline) } : null,
+      ...(e.petname !== undefined ? { petname: e.petname } : {}),
       theirCredential: f.issueTheirs?.payload?.vrc ?? null, myCredential: f.issueMine?.payload?.vrc ?? null, outbox: Machine.outboxOf(f) as JsonObject[], openedAt: e.openedAt, closedAt: e.closedAt,
     }
   })

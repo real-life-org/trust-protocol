@@ -29,6 +29,7 @@
 //   setGroupClass(contactId, groupId, setting, opts)  trust.setGroupClass human
 //   merge(contactIds, opts)                   trust.merge               human
 //   depart(contactId, opts{relationshipId?})  trust.depart              human
+//   rename(contactId, name | null, opts)      trust.rename              human
 //   decide(promptId, choice, opts)            prompt.decide             human
 //   addDevice(name, opts)                     identity.addDevice        human
 //   revokeDevice(name, opts)                  identity.revokeDevice     human
@@ -202,6 +203,9 @@ export interface Holder {
   setGroupClass (contactId: string, groupId: string, setting: Setting, opts: ContactActOptions): Promise<ActResult>
   /** the manual merge (6640): at most one of them holds an entry; human */
   merge (contactIds: string[], opts: HumanActOptions): Promise<ActResult>
+  /** the person's own local name for a contact (`null` clears it): kept here, never sent; refused `bad-name` for
+   *  an empty name, one over PETNAME_MAX code points, or one with control characters */
+  rename (contactId: string, name: string | null, opts: HumanActOptions): Promise<ActResult>
   /** departure (2260): the entry, the relationships of an alias, or one
    *  relationship (relationshipId); human */
   depart (contactId: string, opts: HumanActOptions & { relationshipId?: string }): Promise<ActResult>
@@ -249,6 +253,9 @@ export interface Holder {
   /** the inviter's camera read a back-code for the link `id`: the proposal as if a carrier had delivered it
    *  (the confirmation opens); with the responder's card in the code the contact opens when the person accepts */
   sharedConnectReadBack (id: string, code: string, when: Millis): Promise<ActResult>
+  /** the person's own local name for another app's party: a complete enactment that opened no contact (`null`
+   *  clears it); refused `has-contact` (rename the contact), `not-complete`, `bad-name` */
+  sharedConnectRename (id: string, name: string | null, opts: HumanActOptions): Promise<ActResult>
   /** a group founded under a fresh pair anchor (Access 3.4.1); its rule
    *  vouchThreshold (default "1") is group state; event group.founded; human */
   foundGroup (group: { name: string, vouchThreshold?: string, listed?: boolean }, opts: HumanActOptions): Promise<ActResult>
@@ -411,6 +418,7 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
     setGroupClass: (contactId: string, groupId: string, setting: Setting, o: ContactActOptions) =>
       human(TRUST_COMMANDS.setGroupClass, { contactId, groupId, setting, ...mark(o) }, o),
     merge: (contactIds: string[], o: HumanActOptions) => human(ENTRY_COMMANDS.merge, { contactIds }, o),
+    rename: (contactId: string, name: string | null, o: HumanActOptions) => human(ENTRY_COMMANDS.rename, { contactId, name }, o),
     depart: (contactId: string, o: HumanActOptions & { relationshipId?: string }) =>
       human(ENTRY_COMMANDS.depart, o?.relationshipId === undefined ? { contactId } : { contactId, relationshipId: o.relationshipId }, o),
     recover: (o: { when: Millis }) => engine.act(TRUST_COMMANDS.recover, {}, o?.when as Millis),
@@ -431,6 +439,7 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
     sharedConnectPropose: (input: Omit<ProposeInput, 'carrier'> & { carrier?: CarrierOffer }, o: HumanActOptions) => human(SC_COMMANDS.propose, withOffer(input), o),
     sharedConnectReceive: (doc: unknown, sender: string, when: Millis) => engine.act(SC_COMMANDS.receive, { doc, sender } satisfies ReceiveInput, when),
     sharedConnectBack: (input: BackInput, o: HumanActOptions) => human(SC_COMMANDS.back, input, o),
+    sharedConnectRename: (id: string, name: string | null, o: HumanActOptions) => human(SC_COMMANDS.rename, { id, name }, o),
     sharedConnectReadBack: (id: string, code: string, when: Millis) => engine.act(SC_COMMANDS.readBack, { id, code } satisfies ReadBackInput, when),
     foundGroup: (g: { name: string, vouchThreshold?: string, listed?: boolean }, o: HumanActOptions) => human(MEMBERSHIP_COMMANDS.found, g, o),
     foundPersonalCommunity: (c: { name: string }, o: HumanActOptions) => human(MEMBERSHIP_COMMANDS.foundPersonal, c, o),

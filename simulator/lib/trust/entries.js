@@ -95,6 +95,7 @@
 // extends opens no merge, while the same relationships arriving the other
 // way round can (test/trust-ported.test.mjs, "the other direction").
 import { blockedRel, withBlocked, withoutRelationships } from '../message/holder.js';
+import { petnameOf } from '../state.js';
 import { CLASSES, anchorSet, classOnToward, conflicts, entryOf, entryRelationships, feeding, findContact, husksOf, joins, lags, liveRel, newestHeads, newestOf, supersededIn, } from './state.js';
 import { viewDigest } from './star.js';
 import { dropOff, followClasses } from './duties.js';
@@ -106,7 +107,7 @@ const cmpDec = (a, b) => { const x = BigInt(a), y = BigInt(b); return x < y ? -1
 const byPos = (a, b) => cmpDec(a.pos, b.pos) || cmp(a.id, b.id);
 const unique = (xs) => [...new Set(xs)];
 /** The trust module's entry commands. */
-export const ENTRY_COMMANDS = Object.freeze({ merge: 'trust.merge', depart: 'trust.depart' });
+export const ENTRY_COMMANDS = Object.freeze({ merge: 'trust.merge', depart: 'trust.depart', rename: 'trust.rename' });
 // ── the anchor head and admission ──────────────────────────────────────
 /**
  * The entry's anchor head from what its relationships hold (6560): the
@@ -417,6 +418,10 @@ export function mergeInto(state, survivor, id, gone, bound) {
         anchorHead: survivor.anchorHead ?? positioned.find((c) => c.anchorHead !== null)?.anchorHead ?? null,
         settings, groupSettings,
     };
+    // the local name: the survivor's, else the first one of the merged entries in entry order (positioned first)
+    const named = [survivor, ...positioned, ...gone].find((c) => c.petname !== undefined);
+    if (named?.petname !== undefined)
+        contacts[id].petname = named.petname;
     const renames = [];
     // a merge sets the block on every relationship of the merged entry where
     // any of them held it (Message Tasks RLTP-MSG-6030)
@@ -783,6 +788,30 @@ export function entryCommands(bound) {
                 if (i.relationshipId !== undefined && (typeof i.relationshipId !== 'string' || i.relationshipId === ''))
                     throw new TypeError('trust.depart: relationshipId must be a non-empty string');
                 return depart(state, i, bound);
+            },
+        },
+        // the person names a contact for itself, or clears that name: local state only, nothing is sent
+        [ENTRY_COMMANDS.rename]: {
+            human: true,
+            apply(state, _p, input) {
+                const i = needInput(input, ENTRY_COMMANDS.rename);
+                if (typeof i.contactId !== 'string' || i.contactId === '')
+                    throw new TypeError('trust.rename: contactId must be a non-empty string');
+                const c = findContact(state, i.contactId);
+                if (!c)
+                    return { ok: false, code: 'unknown-contact' };
+                let name;
+                if (i.name !== null) {
+                    const n = petnameOf(i.name);
+                    if (n === null)
+                        return { ok: false, code: 'bad-name' };
+                    name = n;
+                }
+                if (name === c.petname)
+                    return { state: state };
+                const { petname: _old, ...rest } = c;
+                const next = name === undefined ? rest : { ...rest, petname: name };
+                return { state: { ...state, contacts: { ...state.contacts, [c.id]: next } }, events: [{ type: 'contact.renamed', contactId: c.id }] };
             },
         },
     };

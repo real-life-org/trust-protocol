@@ -95,6 +95,7 @@
 import { blockedRel, withBlocked, withoutRelationships } from '../message/holder.js'
 import type { CommandDef, DutyHandler, EventDraft, IdentityRename, Refusal, Applied } from '../engine.js'
 import type { ClassOnDuty, Contact, Dec, Duty, HolderState, MergeDuty, Prompt, ReissueMappingDuty, Relationship, Setting, StarPair, TrustClass, Tuple } from '../state.js'
+import { petnameOf } from '../state.js'
 import {
   CLASSES, anchorSet, classOnToward, conflicts, entryOf, entryRelationships, feeding, findContact, husksOf, joins, lags, liveRel, newestHeads, newestOf, supersededIn,
 } from './state.js'
@@ -110,10 +111,14 @@ const byPos = (a: Readonly<Contact>, b: Readonly<Contact>): number => cmpDec(a.p
 const unique = <T>(xs: Iterable<T>): T[] => [...new Set(xs)]
 
 /** The trust module's entry commands. */
-export const ENTRY_COMMANDS = Object.freeze({ merge: 'trust.merge', depart: 'trust.depart' } as const)
+export const ENTRY_COMMANDS = Object.freeze({ merge: 'trust.merge', depart: 'trust.depart', rename: 'trust.rename' } as const)
 
 export interface TrustMergeInput { contactIds: string[] }
 export interface TrustDepartInput { contactId: string, relationshipId?: string }
+/** `name: null` clears the local name */
+export interface TrustRenameInput { contactId: string, name: string | null }
+
+
 
 // ── the anchor head and admission ──────────────────────────────────────
 
@@ -408,6 +413,9 @@ export function mergeInto (state: Readonly<HolderState>, survivor: Readonly<Cont
     anchorHead: survivor.anchorHead ?? positioned.find((c) => c.anchorHead !== null)?.anchorHead ?? null,
     settings, groupSettings,
   }
+  // the local name: the survivor's, else the first one of the merged entries in entry order (positioned first)
+  const named = [survivor, ...positioned, ...gone].find((c) => c.petname !== undefined)
+  if (named?.petname !== undefined) contacts[id].petname = named.petname
   const renames: IdentityRename[] = []
   // a merge sets the block on every relationship of the merged entry where
   // any of them held it (Message Tasks RLTP-MSG-6030)
@@ -737,5 +745,25 @@ export function entryCommands (bound: bigint): Record<string, CommandDef> {
         return depart(state, i as unknown as TrustDepartInput, bound)
       },
     } satisfies CommandDef<TrustDepartInput>,
+    // the person names a contact for itself, or clears that name: local state only, nothing is sent
+    [ENTRY_COMMANDS.rename]: {
+      human: true,
+      apply (state, _p, input: TrustRenameInput) {
+        const i = needInput(input, ENTRY_COMMANDS.rename)
+        if (typeof i.contactId !== 'string' || i.contactId === '') throw new TypeError('trust.rename: contactId must be a non-empty string')
+        const c = findContact(state, i.contactId as string)
+        if (!c) return { ok: false, code: 'unknown-contact' }
+        let name: string | undefined
+        if (i.name !== null) {
+          const n = petnameOf(i.name)
+          if (n === null) return { ok: false, code: 'bad-name' }
+          name = n
+        }
+        if (name === c.petname) return { state: state as HolderState }
+        const { petname: _old, ...rest } = c
+        const next: Contact = name === undefined ? rest as Contact : { ...rest, petname: name }
+        return { state: { ...state, contacts: { ...state.contacts, [c.id]: next } }, events: [{ type: 'contact.renamed', contactId: c.id }] }
+      },
+    } satisfies CommandDef<TrustRenameInput>,
   }
 }

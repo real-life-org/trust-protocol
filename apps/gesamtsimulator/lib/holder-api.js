@@ -31,6 +31,7 @@
 //   setGroupClass(contactId, groupId, setting, opts)  trust.setGroupClass human
 //   merge(contactIds, opts)                   trust.merge               human
 //   depart(contactId, opts{relationshipId?})  trust.depart              human
+//   rename(contactId, name | null, opts)      trust.rename              human
 //   decide(promptId, choice, opts)            prompt.decide             human
 //   addDevice(name, opts)                     identity.addDevice        human
 //   revokeDevice(name, opts)                  identity.revokeDevice     human
@@ -169,6 +170,7 @@ export async function createHolder(ports, opts = {}) {
         setClass: (contactId, cls, setting, o) => human(TRUST_COMMANDS.setClass, { contactId, cls, setting, ...mark(o) }, o),
         setGroupClass: (contactId, groupId, setting, o) => human(TRUST_COMMANDS.setGroupClass, { contactId, groupId, setting, ...mark(o) }, o),
         merge: (contactIds, o) => human(ENTRY_COMMANDS.merge, { contactIds }, o),
+        rename: (contactId, name, o) => human(ENTRY_COMMANDS.rename, { contactId, name }, o),
         depart: (contactId, o) => human(ENTRY_COMMANDS.depart, o?.relationshipId === undefined ? { contactId } : { contactId, relationshipId: o.relationshipId }, o),
         recover: (o) => engine.act(TRUST_COMMANDS.recover, {}, o?.when),
         rotateAnchor: (o) => human(IDENTITY_COMMANDS.rotate, {}, o),
@@ -188,6 +190,7 @@ export async function createHolder(ports, opts = {}) {
         sharedConnectPropose: (input, o) => human(SC_COMMANDS.propose, withOffer(input), o),
         sharedConnectReceive: (doc, sender, when) => engine.act(SC_COMMANDS.receive, { doc, sender }, when),
         sharedConnectBack: (input, o) => human(SC_COMMANDS.back, input, o),
+        sharedConnectRename: (id, name, o) => human(SC_COMMANDS.rename, { id, name }, o),
         sharedConnectReadBack: (id, code, when) => engine.act(SC_COMMANDS.readBack, { id, code }, when),
         foundGroup: (g, o) => human(MEMBERSHIP_COMMANDS.found, g, o),
         foundPersonalCommunity: (c, o) => human(MEMBERSHIP_COMMANDS.foundPersonal, c, o),

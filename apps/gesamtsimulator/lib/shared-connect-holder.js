@@ -1,6 +1,6 @@
 // GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
-import { metInEnactment, theirChannelOf } from './state.js';
+import { metInEnactment, petnameOf, theirChannelOf } from './state.js';
 import { jcs, b64uOf, fromB64u } from './core.js';
 import { digestBytes } from './crypto.js';
 import { withPairNonce, withCarrierNonce, canonicalCarrierNonce } from './identity-state.js';
@@ -8,7 +8,7 @@ import { idsOf, offerRefusal, nonceStale } from './encounter/ceremony.js';
 import { openTuple } from './trust/continuity.js';
 import * as sc from './shared-connect.js';
 import { Inviter, Responder, Machine } from './shared-connect-flow.js';
-export const SC_COMMANDS = Object.freeze({ show: 'sharedconnect.show', propose: 'sharedconnect.propose', receive: 'sharedconnect.receive', back: 'sharedconnect.back', readBack: 'sharedconnect.readBack' });
+export const SC_COMMANDS = Object.freeze({ show: 'sharedconnect.show', propose: 'sharedconnect.propose', receive: 'sharedconnect.receive', back: 'sharedconnect.back', readBack: 'sharedconnect.readBack', rename: 'sharedconnect.rename' });
 export const SC_PROMPT = 'shared-connect-confirm';
 export const promptIdOf = (id) => 'sharedconnect:' + id;
 /** a declined, failed or never answered enactment is kept this long after it closed (or its link expired);
@@ -336,6 +336,35 @@ const receiveDef = {
         return applyStep(state, p, when);
     },
 };
+/** The person names the counterpart of a complete enactment that opened no contact (another app's party, whose
+ *  credentials stay in the enactment), or clears that name: local state only, nothing is sent. An enactment with a
+ *  contact is renamed through the contact (`trust.rename`); one that did not complete has no party to name. */
+const renameDef = {
+    human: true,
+    apply(state, _p, input) {
+        if (typeof input?.id !== 'string' || (input.name !== null && typeof input.name !== 'string'))
+            throw new TypeError('sharedconnect.rename needs {id, name: string | null}');
+        const e = state.sharedConnect.enactments[input.id];
+        if (!e)
+            return no('enactment-unknown');
+        if (e.contactId !== null)
+            return no('has-contact');
+        if (e.status !== 'complete')
+            return no('not-complete');
+        let name;
+        if (input.name !== null) {
+            const n = petnameOf(input.name);
+            if (n === null)
+                return no('bad-name');
+            name = n;
+        }
+        if (name === e.petname)
+            return { state: state };
+        const { petname: _old, ...rest } = e;
+        const next = name === undefined ? rest : { ...rest, petname: name };
+        return { state: { ...state, sharedConnect: { enactments: { ...state.sharedConnect.enactments, [e.id]: next } } }, events: [{ type: 'sharedconnect.renamed', id: e.id }] };
+    },
+};
 // ── the offline path: the back-code ────────────────────────────────────
 const acceptTaken = (e) => { const a = e.flow.accept; return a !== null && a !== undefined; };
 const backDef = {
@@ -487,7 +516,7 @@ function retain(state, when) {
 export function sharedConnectModule() {
     return Object.freeze({
         name: 'shared-connect',
-        commands: Object.freeze({ [SC_COMMANDS.show]: showDef, [SC_COMMANDS.propose]: proposeDef, [SC_COMMANDS.receive]: receiveDef, [SC_COMMANDS.back]: backDef, [SC_COMMANDS.readBack]: readBackDef }),
+        commands: Object.freeze({ [SC_COMMANDS.show]: showDef, [SC_COMMANDS.propose]: proposeDef, [SC_COMMANDS.receive]: receiveDef, [SC_COMMANDS.back]: backDef, [SC_COMMANDS.readBack]: readBackDef, [SC_COMMANDS.rename]: renameDef }),
         decisions: Object.freeze({ [SC_PROMPT]: confirmDecision }),
         keepKeys: (state) => Object.entries(state.addresses.keys).filter(([, k]) => Object.values(state.sharedConnect.enactments).some((e) => e.label === k.label)).map(([rkid]) => rkid),
         retain,
@@ -518,6 +547,7 @@ export function sharedConnectView(state) {
             carrierNonce: canonicalCarrierNonce(state.register, idsOf(e.label).relId)?.nonce ?? null,
             failure: f.failed ? { code: f.failed.code, step: f.failed.step, message: f.failed.message } : null,
             decline: f.decline ? { spent: e.role === 'responder' && sc.isSpentDecline(f.decline), message: sc.declineMessage(f.decline) } : null,
+            ...(e.petname !== undefined ? { petname: e.petname } : {}),
             theirCredential: f.issueTheirs?.payload?.vrc ?? null, myCredential: f.issueMine?.payload?.vrc ?? null, outbox: Machine.outboxOf(f), openedAt: e.openedAt, closedAt: e.closedAt,
         };
     });
