@@ -227,8 +227,11 @@ devices that share a DID change places faster.
   reads the binding envelope, no holder takes part. On 19 December 2026
   against the local test mediator (mediator 0.66.0), three runs, and the
   step with waiting documents also with `COUNT=99` (three runs) and
-  `COUNT=120` (two runs); the same each time but for the times. A request
-  that fails prints "no measurement", never a count. What was seen:
+  `COUNT=120` (two runs); the same each time but for the times and for
+  how often the mediator repeated a report. A request that fails prints
+  "no measurement", never a count, and what rests on a release is
+  measured only where the mediator named the id as released. What was
+  seen:
   - A device authenticated and never opened a socket; the peer then
     deposited two documents. Asked for over `/fetch` (policy
     `DoNotDelete`) both were there, as the bytes the peer deposited, and
@@ -268,22 +271,40 @@ devices that share a DID change places faster.
     once, in the order of deposit, up to an empty page, with no message on
     two pages and nothing released; a fetch without `start_id` afterwards
     gave the first ten again. Released in lists of at most 100 (99
-    documents in 63 to 77 ms), a count a second later was 0.
+    documents in 25 to 77 ms), a count a second later was 0.
   - Of 120 documents handed to the sender's adapter, which held all as
     `accepted`, 100 different ones were in the inbox (the stack sets the
     limit per sender and recipient to 100), and the sender's wire logged
     `e.p.limits.queue.peer` (16 and 20 times; the report names no
     deposit).
-  - The number of waiting documents the probe counted stopped changing
-    between 23 ms and 2 s after the last deposit in these runs (4 s in an
-    earlier one): `accepted` at the sender's adapter is before the
-    document is in the recipient's inbox, by a time the probe does not
-    bound.
+  - The probe counted the waiting documents every 100 ms. The first row
+    of eleven equal counts began between 8 ms and 4 s after the last
+    document was handed to the sender's adapter. Where it began late, the
+    first count had been lower (15 of 30, 47 and 54 of 99, about 10 ms
+    after the last deposit): documents the adapter held as `accepted`
+    were not in the recipient's inbox then. When each deposit reached the
+    inbox the probe does not measure.
   - The round from both ends: the device deposited over `/inbound` (this
     binding's wire over a stand-in socket, status 200); the peer, asked
     every 100 ms, held the document at the second asking, concluded and
     answered; the answer was in the device's fetch within
-    120 ms of the first asking and was released; 460 to 760 ms in all.
+    130 ms of the first asking and was released; 455 to 760 ms in all.
+  - A new authentication between a fetch and its release: the new
+    session released the first document by the id the old one had
+    fetched; the old token still fetched afterwards (the second document
+    alone) and released the second.
+  - The device gone between a fetch and its release (`PHASE=leave`, then
+    `PHASE=return`, one run each way): back under a new authentication,
+    with nothing in between, with the mediator restarted, and with the
+    mediator and its Redis restarted (`docker compose restart`), a fetch
+    gave both documents under the ids of the fetch before, and a
+    `/delete` of the first by that id released it.
+  - The access token ended between a fetch and its release (`TOKEN=1`,
+    two runs): 30 s after the end the mediator had named for it, a fetch
+    and a `/delete` under that token were still answered 200 and the
+    `/delete` released; 120 s after, both were answered 401 (`Expired
+    token`), and under a new authentication a fetch gave both documents
+    and a `/delete` by the id fetched under the old token released.
 
   What follows for a device that works over HTTP, as a reading and not as
   a measurement: fetch with `DoNotDelete` and release after the document
@@ -293,9 +314,9 @@ devices that share a DID change places faster.
   and at a shared address a release by one session ends the document for
   the other, so which device may release is a rule the devices keep.
 
-  What the probe does not say: nothing ran longer than a token lives (15
-  minutes in the stack's settings); no request was broken off between a
-  fetch and its release, and the mediator was not restarted there; every
+  What the probe does not say: no request was broken off while it was
+  under way, and no answer was lost; the mediator was restarted, not
+  killed; every
   "not handed" and "not in a fetch" holds for the one fetch or the
   seconds named; the device learned of a document by asking, and no other
   way of telling it was tried.

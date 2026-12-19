@@ -25,6 +25,12 @@
 //      `/delete` take?
 //   6. the round from both ends: the device deposits over HTTP, the peer
 //      answers, the device fetches and releases the answer.
+//   7. a new authentication between a fetch and its release: does the new
+//      session release what the old one fetched, and does the old token
+//      still work beside the new?
+//   8. (PHASE, below) the device is gone between a fetch and its release,
+//      and the mediator may be restarted in between.
+//   9. (TOKEN=1) the access token ends between a fetch and its release.
 //
 // A measurement: every step prints what happened. Only a broken setup exits
 // non-zero. "Not handed" holds for the time the probe watched, which each
@@ -38,6 +44,12 @@
 //   WATCH_MS=...  how long a socket is watched for a document that should not come (default 3000).
 //   WAIT_MS=...   how long a document that should come is asked for over HTTP (default 8000).
 //   HTTP_MS=...   the deadline of each HTTP request of the probe, body included (default 8000).
+//   PHASE=leave|return  step 8 alone, in two runs with STATE=<file> between them: `leave` deposits two
+//                 documents, fetches them, releases nothing and ends; `return` authenticates anew, fetches,
+//                 releases the first and fetches again. Restart the mediator between the two runs if that is
+//                 to be measured. The state file holds the throwaway identities of the run; `return` removes it.
+//   TOKEN=1       step 9 alone: waits until the access token ended (15 minutes in the stack's settings) and
+//                 PAST_MS more (default 120000).
 
 import { WebSocket } from "ws";
 import { authenticateToMediator, buildMessagesReceived, pack as didcommPack, jwk } from "@openvtc/vti-didcomm-js";
@@ -61,6 +73,7 @@ const COUNT = Number(process.env.COUNT ?? 30);
 const WATCH_MS = Number(process.env.WATCH_MS ?? 3000);
 const HTTP_MS = Number(process.env.HTTP_MS ?? 8000);
 const WAIT_MS = Number(process.env.WAIT_MS ?? 8000);
+const PAST_MS = Number(process.env.PAST_MS ?? 120000);
 const netPolicy = process.env.MEDIATOR_ALLOW_INSECURE ? { allowInsecure: true, allowPrivate: true } : undefined;
 
 const te = new TextEncoder();
@@ -168,6 +181,8 @@ async function httpDevice (name, me, sender) {
   const from = peerKeys(sender.id.did);
   const dev = {
     name,
+    /** when the mediator says this session's access token ends (ms), 0 if it did not say */
+    tokenEndsAt: (auth.accessExpiresAt ?? 0) * 1000,
     /** `/fetch`: the answer's status, and for each message its id at the mediator, its place in the
      *  inbox (`receive_id`) and, where it opens as a TSP `direct` message of the peer for this
      *  device and reads as a carried document (RLTP-VTI-7160), the document's bytes. `idIsDigest`: the id is the SHA-256 of the message text, which is
@@ -235,6 +250,10 @@ const one = (f, doc) => holds(f, [doc]).replace("1: ", "");
 const size = (f) => (f.ok ? `${f.items.length} message(s)` : failed(f));
 const idOf = (f, doc) => f.items.find((x) => x.payload && same(x.payload, doc))?.id;
 const answer = (r) => (!r.ok ? `no measurement: the request failed (status ${r.status}: ${r.why})` : `status 200, released ${r.released.length}${r.failed.length ? `, failed ${r.failed.length} (${[...new Set(r.failed.map((x) => x.err))].join(", ")})` : ""}`);
+/** A release counts as done only where the mediator named the id as released. What depends on a release is
+ *  measured only then; otherwise the step says that its ground is missing. */
+const did = (r, id) => r.ok && r.released.includes(id);
+const undone = (what, r) => `no measurement of ${what}: the release it rests on did not happen (${answer(r)})`;
 /** Asks over HTTP, nothing released, until every one of `docs` is in a fetch or WAIT_MS passed.
  *  `all`: they were; `ms`: when, from the first request on. */
 async function awaits (dev, docs) {
@@ -268,6 +287,84 @@ function httpOnlySocket (record) {
   };
 }
 
+
+/** the two long steps run alone */
+if (process.env.PHASE !== undefined || process.env.TOKEN === "1") {
+  const { existsSync, readFileSync, writeFileSync, rmSync } = await import("node:fs");
+  const PHASE = process.env.PHASE, STATE = process.env.STATE;
+  const hexTo = (h) => new Uint8Array(Buffer.from(h, "hex"));
+  const ends = [];
+  try {
+    if (PHASE !== undefined) {
+      if (PHASE !== "leave" && PHASE !== "return") { console.error(`live-http-release-probe: PHASE is "leave" or "return", not "${PHASE}"`); process.exit(2); }
+      if (!STATE) { console.error("live-http-release-probe: PHASE needs STATE=<file>"); process.exit(2); }
+      if (PHASE === "leave" && existsSync(STATE)) { console.error(`live-http-release-probe: ${STATE} exists: an earlier run left it. Run PHASE=return, or remove it.`); process.exit(2); }
+      if (PHASE === "return" && !existsSync(STATE)) { console.error(`live-http-release-probe: no ${STATE}: run PHASE=leave first`); process.exit(2); }
+      say(`── live probe: gone between a fetch and its release (${PHASE}) ──`);
+      if (PHASE === "leave") {
+        const { a, b } = await pair();
+        const A = await httpDevice("A (HTTP only)", a, b);
+        const B = await socketDevice("B", b, a.id.did);
+        ends.push(B);
+        const docs = [stand(64), stand(70)];
+        for (const d of docs) await deposit(B, d);
+        const w = await awaits(A, docs);
+        note(8, `leave: the peer deposited two documents; asked over /fetch they were ${arrived(w, docs)}; nothing is released`);
+        close(B);
+        if (!w.all) { console.error("✗ no state written: there is nothing to return to"); process.exit(1); }
+        writeFileSync(STATE, JSON.stringify({ a: { root: hex(a.root), nonce: hex(a.nonce) }, b: { root: hex(b.root), nonce: hex(b.nonce) }, docs: docs.map(hex), ids: docs.map((d) => idOf(w.f, d)), at: now() }), { mode: 0o600 });
+        say("  the device is gone. Restart the mediator now if that is to be measured, then run PHASE=return.");
+      } else {
+        const st = JSON.parse(readFileSync(STATE, "utf8"));
+        const side = async (x) => { const me = { root: hexTo(x.root), nonce: hexTo(x.nonce) }; me.id = (await deriveWireIdentities(me.root, MEDIATOR_DID, me.nonce)).conn; return me; };
+        const [a, b] = [await side(st.a), await side(st.b)];
+        const docs = st.docs.map(hexTo);
+        const A = await httpDevice("A (HTTP only, back)", a, b);
+        const f1 = await A.fetch(10);
+        note(8, `return, ${Math.round((now() - st.at) / 1000)} s later, under a new authentication: a fetch gives ${size(f1)}, the two documents ${holds(f1, docs)}; their ids are the ones of the fetch before the device left: ${f1.ok ? (docs.every((d, i) => idOf(f1, d) === st.ids[i]) ? "yes" : "no") : failed(f1)}`);
+        const r = await A.release([st.ids[0]]);
+        if (!did(r, st.ids[0])) note(8, undone("the fetch after the release", r));
+        else note(8, `return: /delete of the first, by the id fetched before the device left: ${answer(r)}; the next fetch: ${holds(await A.fetch(10), docs)}`);
+        rmSync(STATE);
+      }
+    } else {
+      say("── live probe: the access token ends between a fetch and its release ──");
+      const { a, b } = await pair();
+      const A = await httpDevice("A (HTTP only)", a, b);
+      const B = await socketDevice("B", b, a.id.did);
+      ends.push(B);
+      const docs = [stand(64), stand(70)];
+      for (const d of docs) await deposit(B, d);
+      const w = await awaits(A, docs);
+      close(B);
+      if (!w.all || !A.tokenEndsAt) { note(9, `no measurement: the documents were ${arrived(w, docs)}; the mediator named the token's end: ${A.tokenEndsAt ? "yes" : "no"}`); }
+      else {
+        const wait = A.tokenEndsAt - now() + PAST_MS;
+        say(`  the token ends in ${Math.round((A.tokenEndsAt - now()) / 1000)} s; waiting ${Math.round(wait / 1000)} s`);
+        await sleep(wait);
+        const [id1, id2] = [idOf(w.f, docs[0]), idOf(w.f, docs[1])];
+        const late = await A.fetch(10);
+        const lateRelease = await A.release([id2]);
+        note(9, `${Math.round((now() - A.tokenEndsAt) / 1000)} s after the end the mediator named for the token, under that token: a fetch: ${late.ok ? `status 200, ${holds(late, docs)}` : `status ${late.status} (${late.why})`}; a /delete of the second: ${lateRelease.ok ? answer(lateRelease) : `status ${lateRelease.status} (${lateRelease.why})`}`);
+        const A2 = await httpDevice("A (HTTP only, authenticated anew)", a, b);
+        const f1 = await A2.fetch(10);
+        note(9, `authenticated anew: a fetch gives ${holds(f1, docs)}`);
+        const r = await A2.release([id1]);
+        if (!did(r, id1)) note(9, undone("the fetch after the release", r));
+        else note(9, `/delete of the first, by the id fetched under the old token: ${answer(r)}; the next fetch: ${holds(await A2.fetch(10), docs)}`);
+      }
+    }
+  } catch (e) {
+    console.error(`✗ setup broke: ${String(e?.stack ?? e).split("\n").slice(0, 5).join(" | ")}`);
+    for (const d of ends) close(d);
+    process.exit(1);
+  }
+  say("\n── findings ──");
+  for (const [step, text] of findings) say(`  ${step}. ${text}`);
+  say("\nLIVE-HTTP-RELEASE-PROBE DONE — a measurement, not a verdict");
+  process.exit(0);
+}
+
 say("── live probe: the round of a device without a socket ──");
 const ends = [];
 try {
@@ -287,18 +384,21 @@ try {
     const again = [await A.fetch(10), await A.fetch(10), await A.fetch(10)];
     note(1, `three more fetches without a release in between: ${again.map((f) => holds(f, docs)).join(" | ")}`);
     const id1 = idOf(f1, docs[0]);
-    if (!id1) note(1, "no measurement of /delete: the first document was in no fetch");
+    if (!id1) note(1, "no measurement of /delete: the first document was not in the fetch above");
     else {
       const r = await A.release([id1]);
-      const f3 = await A.fetch(10);
-      note(1, `/delete of the first: ${answer(r)}; the next fetch: ${holds(f3, docs)}`);
-      note(1, `/delete of the same id once more: ${answer(await A.release([id1]))}`);
       note(1, `/delete of an id the mediator never held: ${answer(await A.release([hex(rand(32))]))}`);
-      // the same device opens a socket later, with this binding
-      const A2 = await socketDevice("A (socket, later)", a, b.id.did);
-      ends.push(A2);
-      note(1, `the device then opens a socket with this binding and ${watched(await watch(A2), docs)}`);
-      close(A2);
+      if (!did(r, id1)) note(1, undone("what follows a /delete", r));
+      else {
+        const f3 = await A.fetch(10);
+        note(1, `/delete of the first: ${answer(r)}; the next fetch: ${holds(f3, docs)}`);
+        note(1, `/delete of the same id once more: ${answer(await A.release([id1]))}`);
+        // the same device opens a socket later, with this binding
+        const A2 = await socketDevice("A (socket, later)", a, b.id.did);
+        ends.push(A2);
+        note(1, `the device then opens a socket with this binding and ${watched(await watch(A2), docs)}`);
+        close(A2);
+      }
     }
     close(B);
   }
@@ -364,7 +464,8 @@ try {
       close(A1);                                            // closed with the document collected and never concluded
       const back = await socketDevice("A1 (socket, again)", a, b.id.did);
       ends.push(back);
-      note(4, `(a) the socket device collected a document and never concluded it; the other session fetched it and released it over HTTP: ${answer(r)}. The socket device, closed and opened again, ${watched(await watch(back), [d1]).replace("1: ", "the released document: ")}`);
+      if (!did(r, id1)) note(4, undone("(a), a release beside the socket", r));
+      else note(4, `(a) the socket device collected a document and never concluded it; the other session fetched it and released it over HTTP: ${answer(r)}. The socket device, closed and opened again, ${watched(await watch(back), [d1]).replace("1: ", "the released document: ")}`);
       close(back);
     }
     close(A1); close(B);
@@ -406,7 +507,8 @@ try {
       const from = A1.lines.length;
       const ack = await conclude(A1, g1.c);
       await sleep(1000);
-      note(4, `(b) the other session released a document over HTTP (${answer(r)}) and the socket device concluded it afterwards: ${ack}; in the second after it the mediator told the socket device: ${toldText(A1, from)}`);
+      if (!did(r, id1)) note(4, undone("(b), an acknowledgement after a release", r));
+      else note(4, `(b) the other session released a document over HTTP (${answer(r)}) and the socket device concluded it afterwards: ${ack}; in the second after it the mediator told the socket device: ${toldText(A1, from)}`);
     }
     // (c) the other way round: concluded on the socket, then asked for over HTTP
     await deposit(B, d2);
@@ -436,17 +538,19 @@ try {
     // A deposit the adapter holds as accepted was handed to the socket; the mediator takes it in afterwards.
     // The probe counts (a fetch of up to 100, nothing opened) every 100 ms until ten counts in a row were
     // the same, or 30 s passed; a count that failed is no count and starts the row anew.
-    let waiting = null, since = 0, steady = 0, lost = 0; const t1 = now();
+    let waiting = null, since = 0, steady = 0, lost = 0, first = null; const t1 = now();
     while (steady < 10 && now() - t1 < 30000) {
       const n = await A.count();
-      if (n === null) { lost++; steady = 0; } else if (n === waiting) steady++; else { steady = 0; waiting = n; since = now() - t1; }
+      if (n !== null) first ??= { n, at: now() - t1 };
+      if (n === null) { lost++; steady = 0; waiting = null; }          // a count that failed ends the row: the next one begins it anew
+      else if (n === waiting) steady++; else { steady = 0; waiting = n; since = now() - t1; }
       await sleep(100);
     }
     const settled = steady >= 10
-      ? `the count was ${waiting} from ${since} ms after the last deposit on, in ten counts in a row`
-      : `no steady count within 30 s (last count ${waiting}, ${lost} count(s) failed)`;
+      ? `eleven counts in a row, none failed, gave ${waiting}, the first of them ${since} ms after the last deposit was handed to the adapter (the first count of all, at ${first.at} ms, gave ${first.n})`
+      : `no steady count within 30 s (last count ${waiting ?? "failed"}, ${lost} count(s) failed)`;
     const over = await A.fetch(100000);
-    note(5, `the peer's adapter holds ${accepted} of ${COUNT} deposits as accepted; the mediator told it: ${toldText(B)}; ${settled}${lost && steady >= 10 ? ` (${lost} count(s) failed on the way)` : ""}. A fetch that asks for 100000: ${over.ok ? `status 200, ${over.items.length} message(s)` : `status ${over.status} (${over.why})`}`);
+    note(5, `the peer's adapter holds ${accepted} of ${COUNT} deposits as accepted; the mediator told it: ${toldText(B)}; ${settled}${lost && steady >= 10 ? ` (${lost} count(s) failed before that row)` : ""}. A fetch that asks for 100000: ${over.ok ? `status 200, ${over.items.length} message(s)` : `status ${over.status} (${over.why})`}`);
     // page through with start_id, ten at a time, releasing nothing
     const order = []; let start, pages = 0, repeats = 0, stopped = null;
     for (;;) {
@@ -463,22 +567,31 @@ try {
     }
     const index = order.map((x) => (x.payload ? docs.findIndex((d) => same(d, x.payload)) : -1));
     const inOrder = order.length > 0 && index.every((v, i) => v !== -1 && (i === 0 || v > index[i - 1]));
-    note(5, `paging with start_id (the receive_id of the last message of the page before), ten at a time, nothing released: ${stopped ? `stopped early (${stopped}) after ` : ""}${pages} page(s), the last one empty: ${stopped ? "not reached" : "yes"}; ${order.length} different message(s), ${index.filter((v) => v !== -1).length} of them deposited documents; all of them, in the order of deposit: ${order.length ? (inOrder ? "yes" : "no") : "nothing to compare"}; messages that came on more than one page: ${repeats}`);
-    const plain = await A.fetch(10);
-    note(5, `a fetch of ten without start_id afterwards: ${!plain.ok ? failed(plain) : `${plain.items.length} message(s); they are the first ${Math.min(10, order.length)} of the order above: ${plain.items.length === Math.min(10, order.length) && plain.items.length > 0 && plain.items.every((x, i) => x.id === order[i]?.id) ? "yes" : "no"}`}`);
+    // what was read is said of the pages that were read; a paging that broke off reached no end
+    const read = `${pages} page(s) read${stopped ? `, then stopped (${stopped}): the end of the inbox was not reached` : ", the last one empty"}`;
+    if (!order.length) note(5, `paging with start_id, ten at a time: ${read}; no message was read, so there is nothing to say of order, repeats or release`);
+    else {
+      note(5, `paging with start_id (the receive_id of the last message of the page before), ten at a time, nothing released: ${read}; on them ${order.length} different message(s), ${index.filter((v) => v !== -1).length} of them deposited documents; all of them, in the order of deposit: ${inOrder ? "yes" : "no"}; messages that came on more than one of these pages: ${pages > 1 ? repeats : "one page gives nothing to compare"}`);
+      const plain = await A.fetch(10);
+      const firsts = Math.min(10, order.length);
+      note(5, `a fetch of ten without start_id afterwards: ${!plain.ok ? failed(plain) : `${plain.items.length} message(s); they are the first ${firsts} of the order above: ${plain.items.length === firsts && plain.items.every((x, i) => x.id === order[i].id) ? "yes" : "no"}`}`);
+      // release all that was read, in lists of at most 100
+      let released = 0, notReleased = 0, lists = 0, broke = null; const t0 = now();
+      for (let i = 0; i < order.length; i += 100) {
+        const r = await A.release(order.slice(i, i + 100).map((x) => x.id));
+        if (!r.ok) { broke = answer(r); break; }
+        lists++; released += r.released.length; notReleased += r.failed.length;
+      }
+      const took = now() - t0;
+      if (broke) note(5, `release in lists of at most 100: after ${lists} list(s) (${released} released, ${notReleased} failed) ${broke}; what is left was not counted`);
+      else {
+        await sleep(1000);
+        const left = await A.count();
+        note(5, `released in ${lists} list(s) of at most 100: ${released} released, ${notReleased} failed, in ${took} ms; a count a second later: ${left === null ? "no measurement: the request failed" : `${left} message(s)`}`);
+      }
+    }
     const tooMany = await A.release(Array.from({ length: 1000 }, () => hex(rand(32))));
     note(5, `a /delete that names 1000 ids: ${tooMany.ok ? answer(tooMany) : `status ${tooMany.status} (${tooMany.why})`}`);
-    // release all, in lists of at most 100
-    let released = 0, notReleased = 0, broke = null; const t0 = now();
-    for (let i = 0; i < order.length; i += 100) {
-      const r = await A.release(order.slice(i, i + 100).map((x) => x.id));
-      if (!r.ok) { broke = answer(r); break; }
-      released += r.released.length; notReleased += r.failed.length;
-    }
-    const took = now() - t0;
-    await sleep(1000);
-    const left = await A.count();
-    note(5, `released in lists of at most 100: ${broke ?? `${released} released, ${notReleased} failed, in ${took} ms`}; a count a second later: ${left === null ? "no measurement: the request failed" : `${left} message(s)`}`);
     close(B);
   }
 
@@ -503,11 +616,41 @@ try {
       const w = await awaits(Ahttp, [y]);
       line += `; the peer's answer (${answered === null ? "its adapter holds it as accepted" : `its adapter says ${answered}`}), asked for over /fetch, was ${arrived(w, [y])}`;
       const id = idOf(w.f, y);
-      if (id) { const r = await Ahttp.release([id]); const n = await Ahttp.count(); line += `; /delete: ${answer(r)}; a count afterwards: ${n === null ? "no measurement: the request failed" : `${n} message(s)`}; the whole round took ${now() - t0} ms`; }
+      if (id) {
+        const r = await Ahttp.release([id]);
+        if (!did(r, id)) line += `; ${undone("the end of the round", r)}`;
+        else { const n = await Ahttp.count(); line += `; /delete: ${answer(r)}; a count afterwards: ${n === null ? "no measurement: the request failed" : `${n} message(s)`}; the whole round took ${now() - t0} ms`; }
+      }
     }
     note(6, line);
     note(6, `frames this binding's wire had for a socket and no HTTP route took (live delivery, acknowledgements): ${record.textDropped}`);
     close(A); close(B);
+  }
+  // ── 7. a new authentication between a fetch and its release
+  say("\n7. the device authenticates anew between a fetch and its release");
+  {
+    const { a, b } = await pair();
+    const A = await httpDevice("A (HTTP only)", a, b);
+    const B = await socketDevice("B", b, a.id.did);
+    ends.push(B);
+    const docs = [stand(64), stand(70)];
+    for (const d of docs) await deposit(B, d);
+    const w = await awaits(A, docs);
+    if (!w.all) note(7, `no measurement: the two documents were ${arrived(w, docs)}`);
+    else {
+      const A2 = await httpDevice("A (HTTP only, authenticated anew)", a, b);
+      const [id1, id2] = [idOf(w.f, docs[0]), idOf(w.f, docs[1])];
+      const r = await A2.release([id1]);
+      if (!did(r, id1)) note(7, undone("a release by the new session", r));
+      else {
+        const old = await A.fetch(10);
+        note(7, `the new session releases the first by the id the old one fetched: ${answer(r)}; a fetch under the old token afterwards: ${old.ok ? `status 200, ${holds(old, docs)}` : `status ${old.status} (${old.why})`}`);
+      }
+      const r2 = await A.release([id2]);
+      if (!did(r2, id2)) note(7, `a /delete of the second under the old token: ${r2.ok ? answer(r2) : `status ${r2.status} (${r2.why})`}; nothing follows from it`);
+      else note(7, `a /delete of the second under the old token: ${answer(r2)}; a fetch by the new session afterwards: ${holds(await A2.fetch(10), docs)}`);
+    }
+    close(B);
   }
 } catch (e) {
   console.error(`✗ setup broke: ${String(e?.stack ?? e).split("\n").slice(0, 5).join(" | ")}`);
