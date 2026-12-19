@@ -549,6 +549,7 @@
   "MIGRATIONS",
   "MIGRATIONS.10",
   "MIGRATIONS.11",
+  "MIGRATIONS.12",
   "MIGRATIONS.3",
   "MIGRATIONS.4",
   "MIGRATIONS.5",
@@ -570,6 +571,7 @@
   "VALIDATORS.10",
   "VALIDATORS.11",
   "VALIDATORS.12",
+  "VALIDATORS.13",
   "VALIDATORS.3",
   "VALIDATORS.4",
   "VALIDATORS.5",
@@ -658,6 +660,7 @@
   "profileView",
   "promptsModule",
   "promptsView",
+  "recognitionOf",
   "recommitEntries",
   "reissueId",
   "rematchStars",
@@ -683,7 +686,8 @@
   "unite",
   "viewDigest",
   "withLabel",
-  "withPairNonce"
+  "withPairNonce",
+  "withRecognition"
  ],
  "./login": [
   "CLIENT_ID_PREFIX",

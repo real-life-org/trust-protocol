@@ -284,7 +284,7 @@
 //     queue. The check is this engine's, as with handOver: one opening per
 //     store at a time is the app's to keep
 import { jcs, b64uOf } from './core.js';
-import { CODEC, decodeEncoded, decodeState, encodeState } from './codec.js';
+import { CODEC, decodeEncoded, decodeState, encodeState, StateCodecError } from './codec.js';
 import { emptyState, heldOf, toOpaque, triasOf } from './state.js';
 import { CryptoUnavailableError, InfraError } from './results.js';
 import { randomEntropy } from './entropy.js';
@@ -459,6 +459,16 @@ function renameAcks(effects, renames) {
     return out ?? effects;
 }
 const closedError = () => new InfraError('closed', 'the holder was closed');
+/** A stored state as this holder opens it: decoded (decodeState), and without the recognition register. Codec 12
+ *  reads and writes `recognition`, but this version has no rule for it: it would open the state, and the next
+ *  tuple it opens would write a relationship the register does not know. So a state that carries the field is
+ *  refused here, with its own code; the step that writes the field lifts this (trust-protocol#271, 4b-3a-2b). */
+function openable(raw) {
+    const state = decodeState(raw);
+    if (state.recognition !== undefined)
+        throw new StateCodecError('recognition-unsupported', 'the state carries the recognition register, which this version of the library does not open', '$.recognition');
+    return state;
+}
 const checkWhen = (when) => {
     if (!Number.isSafeInteger(when) || when < 0)
         throw new TypeError(`when must be non-negative integer milliseconds, got ${String(when)}`);
@@ -771,7 +781,7 @@ class HolderEngine {
             return { state: kept.state, version: snap.version };
         if (snap.state === null)
             throw new Error('engine: the store holds no state');
-        const state = freezeDeep(decodeState(snap.state));
+        const state = freezeDeep(openable(snap.state));
         this.#decoded = snap.version === null ? null : { version: snap.version, state };
         return { state, version: snap.version };
     }
@@ -779,7 +789,7 @@ class HolderEngine {
     async load() {
         const snap = await this.#readRaw();
         if (snap.state !== null) {
-            decodeState(snap.state);
+            openable(snap.state);
             return;
         }
         let cause;
@@ -793,7 +803,7 @@ class HolderEngine {
         const again = await this.#readRaw(); // conflict or unknown outcome: someone (maybe we) wrote
         if (again.state === null)
             throw new InfraError('store-commit', 'could not initialise the store', { cause });
-        decodeState(again.state);
+        openable(again.state);
     }
     // ── the queue ────────────────────────────────────────────────────────
     #enqueue(fn) {
@@ -964,7 +974,7 @@ class HolderEngine {
             const drafts = r.outbound ?? [];
             // what the commit changes in what a module derives (HolderModule.changed), said with it
             const eventDrafts = [...(r.events ?? [])];
-            if (r.state.own !== state.own || r.state.contacts !== state.contacts || r.state.relationships !== state.relationships)
+            if (r.state.own !== state.own || r.state.contacts !== state.contacts || r.state.relationships !== state.relationships || r.state.outbox !== state.outbox)
                 for (const f of this.#changed)
                     eventDrafts.push(...f(state, r.state));
             const newDuties = r.duties ?? [];
@@ -1667,8 +1677,7 @@ class HolderEngine {
                                 throw new Error('engine: the acknowledgement was judged against a state that is not this one');
                             const kept = keeper.keep(state, {
                                 ref: plan.ref, threadId: plan.arrival.threadId, rkid: plan.arrival.rkid, issuer: plan.doc.issuer, keyAgreement: plan.elsewhere.keyAgreement,
-                                doc: JSON.parse(jcs(plan.doc)),
-                            }, plan.digest, when);
+                            }, when);
                             // it cannot be kept: no effect, no cache entry; the carrier keeps it (as a document beyond a bound, RLTP-DEL-5820)
                             if (kept === 'full')
                                 return { halt: true, detail: { disposition: 'failed', reason: 'rate-limited', stage: 9, digest: plan.digest } };

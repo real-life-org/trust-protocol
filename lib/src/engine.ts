@@ -282,7 +282,7 @@
 //     queue. The check is this engine's, as with handOver: one opening per
 //     store at a time is the app's to keep
 import { jcs, b64uOf } from './core.js'
-import { CODEC, decodeEncoded, decodeState, encodeState } from './codec.js'
+import { CODEC, decodeEncoded, decodeState, encodeState, StateCodecError } from './codec.js'
 import { emptyState, heldOf, toOpaque, triasOf } from './state.js'
 import type { ActRecord, Dec, Duty, Effect, HolderState, Millis, OutboxItem, OutboxStep, Prompt, PromptChoice, PromptKind, StoredAck } from './state.js'
 import type { Access, CarrierKey, DeliveryReport, KeyProvider, KeyRelease, Log, Outbound, PreTransportReason, Recipient, RetryPolicy, Store, StoreSnapshot } from './ports.js'
@@ -927,6 +927,16 @@ function renameAcks (effects: HolderState['effects'], renames: readonly Identity
 
 const closedError = (): InfraError => new InfraError('closed', 'the holder was closed')
 
+/** A stored state as this holder opens it: decoded (decodeState), and without the recognition register. Codec 12
+ *  reads and writes `recognition`, but this version has no rule for it: it would open the state, and the next
+ *  tuple it opens would write a relationship the register does not know. So a state that carries the field is
+ *  refused here, with its own code; the step that writes the field lifts this (trust-protocol#271, 4b-3a-2b). */
+function openable (raw: unknown): HolderState {
+  const state = decodeState(raw)
+  if (state.recognition !== undefined) throw new StateCodecError('recognition-unsupported', 'the state carries the recognition register, which this version of the library does not open', '$.recognition')
+  return state
+}
+
 const checkWhen = (when: unknown): void => {
   if (!Number.isSafeInteger(when) || (when as number) < 0) throw new TypeError(`when must be non-negative integer milliseconds, got ${String(when)}`)
 }
@@ -1249,7 +1259,7 @@ class HolderEngine implements Engine {
     const kept = this.#decoded
     if (kept !== null && snap.version !== null && kept.version === snap.version) return { state: kept.state, version: snap.version }
     if (snap.state === null) throw new Error('engine: the store holds no state')
-    const state = freezeDeep(decodeState(snap.state))
+    const state = freezeDeep(openable(snap.state))
     this.#decoded = snap.version === null ? null : { version: snap.version, state }
     return { state, version: snap.version }
   }
@@ -1257,12 +1267,12 @@ class HolderEngine implements Engine {
   /** Initialise an empty store with the empty state, or check the stored one decodes. */
   async load (): Promise<void> {
     const snap = await this.#readRaw()
-    if (snap.state !== null) { decodeState(snap.state); return }
+    if (snap.state !== null) { openable(snap.state); return }
     let cause: unknown
     try { if ((await this.#store.commit(null, toOpaque(emptyState(CODEC)))).ok) return } catch (e) { cause = e }
     const again = await this.#readRaw()   // conflict or unknown outcome: someone (maybe we) wrote
     if (again.state === null) throw new InfraError('store-commit', 'could not initialise the store', { cause })
-    decodeState(again.state)
+    openable(again.state)
   }
 
   // ── the queue ────────────────────────────────────────────────────────

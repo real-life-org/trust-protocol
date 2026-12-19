@@ -24,7 +24,8 @@
 //             (trust/entries.ts: merge, split, departure, the identity
 //             rewrite) and continuity (trust/continuity.ts: openTuple,
 //             chainTuple, substitutePrior, the task types; trust/unite.ts:
-//             unite, two relationships as one); the class
+//             unite, two relationships as one; trust/recognition-holder.ts:
+//             recognitionOf, withRecognition, the field of codec 12); the class
 //             duties (trust/duties.ts: onFor, the follow rule, the move at
 //             a chaining, the handlers)
 //   freeze    freezeDeep
@@ -41,6 +42,7 @@ export type { HolderStateV9 } from './holder-state-v9.js'
 export type { HolderStateV10 } from './holder-state-v10.js'
 export type { HolderStateV11 } from './holder-state-v11.js'
 export type { HolderStateV12 } from './holder-state-v12.js'
+export type { HolderStateV13 } from './holder-state-v13.js'
 export { emptyState, heldOf, triasOf, toOpaque } from './state.js'
 export { CODEC, MIGRATIONS, VALIDATORS, decodeState, encodeState, sameState, isKnownDuty, StateCodecError } from './codec.js'
 export type { StateCodecErrorCode, StateValidator } from './codec.js'
@@ -61,6 +63,8 @@ export { STAR_TYPE, ASSEMBLY_LIMIT, starView, viewDigest, heldAnchors, discardAs
 export { GROUP_STAR_TYPE, groupStarView, sealedOn } from './trust/group-star.js'
 export { CONTINUITY_PROBE_TYPE, CONTINUITY_MAPPING_TYPE, NEW_TUPLE, openTuple, chainTuple, substitutePrior } from './trust/continuity.js'
 export { unite, lead } from './trust/unite.js'
+// the recognition register in the state (codec 12): read and set, used by nothing yet (trust-protocol#271)
+export { recognitionOf, withRecognition } from './trust/recognition-holder.js'
 export type { NewTupleInput } from './trust/continuity.js'
 export {
   ENTRY_COMMANDS, mergeEntries, mergeDutiesAfter, mergeable, mergeSettings, rewriteIdentity, splitOff, depart, chainAliases, settleHead, admitPending,

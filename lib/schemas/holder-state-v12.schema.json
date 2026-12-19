@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://real-life.org/trust-protocol/lib/holder-state-v12.schema.json",
   "title": "HolderState, codec 12",
-  "description": "NON-NORMATIVE. The stored state of an @real-life/trust-protocol holder at codec 12 (lib/src/codec.ts): the library's storage format, not a protocol artifact. lib/src/holder-state-v12.ts is generated from it (scripts/build-holder-state-types.mjs). Not expressible here and checked by the codec alone: a record's id equals its key (contacts, relationships, groups, duties, rotations, prompts, acts, roster, invitations, records, introductions, offers, challenges, the inbox), an envelope's rkid equals its recipient's keyAgreement, and a set of strings (joining.surfaced, joining.declined, messages.blocked, messages.ready, a tuple's candidates, a kept probe's blinded values) is sorted, a tuple's candidates do not name its own ownPairLabel, and an adopted outbox item has one of four histories (submitted; then delivered; or given up by the holder, failed with expired-by-adapter-policy or task-expired; then delivered late), and no act names it among the documents it issued; a contact's petname is as petnameOf keeps it (NFC, trimmed, no C0, C1 or bidi control characters). Of the own devices' stock (own), the codec alone checks that a record kept under an own: key is a record of the profile in its canonical form and of the version its v names, that a record kept under a raw: key is a record of another version of the profile in its canonical form and of the version its v names, and that legacy is sorted, names no digest twice and names every adopted outbox item. That a record's key is its id or the digest of its text, that an envelope's key is its hash, and the stock's limits (OWN_LIMITS) are kept by the act that fills it (own.take), and the limits of the acknowledgements (ACK_LIMITS) by the receive that keeps one, not by the codec; that an acknowledgement is kept under what it was judged on the codec checks. A stored acknowledgement counts as sent exactly when it names why (sentBy), and only an unsent one may be held by the adapter (held); the schema states both, and that a due answer (answerDue) comes with its number (answers).",
+  "description": "NON-NORMATIVE. The stored state of an @real-life/trust-protocol holder at codec 12 (lib/src/codec.ts): the library's storage format, not a protocol artifact. lib/src/holder-state-v12.ts is generated from it (scripts/build-holder-state-types.mjs). Not expressible here and checked by the codec alone: a record's id equals its key (contacts, relationships, groups, duties, rotations, prompts, acts, roster, invitations, records, introductions, offers, challenges, the inbox), an envelope's rkid equals its recipient's keyAgreement, and a set of strings (joining.surfaced, joining.declined, messages.blocked, messages.ready, a tuple's candidates, a kept probe's blinded values) is sorted, a tuple's candidates do not name its own ownPairLabel, and an adopted outbox item has one of four histories (submitted; then delivered; or given up by the holder, failed with expired-by-adapter-policy or task-expired; then delivered late), and no act names it among the documents it issued; a contact's petname is as petnameOf keeps it (NFC, trimmed, no C0, C1 or bidi control characters); and of the recognition register (codec 12) everything that refers from one field to another: a pair label is well-formed and no name a plain object inherits, every set is sorted, candidates and anchors have exactly the keys of facts.tuples, candidates and the names of a kept probe name other held tuples, probes, gone and chainHeads name held tuples, a pair names two different held tuples in canonical order (pairOf), chained[p] and owed[p] name ends of p, the keys of pairs are those of facts.owed, united and acknowledged are among them, a start carried over (old) takes nothing on, unites, acknowledges and rests nothing and keeps no record; rest names only pairs with an open record, dormant and lapsed are apart, an awake pair rests and was woken, wakeAt only on a pair that rests and is not awake and never on a closed record, a document is listed once in the whole register, flight is one of its own docs, tried is null exactly when docs is empty, answered null exactly when held is, held present exactly when the pair is united. A stored acknowledgement counts as sent exactly when it names why (sentBy), and only an unsent one may be held by the adapter (held); the schema states both, and that a due answer (answerDue) comes with its number (answers).",
   "type": "object",
   "properties": {
     "codec": {
@@ -669,55 +669,9 @@
       ],
       "additionalProperties": false
     },
-    "own": {
-      "type": "object",
-      "description": "EXPERIMENTAL. The stock of the person's own devices' records (own/holder.ts): records by id (or raw:<digest> for a version this library does not read), original envelopes by their hash, the counterpart's acknowledgements of documents this holder has no outbox item of, as facts under what each was judged on, and the digests of the outbox items adopted before codec 12 (legacy; no record is ever matched to one). Nothing here is a judgement and nothing derived is stored: how the records stand to each other, which document is bound to which act, and whether it was acknowledged, is derived from the stock each time it is asked.",
-      "properties": {
-        "records": {
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/OwnStored"
-          }
-        },
-        "envelopes": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "envelope": {
-                "$ref": "#/$defs/Envelope"
-              },
-              "at": {
-                "$ref": "#/$defs/Millis"
-              }
-            },
-            "required": [
-              "envelope",
-              "at"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "acks": {
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/OwnAck"
-          }
-        },
-        "legacy": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [
-        "records",
-        "envelopes",
-        "acks",
-        "legacy"
-      ],
-      "additionalProperties": false
+    "recognition": {
+      "description": "the recognition register (codec 12): no path of the library writes or reads it yet, and a holder of this version does not open a state that carries it",
+      "$ref": "#/$defs/RecognitionState"
     }
   },
   "required": [
@@ -741,8 +695,7 @@
     "joining",
     "messages",
     "sharedConnect",
-    "logins",
-    "own"
+    "logins"
   ],
   "additionalProperties": false,
   "$defs": {
@@ -2132,7 +2085,7 @@
         },
         "adopted": {
           "const": true,
-          "description": "an item of a state written before codec 12: a document another device of the same person sealed and handed out, held to judge the counterpart's acknowledgement and never handed out (resume does not re-emit it, pendingTransport and the answerable set do not name it, a report of it is refused). No such item is made any more; one that exists is given up as any item is, and a valid acknowledgement makes it delivered, late after that. Its digest is named in own.legacy; an adopted item has attempt 1, no nextAttemptAt, and no accepted or awaiting-transport step"
+          "description": "the document was sealed and handed out by another device of the same person; this holder holds it to judge the counterpart's acknowledgement and never hands it out (resume does not re-emit it, pendingTransport and the answerable set do not name it, a report of it is refused). It is given up as any item is (the horizon counts from when it was adopted), and a valid acknowledgement makes it delivered, late after that. Set when the item is filed and never changed; an adopted item has attempt 1, no nextAttemptAt, and no accepted or awaiting-transport step"
         }
       },
       "required": [
@@ -3737,54 +3690,6 @@
           "type": "object",
           "properties": {
             "type": {
-              "const": "own.assignment"
-            },
-            "eventId": {
-              "type": "string"
-            },
-            "commitSeq": {
-              "$ref": "#/$defs/Dec"
-            },
-            "actId": {
-              "type": "string"
-            },
-            "digest": {
-              "type": "string"
-            },
-            "record": {
-              "type": "string"
-            },
-            "stands": {
-              "enum": [
-                "assigned",
-                "waiting",
-                "contradicted",
-                "without-ground"
-              ]
-            },
-            "bound": {
-              "type": "boolean"
-            },
-            "acknowledged": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "type",
-            "eventId",
-            "commitSeq",
-            "digest",
-            "record",
-            "stands",
-            "bound",
-            "acknowledged"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
               "const": "group.joining"
             },
             "eventId": {
@@ -5319,57 +5224,362 @@
       ],
       "additionalProperties": false
     },
-    "OwnStored": {
+    "PairLabel": {
+      "description": "a tuple named by its own pair label: non-empty, no \"+\" (which joins a pair); well-formed and no name a plain object inherits the codec alone checks",
+      "type": "string",
+      "pattern": "^[^+]+$"
+    },
+    "PairKey": {
+      "description": "a pair of tuples, the lower label first, joined by \"+\" (pairOf); that both are different held tuples in this order the codec alone checks",
+      "type": "string",
+      "pattern": "^[^+]+\\+[^+]+$"
+    },
+    "RecognitionFacts": {
+      "description": "the facts of recognition (trust/recognition.ts RecognitionFacts); every set sorted",
       "type": "object",
-      "description": "one record of the profile x-own-log as it was handed in: the whole signed original in its canonical form (raw), its profile version, and when it came. Kept under its id where it stands by itself, or under raw:<digest of raw> where it is of a version this library does not read (it then grounds nothing)",
       "properties": {
-        "raw": {
-          "type": "string"
+        "tuples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PairLabel"
+          },
+          "uniqueItems": true
         },
-        "v": {
-          "type": "string"
+        "candidates": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/PairLabel"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PairLabel"
+            },
+            "uniqueItems": true
+          }
         },
-        "at": {
-          "$ref": "#/$defs/Millis"
+        "probes": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/PairLabel"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PairLabel"
+            },
+            "uniqueItems": true
+          }
+        },
+        "united": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PairKey"
+          },
+          "uniqueItems": true
+        },
+        "owed": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/PairKey"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PairLabel"
+            },
+            "uniqueItems": true,
+            "minItems": 1
+          }
+        },
+        "acknowledged": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PairKey"
+          },
+          "uniqueItems": true
+        },
+        "chained": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/PairKey"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/PairLabel"
+          }
+        },
+        "chainHeads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PairLabel"
+          },
+          "uniqueItems": true
+        },
+        "gone": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PairLabel"
+          },
+          "uniqueItems": true
         }
       },
       "required": [
-        "raw",
-        "v",
-        "at"
+        "tuples",
+        "candidates",
+        "probes",
+        "united",
+        "owed",
+        "acknowledged",
+        "chained",
+        "chainHeads",
+        "gone"
       ],
       "additionalProperties": false
     },
-    "OwnAck": {
+    "RecognitionRest": {
+      "description": "the resting pairs (trust/recognition.ts Rest); every set sorted",
       "type": "object",
-      "description": "that the counterpart acknowledged a document this holder has no outbox item of, verified: what the acknowledgement was judged on (the document ref, the thread, the own receive key id it arrived on, the issuer, the counterpart key of that tuple) and when the last acknowledgement judged on exactly that was accepted. Kept under those five (the canonical JSON of [ref, threadId, rkid, keyAgreement, issuer]); which sent record it speaks of is asked of the stock each time",
       "properties": {
-        "ref": {
-          "type": "string"
+        "dormant": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PairKey"
+          },
+          "uniqueItems": true
         },
-        "threadId": {
-          "type": "string"
+        "lapsed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PairKey"
+          },
+          "uniqueItems": true
         },
-        "rkid": {
-          "type": "string"
-        },
-        "issuer": {
-          "type": "string"
-        },
-        "keyAgreement": {
-          "type": "string"
-        },
-        "at": {
-          "$ref": "#/$defs/Millis"
+        "awake": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PairKey"
+          },
+          "uniqueItems": true
         }
       },
       "required": [
-        "ref",
-        "threadId",
-        "rkid",
-        "issuer",
-        "keyAgreement",
-        "at"
+        "dormant",
+        "lapsed",
+        "awake"
+      ],
+      "additionalProperties": false
+    },
+    "PairRecord": {
+      "description": "what the register holds for a pair taken on (trust/pair-register.ts PairRecord)",
+      "type": "object",
+      "properties": {
+        "since": {
+          "$ref": "#/$defs/Millis"
+        },
+        "by": {
+          "enum": [
+            "hit",
+            "verified",
+            "carried"
+          ]
+        },
+        "held": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,17}$"
+                },
+                "body": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "revision",
+                "body"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "answered": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "out": {
+          "type": "object",
+          "properties": {
+            "artifact": {
+              "type": "string",
+              "minLength": 1
+            },
+            "docs": {
+              "description": "the documents the own mapping went out in, in the order handed over (not sorted)",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            },
+            "flight": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "tried": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Millis"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "artifact",
+            "docs",
+            "flight",
+            "tried"
+          ],
+          "additionalProperties": false
+        },
+        "redeliver": {
+          "enum": [
+            "none",
+            "union",
+            "head-change"
+          ]
+        },
+        "woke": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wakeAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "closed": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "$ref": "#/$defs/Millis"
+                },
+                "why": {
+                  "enum": [
+                    "acknowledged",
+                    "path",
+                    "key"
+                  ]
+                }
+              },
+              "required": [
+                "at",
+                "why"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "since",
+        "by",
+        "held",
+        "answered",
+        "out",
+        "redeliver",
+        "woke",
+        "wakeAt",
+        "closed"
+      ],
+      "additionalProperties": false
+    },
+    "PairRegister": {
+      "description": "the pair register (trust/pair-register.ts Register)",
+      "type": "object",
+      "properties": {
+        "old": {
+          "type": "boolean"
+        },
+        "facts": {
+          "$ref": "#/$defs/RecognitionFacts"
+        },
+        "rest": {
+          "$ref": "#/$defs/RecognitionRest"
+        },
+        "pairs": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/PairKey"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/PairRecord"
+          }
+        }
+      },
+      "required": [
+        "old",
+        "facts",
+        "rest",
+        "pairs"
+      ],
+      "additionalProperties": false
+    },
+    "RecognitionState": {
+      "description": "the recognition register and, per tuple it holds (keyed by its own pair label), the own pair anchor of that tuple (state.ts RecognitionState)",
+      "type": "object",
+      "properties": {
+        "register": {
+          "$ref": "#/$defs/PairRegister"
+        },
+        "anchors": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/PairLabel"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "register",
+        "anchors"
       ],
       "additionalProperties": false
     }

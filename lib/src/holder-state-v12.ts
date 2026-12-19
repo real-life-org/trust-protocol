@@ -6,7 +6,7 @@
 // of these types and state.ts's HolderState against each other.
 import type { Json } from './core.js'
 
-/** NON-NORMATIVE. The stored state of an @real-life/trust-protocol holder at codec 12 (lib/src/codec.ts): the library's storage format, not a protocol artifact. lib/src/holder-state-v12.ts is generated from it (scripts/build-holder-state-types.mjs). Not expressible here and checked by the codec alone: a record's id equals its key (contacts, relationships, groups, duties, rotations, prompts, acts, roster, invitations, records, introductions, offers, challenges, the inbox), an envelope's rkid equals its recipient's keyAgreement, and a set of strings (joining.surfaced, joining.declined, messages.blocked, messages.ready, a tuple's candidates, a kept probe's blinded values) is sorted, a tuple's candidates do not name its own ownPairLabel, and an adopted outbox item has one of four histories (submitted; then delivered; or given up by the holder, failed with expired-by-adapter-policy or task-expired; then delivered late), and no act names it among the documents it issued; a contact's petname is as petnameOf keeps it (NFC, trimmed, no C0, C1 or bidi control characters). Of the own devices' stock (own), the codec alone checks that a record kept under an own: key is a record of the profile in its canonical form and of the version its v names, that a record kept under a raw: key is a record of another version of the profile in its canonical form and of the version its v names, and that legacy is sorted, names no digest twice and names every adopted outbox item. That a record's key is its id or the digest of its text, that an envelope's key is its hash, and the stock's limits (OWN_LIMITS) are kept by the act that fills it (own.take), and the limits of the acknowledgements (ACK_LIMITS) by the receive that keeps one, not by the codec; that an acknowledgement is kept under what it was judged on the codec checks. A stored acknowledgement counts as sent exactly when it names why (sentBy), and only an unsent one may be held by the adapter (held); the schema states both, and that a due answer (answerDue) comes with its number (answers). */
+/** NON-NORMATIVE. The stored state of an @real-life/trust-protocol holder at codec 12 (lib/src/codec.ts): the library's storage format, not a protocol artifact. lib/src/holder-state-v12.ts is generated from it (scripts/build-holder-state-types.mjs). Not expressible here and checked by the codec alone: a record's id equals its key (contacts, relationships, groups, duties, rotations, prompts, acts, roster, invitations, records, introductions, offers, challenges, the inbox), an envelope's rkid equals its recipient's keyAgreement, and a set of strings (joining.surfaced, joining.declined, messages.blocked, messages.ready, a tuple's candidates, a kept probe's blinded values) is sorted, a tuple's candidates do not name its own ownPairLabel, and an adopted outbox item has one of four histories (submitted; then delivered; or given up by the holder, failed with expired-by-adapter-policy or task-expired; then delivered late), and no act names it among the documents it issued; a contact's petname is as petnameOf keeps it (NFC, trimmed, no C0, C1 or bidi control characters); and of the recognition register (codec 12) everything that refers from one field to another: a pair label is well-formed and no name a plain object inherits, every set is sorted, candidates and anchors have exactly the keys of facts.tuples, candidates and the names of a kept probe name other held tuples, probes, gone and chainHeads name held tuples, a pair names two different held tuples in canonical order (pairOf), chained[p] and owed[p] name ends of p, the keys of pairs are those of facts.owed, united and acknowledged are among them, a start carried over (old) takes nothing on, unites, acknowledges and rests nothing and keeps no record; rest names only pairs with an open record, dormant and lapsed are apart, an awake pair rests and was woken, wakeAt only on a pair that rests and is not awake and never on a closed record, a document is listed once in the whole register, flight is one of its own docs, tried is null exactly when docs is empty, answered null exactly when held is, held present exactly when the pair is united. A stored acknowledgement counts as sent exactly when it names why (sentBy), and only an unsent one may be held by the adapter (held); the schema states both, and that a due answer (answerDue) comes with its number (answers). */
 export type HolderStateV12 = {
   codec: 12
   commitSeq: DecV12
@@ -144,16 +144,8 @@ export type HolderStateV12 = {
   logins: {
     services: Record<string, LoginServiceV12>
   }
-  /** EXPERIMENTAL. The stock of the person's own devices' records (own/holder.ts): records by id (or raw:<digest> for a version this library does not read), original envelopes by their hash, the counterpart's acknowledgements of documents this holder has no outbox item of, as facts under what each was judged on, and the digests of the outbox items adopted before codec 12 (legacy; no record is ever matched to one). Nothing here is a judgement and nothing derived is stored: how the records stand to each other, which document is bound to which act, and whether it was acknowledged, is derived from the stock each time it is asked. */
-  own: {
-    records: Record<string, OwnStoredV12>
-    envelopes: Record<string, {
-      envelope: EnvelopeV12
-      at: MillisV12
-    }>
-    acks: Record<string, OwnAckV12>
-    legacy: string[]
-  }
+  /** the recognition register (codec 12): no path of the library writes or reads it yet, and a holder of this version does not open a state that carries it */
+  recognition?: RecognitionStateV12
 }
 
 /** a counter as a canonical decimal string */
@@ -437,7 +429,7 @@ export type OutboxItemV12 = {
   nextAttemptAt?: MillisV12
   /** the sender lifetime its type declares (Delivery RLTP-DEL-7020) */
   expiresAt?: MillisV12
-  /** an item of a state written before codec 12: a document another device of the same person sealed and handed out, held to judge the counterpart's acknowledgement and never handed out (resume does not re-emit it, pendingTransport and the answerable set do not name it, a report of it is refused). No such item is made any more; one that exists is given up as any item is, and a valid acknowledgement makes it delivered, late after that. Its digest is named in own.legacy; an adopted item has attempt 1, no nextAttemptAt, and no accepted or awaiting-transport step */
+  /** the document was sealed and handed out by another device of the same person; this holder holds it to judge the counterpart's acknowledgement and never hands it out (resume does not re-emit it, pendingTransport and the answerable set do not name it, a report of it is refused). It is given up as any item is (the horizon counts from when it was adopted), and a valid acknowledgement makes it delivered, late after that. Set when the item is filed and never changed; an adopted item has attempt 1, no nextAttemptAt, and no accepted or awaiting-transport step */
   adopted?: true
 }
 
@@ -760,16 +752,6 @@ export type EventV12 = ({
   contactId: string
   inboxId: string
   actId?: string
-}) | ({
-  type: "own.assignment"
-  eventId: string
-  commitSeq: DecV12
-  actId?: string
-  digest: string
-  record: string
-  stands: "assigned" | "waiting" | "contradicted" | "without-ground"
-  bound: boolean
-  acknowledged: boolean
 }) | ({
   type: "group.joining"
   eventId: string
@@ -1101,19 +1083,67 @@ export type LoginServiceV12 = {
   identity: LoginIdentityV12
 }
 
-/** one record of the profile x-own-log as it was handed in: the whole signed original in its canonical form (raw), its profile version, and when it came. Kept under its id where it stands by itself, or under raw:<digest of raw> where it is of a version this library does not read (it then grounds nothing) */
-export type OwnStoredV12 = {
-  raw: string
-  v: string
-  at: MillisV12
+/** a tuple named by its own pair label: non-empty, no "+" (which joins a pair); well-formed and no name a plain object inherits the codec alone checks */
+export type PairLabelV12 = string
+
+/** a pair of tuples, the lower label first, joined by "+" (pairOf); that both are different held tuples in this order the codec alone checks */
+export type PairKeyV12 = string
+
+/** the facts of recognition (trust/recognition.ts RecognitionFacts); every set sorted */
+export type RecognitionFactsV12 = {
+  tuples: PairLabelV12[]
+  candidates: Record<string, PairLabelV12[]>
+  probes: Record<string, PairLabelV12[]>
+  united: PairKeyV12[]
+  owed: Record<string, PairLabelV12[]>
+  acknowledged: PairKeyV12[]
+  chained: Record<string, PairLabelV12>
+  chainHeads: PairLabelV12[]
+  gone: PairLabelV12[]
 }
 
-/** that the counterpart acknowledged a document this holder has no outbox item of, verified: what the acknowledgement was judged on (the document ref, the thread, the own receive key id it arrived on, the issuer, the counterpart key of that tuple) and when the last acknowledgement judged on exactly that was accepted. Kept under those five (the canonical JSON of [ref, threadId, rkid, keyAgreement, issuer]); which sent record it speaks of is asked of the stock each time */
-export type OwnAckV12 = {
-  ref: string
-  threadId: string
-  rkid: string
-  issuer: string
-  keyAgreement: string
-  at: MillisV12
+/** the resting pairs (trust/recognition.ts Rest); every set sorted */
+export type RecognitionRestV12 = {
+  dormant: PairKeyV12[]
+  lapsed: PairKeyV12[]
+  awake: PairKeyV12[]
+}
+
+/** what the register holds for a pair taken on (trust/pair-register.ts PairRecord) */
+export type PairRecordV12 = {
+  since: MillisV12
+  by: "hit" | "verified" | "carried"
+  held: ({
+    revision: string
+    body: string
+  }) | (null)
+  answered: (MillisV12) | (null)
+  out: {
+    artifact: string
+    /** the documents the own mapping went out in, in the order handed over (not sorted) */
+    docs: string[]
+    flight: (string) | (null)
+    tried: (MillisV12) | (null)
+  }
+  redeliver: "none" | "union" | "head-change"
+  woke: (MillisV12) | (null)
+  wakeAt: (MillisV12) | (null)
+  closed: ({
+    at: MillisV12
+    why: "acknowledged" | "path" | "key"
+  }) | (null)
+}
+
+/** the pair register (trust/pair-register.ts Register) */
+export type PairRegisterV12 = {
+  old: boolean
+  facts: RecognitionFactsV12
+  rest: RecognitionRestV12
+  pairs: Record<string, PairRecordV12>
+}
+
+/** the recognition register and, per tuple it holds (keyed by its own pair label), the own pair anchor of that tuple (state.ts RecognitionState) */
+export type RecognitionStateV12 = {
+  register: PairRegisterV12
+  anchors: Record<string, string>
 }

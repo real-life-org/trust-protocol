@@ -2,15 +2,32 @@
 
 ## 0.50.0
 
-- **Codec 12:** the holder keeps the own devices' stock, `state.own`: the records of the profile `x-own-log` as they
+- **Codec 12:** the state may carry `recognition`, the pair register of `trust/pair-register.ts` with the own pair
+  anchor of each tuple it holds (`RecognitionState`). No path of the library writes or reads it yet
+  (trust-protocol#271); `recognitionOf` and `withRecognition` (`./internal`) read and set it. The codec checks its
+  form closed: every field of the facts, the rest and a pair's record, the sets sorted, a pair two different held
+  tuples in canonical order, the lists naming held tuples and pairs taken on, a start carried over in the form of
+  `carriedOver`, and the record's bookkeeping (what rests has an open record, a later waking only on a resting pair,
+  a document once in the register, `tried`, `answered` and `held` together with what they belong to); `closed` and
+  `flight` together are valid. `MIGRATIONS[11]` only sets the version; codec-11 states decode as before. Fixtures
+  `test/fixtures/state-v12*.json`, schema `schemas/holder-state-v12.schema.json`.
+- A holder of this version does not open a state that carries `recognition`: `createHolder` refuses it with
+  `StateCodecError` code `recognition-unsupported` (new). The codec reads and writes such a state; a later version
+  opens it.
+- The engine reads a store snapshot's version first: under the token it decoded last, the snapshot's state is not
+  read at all, so a store that forms the state on access (a getter, `ports.ts`) parses nothing on such a read.
+- After its own commit the engine takes the state it wrote under the new token, from the canonical text it
+  encoded (`decodeEncoded`, internal), instead of decoding the stored copy again on the next read.
+
+- **Codec 13:** codec 12, and the holder keeps the own devices' stock, `state.own`: the records of the profile `x-own-log` as they
   came (`records`), the original envelopes (`envelopes`), that the counterpart acknowledged a document this holder has
   no outbox item of, as facts under what each acknowledgement was judged on (`acks`), and the digests of the outbox items adopted before this codec
-  (`legacy`). Nothing derived from the stock is stored. `MIGRATIONS[11]` adds the empty stock and names every adopted
-  outbox item of codec 10 or 11 in `legacy`; the item stays as it is, and no record is ever matched to it. The codec
+  (`legacy`). Nothing derived from the stock is stored. `MIGRATIONS[12]` adds the empty stock and names every adopted
+  outbox item of codec 10, 11 or 12 in `legacy`; the item stays as it is, and no record is ever matched to it. The codec
   loads a stock only where it reads: a stored record is a record of the version it names in its canonical form (of
   this profile under its id, of another version under `raw:`), an acknowledgement fact is kept under what it was judged on, and `legacy` is sorted and names every adopted item.
-  Fixtures `test/fixtures/state-v12*.json` (the transport fixture holds a stock made by a run), schema
-  `schemas/holder-state-v12.schema.json`.
+  Fixtures `test/fixtures/state-v13*.json` (the transport fixture holds a stock made by a run), schema
+  `schemas/holder-state-v13.schema.json`.
 - New act `takeOwn` (`own.take`, not human, experimental): takes records and envelopes in any order and any number
   of times, reads each once, and keeps what stands by itself (a record of another version of the profile is kept
   apart and grounds nothing). Refused `no-community` (no personal community) and `own-too-many`.
@@ -44,7 +61,7 @@
   whether its envelope is there, whether the stock binds the document to it on a channel this holder holds
   (`bound`), whether the counterpart acknowledged the document on the thread and channel of that binding
   (`acknowledged`), and the document's lifetime as the sending device set it (`expiresAt`); the documents adopted
-  before codec 12 with the status of their outbox item while it stands (`legacy`); the number of records of another
+  before codec 13 with the status of their outbox item while it stands (`legacy`); the number of records of another
   version.
 - Event `own.assignment` (`stands`, `bound`, `acknowledged`): what a commit changed for one sent record, said by
   every act or receive that changes the stock, the contacts or the relationships (taking pieces, an
@@ -54,7 +71,7 @@
   other).
 - Removed, experimental surface of 0.44.0 and of `own-log`: `adoptSentMessage` (`message.adopt`, type
   `AdoptInput`) and `adoptJudged`. No outbox item is adopted any more; `OutboxItem.adopted` stays readable for the
-  items a state of codec 10 or 11 holds, which are never handed out and end as any item does.
+  items a state of codec 10, 11 or 12 holds, which are never handed out and end as any item does.
 - What is equal whatever the order in which the same pieces and the same acknowledgements arrive, within the limits
   and the 30 days: the stock, the facts but for their times, and everything `ownSent()` answers; also across a
   change of the contacts in between. Stated limits: an acknowledgement that arrives before the stock holds any
@@ -63,12 +80,6 @@
   also claims is acknowledged through its own outbox item, which the view counts while that item stands. An
   acknowledgement whose cache entry the holder retained completes again when it comes again, as the same fact of
   the later time.
-
-- The engine reads a store snapshot's version first: under the token it decoded last, the snapshot's state is not
-  read at all, so a store that forms the state on access (a getter, `ports.ts`) parses nothing on such a read.
-- After its own commit the engine takes the state it wrote under the new token, from the canonical text it
-  encoded (`decodeEncoded`, internal), instead of decoding the stored copy again on the next read.
-
 
 ## 0.49.0
 
