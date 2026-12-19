@@ -135,14 +135,15 @@ export interface ContactView {
    *  stands behind two entries (2145) is listed under both */
   relationships: RelationshipView[]
   /** the name to show: the person's own local name for the contact (`petname`), else the verified
-   *  profile's name (`profileName`, 6425), else the name the contact stated when it was met (`statedName`,
-   *  a stand-in until its profile arrives); undefined when there is none of the three */
+   *  profile's name (`profileName`, 6425), else `statedName` (a stand-in until its profile arrives);
+   *  undefined when there is none of the three */
   displayName?: string
   /** the local name this holder's person gave the contact (`trust.rename`); never sent */
   petname?: string
   /** the name of the contact's verified profile, as the contact states it */
   profileName?: string
-  /** the name the contact stated when it was met (the ceremony card's), unverified */
+  /** an unverified name from the ceremony card or, for an introduced contact, from the introduction (the
+   *  introducer's name for it, not the contact's own words): never present it as the contact's statement */
   statedName?: string
   provenance: 'ceremony' | 'introduced'
   /** the introducer, for an introduced contact */

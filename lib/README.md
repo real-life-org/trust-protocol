@@ -982,7 +982,11 @@ A holder's state is pure JSON under a codec version. The Store port takes
 the state as opaque JSON and gives it back; the library decodes it
 (`decodeState`), the adapter never migrates.
 
-- **Codec 10** is the format this library writes: codec 9, and an
+- **Codec 11** is the format this library writes: codec 10, and a contact
+  and a shared-connect enactment may carry `petname`, the person's own local
+  name (`rename`, `sharedConnectRename`; checked with `petnameOf`, never
+  sent). Codec 10 is read through a migration that changes the version alone.
+- **Codec 10** (lib 0.44.0 to 0.48.0): codec 9, and an
   outbox item may carry `adopted: true` (another device of the same
   person sealed and handed out the document; this holder judges the
   counterpart's acknowledgement of it and never hands it out). An adopted
@@ -1058,11 +1062,11 @@ the state as opaque JSON and gives it back; the library decodes it
   invitation, the invite and accept of buffered evidence); text a person
   wrote never refuses a state. The app discards such a state and starts
   afresh.
-- `schemas/holder-state-v10.schema.json` (and `-v3` to `-v9` for the
+- `schemas/holder-state-v11.schema.json` (and `-v3` to `-v10` for the
   codecs it reads) describes the codec as a non-normative JSON Schema
-  (published with the package). The types `HolderStateV10` to
+  (published with the package). The types `HolderStateV11` to
   `HolderStateV3` (`./internal`) are generated from them
-  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV10`
+  (`scripts/build-holder-state-types.mjs`); the build holds `HolderStateV11`
   against the library's `HolderState`, and the tests hold each schema
   against the codec's validator on the fixtures and on mutations of them.
   Rules only the codec states: a record's id equals its key, an

@@ -13,7 +13,7 @@
 // versions and the codec are independent; a migration never re-issues
 // stored documents, outbound or acks.
 //
-// Codec 11 is the format of the first release after 0.48.0 that carries it: codec 10 plus the optional `petname`
+// Codec 11 is the format of 0.49.0: codec 10 plus the optional `petname`
 // of a contact and of a shared-connect enactment (the person's own local name, never sent).
 // MIGRATIONS[10] only sets the version. Its fixtures are
 // lib/test/fixtures/state-v11*.json (test/fixtures/gen-state-v11.mjs);
