@@ -23,7 +23,7 @@
 // (wake-kit localTransport): 127.0.0.1:7037 for M1, 127.0.0.1:7038 for M2.
 import { execFileSync } from "node:child_process";
 import * as k from "./wake-kit.mjs";
-import { judgeQueueId, judgeRings, judgeOutcome } from "./wake-judge.mjs";
+import { judgeQueueId, judgeRings, judgeOutcome, settle, summary } from "./wake-judge.mjs";
 import { wrapSealed } from "../lib/dist/adapters/vti-mediator.js";
 
 if (process.env.RLTP_LIVE_MEDIATOR !== "1") { console.log("live-wake-probe: skipped (set RLTP_LIVE_MEDIATOR=1)"); process.exit(0); }
@@ -52,7 +52,9 @@ const line = (party, { seq, t, at, kind, doc, message, ...rest }) => `      #${S
 
 const selected = env.CASES ? env.CASES.split(",") : null;
 const judged = [], observed = { n: 0 }, notRun = [];
-async function kase(id, title, m, fn) {
+/** A case announces its statements before it begins; each of them gets a verdict, also when the
+ *  case stops early (open), and its records are printed either way. */
+async function kase(id, title, m, announced, fn) {
   if (selected && !selected.some((p) => id.startsWith(p))) { notRun.push(id); return; }
   const c = { parties: {}, statements: [], notes: [] };
   c.party = async (name, pid = k.newDidKey(), at = m) => (c.parties[name] = await new k.Party(name, pid, at.did, { origin: at.origin }).connect());
@@ -64,14 +66,16 @@ async function kase(id, title, m, fn) {
   try { await fn(c); } catch (e) { error = e; }
   for (const p of Object.values(c.parties)) p.close();
   // every frame handed over is read before anything is judged (bounded; what stays unread is open)
-  await k.until(() => Object.values(c.parties).every((p) => p.log.filter((e) => e.kind === "in").every((e) => p.log.some((x) => ["tsp", "didcomm", "unopened", "error"].includes(x.kind) && x.qid === e.qid))), 2000, 50);
+  const readAll = (p) => p.log.filter((e) => e.kind === "in").every((e) => p.log.filter((x) => ["tsp", "didcomm", "unopened", "error"].includes(x.kind) && x.qid === e.qid).length >= p.log.filter((x) => x.kind === "in" && x.qid === e.qid).length);
+  await k.until(() => Object.values(c.parties).every(readAll), 2000, 50);
   const logs = Object.fromEntries(Object.entries(c.parties).map(([n, p]) => [n, p.log]));
   say(`\n${id}: ${title}`);
-  if (error) say(`   the case did not finish: ${error.message} (its statements are open)`);
-  for (const s of c.statements) {
-    const v = error ? { status: "open", lines: ["the case did not finish"] } : await s.run(logs);
+  if (error) say(`   the case did not finish: ${error.message}`);
+  const reached = new Map();
+  for (const s of c.statements) reached.set(s.name, await s.run(logs));
+  for (const v of settle(announced, reached, error?.message)) {
     judged.push(v.status);
-    say(`   ${{ pass: "✓", fail: "✗", open: "?" }[v.status]} ${v.status.toUpperCase()}  ${s.name}${v.lines.length ? ` — ${v.lines.join("; ")}` : ""}`);
+    say(`   ${{ pass: "✓", fail: "✗", open: "?" }[v.status]} ${v.status.toUpperCase()}  ${v.name}${v.lines.length ? ` — ${v.lines.join("; ")}` : ""}`);
   }
   say("   observed, not judged:");
   for (const n of c.notes) { observed.n++; say(`      ${n}`); }
@@ -96,6 +100,9 @@ async function wakeable(c, m, R) {
 const receiver = (c, m) => c.party("R", k.newPeer2([{ kind: "didcomm-service", address: m.did }]));
 
 // ── queue id and rings ───────────────────────────────────────────────────────────────────────
+const QUEUE_ID = "queue id: the predicted id is the store's key for B and B's id on receipt";
+const RINGS = "rings: each DIDComm message R was handed is a ring that passes its checks, or a pickup status that passes the status checks; none went unread";
+const OUTCOME = "outcome: one answer to the request as written, after it, the one expected";
 const qid = (m, mode) => async (c) => {
   const R = await receiver(c, m);
   const { B, handle } = await wakeable(c, m, R);
@@ -120,11 +127,11 @@ const qid = (m, mode) => async (c) => {
   await B.connect();
   await next(B, mark, (e) => e.kind === "tsp" && e.from === A.id.did);
   await sleep(QUIET);
-  c.judge(`queue id: ${dep.predicted.slice(0, 12)} is the store's key for B and B's id on receipt`, (logs) => judgeQueueId({ readings, log: logs.B, sender: A.id.did, predicted: dep.predicted }));
-  c.judge("rings: every message R was handed is a valid ring or pickup status", (logs) => judgeRings({ log: logs.R, logs, mediatorDid: m.did, receiverDid: R.id.did }));
+  c.judge(QUEUE_ID, (logs) => judgeQueueId({ readings, log: logs.B, sender: A.id.did, recipient: B.id.did, predicted: dep.predicted }));
+  c.judge(RINGS, (logs) => judgeRings({ log: logs.R, logs, mediatorDid: m.did, receiverDid: R.id.did }));
 };
-for (const mode of ["routed", "direct"]) await kase(`qid.${mode}`, `the predicted queue id, ${mode}, at M1`, M1, qid(M1, mode));
-if (M2) await kase("qid.routed.M2", `the same at M2 (its ${Buffer.byteLength(M2.did)}-byte identity)`, M2, qid(M2, "routed"));
+for (const mode of ["routed", "direct"]) await kase(`qid.${mode}`, `the predicted queue id, ${mode}, at M1`, M1, [QUEUE_ID, RINGS], qid(M1, mode));
+if (M2) await kase("qid.routed.M2", `the same at M2 (its ${Buffer.byteLength(M2.did)}-byte identity)`, M2, [QUEUE_ID, RINGS], qid(M2, "routed"));
 
 // ── proofs, in the mode the running mediator reports; a fresh foreign key and handle per case ─
 const variants = {
@@ -137,28 +144,28 @@ const variants = {
 };
 const wantOf = (x) => (x === "taken" ? { set: true } : x === "uniform" ? "uniform" : { refusal: x });
 for (const [name, [opts, exp]] of Object.entries(variants)) {
-  await kase(`proof.set.${name}`, `wake/set, ${M1.mode}, ${name}`, M1, async (c) => {
+  await kase(`proof.set.${name}`, `wake/set, ${M1.mode}, ${name}, expected ${exp.set[M1.mode]}`, M1, [OUTCOME], async (c) => {
     const want = exp.set[M1.mode];
     if (!want) throw new Error(`no expectation for mode ${M1.mode}`);
     const B = await c.party("B");
     const gateway = k.newPeer2([{ kind: "didcomm-service", address: M1.did }]).did;
     const doc = await send(B, await k.taskDoc(k.T.set, { wakeHandle: { gateway, handle: handleOf() } }, B.id, M1.did, opts(k.newDidKey())));
     await sleep(QUIET);
-    c.judge(`outcome: ${want}`, (logs) => judgeOutcome({ log: logs.B, logs, request: doc, want: wantOf(want), mediatorDid: M1.did }));
+    c.judge(OUTCOME, (logs) => judgeOutcome({ log: logs.B, logs, request: doc, want: wantOf(want), mediatorDid: M1.did }));
   });
-  await kase(`proof.request.${name}`, `wake/request, ${M1.mode}, ${name}`, M1, async (c) => {
+  await kase(`proof.request.${name}`, `wake/request, ${M1.mode}, ${name}, expected ${exp.request}`, M1, [OUTCOME], async (c) => {
     const R = await receiver(c, M1);
     const { B } = await wakeable(c, M1, R);
     const A = await c.party("A");
     const doc = await send(A, await k.taskDoc(k.T.request, { addressee: B.id.did, msgIds: [k.hex(crypto.getRandomValues(new Uint8Array(32)))] }, A.id, M1.did, opts(k.newDidKey())));
     await sleep(QUIET);
-    c.judge(`outcome: ${exp.request}`, (logs) => judgeOutcome({ log: logs.A, logs, request: doc, want: wantOf(exp.request), mediatorDid: M1.did }));
+    c.judge(OUTCOME, (logs) => judgeOutcome({ log: logs.A, logs, request: doc, want: wantOf(exp.request), mediatorDid: M1.did }));
     c.note(`rings at R: ${R.log.filter(isRing).length}`);
   });
 }
 
 // ── what the run says ────────────────────────────────────────────────────────────────────────
-const n = (s) => judged.filter((x) => x === s).length;
-say(`\n${judged.length} statements judged (${n("pass")} pass, ${n("fail")} fail, ${n("open")} open); ${observed.n} observations printed, judged by nobody; ${notRun.length} cases not run`);
-if (judged.length === 0) { console.error("live-wake-probe: CASES selects no case"); process.exit(2); }
-process.exit(n("fail") ? 1 : n("open") ? 3 : 0);
+const tally = summary(judged);
+say(`\n${judged.length} statements judged (${tally.pass} pass, ${tally.fail} fail, ${tally.open} open); ${observed.n} observations printed, judged by nobody; ${notRun.length} cases not run`);
+if (judged.length === 0) console.error("live-wake-probe: CASES selects no case");
+process.exit(tally.exit);

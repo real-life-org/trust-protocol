@@ -391,7 +391,7 @@ evidence is missing or ambiguous):
 | Statement | Cases | Evidence |
 |---|---|---|
 | The queue id A computes before sending, `hex(SHA-256(UTF-8(base64url(inner TSP bytes))))`, is the key the mediator stores the message under for B, and B is handed the message under that id. | `qid.routed`, `qid.direct` (M1), `qid.routed.M2` | one reading of `MSG:<id>:<hash of B>` in the mediator's Redis (present, absent, or a failed reading), and B's record |
-| Every DIDComm message R is handed is a valid ring or a valid pickup status. A ring is valid in its outer message (authenticated sender the mediator, `to` R alone, the envelope type, `expires_time` after its arrival) and in its document. Nothing R was handed went unread. | the same | R's record |
+| Every DIDComm message R is handed, at each arrival, either passes the ring checks or passes the status checks, and every arrival was read. Ring checks: the outer message (authenticated sender the mediator, `from` the mediator, `to` R alone, the envelope type, a message id, `expires_time` after that arrival) and the document (schema, profile, proof, parties). Status checks, for a message of the pickup status type: authenticated sender the mediator, a body with no member beyond the status members, `recipient_did` R, `live_delivery` a boolean. They show no more than that. | the same | R's record |
 | Each proof case's request, written to the socket once, has exactly one answer, arrived after the write, which is the answer document or the refusal code expected. | `proof.set.*`, `proof.request.*` | the requester's record |
 
 **Observed, with limits, not judged:**
@@ -403,8 +403,9 @@ evidence is missing or ambiguous):
   can fall into the next one's range; the receiver's record starts when the
   frame reaches its socket; the client library drops a TSP frame it has
   already handed over before our code sees it again.
-- The mediator's counters, its answers to the wrong ids, the pickup status
-  of every connection.
+- How many rings R received, and the content of each pickup status beyond
+  the status checks (for instance its counts). Also the mediator's counters
+  and its answers to the wrong ids.
 - That no relay was observed. Relaying is not switched off: both composes
   keep `ENABLE_INTER_MEDIATOR_RELAY` as in production.
 
@@ -486,7 +487,7 @@ the running mediator's log.
 | Statement | Case | Result |
 |---|---|---|
 | queue id | `qid.routed`, `qid.direct`, `qid.routed.M2` | pass |
-| rings | `qid.routed`, `qid.direct`, `qid.routed.M2` | pass; one ring per case, and the pickup statuses, all valid |
+| rings | `qid.routed`, `qid.direct`, `qid.routed.M2` | pass: every arrival at R passed the ring checks or the status checks |
 | outcome | `proof.request.valid` | answered `{}` |
 | outcome | `proof.request.none` | refused `e.p.proofRequired` |
 | outcome | `proof.request.wrongSig`, `.assertionMethod` | refused `e.p.proofInvalid` |
@@ -496,6 +497,8 @@ the running mediator's log.
 | outcome | `proof.set.*` in `enforce` | refused: a wrong signature, another issuer, an old document, with the same codes; answered: no proof, `assertionMethod` |
 
 **Observed, not judged.** In each run and each of the three `qid` cases:
+
+- one ring at R in all;
 
 - no ring in the ranges of the three wrong ids, and one ring for B's handle
   in the range of the predicted id;
