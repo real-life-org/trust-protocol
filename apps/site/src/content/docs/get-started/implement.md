@@ -42,11 +42,14 @@ One experimental act concerns a second device, and no application should
 build on it yet: `takeOwn` hands a holder the signed records another holder
 over the same root seed keeps of its acts, and the envelopes it sent. The
 holder keeps what stands by itself in its stock and judges the whole stock
-anew each time. A message another device sent is adopted once a record of an
-admitted device assigns it to an act and its envelope is there; the holder
-then judges the counterpart's acknowledgement of that message itself and
-hands nothing out for it, and `pendingTransport` never names it. An adoption
-whose ground is gone is withdrawn. `ownSent` shows what the stock says. The
+anew each time. A message another device sent is adopted while the stock
+binds it to one act of an admitted device: the admission, the record of the
+act and the envelope are in the stock, the channel is one this holder holds
+for the contact, and the message's lifetime has not passed. The holder then
+judges the counterpart's acknowledgement of that message itself and hands
+nothing out for it, and `pendingTransport` never names it. An adoption whose
+ground is gone is withdrawn. An acknowledgement that arrives before the
+message is adopted is refused. `ownSent` shows what the stock says. The
 library still exchanges nothing between the two holders: the app carries the
 records.
 

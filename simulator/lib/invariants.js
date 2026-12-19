@@ -193,6 +193,7 @@
 //     and an open assembly lies above both
 import { MESSAGE_LIFETIME_MS } from './message.js';
 import { jcs } from './core.js';
+import { ownMisfits } from './own/holder.js';
 import { adoptedStands, triasOf } from './state.js';
 import { ADMISSION_BOUND, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js';
 import { classOfDuty, classOnId, hasArtifact, onFor, owedOn } from './trust/duties.js';
@@ -1057,7 +1058,9 @@ export function transitionViolations(before, after, op) {
     for (const [digest, it] of Object.entries(after.outbox)) {
         const was = Object.hasOwn(before.outbox, digest) ? before.outbox[digest] : undefined;
         if (!was) {
-            if (it.history.length !== 1 || it.history[0].status !== 'submitted')
+            // (an adopted item whose acknowledgement is held already starts submitted and delivered)
+            const adoptedDelivered = it.adopted === true && it.history.length === 2 && it.history[1].status === 'delivered';
+            if (!adoptedDelivered && (it.history.length !== 1 || it.history[0].status !== 'submitted'))
                 v.push({ invariant: 'outbox', detail: `${digest}: a new item starts submitted` });
             if (it.adopted === true && !adoptedStands(it))
                 v.push({ invariant: 'outbox', detail: `${digest}: an adopted item starts with one attempt and no retry` });
@@ -1084,13 +1087,10 @@ export function transitionViolations(before, after, op) {
             v.push({ invariant: 'outbox', detail: `${digest}: left the outbox before it was terminal` });
     }
     // the own devices' stock only grows, and what it holds stays as it came: a record's bytes,
-    // an envelope, an acknowledgement; a document is filed once
+    // an envelope, an acknowledgement
     for (const [key, was] of Object.entries(before.own.records)) {
-        const now = Object.hasOwn(after.own.records, key) ? after.own.records[key] : undefined;
-        if (!now || now.raw !== was.raw || now.v !== was.v || now.at !== was.at)
+        if (!Object.hasOwn(after.own.records, key) || jcs(after.own.records[key]) !== jcs(was))
             v.push({ invariant: 'own', detail: `${key}: a record of the stock left it or changed` });
-        else if (was.filed !== undefined && now.filed !== was.filed)
-            v.push({ invariant: 'own', detail: `${key}: filed twice` });
     }
     for (const [key, was] of Object.entries(before.own.envelopes)) {
         if (!Object.hasOwn(after.own.envelopes, key) || jcs(after.own.envelopes[key]) !== jcs(was))
@@ -1099,6 +1099,15 @@ export function transitionViolations(before, after, op) {
     for (const [key, was] of Object.entries(before.own.acks)) {
         if (!Object.hasOwn(after.own.acks, key) || jcs(after.own.acks[key]) !== jcs(was))
             v.push({ invariant: 'own', detail: `${key}: an acknowledgement of the stock left it or changed` });
+    }
+    // an adoption stands on its ground: every adopted item has its entry; one adopted before there
+    // was a stock stays so; and one adopted for a record is the document the stock binds to that
+    // record now, in every member (own/holder.ts ownBindings): no adoption outlives its ground
+    for (const m of ownMisfits(after))
+        v.push({ invariant: 'own', detail: m });
+    for (const [d, was] of Object.entries(before.own.adoptions)) {
+        if ('legacy' in was && Object.hasOwn(after.outbox, d) && !(Object.hasOwn(after.own.adoptions, d) && 'legacy' in after.own.adoptions[d]))
+            v.push({ invariant: 'own', detail: `${d}: an adoption from before the stock was given a record` });
     }
     // no act names an adopted item among the documents it issued: a repeated
     // act hands its documents out again

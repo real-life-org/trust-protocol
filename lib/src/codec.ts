@@ -13,10 +13,12 @@
 //
 // Codec 12 is the format of 0.50.0: codec 11 plus the slice `own`, the
 // stock of the person's own devices' records (own/holder.ts): records as
-// they came, original envelopes, verified acknowledgements; and the event
-// `own.assignment`. The codec checks the slice's shape alone. MIGRATIONS[11]
-// sets the version and adds the empty stock; an adopted outbox item of
-// codec 10 or 11 stays as it is. Its fixtures are
+// they came, original envelopes, the acknowledgement facts, and why each
+// adopted outbox item stands (`adoptions`: its record, or `legacy`); and
+// the event `own.assignment`. Beyond the shape, the codec checks that the
+// stock reads and grounds its adoptions (ownStockReads). MIGRATIONS[11]
+// sets the version, adds the empty stock and marks every adopted outbox
+// item of codec 10 or 11 `legacy`; the item stays as it is. Its fixtures are
 // lib/test/fixtures/state-v12*.json (test/fixtures/gen-state-v12.mjs);
 // those of codec 11 are kept as written and decode through the migration.
 //

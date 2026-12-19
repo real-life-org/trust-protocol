@@ -990,7 +990,8 @@ class HolderEngine {
                     throw new Error(`engine: adopted ${o.digest} expires at ${o.expiresAt}, not after ${at}`);
                 outbox[o.digest] = {
                     type: o.type, threadId: o.threadId, recipient: o.recipient, envelope: o.envelope, attempt: 1,
-                    history: [{ status: 'submitted', at, attempt: 1 }],
+                    // (one whose acknowledgement the holder holds as a fact already is filed as delivered)
+                    history: [{ status: 'submitted', at, attempt: 1 }, ...(o.acknowledged === true ? [{ status: 'delivered', at, late: false }] : [])],
                     ...(o.expiresAt !== undefined ? { expiresAt: o.expiresAt } : {}),
                     adopted: true,
                 };

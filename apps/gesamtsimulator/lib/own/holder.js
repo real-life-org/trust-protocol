@@ -1,25 +1,63 @@
 // GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
 import { triasOf } from '../state.js';
-import { ACK_TYPE } from '../ack.js';
+import { ACK_TYPE, ackProofForm } from '../ack.js';
 import { jcs, toU } from '../core.js';
 import { digestBytes } from '../crypto.js';
-import { adoptable } from '../message/holder.js';
-import { envelopeHash, read, relate, standsAlone } from '../own-log/record.js';
+import { MESSAGE_TYPE } from '../message.js';
+import { sentChannel } from '../message/holder.js';
+import { OWN_LOG, envelopeHash, read, relate, standsAlone } from '../own-log/record.js';
 import { ownRootOf } from '../own-log/root.js';
 export const OWN_COMMANDS = Object.freeze({ take: 'own.take' });
-/** The stock's limits. `open`: records of a version this library does not read. */
+/** The stock's limits. `open`: records of a version this library does not
+ *  read. `pending`: sent records whose admission is not in the stock.
+ *  `loose`: envelopes no sent record of the stock names. */
 export const OWN_LIMITS = Object.freeze({
     records: 128, recordsBytes: 512 * 1024,
     open: 32, openBytes: 128 * 1024,
+    pending: 32,
     envelopes: 32, envelopeBytes: 64 * 1024, envelopesBytes: 2 * 1024 * 1024,
-    acks: 256,
+    loose: 8,
     /** records, and envelopes, in one call */
     perCall: 64,
 });
 const te = new TextEncoder();
 const bytesOf = (s) => te.encode(s).length;
 const no = (code) => ({ ok: false, code });
+/** What `takeOwn` hands the engine: every piece copied by itself, once and
+ *  now, so that one piece that cannot be written canonically (or a hole in
+ *  the list) is that piece's fault alone; and nothing of a call that hands
+ *  in more than a call takes is read at all. Synchronous. */
+export function boundPieces(pieces) {
+    const p = pieces;
+    const list = (x) => {
+        if (x === undefined)
+            return [];
+        if (!Array.isArray(x))
+            throw new TypeError('takeOwn needs {records?: unknown[], envelopes?: unknown[]}');
+        if (x.length > OWN_LIMITS.perCall)
+            return 'own-too-many';
+        const out = [];
+        for (let i = 0; i < x.length; i++) {
+            try {
+                out.push(JSON.parse(jcs(x[i] === undefined ? null : x[i])));
+            }
+            catch {
+                out.push(null);
+            }
+        }
+        return out;
+    };
+    if (p === null || typeof p !== 'object')
+        throw new TypeError('takeOwn needs {records?: unknown[], envelopes?: unknown[]}');
+    const records = list(p.records);
+    if (records === 'own-too-many')
+        return records;
+    const envelopes = list(p.envelopes);
+    if (envelopes === 'own-too-many')
+        return envelopes;
+    return { records, envelopes };
+}
 /** A copy of the four members of something handed in as an envelope, each read once, or null. */
 function envelopeCopy(e) {
     try {
@@ -45,6 +83,17 @@ export function ownRecordOf(raw) {
         return null;
     }
 }
+/** The version of a stored original of a version this library does not
+ *  read, or null where the text is no such record in its canonical form. */
+export function unreadVersionOf(raw) {
+    try {
+        const r = read(JSON.parse(raw));
+        return r.form === 'unsupported' && r.raw === raw ? r.v : null;
+    }
+    catch {
+        return null;
+    }
+}
 /** The records of a version this library reads, parsed from the stock, by id. */
 function standingOf(records) {
     const out = new Map();
@@ -56,6 +105,52 @@ function standingOf(records) {
         const r = ownRecordOf(s.raw);
         if (r !== null)
             out.set(key, r);
+    }
+    return out;
+}
+/** The bindings of a state, by document digest: a pure function of the
+ *  stock and of the channels the holder holds. A document is bound where
+ *  one sent record is assigned to it (own-log `relate`), its envelope is in
+ *  the stock under the hash the record names and sealed to the key it
+ *  names, and the channel is one of the holder's (message `sentChannel`).
+ *  The one rule for adopting, withdrawing, the view and the invariants. */
+export function ownBindings(state, own = state.own) {
+    const out = new Map();
+    for (const s of relate(standingOf(own.records)).sent) {
+        const b = s.body;
+        const env = Object.hasOwn(own.envelopes, b.envelope) ? own.envelopes[b.envelope].envelope : undefined;
+        if (env === undefined || env.rkid !== b.keyAgreement)
+            continue;
+        const ch = sentChannel(state, { contactId: b.contactId, threadId: b.threadId, rkid: b.rkid, envelope: env });
+        if (!ch.ok)
+            continue;
+        out.set(b.digest, { record: s.id, contactId: ch.contactId, threadId: b.threadId, rkid: b.rkid, keyAgreement: b.keyAgreement, envelope: env, expiresAt: b.expiresAt });
+    }
+    return out;
+}
+/** Whether an adopted outbox item is the document of this binding, in every member. */
+const itemIs = (it, b) => it.adopted === true && it.type === MESSAGE_TYPE && it.threadId === b.threadId && it.recipient.contactId === b.contactId && it.recipient.rkid === b.rkid && it.recipient.keyAgreement === b.keyAgreement
+    && it.expiresAt === b.expiresAt && it.envelope.rkid === b.envelope.rkid && it.envelope.epk === b.envelope.epk && it.envelope.nonce === b.envelope.nonce && it.envelope.ciphertext === b.envelope.ciphertext;
+/** Where a state's adoptions do not stand on their ground (the invariant
+ *  of the stock; empty for every state the holder writes): an adopted item
+ *  without its entry; an adopted item of a record that the stock does not
+ *  bind to that record now, or binds otherwise. */
+export function ownMisfits(state) {
+    const out = [];
+    const bindings = ownBindings(state);
+    for (const [d, it] of Object.entries(state.outbox)) {
+        if (it.adopted !== true)
+            continue;
+        const a = Object.hasOwn(state.own.adoptions, d) ? state.own.adoptions[d] : undefined;
+        if (a === undefined) {
+            out.push(`${d}: an adopted item without its entry in the stock`);
+            continue;
+        }
+        if ('legacy' in a)
+            continue;
+        const b = bindings.get(d);
+        if (b === undefined || b.record !== a.record || !itemIs(it, b))
+            out.push(`${d}: an adopted item the stock does not bind to its record`);
     }
     return out;
 }
@@ -85,7 +180,7 @@ const takeDef = {
                 continue;
             }
             const { id, fault } = await standsAlone(root, x, S);
-            outR.push(fault !== null ? { kind: 'invalid', why: fault.why } : { kind: 'standing', key: id, raw: x.raw, v: x.record.v });
+            outR.push(fault !== null ? { kind: 'invalid', why: fault.why } : { kind: 'standing', key: id, raw: x.raw, v: x.record.v, admit: x.record.kind === 'device.admit', parent: x.record.parents[0] ?? null });
         }
         const outE = [];
         for (const e of copies) {
@@ -116,38 +211,47 @@ const takeDef = {
             return p;
         const { records: inR, envelopes: inE } = p;
         const own = state.own;
-        // 1 — the stock takes what stands and fits; nothing leaves it
+        // 1 — the stock takes what stands and fits; nothing leaves it. Admissions first: a sent
+        // record handed in with its admission is not one that waits for it
         const records = { ...own.records };
-        const size = (open) => {
+        const sizes = (open) => {
             const of = Object.entries(records).filter(([k]) => k.startsWith('raw:') === open);
             return { n: of.length, bytes: of.reduce((a, [, s]) => a + bytesOf(s.raw), 0) };
         };
-        const detail = { records: [], envelopes: [] };
-        for (const r of inR) {
+        const pending = () => [...standingOf(records)].filter(([, r]) => r.kind === 'message.sent' && !Object.hasOwn(records, r.parents[0])).length;
+        const detail = { records: new Array(inR.length), envelopes: [] };
+        const order = [...inR.keys()].sort((a, b) => Number(inR[b].admit === true) - Number(inR[a].admit === true) || a - b);
+        for (const i of order) {
+            const r = inR[i];
             if (r.kind === 'invalid') {
-                detail.records.push({ outcome: 'invalid', why: r.why });
+                detail.records[i] = { outcome: 'invalid', why: r.why };
                 continue;
             }
             if (Object.hasOwn(records, r.key)) {
-                detail.records.push({ outcome: 'duplicate', key: r.key });
+                detail.records[i] = { outcome: 'duplicate', key: r.key };
                 continue;
             }
             const open = r.kind === 'open';
-            const now = size(open);
+            const now = sizes(open);
             const [maxN, maxB] = open ? [OWN_LIMITS.open, OWN_LIMITS.openBytes] : [OWN_LIMITS.records, OWN_LIMITS.recordsBytes];
             if (now.n >= maxN) {
-                detail.records.push({ outcome: 'full', limit: open ? 'open' : 'records' });
+                detail.records[i] = { outcome: 'full', limit: open ? 'open' : 'records' };
                 continue;
             }
             if (now.bytes + bytesOf(r.raw) > maxB) {
-                detail.records.push({ outcome: 'full', limit: open ? 'openBytes' : 'recordsBytes' });
+                detail.records[i] = { outcome: 'full', limit: open ? 'openBytes' : 'recordsBytes' };
+                continue;
+            }
+            if (r.kind === 'standing' && !r.admit && r.parent !== null && !Object.hasOwn(records, r.parent) && pending() >= OWN_LIMITS.pending) {
+                detail.records[i] = { outcome: 'full', limit: 'pending' };
                 continue;
             }
             records[r.key] = { raw: r.raw, v: r.v, at: when };
-            detail.records.push({ outcome: 'kept', key: r.key });
+            detail.records[i] = { outcome: 'kept', key: r.key };
         }
         const envelopes = { ...own.envelopes };
         let envBytes = Object.values(envelopes).reduce((a, e) => a + bytesOf(jcs(e.envelope)), 0);
+        const namedHashes = () => new Set([...standingOf(records).values()].flatMap((r) => (r.kind === 'message.sent' ? [r.body.envelope] : [])));
         for (const e of inE) {
             if (e.kind === 'invalid') {
                 detail.envelopes.push({ outcome: 'invalid', why: e.why });
@@ -165,91 +269,133 @@ const takeDef = {
                 detail.envelopes.push({ outcome: 'full', limit: 'envelopesBytes' });
                 continue;
             }
+            const named = namedHashes();
+            if (!named.has(e.hash) && Object.keys(envelopes).filter((h) => !named.has(h)).length >= OWN_LIMITS.loose) {
+                detail.envelopes.push({ outcome: 'full', limit: 'loose' });
+                continue;
+            }
             envelopes[e.hash] = { envelope: e.envelope, at: when };
             envBytes += e.bytes;
             detail.envelopes.push({ outcome: 'kept', key: e.hash });
         }
-        // 2 — how the records stand to each other now: the whole stock, anew
-        const standing = standingOf(records);
-        const { sent } = relate(standing);
-        const assigned = new Map(sent.map((s) => [s.id, s]));
-        // 3 — an adoption whose ground is gone is withdrawn: every document a stored sent record
-        // names that no assigned record names any more, where an adopted item stands for it
-        const named = new Set(sent.map((s) => s.body.digest));
+        // 2 — the adoptions are brought to what the stock binds now (the one rule: ownBindings)
+        const stock = { ...own, records, envelopes };
+        const bindings = ownBindings(state, stock);
+        const adoptions = { ...own.adoptions };
         const unadopt = [];
-        const events = [];
-        for (const [id, r] of standing) {
-            if (r.kind !== 'message.sent' || assigned.has(id))
+        for (const [d, a] of Object.entries(own.adoptions)) {
+            if ('legacy' in a)
                 continue;
-            const d = r.body.digest;
-            if (named.has(d) || unadopt.includes(d))
+            const b = bindings.get(d);
+            const it = Object.hasOwn(state.outbox, d) ? state.outbox[d] : undefined;
+            // the entry stays while the same record grounds it, and its item, where there is one, is that binding's
+            if (b !== undefined && b.record === a.record && (it === undefined || itemIs(it, b)))
                 continue;
-            if (Object.hasOwn(state.outbox, d) && state.outbox[d].adopted === true && records[id].filed !== undefined) {
+            delete adoptions[d];
+            if (it !== undefined && it.adopted === true)
                 unadopt.push(d);
-                events.push({ type: 'own.assignment', digest: d, record: id, assigned: false });
-            }
         }
-        // 4 — a document assigned to an act, with its envelope there, is adopted: once
         const adopted = [];
-        for (const s of sent) {
-            if (records[s.id].filed !== undefined)
+        const events = [];
+        for (const [d, b] of bindings) {
+            // held or finished for this record, adopted before there was a stock, or a document of this holder's own
+            if (Object.hasOwn(adoptions, d) || (Object.hasOwn(state.outbox, d) && !unadopt.includes(d)))
                 continue;
-            const env = Object.hasOwn(envelopes, s.body.envelope) ? envelopes[s.body.envelope].envelope : undefined;
-            if (env === undefined || env.rkid !== s.body.keyAgreement)
+            if (b.expiresAt <= when)
                 continue;
-            const a = adoptable(state, { contactId: s.body.contactId, digest: s.body.digest, threadId: s.body.threadId, rkid: s.body.rkid, envelope: env, expiresAt: s.body.expiresAt }, when);
-            if (!a.ok || !('draft' in a))
-                continue;
-            adopted.push(a.draft);
-            records[s.id] = { ...records[s.id], filed: when };
-            events.push({ type: 'own.assignment', digest: s.body.digest, record: s.id, assigned: true });
+            const acknowledged = Object.values(own.acks).some((k) => k.ref === d && k.threadId === b.threadId && k.rkid === b.rkid && k.keyAgreement === b.keyAgreement);
+            adopted.push({
+                digest: d, type: MESSAGE_TYPE, threadId: b.threadId, expiresAt: b.expiresAt,
+                envelope: { rkid: b.envelope.rkid, epk: b.envelope.epk, nonce: b.envelope.nonce, ciphertext: b.envelope.ciphertext },
+                recipient: { contactId: b.contactId, rkid: b.rkid, keyAgreement: b.keyAgreement },
+                ...(acknowledged ? { acknowledged: true } : {}),
+            });
+            adoptions[d] = { record: b.record };
+            if (acknowledged)
+                events.push({ type: 'delivery.status', digest: d, threadId: b.threadId, status: 'delivered', late: false });
         }
-        const changed = Object.keys(records).length !== Object.keys(own.records).length || Object.keys(envelopes).length !== Object.keys(own.envelopes).length || adopted.length > 0;
+        // 3 — what changed for a sent record is said: whether the stock assigns its document, and whether an item stands for it
+        const standsBefore = standsNow(state, own, state.outbox, new Set()), standsAfter = standsNow(state, { ...stock, adoptions }, state.outbox, new Set(unadopt), new Set(adopted.map((x) => x.digest)));
+        for (const [id, now] of standsAfter) {
+            const was = standsBefore.get(id) ?? { digest: now.digest, assigned: false, adopted: false };
+            if (was.assigned !== now.assigned || was.adopted !== now.adopted)
+                events.push({ type: 'own.assignment', digest: now.digest, record: id, assigned: now.assigned, adopted: now.adopted });
+        }
+        const changed = Object.keys(records).length !== Object.keys(own.records).length || Object.keys(envelopes).length !== Object.keys(own.envelopes).length || jcs(adoptions) !== jcs(own.adoptions);
         return {
-            state: changed ? { ...state, own: { ...own, records, envelopes } } : state,
+            state: changed ? { ...state, own: { ...own, records, envelopes, adoptions } } : state,
             ...(adopted.length ? { adopted } : {}), ...(unadopt.length ? { unadopt } : {}), ...(events.length ? { events } : {}),
             detail,
         };
     },
 };
-/** A verified acknowledgement of the counterpart for a document a stored
- *  sent record names is kept as a fact (run by the engine for every
- *  accepted acknowledgement, in its transaction). */
+/** Per sent record of a stock: its document, whether the stock assigns it
+ *  to an act, and whether an adopted item stands for it. */
+function standsNow(state, own, outbox, gone, filed = new Set()) {
+    const standing = standingOf(own.records);
+    const assigned = new Set(relate(standing).sent.map((s) => s.id));
+    const out = new Map();
+    for (const [id, r] of standing) {
+        if (r.kind !== 'message.sent')
+            continue;
+        const d = r.body.digest;
+        const a = Object.hasOwn(own.adoptions, d) ? own.adoptions[d] : undefined;
+        const mine = a !== undefined && 'record' in a && a.record === id;
+        out.set(id, { digest: d, assigned: assigned.has(id), adopted: mine && (filed.has(d) || (Object.hasOwn(outbox, d) && outbox[d].adopted === true && !gone.has(d))) });
+    }
+    void state;
+    return out;
+}
+/** A verified acknowledgement of the counterpart for a document this
+ *  holder adopted from the stock is kept as a fact, with what it was
+ *  judged on (run by the engine for every accepted acknowledgement, in its
+ *  transaction, after the item is delivered). One fact per document,
+ *  thread and channel: a further acknowledgement of the same says nothing
+ *  new, so the facts are bounded by the bindings the stock ever had. */
 function keepAck(state, doc, arrival) {
     if (doc.type !== ACK_TYPE)
         return state;
     const given = doc.payload?.ref;
     const ref = toU(given) ?? (typeof given === 'string' ? given : null);
-    if (ref === null || Object.hasOwn(state.own.acks, arrival.digest) || Object.keys(state.own.acks).length >= OWN_LIMITS.acks)
+    if (ref === null || !Object.hasOwn(state.outbox, ref) || !Object.hasOwn(state.own.adoptions, ref))
         return state;
-    const names = [...standingOf(state.own.records).values()].some((r) => r.kind === 'message.sent' && r.body.digest === ref);
-    if (!names)
+    const it = state.outbox[ref], a = state.own.adoptions[ref];
+    if (it.adopted !== true || 'legacy' in a || Object.hasOwn(state.own.acks, arrival.digest))
         return state;
-    return { ...state, own: { ...state.own, acks: { ...state.own.acks, [arrival.digest]: { ref, threadId: arrival.threadId, rkid: arrival.rkid, issuer: String(doc.issuer), at: arrival.when } } } };
+    const same = Object.values(state.own.acks).some((k) => k.ref === ref && k.threadId === it.threadId && k.rkid === it.recipient.rkid && k.keyAgreement === it.recipient.keyAgreement);
+    if (same)
+        return state;
+    const form = ackProofForm(doc);
+    if (form === null)
+        return state;
+    const fact = { ref, threadId: it.threadId, rkid: it.recipient.rkid, issuer: String(doc.issuer), keyAgreement: it.recipient.keyAgreement, form, at: arrival.when, doc: JSON.parse(jcs(doc)) };
+    return { ...state, own: { ...state.own, acks: { ...state.own.acks, [arrival.digest]: fact } } };
 }
 export function ownSentView(state) {
     const standing = standingOf(state.own.records);
     const { verdicts, devices } = relate(standing);
-    const acked = new Set(Object.values(state.own.acks).map((a) => a.ref));
     const standsOf = (v) => v.status === 'valid' ? 'assigned' : v.status === 'held' ? 'waiting' : v.status === 'conflict' ? 'contradicted' : 'without-ground';
     const sent = [];
     for (const [id, r] of standing) {
         if (r.kind !== 'message.sent')
             continue;
         const v = verdicts.get(id);
-        const item = Object.hasOwn(state.outbox, r.body.digest) && state.outbox[r.body.digest].adopted === true ? state.outbox[r.body.digest] : undefined;
+        const b = r.body;
+        const a = Object.hasOwn(state.own.adoptions, b.digest) ? state.own.adoptions[b.digest] : undefined;
+        const item = a !== undefined && 'record' in a && a.record === id && Object.hasOwn(state.outbox, b.digest) && state.outbox[b.digest].adopted === true ? state.outbox[b.digest] : undefined;
         sent.push({
-            record: id, device: r.signer, act: r.body.act, contactId: r.body.contactId, digest: r.body.digest,
+            record: id, device: r.signer, act: b.act, contactId: b.contactId, digest: b.digest,
             stands: standsOf(v), ...('why' in v ? { why: v.why } : {}),
-            envelope: Object.hasOwn(state.own.envelopes, r.body.envelope),
+            envelope: Object.hasOwn(state.own.envelopes, b.envelope),
             status: item ? triasOf(item) : null,
-            acknowledged: acked.has(r.body.digest),
+            acknowledged: Object.values(state.own.acks).some((k) => k.ref === b.digest && k.threadId === b.threadId && k.rkid === b.rkid && k.keyAgreement === b.keyAgreement),
         });
     }
-    sent.sort((a, b) => (a.record < b.record ? -1 : a.record > b.record ? 1 : 0));
+    sent.sort((x, y) => (x.record < y.record ? -1 : x.record > y.record ? 1 : 0));
     return {
-        devices: Object.entries(devices).map(([device, d]) => ({ device, deviceId: d.deviceId, admit: d.admit })).sort((a, b) => (a.device < b.device ? -1 : 1)),
+        devices: Object.entries(devices).map(([device, d]) => ({ device, deviceId: d.deviceId, admit: d.admit })).sort((x, y) => (x.device < y.device ? -1 : 1)),
         sent,
+        legacy: Object.entries(state.own.adoptions).filter(([, a]) => 'legacy' in a).map(([d]) => d).sort(),
         unread: Object.keys(state.own.records).filter((k) => k.startsWith('raw:')).length,
     };
 }
@@ -261,3 +407,4 @@ export function ownModule() {
         accepted: keepAck,
     });
 }
+void OWN_LOG;

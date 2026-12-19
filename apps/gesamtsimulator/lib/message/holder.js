@@ -217,6 +217,23 @@ const takeDef = {
         return { state: { ...state, messages: { ...state.messages, inbox } } };
     },
 };
+/** The channel of a message sent elsewhere, in this holder's state: the
+ *  entry it was sent to, or why this holder holds no such channel. The
+ *  tuple with that receive key id must be one of the named entry (a
+ *  relationship may stand behind two entries, and the message was sent to
+ *  the one its tuple names, whichever tuple leads the relationship now),
+ *  and the envelope sealed to that tuple's counterpart key. */
+export function sentChannel(state, i) {
+    if (!UUID4.test(i.threadId))
+        return { ok: false, code: 'message-invalid' };
+    const c = findContact(state, i.contactId);
+    if (!c)
+        return { ok: false, code: 'unknown-contact' };
+    const at = tupleByRkid(state, i.rkid);
+    if (!at || !c.relIds.includes(at.rel.id) || ![c.id, ...c.aliases].includes(at.tuple.entryId) || at.tuple.counterpartKeyAgreement !== i.envelope.rkid)
+        return { ok: false, code: 'unknown-channel' };
+    return { ok: true, contactId: c.id };
+}
 /** Whether, and as what, this holder can hold such a message: the one rule
  *  for it, used by the own devices' stock (own/holder.ts) and by nothing
  *  else; no command adopts a message on a caller's word. The channel must
@@ -227,14 +244,10 @@ const takeDef = {
  *  sealed to. The holder cannot open the envelope. Returns the draft to
  *  file, `held` where the same document is already adopted, or why not. */
 export function adoptable(state, i, when) {
-    if (!UUID4.test(i.threadId))
-        return { ok: false, code: 'message-invalid' };
-    const c = findContact(state, i.contactId);
-    if (!c)
-        return { ok: false, code: 'unknown-contact' };
-    const at = tupleByRkid(state, i.rkid);
-    if (!at || !c.relIds.includes(at.rel.id) || ![c.id, ...c.aliases].includes(at.tuple.entryId) || at.tuple.counterpartKeyAgreement !== i.envelope.rkid)
-        return { ok: false, code: 'unknown-channel' };
+    const ch = sentChannel(state, i);
+    if (!ch.ok)
+        return ch;
+    const c = { id: ch.contactId };
     if (Object.hasOwn(state.outbox, i.digest)) {
         const held = state.outbox[i.digest];
         if (held.adopted !== true)

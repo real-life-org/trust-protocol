@@ -121,7 +121,7 @@ import { MEMBERSHIP_COMMANDS, localAccess, membershipModule } from './membership
 import { provenanceOf } from './membership/replica.js';
 import { INTRODUCTION_COMMANDS, introductionModule } from './introduction/holder.js';
 import { MESSAGE_COMMANDS, messageModule } from './message/holder.js';
-import { ownModule, ownSentView, OWN_COMMANDS } from './own/holder.js';
+import { boundPieces, ownModule, ownSentView, OWN_COMMANDS } from './own/holder.js';
 import { b64uOf } from './core.js';
 import { contactView, contactsView, deliveryStatusView, groupsView, inboxView, pendingJoinsView, profileView, promptsView } from './views.js';
 /** The offer as act input: N in canonical base64url (bound and journaled with the act). */
@@ -204,7 +204,17 @@ export async function createHolder(ports, opts = {}) {
         introduce: (requesterId, targetId, o) => human(INTRODUCTION_COMMANDS.introduce, o?.label === undefined ? { requesterId, targetId } : { requesterId, targetId, label: o.label }, o),
         sendMessage: (contactId, text, o) => human(MESSAGE_COMMANDS.send, o?.replyTo === undefined ? { contactId, text } : { contactId, text, replyTo: o.replyTo }, o),
         takeMessages: (ids, o) => engine.act(MESSAGE_COMMANDS.take, { ids }, o?.when),
-        takeOwn: (pieces, o) => engine.act(OWN_COMMANDS.take, pieces, o?.when),
+        takeOwn: (pieces, o) => {
+            // bound here, piece by piece and before the engine reads the whole: one bad piece is that piece's
+            let bound;
+            try {
+                bound = boundPieces(pieces);
+            }
+            catch (e) {
+                return Promise.reject(e);
+            }
+            return bound === 'own-too-many' ? Promise.resolve({ ok: false, code: 'own-too-many' }) : engine.act(OWN_COMMANDS.take, bound, o?.when);
+        },
         ownSent: async () => ownSentView(await read()),
         block: (contactId, o) => human(MESSAGE_COMMANDS.block, { contactId, blocked: true, ...mark(o) }, o),
         unblock: (contactId, o) => human(MESSAGE_COMMANDS.block, { contactId, blocked: false, ...mark(o) }, o),
