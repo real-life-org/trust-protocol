@@ -3,10 +3,12 @@
 # binding/test-mediator (same image and settings, taken from there), with its
 # own identity, names and port: its DID names http://127.1:7039, it listens on
 # 7039, and the gateway runs in the mediator's network namespace, so 127.1:7039
-# reaches the mediator from both sides and from the host. The gateway is
-# vti-push-gateway a29632a, unchanged (Dockerfile): echo sender, no platform
-# credentials, open mode. Ports on 127.0.0.1 only; the gateway's metrics stay on
-# its management port inside the namespace.
+# reaches the mediator from the gateway. The gateway is vti-push-gateway
+# a29632a, unchanged (Dockerfile): echo sender, no platform credentials, open
+# mode. Mediator, gateway and Redis are only on an internal network, without a
+# way out; the host reaches them through `ports`, a TCP relay to the two fixed
+# targets mediator:7039 and mediator:8300, published on 127.0.0.1 only. The
+# gateway's metrics stay on its management port inside the namespace.
 # Setup: binding/README.md. Stop and forget everything: docker compose down -v
 name: mediator-gw
 
@@ -21,9 +23,8 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-    ports: !override
-      - "127.0.0.1:7039:7039"   # the mediator
-      - "127.0.0.1:8300:8300"   # the gateway's POST /trust-tasks
+    ports: !reset []
+    networks: !override [internal]
     volumes: !override
       - ./secrets/secrets.json:/etc/mediator/secrets.json:ro
     environment:
@@ -47,6 +48,18 @@ services:
       GATEWAY_ALLOWED_CONTROLLERS: "*"
       GATEWAY_STRICT_KEY_PERMS: "1"
       RUST_LOG: ${GATEWAY_RUST_LOG:-vti_push_gateway=info}
+    labels: ["com.centurylinklabs.watchtower.enable=false"]
+
+  # the host's way in, and nothing else: two fixed relays into the internal network
+  ports:
+    image: alpine/socat:1.8.0.3@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e
+    container_name: mediator-gw-ports
+    depends_on: [mediator]
+    entrypoint: ["sh", "-c", "socat TCP-LISTEN:7039,fork,reuseaddr TCP:mediator:7039 & exec socat TCP-LISTEN:8300,fork,reuseaddr TCP:mediator:8300"]
+    ports:
+      - "127.0.0.1:7039:7039"   # the mediator
+      - "127.0.0.1:8300:8300"   # the gateway's POST /trust-tasks
+    networks: [internal, edge]
     labels: ["com.centurylinklabs.watchtower.enable=false"]
 
 networks:

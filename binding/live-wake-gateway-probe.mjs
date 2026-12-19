@@ -22,6 +22,7 @@
 // Every party's network ways are bound before the first contact (wake-kit localTransport): to
 // 127.0.0.1:7039 (MG) for the parties at MG, to 127.0.0.1:8300 (the gateway's POST /trust-tasks)
 // for the controller C, which also logs in at MG as C@MG.
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import * as k from "./wake-kit.mjs";
 import { judgeEffect, judgeSetIssued, settle, summary } from "./wake-judge.mjs";
@@ -108,6 +109,10 @@ const EFFECT_S = "effect: a push/provision C sends to the gateway's DID over DID
 await kase("gw.login", "the gateway is logged in at MG and acts on a DIDComm message it takes from there", [EFFECT_S], async (c) => {
   const service = k.keysOf(GW.did).doc.service?.find((s) => s.type === "DIDCommMessaging");
   c.note(`the gateway's DID (${bytes(GW.did)} B) names as its DIDCommMessaging service ${JSON.stringify(service?.serviceEndpoint)?.includes(MG.did) ? "MG's DID" : JSON.stringify(service?.serviceEndpoint)?.slice(0, 80)}; MG's DID: ${bytes(MG.did)} B`);
+  // the runtime network has no way out: a connection from the gateway's namespace to a
+  // documentation address (192.0.2.1, TEST-NET-1, never routed) must fail at once
+  const out = spawnSync(docker[0], [...docker.slice(1), "exec", GW.container, "timeout", "3", "bash", "-c", "exec 3<>/dev/tcp/192.0.2.1/80"], { encoding: "utf8" });
+  c.note(`a connection from the gateway's namespace to 192.0.2.1:80: ${out.status === 0 ? "opened" : out.status === 124 ? "timed out (a route exists)" : `refused: ${(out.stderr || "").trim().split("\n").at(-1)?.slice(0, 100)}`}`);
   const acct = await k.account(MG.redis, GW.did, docker);
   c.note(`the gateway's account at MG: ${acct.state}${acct.role !== undefined ? ` (role ${acct.role}, ACLS ${acct.acls})` : ""}${acct.why ? ` (${acct.why})` : ""}`);
   const C = (c.parties.C = new k.Party("C", k.newDidKey(), MG.did, { origin: GW.origin, bodies: true }));
