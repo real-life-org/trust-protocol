@@ -280,6 +280,7 @@ import { withOpening } from './openings.js';
 import { ADMISSION_BOUND, activeTuple, candidatesOf, entryOf, liveRel, tupleByLabel } from './state.js';
 import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared } from './star.js';
 import { unite } from './unite.js';
+import { isKnownDuty } from '../codec.js';
 import { recognitionOf } from './recognition-holder.js';
 import { applyStart, prepareStart } from './recognition-begin.js';
 import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withAlive, withForgotten, withLife, withReleased, lifeMark, withOpened, written } from './recognition-wire.js';
@@ -299,6 +300,14 @@ const inc = (d) => (BigInt(d) + 1n).toString();
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const refuse = (reason, ref) => ({ ok: false, reason, ...(ref ? { ref } : {}) });
 const probeDutyId = (label) => `continuity:probe:${label}`;
+/** The continuity duty of this library that stands under `id`, or undefined: none stands, or one of a kind or
+ *  version it does not know (another library's, kept as it is: never read, rewritten or removed here). */
+const ownDuty = (state, id) => {
+    const d = Object.hasOwn(state.duties, id) ? state.duties[id] : undefined;
+    return d !== undefined && isKnownDuty(d) && d.kind === 'continuity' ? d : undefined;
+};
+/** A duty this library does not know stands under `id`. */
+const foreignAt = (state, id) => Object.hasOwn(state.duties, id) && ownDuty(state, id) === undefined;
 /** The probe duty of the tuple `label` of relationship `relId`: owed from its creation (6820), and again by a
  *  tuple that comes to lead without a completed probe (trust/recognition-wire.ts). */
 export const probeDutyOf = (label, relId) => ({ kind: 'continuity', v: 1, id: probeDutyId(label), relId, tuple: label, step: 'probe' });
@@ -336,8 +345,8 @@ function withTuple(state, label, fn) {
 /** The first sequence that fulfils the tuple's probe duty where its probe goes out once more
  *  (`ContinuityDuty.from`), or null: no such duty stands. */
 const probeFrom = (state, label) => {
-    const d = Object.hasOwn(state.duties, probeDutyId(label)) ? state.duties[probeDutyId(label)] : undefined;
-    return d?.from === undefined ? null : BigInt(d.from);
+    const d = ownDuty(state, probeDutyId(label));
+    return d?.step !== 'probe' || d.from === undefined ? null : BigInt(d.from);
 };
 /** A probe is owed until one completed (6830), and once more where its duty says so. */
 const probeOwed = (state, t) => !t.probeOut.done || probeFrom(state, t.ownPairLabel) !== null;
@@ -607,12 +616,14 @@ const nextAt = (d, backoff) => Math.min((d.lastAt ?? 0) + Math.max(0, Math.ceil(
 /** A failure (6830/6840) makes the standing duty due as soon as its
  *  backoff allows, never earlier: max(when, lastAt + backoff(attempt)). */
 const dueOnFailure = (state, d, when, backoff) => {
-    const cur = Object.hasOwn(state.duties, d.id) ? state.duties[d.id] : d;
+    if (foreignAt(state, d.id))
+        return state;
+    const cur = ownDuty(state, d.id) ?? d;
     const dueAt = cur.lastAt === undefined ? when : Math.max(when, nextAt(cur, backoff));
     return cur.dueAt === dueAt ? state : { ...state, duties: { ...state.duties, [d.id]: { ...cur, dueAt } } };
 };
 const dropDuty = (state, id) => {
-    if (!Object.hasOwn(state.duties, id))
+    if (ownDuty(state, id) === undefined)
         return state;
     const { [id]: _, ...duties } = state.duties;
     return { ...state, duties };

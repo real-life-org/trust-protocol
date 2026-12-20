@@ -60,6 +60,7 @@ import { candidatesOf, entryOf } from './state.js';
 import { tupleByRkid } from '../receive.js';
 import { ACK_TYPE } from '../ack.js';
 import { MESSAGE_TYPE } from '../message.js';
+import { isKnownDuty } from '../codec.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
 import { checkMapping, hitEntry, issueMapping, keptNames, mapping2FormOk } from '../continuity-mapping.js';
 import { checkInputOf, commit, due, plan } from './pair-register.js';
@@ -157,9 +158,9 @@ export function projected(state, bound, opts = {}) {
             take(lead(next, rel.id, head));
             // the probe of a tuple that leads now and never completed one: its duty ended when it was deactivated
             const t = tuplesByLabel(next).get(head).tuple;
-            // (a duty that sends the probe once more stands as it is)
+            // (a duty that sends the probe once more stands as it is, and so does one this library does not know)
             const standing = next.duties[probeDutyOf(head, rel.id).id];
-            if (!t.probeOut.done && standing?.from === undefined)
+            if (!t.probeOut.done && (standing === undefined || (isKnownDuty(standing) && standing.from === undefined)))
                 take({ state: next, events: [], duties: [probeDutyOf(head, rel.id)], renames: [] });
         }
     }
@@ -292,10 +293,15 @@ export function withForgotten(state, labels, when) {
  *  while a reading is owed or the register has a mapping to hand over, now or at a time it names (`dueAt`). */
 export const RECOGNITION_DUTY = 'recognition';
 const dutyOfState = (state) => (Object.hasOwn(state.duties, RECOGNITION_DUTY) ? state.duties[RECOGNITION_DUTY] : undefined);
+/** A duty of another kind or version stands under the id: it is another library's, and no writer here replaces it. */
+const foreignDuty = (state) => {
+    const d = Object.hasOwn(state.duties, RECOGNITION_DUTY) ? state.duties[RECOGNITION_DUTY] : undefined;
+    return d !== undefined && !(d.kind === RECOGNITION_DUTY && d.v === 1);
+};
 /** The state with a reading owed, due at once: written by every place that leaves a hit unissued or opens a
  *  tuple a kept probe may name. An owed reading is never taken back here; the handler ends it. */
 export function readOwed(state) {
-    if (recognitionOf(state) === null)
+    if (recognitionOf(state) === null || foreignDuty(state))
         return state;
     const cur = dutyOfState(state);
     if (cur?.read === true && cur.dueAt === undefined)
@@ -337,7 +343,7 @@ function dutyFor(state, when, read) {
 /** The state with the duty it asks for after a write of the register. A duty that stands is never removed here
  *  (only its handler ends it): where nothing is left to do it runs once more and ends. */
 export function withDuty(state, when) {
-    if (recognitionOf(state) === null)
+    if (recognitionOf(state) === null || foreignDuty(state))
         return state;
     const cur = dutyOfState(state);
     const want = dutyFor(state, when, cur?.read === true);

@@ -200,7 +200,7 @@ import { ackAlive, ackFactKey, uncheckedVersionOf } from './own/holder.js'
 import { OWN_LOG_VERSIONS } from './own-log/record.js'
 import { adoptedStands, triasOf } from './state.js'
 import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } from './state.js'
-import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, relationships, reprobes, tuplesOf as pairTuples, withUpgrade } from './trust/recognition.js'
+import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, relationships, reprobes, tuplesOf as pairTuples, withHits, withUpgrade } from './trust/recognition.js'
 import { RECOGNITION_DUTY, nextHandOver, termsFor } from './trust/recognition-wire.js'
 import { ADMISSION_BOUND, candidatesOf, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
 import { recognitionOf } from './trust/recognition-holder.js'
@@ -633,12 +633,18 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
       for (const t of Object.values(before.relationships).flatMap((r) => r.tuples)) {
         const id = `continuity:probe:${t.ownPairLabel}`
         const d = Object.hasOwn(after.duties, id) ? after.duties[id]! : undefined
-        // (a duty of a version this library does not know stands as it was, whatever it says)
-        if (d !== undefined && !isKnownDuty(d)) { if (jcs(d as never) !== jcs(before.duties[id] as never)) say(`${id}: a duty of an unknown version was written by the start`); continue }
+        // (a duty of a version this library does not know stands as it was, whatever it says: the duties rule)
+        if (d !== undefined && !isKnownDuty(d)) continue
         const from = (d as { from?: string } | undefined)?.from
         const want = again.has(t.ownPairLabel) ? (big(t.probeOut.seq) + 1n).toString() : undefined
         if (from !== want) say(`${id}: the probe goes out once more from ${from ?? 'nowhere'}, and the start names ${want ?? 'no such probe'}`)
+        // and the duty is the probe duty of that tuple in its relationship
+        const c = d as { tuple?: string, relId?: string, step?: string } | undefined
+        if (want !== undefined && from === want && (c!.step !== 'probe' || c!.tuple !== t.ownPairLabel || after.relationships[c!.relId!]?.activeHead !== t.ownPairLabel)) say(`${id}: the probe that goes out once more is not the probe duty of the head ${t.ownPairLabel}`)
       }
+      // nothing is taken on beyond that: a chained pair, or a hit of a kept probe by the rule
+      const may = withHits(up, termsFor(before, after.recognition.anchors).above).owed
+      for (const p of Object.keys(fa.owed)) if (!Object.hasOwn(may, p)) say(`the register began with the mapping over ${p} taken on, which is no chained pair and no hit`)
     }
     // the earlier rule's machine ends in this commit: no duty of its mapping stands, and none of its mappings is
     // still under way
@@ -1257,13 +1263,17 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
   // says the same while it stands
   for (const d of Object.values(after.duties)) {
     const from = (d as { from?: string }).from
-    if (d.kind !== 'continuity' || from === undefined) continue
+    if (!isKnownDuty(d) || d.kind !== 'continuity' || from === undefined) continue
     const was = Object.hasOwn(before.duties, d.id) ? before.duties[d.id] as { from?: string } : undefined
     if (was?.from === from) continue
     if (was?.from !== undefined) v.push({ invariant: 'duties', detail: `${d.id}: the first sequence of the probe that goes out once more changed` })
     else if (!(before.recognition === undefined && after.recognition !== undefined)) v.push({ invariant: 'duties', detail: `${d.id}: a probe goes out once more without the start of the register` })
   }
   for (const d of Object.values(before.duties)) {
+    // a duty this library does not know (a known kind in another version, or another kind but the register's
+    // own) is another library's: while it stands it is the record it was
+    if (!isKnownDuty(d) && !(d.kind === RECOGNITION_DUTY && d.v === 1)) { if (Object.hasOwn(after.duties, d.id) && jcs(after.duties[d.id] as never) !== jcs(d as never)) v.push({ invariant: 'duties', detail: `${d.id}: a duty this library does not know was rewritten` }); continue }
+    if (!isKnownDuty(d)) continue
     const from = (d as { from?: string }).from
     if (d.kind === 'continuity' && from !== undefined && Object.hasOwn(after.duties, d.id) && (after.duties[d.id] as { from?: string }).from === undefined) v.push({ invariant: 'duties', detail: `${d.id}: the probe that goes out once more lost its first sequence` })
   }
