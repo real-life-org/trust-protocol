@@ -25,7 +25,7 @@ import { emptyState } from './state.js';
 import { InfraError } from './results.js';
 import { RecordStoreError, recordCommitRequest } from './record-store.js';
 import { ROWS_LOCK, chunkKey, chunksOf, headOf, loadRows, parseHead } from './rows-format.js';
-import { attemptId, attemptKey, baseOf, prepareRowsWrite, writerMark } from './rows-write.js';
+import { attemptFree, attemptId, attemptKey, baseOf, prepareRowsWrite, writerMark } from './rows-write.js';
 import { RowsDamaged, attemptUnused, settleRows, settledOwn } from './rows-settle.js';
 import { WriteRefused } from './engine-persistence.js';
 const damaged = (why, cause) => new InfraError('store-damaged', `rows: ${why}`, cause === undefined ? undefined : { cause });
@@ -145,6 +145,10 @@ class Rows {
         const writer = this.#writer;
         const own = settledOwn(base, writer, this.#known);
         const settled = [...own, ...base.head.attempts.filter((a) => this.#orphaned.has(a) && !own.includes(a))];
+        // a fresh id the head already lists: another opening wrote under this writer mark. One rule for both
+        // places an id can be met (the list here, the store below): the stock is not this opening's to write on
+        if (!attemptFree(base, id))
+            throw damaged(`the fresh attempt ${id} is listed on the stock already`);
         // the request first (no store call): a request over capacity is refused before the store is asked anything
         const prepared = await prepareRowsWrite({ records, base, encoded, codec: next.codec, commitSeq: next.commitSeq, attempt: id, settled, subtle: this.#subtle });
         if (!prepared.ok) {
