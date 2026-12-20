@@ -479,6 +479,8 @@ const dutyRunnable = (d, h, state, when) => {
     return typeof awaits !== 'string' || (h.awaitHolds?.(state, d) ?? false);
 };
 const isHalt = (r) => r?.halt === true;
+/** Whether two states are the same object in every member but those named. */
+const sameBut = (a, b, but) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => but.includes(k) || a[k] === b[k]);
 const actResult = (r) => {
     if (isHalt(r))
         throw new Error('engine: an act does not halt');
@@ -508,6 +510,8 @@ class HolderEngine {
     #released;
     #retain;
     #accepted;
+    #alive;
+    #heeds;
     #changed;
     #elsewhere;
     #deadlines;
@@ -622,6 +626,8 @@ class HolderEngine {
         const released = [];
         const retain = [];
         const accepted = [];
+        const alive = [];
+        const heeds = [];
         const changed = [];
         let elsewhere = null;
         const deadlines = [];
@@ -736,6 +742,14 @@ class HolderEngine {
                     throw new TypeError(`accepted (module ${m.name}) must be a function`);
                 accepted.push(m.accepted);
             }
+            if (m.alive !== undefined) {
+                if (typeof m.alive !== 'function')
+                    throw new TypeError(`alive (module ${m.name}) must be a function`);
+                alive.push(m.alive);
+                if (m.heedsAlive !== undefined && typeof m.heedsAlive !== 'function')
+                    throw new TypeError(`heedsAlive (module ${m.name}) must be a function`);
+                heeds.push(m.heedsAlive ?? (() => true));
+            }
         }
         this.#commands = commands;
         for (const name of Object.keys(this.#gate?.defs ?? {})) {
@@ -753,6 +767,8 @@ class HolderEngine {
         this.#deadlines = Object.freeze(deadlines);
         this.#retain = Object.freeze(retain);
         this.#accepted = Object.freeze(accepted);
+        this.#alive = Object.freeze(alive);
+        this.#heeds = Object.freeze(heeds);
         this.#changed = Object.freeze(changed);
         this.#elsewhere = elsewhere;
         this.#builtins = Object.freeze({ tick: this.#tickDef(), resume: this.#resumeDef(), report: this.#reportDef(), receive: this.#receiveDef() });
@@ -1648,16 +1664,31 @@ class HolderEngine {
         const tasks = () => this.#tasks;
         const acks = () => this.#acks;
         const acceptedHooks = () => this.#accepted;
+        const aliveHooks = () => this.#alive;
+        const heeds = () => this.#heeds;
         const policy = () => this.#policy;
         const elsewhere = () => this.#elsewhere;
         return {
             human: false,
-            prepare: (ctx, env) => prepareReceive(ctx, env, tasks(), elsewhere() ? (s, ref) => elsewhere().admits(s, ref) : null),
+            prepare: (ctx, env) => prepareReceive(ctx, env, tasks(), elsewhere() ? (s, ref) => elsewhere().admits(s, ref) : null, (s) => heeds().some((f) => f(s))),
             apply(state, prepared, _env, when) {
                 const plan = prepared.value;
                 const cached = (ack) => ({ ack, expiresAt: Math.min(when + policy().retentionMs, Number.MAX_SAFE_INTEGER) });
                 switch (plan.kind) {
-                    case 'failed': return { halt: true, detail: plan.result };
+                    case 'failed': {
+                        if (plan.alive === undefined)
+                            return { halt: true, detail: plan.result };
+                        // refused, and a sign of life: what the modules write of it commits beside the refusal
+                        let next = state;
+                        for (const hook of aliveHooks()) {
+                            next = hook(next, plan.alive, when);
+                            // a refusal takes nothing of the document: what a sign of life may write is the recognition
+                            // register, the duty that follows from it, and the mark on the arrival tuple, nothing else
+                            if (!sameBut(next, state, ['recognition', 'duties', 'relationships']))
+                                throw new Error('engine: an alive hook wrote more than the register, the duties and the relationships');
+                        }
+                        return next === state ? { halt: true, detail: plan.result } : { state: next, detail: plan.result };
+                    }
                     case 'duplicate': {
                         // the stored ack, byte-identical; a terminal document has none
                         // (its outbound attempt is one past the schedule's, which it does not move)
@@ -1686,8 +1717,9 @@ class HolderEngine {
                             let next = kept.state;
                             if (next.effects !== state.effects || next.outbox !== state.outbox)
                                 throw new Error('engine: keeping an acknowledgement wrote the effect cache or the outbox');
+                            const took = kept.state !== state;
                             for (const hook of acceptedHooks()) {
-                                next = hook(next, plan.doc, plan.arrival);
+                                next = hook(next, plan.doc, plan.arrival, took);
                                 if (next.effects !== state.effects)
                                     throw new Error('engine: an accepted hook wrote the effect cache');
                             }
@@ -1708,8 +1740,9 @@ class HolderEngine {
                         }
                         // a verified ack is an accepted document of its issuer too: the
                         // modules' accepted hooks, in the same transaction
+                        const took = m.event !== null || next.outbox !== m.outbox || !sameBut(next, state, ['outbox']);
                         for (const hook of acceptedHooks()) {
-                            next = hook(next, plan.doc, plan.arrival);
+                            next = hook(next, plan.doc, plan.arrival, took);
                             if (next.effects !== state.effects)
                                 throw new Error('engine: an accepted hook wrote the effect cache');
                         }
@@ -1740,8 +1773,9 @@ class HolderEngine {
                             throw new Error(`engine: the handler of ${plan.type} wrote the effect cache; the core writes it`);
                         // the modules' accepted hooks, in the same transaction
                         let after = r.state;
+                        const took = r.state !== state;
                         for (const hook of acceptedHooks()) {
-                            after = hook(after, plan.doc, plan.arrival);
+                            after = hook(after, plan.doc, plan.arrival, took);
                             if (after.effects !== state.effects)
                                 throw new Error('engine: an accepted hook wrote the effect cache');
                         }
@@ -2025,8 +2059,9 @@ class HolderEngine {
                 return r.detail;
             if (!r.ok)
                 throw new Error('engine: receive does not refuse');
+            // a latch committed, or a sign of life beside a refusal: the refusal, and the time to come back where the commit set one
             if (r.detail?.disposition === 'failed')
-                return r.detail; // a latch committed
+                return { ...r.detail, ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}) };
             const d = r.detail;
             if (d.disposition === 'discarded')
                 return { disposition: 'discarded', digest: d.digest, type: d.type, reason: d.reason, ...(d.ref !== undefined ? { ref: d.ref } : {}) };

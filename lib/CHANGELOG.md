@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- A document refused because its arrival tuple no longer leads is a sign of life all the same, where its handler
+  proves it the counterpart's (trust-protocol#271, step 4b-3c c-1b; a holder that keeps the recognition register).
+  Two sides can lead different tuples of one relationship for a while, and then each refuses what the other sends
+  (RLTP-TRU-6240): with both pairs at rest, nothing would wake either. The refusal stands: no acknowledgement, no
+  cache entry, nothing of the document is taken. `TaskHandler.evidence` proves the document alone and says how
+  fresh it is by what its proof covers: a message by the time it was sent, a probe by its sequence, which the tuple
+  closes (`probeIn.lowerBound`) so that no further chunk of it counts. `HolderModule.alive` takes the sign of life
+  in the transaction of the refusal, and the refused result names the time to come back (`nextDueAt`). It may
+  write the recognition register, the duties and the relationships and nothing else; where no module heeds a sign
+  of life on the state (`heedsAlive`: a holder without the register), the refused document is not proven at all.
+- The freshness of a sign of life no longer reads a document's `issuedAt`, which the MAC of a body does not cover:
+  a message taken counts by its `sentAt`, an acknowledgement by its `issuedAt` (its proof covers the document), and
+  every other type counts where its handler took something new (`accepted` is told so: a handler may take the same
+  document again after its cache entry went and change nothing, as the profile of the revision held, and that is
+  no sign of life a second time).
+
 - Internal: a private test format of a holder state in a `RecordStore` (`src/rows-format.ts`: the canonical text in
   chunks, a strict head, versioned loading against prepared stocks); nothing in the library uses it yet.
 - Internal: the write request of that test format (`src/rows-write.ts`: one `write` with the changed chunks, an attempt
