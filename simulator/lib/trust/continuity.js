@@ -411,7 +411,8 @@ export function openTuple(state, i, rkid, when) {
     if (tupleByLabel(state, i.ownPairLabel))
         throw new Error(`${NEW_TUPLE}: label ${i.ownPairLabel} is in use`);
     const heads = state.entryOrder.heads;
-    const priorCandidates = Object.values(state.relationships)
+    // (the prior candidates of the earlier rule's flow; a holder that keeps the recognition register writes none)
+    const priorCandidates = recognitionOf(state) !== null ? [] : Object.values(state.relationships)
         .filter((r) => liveRel(r))
         .sort((a, b) => (heads.indexOf(a.id) - heads.indexOf(b.id)) || cmp(a.id, b.id))
         .map((r) => activeTuple(r))
@@ -421,7 +422,7 @@ export function openTuple(state, i, rkid, when) {
     // that is the list of the earlier rule's flow, which does not run on it, and its probe names the candidates
     const { candidates: _, ...tuple } = emptyTuple({
         ownPairLabel: i.ownPairLabel, counterpartAnchor: i.counterpartAnchor, counterpartKeyAgreement: i.counterpartKeyAgreement, rkid,
-        entryId: i.contactId, priorCandidates: recognitionOf(state) === null ? priorCandidates : [],
+        entryId: i.contactId, priorCandidates,
     });
     const rel = {
         id: i.relId, contactId: i.contactId, tuples: [tuple], activeHead: i.ownPairLabel, earliestAnchor: null, links: [], bindings: {},

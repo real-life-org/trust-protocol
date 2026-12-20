@@ -39,7 +39,7 @@
 //               a hit; a sign of life wakes it for one sending (R14)
 
 /** Two tuples, the lower name first, joined by '+' (a pair label holds none). */
-import { candidatesAt, namedAt } from './openings.js'
+import { anyNamedAt, candidatesAt, namedAt } from './openings.js'
 import type { Openings } from './openings.js'
 export type Pair = string
 export const pairOf = (x: string, y: string): Pair => (x < y ? `${x}+${y}` : `${y}+${x}`)
@@ -90,10 +90,13 @@ export function unionFacts (a: RecognitionFacts, b: RecognitionFacts): Recogniti
     for (const k of sorted([...Object.keys(x), ...Object.keys(y)])) out[k] = sorted([...(x[k] ?? []), ...(y[k] ?? [])])
     return out
   }
+  const listed = (f: RecognitionFacts): Record<string, string[]> => Object.fromEntries(sorted([...f.tuples, ...Object.keys(f.candidates)]).map((t) => [t, candidatesIn(f, t)]))
   const chained: Record<Pair, string> = {}
   for (const k of sorted([...Object.keys(a.chained), ...Object.keys(b.chained)])) chained[k] = sorted([a.chained[k], b.chained[k]].filter((t): t is string => t !== undefined))[0]!
   return {
-    tuples: sorted([...a.tuples, ...b.tuples]), candidates: lists(a.candidates, b.candidates), probes: lists(a.probes, b.probes),
+    // (each side's candidates as its own facts say them: a list where a tuple has one, else by that side's
+    // openings, which mean nothing on the other side. The union holds lists and no openings)
+    tuples: sorted([...a.tuples, ...b.tuples]), candidates: lists(listed(a), listed(b)), probes: lists(a.probes, b.probes),
     united: sorted([...a.united, ...b.united]), owed: lists(a.owed, b.owed), acknowledged: sorted([...a.acknowledged, ...b.acknowledged]),
     chained, chainHeads: sorted([...a.chainHeads, ...b.chainHeads]), gone: sorted([...a.gone, ...b.gone]),
   }
@@ -235,7 +238,7 @@ export function withUpgrade (f: RecognitionFacts, found: Readonly<Record<Pair, s
  *  gone without a kept probe of the counterpart that were opened with a
  *  candidate (RECOGNITION.md, "An upgrade sends the probe once more"). */
 export const reprobes = (f: RecognitionFacts, above: Above): string[] =>
-  heads(f, above).filter((h) => !f.gone.includes(h) && !Object.hasOwn(f.probes, h) && candidatesIn(f, h).length > 0)
+  heads(f, above).filter((h) => !f.gone.includes(h) && !Object.hasOwn(f.probes, h) && (Object.hasOwn(f.candidates, h) ? f.candidates[h]!.length > 0 : f.openings !== undefined && anyNamedAt(f.openings, h)))
 
 // ── what rests (R14) ───────────────────────────────────────────────────
 

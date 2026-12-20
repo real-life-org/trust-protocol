@@ -384,8 +384,9 @@ function openingsTransition (v: Violation[], before: Readonly<HolderState>, afte
   if (oa.count < ob.count) say(`the count fell from ${ob.count} to ${oa.count}`)
   for (const [l, b] of Object.entries(ob.led)) {
     if (!Object.hasOwn(oa.led, l)) { say(`the entry of ${l} left`); continue }
-    const a = oa.led[l]!, fixed = b.filter((x) => x < ob.count)
-    if (a[0] !== b[0] || fixed.some((x, i) => a[i] !== x)) say(`${l}: its bounds before the count ${ob.count} changed, ${jcs(b)} to ${jcs(a)}`)
+    // the bounds below the count that stood, on both sides: none of them changes, and none is added among them
+    const a = oa.led[l]!, past = (xs: readonly number[]): number[] => xs.filter((x) => x < ob.count)
+    if (a[0] !== b[0] || jcs(past(a)) !== jcs(past(b))) say(`${l}: its bounds before the count ${ob.count} changed, ${jcs(b)} to ${jcs(a)}`)
   }
   const fresh = Object.keys(oa.led).filter((l) => !Object.hasOwn(ob.led, l))
   if (oa.count - ob.count !== fresh.length) say(`${fresh.length} tuples were opened and the count rose by ${oa.count - ob.count}`)
@@ -393,6 +394,9 @@ function openingsTransition (v: Violation[], before: Readonly<HolderState>, afte
   const heads = Object.values(before.relationships).flatMap((r) => r.tuples.filter((t) => !t.deactivated).map((t) => t.ownPairLabel)).sort(cmp)
   const opened = Object.values(after.relationships).flatMap((r) => r.tuples).filter((t) => !was.has(t.ownPairLabel))
   if (opened.length > 1) say(`${opened.length} tuples were opened in one commit`)
+  // an entry new in the commit is that of a tuple opened in it, under the number that follows
+  if (jcs(fresh.slice().sort(cmp)) !== jcs(opened.map((t) => t.ownPairLabel).sort(cmp))) say(`the entries ${jcs(fresh)} are new, the tuples opened are ${jcs(opened.map((t) => t.ownPairLabel))}`)
+  for (const l of fresh) if (oa.led[l]![0] !== ob.count + 1) say(`${l}: opened under the number ${oa.led[l]![0]}, the next was ${ob.count + 1}`)
   for (const t of opened) {
     const named = candidatesOf(after, t)
     if (jcs(named) !== jcs(heads)) say(`${t.ownPairLabel}: opened with the candidates ${jcs(named)}, the tuples that led before were ${jcs(heads)}`)

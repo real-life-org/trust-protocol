@@ -126,8 +126,10 @@ export function stateBuilder (opts: { at?: Millis } = {}): StateBuilder {
     duty (d) { s.duties[d.id] = structuredClone(d); return b },
     with (fn) { fn(s); return b },
     build () {
-      // who leads, as the relationships built say it
-      for (const r of Object.values(s.relationships)) for (const t of r.tuples) if (t.deactivated && s.openings.led[t.ownPairLabel]!.length === 1) s.openings.led[t.ownPairLabel]!.push(s.openings.led[t.ownPairLabel]![0]!)
+      // who leads, as the relationships built say it: a tuple that is deactivated, or that a later call for the
+      // same relationship replaced, has a closed stretch
+      const leading = new Set(Object.values(s.relationships).flatMap((r) => r.tuples.filter((t) => !t.deactivated).map((t) => t.ownPairLabel)))
+      for (const [l, b] of Object.entries(s.openings.led)) if (!leading.has(l) && b.length === 1) b.push(b[0]!)
       return JSON.parse(encodeState(s)) as HolderState
     },
   }

@@ -40,7 +40,7 @@
 //               where it is united or chained, lapsed where it only ever had
 //               a hit; a sign of life wakes it for one sending (R14)
 /** Two tuples, the lower name first, joined by '+' (a pair label holds none). */
-import { candidatesAt, namedAt } from './openings.js';
+import { anyNamedAt, candidatesAt, namedAt } from './openings.js';
 export const pairOf = (x, y) => (x < y ? `${x}+${y}` : `${y}+${x}`);
 export const tuplesOf = (p) => { const i = p.indexOf('+'); return [p.slice(0, i), p.slice(i + 1)]; };
 export const noFacts = () => ({ tuples: [], candidates: {}, probes: {}, united: [], owed: {}, acknowledged: [], chained: {}, chainHeads: [], gone: [] });
@@ -56,11 +56,14 @@ export function unionFacts(a, b) {
             out[k] = sorted([...(x[k] ?? []), ...(y[k] ?? [])]);
         return out;
     };
+    const listed = (f) => Object.fromEntries(sorted([...f.tuples, ...Object.keys(f.candidates)]).map((t) => [t, candidatesIn(f, t)]));
     const chained = {};
     for (const k of sorted([...Object.keys(a.chained), ...Object.keys(b.chained)]))
         chained[k] = sorted([a.chained[k], b.chained[k]].filter((t) => t !== undefined))[0];
     return {
-        tuples: sorted([...a.tuples, ...b.tuples]), candidates: lists(a.candidates, b.candidates), probes: lists(a.probes, b.probes),
+        // (each side's candidates as its own facts say them: a list where a tuple has one, else by that side's
+        // openings, which mean nothing on the other side. The union holds lists and no openings)
+        tuples: sorted([...a.tuples, ...b.tuples]), candidates: lists(listed(a), listed(b)), probes: lists(a.probes, b.probes),
         united: sorted([...a.united, ...b.united]), owed: lists(a.owed, b.owed), acknowledged: sorted([...a.acknowledged, ...b.acknowledged]),
         chained, chainHeads: sorted([...a.chainHeads, ...b.chainHeads]), gone: sorted([...a.gone, ...b.gone]),
     };
@@ -193,7 +196,7 @@ export function withUpgrade(f, found = {}) {
 /** After the upgrade: the heads whose probe goes out once more, those not
  *  gone without a kept probe of the counterpart that were opened with a
  *  candidate (RECOGNITION.md, "An upgrade sends the probe once more"). */
-export const reprobes = (f, above) => heads(f, above).filter((h) => !f.gone.includes(h) && !Object.hasOwn(f.probes, h) && candidatesIn(f, h).length > 0);
+export const reprobes = (f, above) => heads(f, above).filter((h) => !f.gone.includes(h) && !Object.hasOwn(f.probes, h) && (Object.hasOwn(f.candidates, h) ? f.candidates[h].length > 0 : f.openings !== undefined && anyNamedAt(f.openings, h)));
 export const noRest = () => ({ dormant: [], lapsed: [], awake: [] });
 const without = (xs, p) => xs.filter((x) => x !== p);
 /** Whether `pair` rests and no sign of life woke it: it is not sent. */

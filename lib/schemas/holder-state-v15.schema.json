@@ -728,7 +728,8 @@
       "properties": {
         "count": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 9007199254740991
         },
         "led": {
           "type": "object",
@@ -736,7 +737,8 @@
             "type": "array",
             "items": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 9007199254740991
             },
             "minItems": 1
           }

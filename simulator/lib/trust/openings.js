@@ -73,6 +73,16 @@ export function namedAt(o, tuple, named) {
     const n = openedAs(o, tuple);
     return n !== null && tuple !== named && own(o.led, named) && ledAt(o.led[named], n - 1);
 }
+/** Whether `tuple` has a candidate at all by the openings (read without building the list). */
+export function anyNamedAt(o, tuple) {
+    const n = openedAs(o, tuple);
+    if (n === null)
+        return false;
+    for (const l of Object.keys(o.led))
+        if (l !== tuple && ledAt(o.led[l], n - 1))
+            return true;
+    return false;
+}
 /** The candidates of `tuple` by the openings: every label that led when it was opened, sorted. */
 export function candidatesAt(o, tuple) {
     const n = openedAs(o, tuple);

@@ -142,6 +142,9 @@ export function sampleState (): HolderState {
   s.prompts = {
     'p-invite': { id: 'p-invite', kind: 'group-invite', contactId: 'c-alice', groupId: 'g-garden', openedAt: T + 20_000, expiresAt: T + 86_400_000 },
   }
+  // the openings, as a migration counts the tuples it finds: a number each, a stretch that is open where it leads
+  const all = Object.values(s.relationships).flatMap((r) => r.tuples).sort((a, b) => (a.ownPairLabel < b.ownPairLabel ? -1 : 1))
+  s.openings = { count: all.length, led: Object.fromEntries(all.map((t, i) => [t.ownPairLabel, t.deactivated ? [i + 1, i + 1] : [i + 1]])) }
   return s
 }
 

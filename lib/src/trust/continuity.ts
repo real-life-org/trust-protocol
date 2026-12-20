@@ -437,7 +437,8 @@ export function openTuple (state: Readonly<HolderState>, i: NewTupleInput, rkid:
   if (Object.hasOwn(state.contacts, i.contactId) || Object.values(state.contacts).some((c) => c.aliases.includes(i.contactId))) throw new Error(`${NEW_TUPLE}: contact ${i.contactId} exists`)
   if (tupleByLabel(state, i.ownPairLabel)) throw new Error(`${NEW_TUPLE}: label ${i.ownPairLabel} is in use`)
   const heads = state.entryOrder.heads
-  const priorCandidates: TupleRef[] = Object.values(state.relationships)
+  // (the prior candidates of the earlier rule's flow; a holder that keeps the recognition register writes none)
+  const priorCandidates: TupleRef[] = recognitionOf(state) !== null ? [] : Object.values(state.relationships)
     .filter((r) => liveRel(r))
     .sort((a, b) => (heads.indexOf(a.id) - heads.indexOf(b.id)) || cmp(a.id, b.id))
     .map((r) => activeTuple(r)!)
@@ -447,7 +448,7 @@ export function openTuple (state: Readonly<HolderState>, i: NewTupleInput, rkid:
   // that is the list of the earlier rule's flow, which does not run on it, and its probe names the candidates
   const { candidates: _, ...tuple } = emptyTuple({
     ownPairLabel: i.ownPairLabel, counterpartAnchor: i.counterpartAnchor, counterpartKeyAgreement: i.counterpartKeyAgreement, rkid,
-    entryId: i.contactId, priorCandidates: recognitionOf(state) === null ? priorCandidates : [],
+    entryId: i.contactId, priorCandidates,
   })
   const rel: Relationship = {
     id: i.relId, contactId: i.contactId, tuples: [tuple], activeHead: i.ownPairLabel, earliestAnchor: null, links: [], bindings: {},
