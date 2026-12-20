@@ -39,6 +39,8 @@
 //               a hit; a sign of life wakes it for one sending (R14)
 
 /** Two tuples, the lower name first, joined by '+' (a pair label holds none). */
+import { candidatesAt, namedAt } from './openings.js'
+import type { Openings } from './openings.js'
 export type Pair = string
 export const pairOf = (x: string, y: string): Pair => (x < y ? `${x}+${y}` : `${y}+${x}`)
 export const tuplesOf = (p: Pair): [string, string] => { const i = p.indexOf('+'); return [p.slice(0, i), p.slice(i + 1)] }
@@ -47,8 +49,12 @@ export const tuplesOf = (p: Pair): [string, string] => { const i = p.indexOf('+'
 export interface RecognitionFacts {
   /** the tuples held */
   tuples: readonly string[]
-  /** per tuple the person opened: the heads its opening holder held then (R1) */
+  /** per tuple the person opened: the heads its opening holder held then (R1). A tuple without a list here has
+   *  its candidates by `openings` */
   candidates: Readonly<Record<string, readonly string[]>>
+  /** the holder's openings (trust/openings.ts): what the candidates of a tuple without a list follow from. A
+   *  view the holder lays over the facts it keeps; no fact of the register, never stored with it */
+  openings?: Readonly<Openings>
   /** per tuple on which the counterpart's probe is kept: the tuples it lists (R2, R5) */
   probes: Readonly<Record<string, readonly string[]>>
   /** pairs united: the counterpart's mapping over them verified (R6) */
@@ -127,9 +133,16 @@ export const heads = (f: RecognitionFacts, above: Above): string[] => {
   }))
 }
 
+/** Whether `named` was a candidate of `tuple` (R1): by the list the tuple has, else by the openings. */
+export const namedBy = (f: RecognitionFacts, tuple: string, named: string): boolean =>
+  (Object.hasOwn(f.candidates, tuple) ? f.candidates[tuple]!.includes(named) : f.openings !== undefined && namedAt(f.openings, tuple, named))
+
+/** The candidates of `tuple` (R1), a sorted set: the list it has, else the tuples that led when it was opened. */
+export const candidatesIn = (f: RecognitionFacts, tuple: string): string[] =>
+  (Object.hasOwn(f.candidates, tuple) ? [...f.candidates[tuple]!] : f.openings !== undefined ? candidatesAt(f.openings, tuple) : [])
+
 /** R3: one was a candidate of the other, either way round. */
-export const admitted = (f: RecognitionFacts, x: string, y: string): boolean =>
-  (f.candidates[x] ?? []).includes(y) || (f.candidates[y] ?? []).includes(x)
+export const admitted = (f: RecognitionFacts, x: string, y: string): boolean => namedBy(f, x, y) || namedBy(f, y, x)
 
 /** R10: `named`, listed in the probe on `t`, is a head now (`now`: the
  *  heads of these facts) and a proven pair, united and acknowledged, joins
@@ -138,7 +151,8 @@ export const admitted = (f: RecognitionFacts, x: string, y: string): boolean =>
  *  pair proves nothing until both its facts stand. */
 export const provenHead = (f: RecognitionFacts, now: readonly string[], t: string, named: string): boolean =>
   now.includes(named) &&
-  (f.candidates[t] ?? []).some((c) => f.united.includes(pairOf(c, named)) && f.acknowledged.includes(pairOf(c, named)))
+  // (read from the proven pairs with `named`, not from the list of candidates: that one grows with the contacts)
+  f.united.some((p) => { const [x, y] = tuplesOf(p); return (x === named || y === named) && f.acknowledged.includes(p) && namedBy(f, t, x === named ? y : x) })
 
 /** The tuple the person sends its mapping over `pair` on: the lowest of
  *  those named for it (one sending per pair, whoever of its holders
@@ -221,7 +235,7 @@ export function withUpgrade (f: RecognitionFacts, found: Readonly<Record<Pair, s
  *  gone without a kept probe of the counterpart that were opened with a
  *  candidate (RECOGNITION.md, "An upgrade sends the probe once more"). */
 export const reprobes = (f: RecognitionFacts, above: Above): string[] =>
-  heads(f, above).filter((h) => !f.gone.includes(h) && !Object.hasOwn(f.probes, h) && (f.candidates[h] ?? []).length > 0)
+  heads(f, above).filter((h) => !f.gone.includes(h) && !Object.hasOwn(f.probes, h) && candidatesIn(f, h).length > 0)
 
 // ── what rests (R14) ───────────────────────────────────────────────────
 

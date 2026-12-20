@@ -39,6 +39,8 @@
 //   dormant, lapsed  a pair still owed when the time passed rests: dormant
 //               where it is united or chained, lapsed where it only ever had
 //               a hit; a sign of life wakes it for one sending (R14)
+/** Two tuples, the lower name first, joined by '+' (a pair label holds none). */
+import { candidatesAt, namedAt } from './openings.js';
 export const pairOf = (x, y) => (x < y ? `${x}+${y}` : `${y}+${x}`);
 export const tuplesOf = (p) => { const i = p.indexOf('+'); return [p.slice(0, i), p.slice(i + 1)]; };
 export const noFacts = () => ({ tuples: [], candidates: {}, probes: {}, united: [], owed: {}, acknowledged: [], chained: {}, chainHeads: [], gone: [] });
@@ -96,15 +98,20 @@ export const heads = (f, above) => {
         return ends.length ? top(ends) : g.find((t) => f.chainHeads.includes(t)) ?? top(g);
     }));
 };
+/** Whether `named` was a candidate of `tuple` (R1): by the list the tuple has, else by the openings. */
+export const namedBy = (f, tuple, named) => (Object.hasOwn(f.candidates, tuple) ? f.candidates[tuple].includes(named) : f.openings !== undefined && namedAt(f.openings, tuple, named));
+/** The candidates of `tuple` (R1), a sorted set: the list it has, else the tuples that led when it was opened. */
+export const candidatesIn = (f, tuple) => (Object.hasOwn(f.candidates, tuple) ? [...f.candidates[tuple]] : f.openings !== undefined ? candidatesAt(f.openings, tuple) : []);
 /** R3: one was a candidate of the other, either way round. */
-export const admitted = (f, x, y) => (f.candidates[x] ?? []).includes(y) || (f.candidates[y] ?? []).includes(x);
+export const admitted = (f, x, y) => namedBy(f, x, y) || namedBy(f, y, x);
 /** R10: `named`, listed in the probe on `t`, is a head now (`now`: the
  *  heads of these facts) and a proven pair, united and acknowledged, joins
  *  it directly to one of the own candidates of `t`. A tuple that is no head
  *  never hits this way: the key of a replaced tuple opens nothing; a chained
  *  pair proves nothing until both its facts stand. */
 export const provenHead = (f, now, t, named) => now.includes(named) &&
-    (f.candidates[t] ?? []).some((c) => f.united.includes(pairOf(c, named)) && f.acknowledged.includes(pairOf(c, named)));
+    // (read from the proven pairs with `named`, not from the list of candidates: that one grows with the contacts)
+    f.united.some((p) => { const [x, y] = tuplesOf(p); return (x === named || y === named) && f.acknowledged.includes(p) && namedBy(f, t, x === named ? y : x); });
 /** The tuple the person sends its mapping over `pair` on: the lowest of
  *  those named for it (one sending per pair, whoever of its holders
  *  sends); undefined where the pair is not taken on. */
@@ -186,7 +193,7 @@ export function withUpgrade(f, found = {}) {
 /** After the upgrade: the heads whose probe goes out once more, those not
  *  gone without a kept probe of the counterpart that were opened with a
  *  candidate (RECOGNITION.md, "An upgrade sends the probe once more"). */
-export const reprobes = (f, above) => heads(f, above).filter((h) => !f.gone.includes(h) && !Object.hasOwn(f.probes, h) && (f.candidates[h] ?? []).length > 0);
+export const reprobes = (f, above) => heads(f, above).filter((h) => !f.gone.includes(h) && !Object.hasOwn(f.probes, h) && candidatesIn(f, h).length > 0);
 export const noRest = () => ({ dormant: [], lapsed: [], awake: [] });
 const without = (xs, p) => xs.filter((x) => x !== p);
 /** Whether `pair` rests and no sign of life woke it: it is not sent. */

@@ -1098,7 +1098,14 @@ A holder's state is pure JSON under a codec version. The Store port takes
 the state as opaque JSON and gives it back; the library decodes it
 (`decodeState`), the adapter never migrates.
 
-- **Codec 14** is the format this library writes: codec 13, and the
+- **Codec 15** is the format this library writes: codec 14, and the
+  holder's openings (`openings`, `trust/openings.ts`): which tuples led
+  its relationships, counted in openings. A tuple opened from codec 15 on
+  keeps no list of candidates; they follow from the openings, and the
+  recognition register keeps none for it either. Codec 14 is read through
+  a migration that gives every tuple held a number and a stretch and
+  leaves the lists as they are.
+- **Codec 14**: codec 13, and the
   stock holds records of `x-own-log/0.2` beside 0.1 under their ids; what
   it keeps unchecked under `raw:` is, as in codec 13, a piece of another
   version than 0.1, whether or not this library reads it (the next

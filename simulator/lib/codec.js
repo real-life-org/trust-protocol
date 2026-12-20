@@ -78,7 +78,7 @@ import { OWN_LOG } from './own-log/record.js';
 import { serviceViolations } from './login/state.js';
 import { pairOf, tuplesOf } from './trust/recognition.js';
 /** The codec this library writes. */
-export const CODEC = 14;
+export const CODEC = 15;
 /**
  * Migrations keyed by the codec they read: MIGRATIONS[n] maps a valid
  * codec-n state to a codec-(n+1) state. Pure, never async, never keys.
@@ -94,7 +94,9 @@ export const CODEC = 14;
  * 10 → 11 is the version alone: codec 11 only adds an optional field.
  * 11 → 12 is the version alone: codec 12 only adds an optional field.
  * 12 → 13 adds the empty stock of the own devices (`own`).
- * 13 → 14 is the version alone: codec 14 only widens what the stock and the journal may hold.
+ * 13 → 14 sets the version and gives every pair record of the recognition register `sign`: codec 14 only widens what the stock and the journal may hold.
+ * 14 → 15 adds the holder's openings (trust/openings.ts): every tuple held gets a number, and a stretch that is
+ * open where it leads; the candidates a tuple keeps stay as the list they are.
  */
 export const MIGRATIONS = Object.freeze({
     3: (state) => ({ ...state, codec: 4 }),
@@ -134,6 +136,15 @@ export const MIGRATIONS = Object.freeze({
         codec: 14,
         ...(state.recognition === undefined ? {} : { recognition: { ...state.recognition, register: { ...state.recognition.register, pairs: Object.fromEntries(Object.entries(state.recognition.register.pairs).map(([p, r]) => [p, { ...r, sign: null }])) } } }),
     }),
+    // codec 15: the holder's openings. A tuple found here was opened before them: it keeps its candidates as the
+    // list it has, gets a number (in the order of the labels: the order says nothing about when it was opened), and
+    // its stretch says what it is now, so that a tuple opened later reads it right
+    14: (state) => {
+        const tuples = Object.values(state.relationships).flatMap((r) => r.tuples).sort((a, b) => (a.ownPairLabel < b.ownPairLabel ? -1 : a.ownPairLabel > b.ownPairLabel ? 1 : 0));
+        const led = {};
+        tuples.forEach((t, i) => { Object.defineProperty(led, t.ownPairLabel, { value: t.deactivated ? [i + 1, i + 1] : [i + 1], enumerable: true, writable: true, configurable: true }); });
+        return { ...state, codec: 15, openings: { count: tuples.length, led } };
+    },
     // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
     8: (state) => {
         // the labels of the held tuples by counterpart anchor, built once
@@ -317,7 +328,7 @@ const tupleOf = (n) => {
 const tupleShape = (n) => obj({
     ownPairLabel: str, counterpartAnchor: str, counterpartKeyAgreement: str, rkid: str, entryId: str,
     priorCandidates: arr(obj({ ownPairLabel: str, counterpartAnchor: str }, { replaces: arr(str) })),
-    ...(n >= 9 ? { candidates: sortedSet } : {}),
+    ...(n >= 9 && n < 15 ? { candidates: sortedSet } : {}),
     starOut, starIn, groupStarOut, groupStarIn,
     probeOut: obj({ seq: dec, inflight: rec(obj({ digests: arr(str), acked: arr(str) })), done: bool }),
     probeIn: obj({ hwm: dec, lowerBound: dec, assembly: nullable(assembly), ...(n >= 9 ? { kept: nullable(obj({ probe: dec, blinded: sortedSet, at: millis })) } : {}) }),
@@ -328,7 +339,9 @@ const tupleShape = (n) => obj({
     profileOut: obj({ rev: dec }),
     profileIn: obj({ rev: dec, body: json, verifiedSeq: dec }),
     deactivated: bool,
-});
+    // codec 15: only a tuple opened before it keeps its candidates as a list; those of a later one follow from
+    // the holder's openings
+}, n >= 15 ? { candidates: sortedSet } : {});
 const relationshipOf = (n) => obj({
     id: str, contactId: str, tuples: arr(tupleOf(n)), activeHead: str, earliestAnchor: nullable(str),
     links: arr(obj({ prev: str, next: str })), bindings: rec(set(str)), heldCounterpartHead: nullable(str),
@@ -661,7 +674,13 @@ const recognition = (n) => (x, p) => {
         if (ks.length !== tuples.length || ks.some((k, i) => k !== tuples[i]))
             fail(at, RG + 'exactly the keys of facts.tuples expected');
     };
-    keysOfTuples(f.candidates, `${fp}.candidates`);
+    // codec 15: a tuple opened since has no list (its candidates follow from the holder's openings); before it
+    // every tuple has one
+    if (n >= 15)
+        Object.keys(f.candidates).forEach((t) => { if (!known.has(t))
+            fail(`${fp}.candidates.${t}`, RG + 'a tuple of facts.tuples expected'); });
+    else
+        keysOfTuples(f.candidates, `${fp}.candidates`);
     // the own anchor of a tuple is written by the first step that has its keys: a tuple may have none yet
     for (const t of Object.keys(anchors))
         if (!known.has(t))
@@ -678,8 +697,8 @@ const recognition = (n) => (x, p) => {
         if (a === b || !known.has(a) || !known.has(b) || pairOf(a, b) !== q)
             fail(at, RG + 'a pair of two different tuples of facts.tuples in canonical order expected');
     };
-    for (const t of tuples)
-        other(t, f.candidates[t], `${fp}.candidates.${t}`);
+    for (const [t, xs] of Object.entries(f.candidates))
+        other(t, xs, `${fp}.candidates.${t}`);
     for (const [t, xs] of Object.entries(f.probes)) {
         held(t, `${fp}.probes.${t}`);
         other(t, xs, `${fp}.probes.${t}`);
@@ -763,6 +782,9 @@ const codecShape = (n) => obj({
     contacts: keyed(contactOf(n), 'id'),
     relationships: keyed(relationshipOf(n), 'id'),
     entryOrder: obj({ nextPos: dec, heads: set(str) }),
+    // codec 15: the openings (trust/openings.ts); what they say against the relationships the invariants hold
+    ...(n >= 15 ? { openings: obj({ count: natural, led: rec((x, p) => { arr(positive)(x, p); if (x.length < 1)
+                fail(p, 'the number of an opening expected'); }) }) } : {}),
     groups: keyed(n >= 5 ? group5 : group, 'id'),
     profile: obj({ body: json, revision: dec }),
     effects: rec(obj({ ack: nullable(storedAck), expiresAt: millis })),
@@ -848,6 +870,7 @@ const codec11 = codecShape(11);
 const codec12 = codecShape(12);
 const codec13 = codecShape(13);
 const codec14 = codecShape(14);
+const codec15 = codecShape(15);
 /** codec 10 on: no act names an adopted item among the documents it issued.
  *  An act's documents are handed out again when the act is repeated; an
  *  adopted one was issued by no act of this holder. */
@@ -913,6 +936,7 @@ export const VALIDATORS = Object.freeze({
     12: (raw) => { codec12(raw, '$'); adoptedNotJournaled(raw, '$'); },
     13: (raw) => { codec13(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 13); },
     14: (raw) => { codec14(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 14); },
+    15: (raw) => { codec15(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 15); },
 });
 // ── the codec ──────────────────────────────────────────────────────────
 /** Canonical JSON text of a JSON-pure value, or not-json. */

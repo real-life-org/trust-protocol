@@ -97,7 +97,7 @@
 import { recognitionOf } from './recognition-holder.js';
 import { blockedRel, withBlocked, withoutRelationships } from '../message/holder.js';
 import { petnameOf } from '../state.js';
-import { CLASSES, anchorSet, classOnToward, conflicts, entryOf, entryRelationships, feeding, findContact, husksOf, joins, lags, liveRel, newestHeads, newestOf, supersededIn, } from './state.js';
+import { CLASSES, anchorSet, classOnToward, conflicts, entryOf, entryRelationships, feeding, findContact, husksOf, joins, lags, liveRel, newestHeads, newestOf, supersededIn, withLeads, } from './state.js';
 import { viewDigest } from './star.js';
 import { dropOff, followClasses } from './duties.js';
 import { isKnownDuty } from '../codec.js';
@@ -727,10 +727,11 @@ export function depart(state, input, bound) {
             ? { ...r, awaitHead: Object.fromEntries(Object.entries(r.awaitHead).filter(([k]) => !leaving.has(k))) }
             : r;
     }
-    let next = {
+    // (a tuple that leaves leads no more; its entry in the openings stays: a tuple opened before had it as a candidate)
+    let next = withLeads({
         ...state, relationships, contacts, duties, rotations,
         entryOrder: { ...state.entryOrder, heads: state.entryOrder.heads.filter((id) => !leaving.has(id)) },
-    };
+    });
     // 6160: an accepted star matches the holder's contacts; one that left matches nothing
     next = dropMatches(next, removedIds);
     // the block and the rates of a departed relationship leave with it (Message Tasks 6.1, 4.2)

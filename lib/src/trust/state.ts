@@ -9,6 +9,7 @@
 import type { Contact, HolderState, Relationship, Setting, TrustClass, Tuple } from '../state.js'
 
 /** The deliverable set's bound, 10¹⁸−1 (2050): the wire-integer domain. */
+import { candidatesAt, withLead, withoutLead } from './openings.js'
 export const ADMISSION_BOUND = 10n ** 18n - 1n
 
 /** The five classes, in the table's order (2720). */
@@ -86,6 +87,22 @@ export const joinedSince = (state: Readonly<HolderState>, c: Readonly<Contact>, 
  */
 export const lags = (r: Readonly<Relationship>, entry: readonly Readonly<Relationship>[]): boolean =>
   r.heldCounterpartHead !== null && entry.some((o) => o.links.some((l) => l.prev === r.heldCounterpartHead))
+
+/** The candidates of a tuple as it was opened, a sorted set: the list it keeps where it keeps one (a tuple
+ *  opened before codec 15), else the tuples that led when it was opened, by the holder's openings. */
+export const candidatesOf = (state: Readonly<HolderState>, tuple: Readonly<Tuple>): string[] =>
+  (tuple.candidates !== undefined ? [...tuple.candidates] : candidatesAt(state.openings, tuple.ownPairLabel))
+
+/** The state with its openings saying who leads now: a tuple that leads a relationship (its one tuple that is
+ *  not deactivated) has an open stretch, every other label a closed one. Called by every step that changes who
+ *  leads or removes tuples (a union, a head that moves, a departure); the opening itself writes its own. */
+export function withLeads (state: Readonly<HolderState>): HolderState {
+  const leading = new Set<string>()
+  for (const r of Object.values(state.relationships)) for (const t of r.tuples) if (!t.deactivated) leading.add(t.ownPairLabel)
+  let o = state.openings
+  for (const label of Object.keys(o.led).sort()) o = leading.has(label) ? withLead(o, label) : withoutLead(o, label)
+  return o === state.openings ? state as HolderState : { ...state, openings: o }
+}
 
 /** Every tuple's place: the relationship holding the tuple with own pair
  *  label `label` (deactivated ones included). */

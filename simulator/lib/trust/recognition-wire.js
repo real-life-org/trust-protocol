@@ -56,12 +56,12 @@
 import { iso, jcs } from '../core.js';
 import { digestDoc } from '../crypto.js';
 import { seal } from '../delivery.js';
-import { entryOf } from './state.js';
+import { candidatesOf, entryOf } from './state.js';
 import { tupleByRkid } from '../receive.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
 import { checkMapping, hitEntry, issueMapping, keptNames, mapping2FormOk } from '../continuity-mapping.js';
 import { checkInputOf, commit, due, plan } from './pair-register.js';
-import { groups, heads, outstanding } from './recognition.js';
+import { candidatesIn, groups, heads, namedBy, outstanding } from './recognition.js';
 import { RECOGNITION_GAP, RECOGNITION_RETENTION, recognitionOf, withRecognition } from './recognition-holder.js';
 import { keysKept } from './recognition-keys.js';
 import { probeDutyOf } from './continuity.js';
@@ -266,9 +266,11 @@ export function withOpened(state, before, label, when) {
     const out = writtenWithoutKeys(state, rec, { kind: 'opened', tuple: label, namedBy: [] }, when, termsFor(before, rec.anchors));
     if (!out.register.facts.tuples.includes(label))
         throw new Error(`recognition: the register does not take the tuple ${label} as opened`);
+    // two independent sayings of the same: the tuples that led by the holder's openings when this one was opened,
+    // and the heads the rule names on the facts the register had before
     const tuple = tuplesByLabel(state).get(label)?.tuple;
-    const named = out.register.facts.candidates[label] ?? [];
-    if (!tuple || JSON.stringify(tuple.candidates) !== JSON.stringify(named))
+    const ruled = heads(rec.register.facts, termsFor(before, rec.anchors).above);
+    if (!tuple || JSON.stringify(candidatesOf(state, tuple)) !== JSON.stringify(ruled))
         throw new Error(`recognition: the tuple ${label} was opened with other candidates than the heads the register has`);
     return readOwed(out.state);
 }
@@ -547,8 +549,8 @@ export function mapping2Task(bound) {
             const anchors = withAnchors(rec, await missingAnchors(ctx, rec));
             const held = tuplesByLabel(st);
             const mine = checkInputOf(rec.register, label);
-            const list = [...(f.candidates[label] ?? [])];
-            const mutual = f.tuples.filter((t) => (f.candidates[t] ?? []).includes(label));
+            const list = candidatesIn(f, label);
+            const mutual = f.tuples.filter((t) => namedBy(f, t, label));
             const secrets = new Map();
             // (a tuple whose key is a tombstone agrees on nothing: the provider answers retired, the secret is null)
             const secretOf = async (t) => {
