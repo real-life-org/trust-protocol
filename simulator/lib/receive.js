@@ -290,8 +290,16 @@ export async function prepareReceive(ctx, env, tasks, elsewhere = null) {
         // a deactivated tuple takes nothing new (6190, 6240): the arrival tuple is
         // the active head of a live relationship, unless the handler binds its
         // artifacts to the tuples an act pinned before a chaining (8270)
-        if (!h.pinned && (!liveRel(at.rel) || at.rel.activeHead !== at.tuple.ownPairLabel))
-            return failed('validation-failed', 8, { digest, ref: 'RLTP-TRU-6240' });
+        if (!h.pinned && (!liveRel(at.rel) || at.rel.activeHead !== at.tuple.ownPairLabel)) {
+            const no = failed('validation-failed', 8, { digest, ref: 'RLTP-TRU-6240' });
+            // refused, and it stays refused. Where the relationship lives and the handler can prove the document the
+            // counterpart's under this tuple's keys, it is a sign of life all the same: the two sides may lead
+            // different tuples of one relationship for a while, and then each refuses what the other sends
+            if (!h.evidence || !liveRel(at.rel))
+                return no;
+            const proven = await h.evidence(ctx, rdoc, Object.freeze({ rkid, threadId: doc.threadId, digest, when: ctx.when }));
+            return proven === null ? no : { ...no, alive: { rkid, ...proven } };
+        }
         // the entry the arrival's relationship sends under (2146), by its current id
         peer = { keyAgreement: at.tuple.counterpartKeyAgreement, contactId: entryOf(state, at.rel)?.id ?? at.rel.contactId };
     }

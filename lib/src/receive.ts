@@ -235,11 +235,20 @@ type Failed = Extract<ReceiveResult, { disposition: 'failed' }>
 
 /** What stages 1–8 decided, bound to the snapshot they ran against. */
 export type ReceivePlan =
-  | { kind: 'failed', result: Failed }
+  /** `alive`: the document is refused and stays refused, and its handler proved it the counterpart's on a tuple
+   *  that no longer leads: a sign of life (Trust 6a; engine HolderModule.alive) */
+  | { kind: 'failed', result: Failed, alive?: Alive }
   | { kind: 'duplicate', digest: string }
   /** `elsewhere`: the outbox held no item under `ref`; the ack was judged against the arrival tuple, whose counterpart key this is */
   | { kind: 'ack', digest: string, ref: string, doc: ReceivedDocument, arrival: Arrival, elsewhere?: { keyAgreement: string } }
   | { kind: 'task', digest: string, type: string, doc: ReceivedDocument, arrival: Arrival, value: unknown, ack: SealedAck }
+
+/** What a handler proved of a document that is refused because its arrival tuple no longer leads: it is the
+ *  counterpart's, under the keys of that tuple, and how fresh it is by what its own proof covers. `issued`: a
+ *  time the proof covers (not the document's `issuedAt`, which no MAC of a body covers). `probe`: the sequence
+ *  of a probe whose chunk was proven. */
+export interface LifeEvidence { issued?: number, probe?: string }
+export interface Alive extends LifeEvidence { rkid: string }
 
 /** The handler surface the core needs (engine.ts TaskHandler). */
 export interface TaskEntry {
@@ -251,6 +260,8 @@ export interface TaskEntry {
   /** whether this holder takes the type on this state (engine TaskHandler); absent: always */
   applies? (state: Readonly<HolderState>): boolean
   prepare? (ctx: PrepareCtx, doc: ReceivedDocument, arrival: Arrival): Promise<unknown>
+  /** the proof of the document alone, for one that is refused at its arrival tuple (engine TaskHandler) */
+  evidence? (ctx: PrepareCtx, doc: ReceivedDocument, arrival: Arrival): Promise<LifeEvidence | null>
 }
 
 const V = makeValidator(SCHEMAS)
@@ -359,7 +370,15 @@ export async function prepareReceive (ctx: PrepareCtx, env: unknown, tasks: Read
     // a deactivated tuple takes nothing new (6190, 6240): the arrival tuple is
     // the active head of a live relationship, unless the handler binds its
     // artifacts to the tuples an act pinned before a chaining (8270)
-    if (!h.pinned && (!liveRel(at.rel) || at.rel.activeHead !== at.tuple.ownPairLabel)) return failed('validation-failed', 8, { digest, ref: 'RLTP-TRU-6240' })
+    if (!h.pinned && (!liveRel(at.rel) || at.rel.activeHead !== at.tuple.ownPairLabel)) {
+      const no = failed('validation-failed', 8, { digest, ref: 'RLTP-TRU-6240' })
+      // refused, and it stays refused. Where the relationship lives and the handler can prove the document the
+      // counterpart's under this tuple's keys, it is a sign of life all the same: the two sides may lead
+      // different tuples of one relationship for a while, and then each refuses what the other sends
+      if (!h.evidence || !liveRel(at.rel)) return no
+      const proven = await h.evidence(ctx, rdoc, Object.freeze({ rkid, threadId: doc.threadId as string, digest, when: ctx.when }))
+      return proven === null ? no : { ...no, alive: { rkid, ...proven } } as ReceivePlan
+    }
     // the entry the arrival's relationship sends under (2146), by its current id
     peer = { keyAgreement: at.tuple.counterpartKeyAgreement, contactId: entryOf(state, at.rel)?.id ?? at.rel.contactId }
   }

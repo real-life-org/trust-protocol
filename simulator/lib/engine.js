@@ -508,6 +508,7 @@ class HolderEngine {
     #released;
     #retain;
     #accepted;
+    #alive;
     #changed;
     #elsewhere;
     #deadlines;
@@ -622,6 +623,7 @@ class HolderEngine {
         const released = [];
         const retain = [];
         const accepted = [];
+        const alive = [];
         const changed = [];
         let elsewhere = null;
         const deadlines = [];
@@ -736,6 +738,11 @@ class HolderEngine {
                     throw new TypeError(`accepted (module ${m.name}) must be a function`);
                 accepted.push(m.accepted);
             }
+            if (m.alive !== undefined) {
+                if (typeof m.alive !== 'function')
+                    throw new TypeError(`alive (module ${m.name}) must be a function`);
+                alive.push(m.alive);
+            }
         }
         this.#commands = commands;
         for (const name of Object.keys(this.#gate?.defs ?? {})) {
@@ -753,6 +760,7 @@ class HolderEngine {
         this.#deadlines = Object.freeze(deadlines);
         this.#retain = Object.freeze(retain);
         this.#accepted = Object.freeze(accepted);
+        this.#alive = Object.freeze(alive);
         this.#changed = Object.freeze(changed);
         this.#elsewhere = elsewhere;
         this.#builtins = Object.freeze({ tick: this.#tickDef(), resume: this.#resumeDef(), report: this.#reportDef(), receive: this.#receiveDef() });
@@ -1648,6 +1656,7 @@ class HolderEngine {
         const tasks = () => this.#tasks;
         const acks = () => this.#acks;
         const acceptedHooks = () => this.#accepted;
+        const aliveHooks = () => this.#alive;
         const policy = () => this.#policy;
         const elsewhere = () => this.#elsewhere;
         return {
@@ -1657,7 +1666,18 @@ class HolderEngine {
                 const plan = prepared.value;
                 const cached = (ack) => ({ ack, expiresAt: Math.min(when + policy().retentionMs, Number.MAX_SAFE_INTEGER) });
                 switch (plan.kind) {
-                    case 'failed': return { halt: true, detail: plan.result };
+                    case 'failed': {
+                        if (plan.alive === undefined)
+                            return { halt: true, detail: plan.result };
+                        // refused, and a sign of life: what the modules write of it commits beside the refusal
+                        let next = state;
+                        for (const hook of aliveHooks()) {
+                            next = hook(next, plan.alive, when);
+                            if (next.effects !== state.effects || next.outbox !== state.outbox)
+                                throw new Error('engine: an alive hook wrote the effect cache or the outbox');
+                        }
+                        return next === state ? { halt: true, detail: plan.result } : { state: next, detail: plan.result };
+                    }
                     case 'duplicate': {
                         // the stored ack, byte-identical; a terminal document has none
                         // (its outbound attempt is one past the schedule's, which it does not move)
@@ -2025,8 +2045,9 @@ class HolderEngine {
                 return r.detail;
             if (!r.ok)
                 throw new Error('engine: receive does not refuse');
+            // a latch committed, or a sign of life beside a refusal: the refusal, and the time to come back where the commit set one
             if (r.detail?.disposition === 'failed')
-                return r.detail; // a latch committed
+                return { ...r.detail, ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}) };
             const d = r.detail;
             if (d.disposition === 'discarded')
                 return { disposition: 'discarded', digest: d.digest, type: d.type, reason: d.reason, ...(d.ref !== undefined ? { ref: d.ref } : {}) };

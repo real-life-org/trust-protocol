@@ -129,6 +129,23 @@ const sendDef = {
 // ── the message: reception (Section 4) ─────────────────────────────────
 /** The inbox entries of the relationship `relId` (through their tuples now). */
 const inboxCount = (state, relId) => Object.values(state.messages.inbox).filter((e) => tupleByLabel(state, e.tuple)?.rel.id === relId).length;
+/** Why the MAC of a message does not hold under k_msg of the arrival tuple, issuer to recipient (4020, 3110,
+ *  3120), or null where it holds. */
+async function macRefusal(ctx, doc, rkid, counterpartKeyAgreement) {
+    const S = ctx.crypto.subtle;
+    const raw = xRawOfMk(counterpartKeyAgreement);
+    const a = raw ? await ctx.keys.agree(rkid, raw, ctx.release) : null;
+    if (!a || a.status !== 'available')
+        return refuse('validation-failed', 'RLTP-MSG-4020');
+    let key;
+    try {
+        key = await messageKeyOf(a.shared, doc.issuer, doc.recipient, S);
+    }
+    catch {
+        return refuse('validation-failed', 'RLTP-MSG-3120');
+    }
+    return (await messageMac(key, doc.payload.body, S)) !== doc.payload.proof.mac ? refuse('validation-failed', 'RLTP-MSG-4020') : null;
+}
 const messageTask = {
     proof: 'absent',
     // stage 7: the closed form (4010); the calendar is a verifier's check (3030)
@@ -137,24 +154,25 @@ const messageTask = {
             return refuse('malformed', 'RLTP-MSG-4010');
         return calOK(p.body.sentAt) ? p : refuse('validation-failed', 'RLTP-MSG-3030');
     },
+    // the proof alone, for a message refused because its tuple no longer leads: the MAC of 4020 under the keys of
+    // the arrival tuple, and a sending time inside the window a message is taken in (4040, 4050). `sentAt` is what
+    // the MAC covers of the message's age
+    async evidence(ctx, doc, arr) {
+        const at = tupleByRkid(ctx.snapshot, arr.rkid);
+        if (!at || (await macRefusal(ctx, doc, arr.rkid, at.tuple.counterpartKeyAgreement)) !== null)
+            return null;
+        const sentAt = Date.parse(doc.payload.body.sentAt);
+        if (!Number.isFinite(sentAt) || sentAt + MESSAGE_LIFETIME_MS < ctx.when || sentAt > ctx.when + MESSAGE_FUTURE_MS)
+            return null;
+        return { issued: sentAt };
+    },
     async prepare(ctx, doc, arr) {
         const s = ctx.snapshot;
         const S = ctx.crypto.subtle;
         const at = tupleByRkid(s, arr.rkid);
-        // the MAC under k_msg of the arrival tuple, issuer to recipient (4020, 3110, 3120)
-        const raw = xRawOfMk(at.tuple.counterpartKeyAgreement);
-        const a = raw ? await ctx.keys.agree(arr.rkid, raw, ctx.release) : null;
-        if (!a || a.status !== 'available')
-            return refuse('validation-failed', 'RLTP-MSG-4020');
-        let key;
-        try {
-            key = await messageKeyOf(a.shared, doc.issuer, doc.recipient, S);
-        }
-        catch {
-            return refuse('validation-failed', 'RLTP-MSG-3120');
-        }
-        if ((await messageMac(key, doc.payload.body, S)) !== doc.payload.proof.mac)
-            return refuse('validation-failed', 'RLTP-MSG-4020');
+        const bad = await macRefusal(ctx, doc, arr.rkid, at.tuple.counterpartKeyAgreement);
+        if (bad !== null)
+            return bad;
         // the bounds (4110), counted before the block (4130): transient (4120)
         const relId = at.rel.id;
         if (rateCount(s, relId, 'messages', ctx.when) >= MESSAGE_RATE)

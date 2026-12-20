@@ -306,7 +306,7 @@ import { ACK_TYPE } from './ack.js'
 import { challengeAged } from './encounter.js'
 import { ackOutbound, handlerPrepared, isTaskRefusal, markDelivered, prepareReceive } from './receive.js'
 import { isTaskDiscarded } from './receive.js'
-import type { Arrival, Channel, ReceivePlan, ReceivedDocument, TaskDiscarded, TaskRefusal } from './receive.js'
+import type { Alive, Arrival, Channel, LifeEvidence, ReceivePlan, ReceivedDocument, TaskDiscarded, TaskRefusal } from './receive.js'
 import type { CommitOp } from './invariants.js'
 import type { Fetched, Transport } from './login/transport.js'
 export type { Arrival, Channel, ReceivedDocument, TaskDiscarded, TaskFailure, TaskRefusal } from './receive.js'
@@ -436,6 +436,10 @@ export interface TaskHandler<T = any, P = any> {
    *  mapping 0.1 and a holder that keeps the recognition register, trust-protocol#271) */
   applies?: (state: Readonly<HolderState>) => boolean
   prepare?: (ctx: PrepareCtx, doc: ReceivedDocument<T>, arrival: Arrival) => Promise<P | TaskRefusal>
+  /** the proof of the document alone, with what it covers of the document's freshness, or null: asked for a
+   *  document that is refused because its arrival tuple no longer leads (6240). It reads, checks the proof under
+   *  the keys of the arrival tuple and writes nothing; the document stays refused whatever it answers */
+  evidence?: (ctx: PrepareCtx, doc: ReceivedDocument<T>, arrival: Arrival) => Promise<LifeEvidence | null>
   /** a TaskDiscarded commits its `state` as the disposition `discarded`
    *  (no effect-cache entry, no ack): a resource-limit discard (Trust 5365) */
   apply: (state: Readonly<HolderState>, prepared: Prepared<P>, doc: ReceivedDocument<T>, arrival: Arrival) => Applied | TaskRefusal | TaskDiscarded
@@ -572,6 +576,11 @@ export interface HolderModule {
    *  not write the effect cache (the readiness of a tuple, Message Tasks
    *  5.1) */
   accepted?: (state: Readonly<HolderState>, doc: ReceivedDocument, arrival: Arrival) => HolderState
+  /** run in the transaction of a document that is refused at its arrival tuple (6240) and that its handler
+   *  proved the counterpart's (`TaskHandler.evidence`): a sign of life on a tuple that no longer leads. Pure and
+   *  synchronous, returning the same object where nothing changes; the refusal stands, no acknowledgement and no
+   *  cache entry follow, and it writes neither the effect cache nor the outbox */
+  alive?: (state: Readonly<HolderState>, alive: Alive, when: Millis) => HolderState
   /** the acknowledgements of documents this holder holds no outbox item
    *  of; at most one module */
   elsewhere?: ElsewhereAcks
@@ -1040,6 +1049,7 @@ class HolderEngine implements Engine {
   readonly #released: ReadonlyArray<(state: Readonly<HolderState>, rkids: readonly string[], when: Millis) => HolderState>
   readonly #retain: ReadonlyArray<(state: Readonly<HolderState>, when: Millis) => HolderState>
   readonly #accepted: ReadonlyArray<NonNullable<HolderModule['accepted']>>
+  readonly #alive: ReadonlyArray<NonNullable<HolderModule['alive']>>
   readonly #changed: ReadonlyArray<NonNullable<HolderModule['changed']>>
   readonly #elsewhere: ElsewhereAcks | null
   readonly #deadlines: ReadonlyArray<(state: Readonly<HolderState>) => Iterable<Millis>>
@@ -1146,6 +1156,7 @@ class HolderEngine implements Engine {
     const released: Array<(state: Readonly<HolderState>, rkids: readonly string[], when: Millis) => HolderState> = []
     const retain: Array<(state: Readonly<HolderState>, when: Millis) => HolderState> = []
     const accepted: Array<NonNullable<HolderModule['accepted']>> = []
+    const alive: Array<NonNullable<HolderModule['alive']>> = []
     const changed: Array<NonNullable<HolderModule['changed']>> = []
     let elsewhere: ElsewhereAcks | null = null
     const deadlines: Array<(state: Readonly<HolderState>) => Iterable<Millis>> = []
@@ -1228,6 +1239,10 @@ class HolderEngine implements Engine {
         if (typeof m.accepted !== 'function') throw new TypeError(`accepted (module ${m.name}) must be a function`)
         accepted.push(m.accepted)
       }
+      if (m.alive !== undefined) {
+        if (typeof m.alive !== 'function') throw new TypeError(`alive (module ${m.name}) must be a function`)
+        alive.push(m.alive)
+      }
     }
     this.#commands = commands
     for (const name of Object.keys(this.#gate?.defs ?? {})) {
@@ -1244,6 +1259,7 @@ class HolderEngine implements Engine {
     this.#deadlines = Object.freeze(deadlines)
     this.#retain = Object.freeze(retain)
     this.#accepted = Object.freeze(accepted)
+    this.#alive = Object.freeze(alive)
     this.#changed = Object.freeze(changed)
     this.#elsewhere = elsewhere
     this.#builtins = Object.freeze({ tick: this.#tickDef(), resume: this.#resumeDef(), report: this.#reportDef(), receive: this.#receiveDef() })
@@ -2013,6 +2029,7 @@ class HolderEngine implements Engine {
     const tasks = (): ReadonlyMap<string, TaskHandler> => this.#tasks
     const acks = (): ReadonlyMap<string, AckHandler> => this.#acks
     const acceptedHooks = (): ReadonlyArray<NonNullable<HolderModule['accepted']>> => this.#accepted
+    const aliveHooks = (): ReadonlyArray<NonNullable<HolderModule['alive']>> => this.#alive
     const policy = (): Policy => this.#policy
     const elsewhere = (): ElsewhereAcks | null => this.#elsewhere
     return {
@@ -2022,7 +2039,16 @@ class HolderEngine implements Engine {
         const plan = prepared.value as ReceivePlan
         const cached = (ack: Effect['ack']): Effect => ({ ack, expiresAt: Math.min(when + policy().retentionMs, Number.MAX_SAFE_INTEGER) })
         switch (plan.kind) {
-          case 'failed': return { halt: true, detail: plan.result }
+          case 'failed': {
+            if (plan.alive === undefined) return { halt: true, detail: plan.result }
+            // refused, and a sign of life: what the modules write of it commits beside the refusal
+            let next = state as HolderState
+            for (const hook of aliveHooks()) {
+              next = hook(next, plan.alive, when)
+              if (next.effects !== state.effects || next.outbox !== state.outbox) throw new Error('engine: an alive hook wrote the effect cache or the outbox')
+            }
+            return next === state ? { halt: true, detail: plan.result } : { state: next, detail: plan.result }
+          }
           case 'duplicate': {
             // the stored ack, byte-identical; a terminal document has none
             // (its outbound attempt is one past the schedule's, which it does not move)
@@ -2317,7 +2343,8 @@ class HolderEngine implements Engine {
       const r = await this.#run(this.#builtins.receive, { kind: 'receive' }, bound, when)
       if (isHalt(r)) return r.detail as ReceiveResult
       if (!r.ok) throw new Error('engine: receive does not refuse')
-      if ((r.detail as { disposition?: string } | undefined)?.disposition === 'failed') return r.detail as ReceiveResult   // a latch committed
+      // a latch committed, or a sign of life beside a refusal: the refusal, and the time to come back where the commit set one
+      if ((r.detail as { disposition?: string } | undefined)?.disposition === 'failed') return { ...(r.detail as object), ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}) } as ReceiveResult
       const d = r.detail as { disposition: 'unique' | 'duplicate-known' | 'discarded', digest: string, type?: string, reason?: 'resource-limit' | 'rejected', ref?: string }
       if (d.disposition === 'discarded') return { disposition: 'discarded', digest: d.digest, type: d.type!, reason: d.reason!, ...(d.ref !== undefined ? { ref: d.ref } : {}) }
       return d.disposition === 'unique'

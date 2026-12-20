@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- A document refused because its arrival tuple no longer leads is a sign of life all the same, where its handler
+  proves it the counterpart's (trust-protocol#271, step 4b-3c c-1b; a holder that keeps the recognition register).
+  Two sides can lead different tuples of one relationship for a while, and then each refuses what the other sends
+  (RLTP-TRU-6240): with both pairs at rest, nothing would wake either. The refusal stands: no acknowledgement, no
+  cache entry, nothing of the document is taken. `TaskHandler.evidence` proves the document alone and says how
+  fresh it is by what its proof covers: a message by the time it was sent, a probe by its sequence, which the tuple
+  closes (`probeIn.lowerBound`) so that no further chunk of it counts. `HolderModule.alive` takes the sign of life
+  in the transaction of the refusal, and the refused result names the time to come back (`nextDueAt`).
+- The freshness of a sign of life no longer reads a document's `issuedAt`, which the MAC of a body does not cover:
+  a message taken counts by its `sentAt`, an acknowledgement by its `issuedAt` (its proof covers the document), and
+  every other type is fresh by what its own handler keeps.
+
 - A holder whose recognition register carries a chain of the earlier rule follows it (trust-protocol#271, step
   4b-3c c-1a; no act brings a chain into a register yet, the step that takes old stock over does). The verified
   acknowledgement of the own mapping makes the relationships follow the register in its commit, as a mapping

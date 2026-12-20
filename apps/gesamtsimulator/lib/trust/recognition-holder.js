@@ -36,8 +36,10 @@
 //     register recognise each other. A pair whose term ran out rests,
 //     and a document taken from the counterpart on a tuple of its
 //     relationship lets it be handed over once more (the sign of life),
-//     where the document was issued later than the one that last did so
-//     for the pair and not more than a day ahead of this holder's clock
+//     where it is fresher than the one that last did so for the pair, by
+//     what its proof covers, and not more than a day ahead of this
+//     holder's clock; so does a document refused because its tuple no
+//     longer leads, where its handler proves it the counterpart's
 // The invariants (invariants.ts, `recognitionViolations`,
 // `recognitionTransition`) hold the register against the relationships in
 // every state and every commit.
