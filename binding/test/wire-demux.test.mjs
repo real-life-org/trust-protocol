@@ -65,14 +65,26 @@ function observeSessions(ctx) {
 
 /** Waits until `cond()` (sync or async) holds, polling about every 5 ms,
  *  and returns its value. Tests wait for the event they assert, never for
- *  an interval: the deadline is only a safety net for an event that never
- *  comes, it never makes a test pass. */
-async function until(cond, what, deadlineMs = 5000) {
-  const end = performance.now() + deadlineMs;
+ *  an interval: the test judges the event, not the clock. The limits are a
+ *  guard against an event that never comes and never make a test pass:
+ *  `capMs` (generous) bounds the whole wait, and `progress` (a function
+ *  returning a number that only grows while the awaited work advances,
+ *  e.g. frames handled so far) lets a wait that is merely slow, as when
+ *  every frame costs a pure-JS X25519 on a loaded machine, run on for as
+ *  long as it advances: it fails only when `stallMs` pass without a change.
+ *  The error names what was waited for and the last progress value. */
+async function until(cond, what, { progress, stallMs = 60_000, capMs = 300_000 } = {}) {
+  const start = performance.now();
+  let last = progress?.(); let moved = start;
   for (;;) {
     const v = await cond();
     if (v) return v;
-    if (performance.now() > end) throw new Error("timed out waiting for " + what);
+    const now = performance.now();
+    if (progress) { const p = progress(); if (p !== last) { last = p; moved = now; } }
+    if (now - start > capMs || (progress ? now - moved > stallMs : now - start > stallMs)) {
+      throw new Error(`gave up after ${Math.round((now - start) / 1000)} s waiting for ${what}`
+        + (progress ? ` (progress stuck at ${last})` : ""));
+    }
     await new Promise((r) => realSetTimeout(r, 5));
   }
 }
@@ -368,7 +380,7 @@ const releaseUntil = (ctx, cond, what, ms = 0) => until(async () => { ctx.mock.t
  *  returns (queueEmpty's bookkeeping) runs in microtasks, which one turn
  *  of the event loop (setImmediate, no interval) completes. */
 const reached = async (side, n) => {
-  await until(() => side.handled.length >= n, `${n} frame(s) at the adapter`);
+  await until(() => side.handled.length >= n, `${n} frame(s) at the adapter`, { progress: () => side.handled.length });
   await new Promise((r) => setImmediate(r));
 };
 /** Waits until the mediator double holds an ack of every one of `texts` from `did`. */
@@ -871,7 +883,8 @@ test("a conclusion of more than 100 documents is acknowledged in messages-receiv
   assert.equal(c.items.length, n);
   alice.conclude(c, Date.now()); await alice.settle();
   assert.equal(alice.ackState().pending.length, 0);
-  await until(async () => (await med.ackedBy(A.ids.conn.did)).length === n, `the acks of all ${n} at the mediator`);
+  await until(async () => (await med.ackedBy(A.ids.conn.did)).length === n, `the acks of all ${n} at the mediator`,
+    { progress: () => med.sent.filter((f) => f.did === A.ids.conn.did).length });
   const sizes = await med.ackSizes(A.ids.conn.did);
   assert.ok(sizes.every((s) => s <= 100), `every messages-received names at most 100 ids: ${sizes.join(", ")}`);
   alice.close(); bob.close();
