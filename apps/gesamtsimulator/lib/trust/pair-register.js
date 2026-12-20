@@ -165,7 +165,7 @@ function readEvent(e) {
                 return null;
             return issued === undefined ? { kind, on } : { kind, on, issued };
         }
-        if (kind === 'gone' || kind === 'unaccepted') {
+        if (kind === 'gone') {
             const tuple = x.tuple;
             return str(tuple) ? { kind, tuple } : null;
         }
@@ -333,13 +333,6 @@ function advance(s, given, now, terms) {
             if (!f.tuples.includes(e.tuple) || f.gone.includes(e.tuple))
                 break ev;
             f = { ...f, gone: strs([...f.gone, e.tuple]) };
-        }
-        else if (e.kind === 'unaccepted') {
-            if (!f.tuples.includes(e.tuple))
-                break ev;
-            // what only ever had a hit ends like a term that passed: closed until a probe that arrives hits it or
-            // the counterpart's mapping over it is verified
-            r = afterTime(f, r, f.tuples, (p) => tuplesOf(p).includes(e.tuple) && !f.united.includes(p) && !own(f.chained, p));
         }
         else if (e.kind === 'upgraded') {
             if (!old)

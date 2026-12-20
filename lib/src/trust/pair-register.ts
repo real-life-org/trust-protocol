@@ -141,9 +141,6 @@ export type RegisterEvent =
   | { kind: 'life', on: string, issued?: number }
   /** the keys of a tuple are gone */
   | { kind: 'gone', tuple: string }
-  /** the act that introduced `tuple` is past its end of acceptance and nothing of the counterpart was
-   *  verified under the tuple's keys (6845.8) */
-  | { kind: 'unaccepted', tuple: string }
   /** the upgrade of a start carried over */
   | { kind: 'upgraded' }
   /** the clock moved */
@@ -268,7 +265,7 @@ function readEvent (e: unknown): RegisterEvent | null {
       if (!str(on) || (issued !== undefined && !(typeof issued === 'number' && Number.isSafeInteger(issued) && issued >= 0))) return null
       return issued === undefined ? { kind, on } : { kind, on, issued }
     }
-    if (kind === 'gone' || kind === 'unaccepted') { const tuple = x.tuple; return str(tuple) ? { kind, tuple } : null }
+    if (kind === 'gone') { const tuple = x.tuple; return str(tuple) ? { kind, tuple } : null }
     if (kind === 'delivered' || kind === 'failed') { const doc = x.doc; return str(doc) ? { kind, doc } : null }
     if (kind === 'submit') { const pair = x.pair, doc = x.doc; return str(pair) && str(doc) ? { kind, pair, doc } : null }
     if (kind === 'mapping') {
@@ -393,11 +390,6 @@ function advance (s: Register, given: unknown, now: number, terms: Terms): Step 
   } else if (e.kind === 'gone') {
     if (!f.tuples.includes(e.tuple) || f.gone.includes(e.tuple)) break ev
     f = { ...f, gone: strs([...f.gone, e.tuple]) }
-  } else if (e.kind === 'unaccepted') {
-    if (!f.tuples.includes(e.tuple)) break ev
-    // what only ever had a hit ends like a term that passed: closed until a probe that arrives hits it or
-    // the counterpart's mapping over it is verified
-    r = afterTime(f, r, f.tuples, (p) => tuplesOf(p).includes(e.tuple) && !f.united.includes(p) && !own(f.chained, p))
   } else if (e.kind === 'upgraded') {
     if (!old) break ev
     old = false
