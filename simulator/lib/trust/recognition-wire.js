@@ -63,6 +63,7 @@ import { checkMapping, hitEntry, issueMapping, keptNames, mapping2FormOk } from 
 import { checkInputOf, commit, due, plan } from './pair-register.js';
 import { groups, heads, outstanding } from './recognition.js';
 import { RECOGNITION_GAP, RECOGNITION_RETENTION, recognitionOf, withRecognition } from './recognition-holder.js';
+import { keysKept } from './recognition-keys.js';
 import { probeDutyOf } from './continuity.js';
 import { pairShared } from './star.js';
 import { lead, unite } from './unite.js';
@@ -578,14 +579,41 @@ export function mapping2Task(bound) {
         },
     };
 }
-/** The address keys a holder with the register keeps beyond its active heads: those of every tuple of the
- *  register whose keys it counts as there. A tuple that no longer leads is still the end of a pair: a mapping
- *  over it is verified with its key and arrives under it. Which of them the rule still needs, and until when,
- *  is trust/recognition-keys.ts, with the step that lets one go. */
-export function recognitionKeys(state) {
+/** The address keys a holder with the register keeps beyond its active heads at `when`: those of the tuples
+ *  recognition still needs the keys of (trust/recognition-keys.ts). A tuple that no longer leads is still the
+ *  end of a pair: a mapping over it is verified with its key and arrives under it. */
+export function recognitionKeys(state, when) {
     const rec = recognitionOf(state);
     if (rec === null)
         return [];
-    const gone = new Set(rec.register.facts.gone);
-    return [...tuplesByLabel(state).values()].filter((x) => !gone.has(x.tuple.ownPairLabel)).map((x) => x.tuple.rkid);
+    const kept = new Set(keysKept(rec.register, when, RECOGNITION_RETENTION));
+    return [...tuplesByLabel(state).values()].filter((x) => kept.has(x.tuple.ownPairLabel)).map((x) => x.tuple.rkid);
+}
+/**
+ * The tick made the address keys `rkids` tombstones: every tuple of the register among them is counted as gone
+ * (`gone`), in the tick's commit, and the probe it kept goes with its key (nothing is read with a key that is
+ * not there). A pair with the tuple that had not ended ends there (`key`); nothing is due or woken over it any
+ * more. Its candidates stay as opened. No head moves by it: a tuple that leads is live and never among them.
+ */
+export function withReleased(state, rkids, when) {
+    if (recognitionOf(state) === null)
+        return state;
+    const fell = new Set(rkids);
+    let next = state;
+    for (const [label, at] of [...tuplesByLabel(state)].sort(([a], [b]) => cmp(a, b))) {
+        if (!fell.has(at.tuple.rkid))
+            continue;
+        const rec0 = recognitionOf(next);
+        if (!rec0.register.facts.tuples.includes(label) || rec0.register.facts.gone.includes(label))
+            continue;
+        // the probe it kept, and what the register named of it
+        const here = tuplesByLabel(next).get(label);
+        if (here.tuple.probeIn.kept !== null) {
+            const rel = here.rel;
+            next = withForgotten({ ...next, relationships: { ...next.relationships, [rel.id]: { ...rel, tuples: rel.tuples.map((t) => (t.ownPairLabel === label ? { ...t, probeIn: { ...t.probeIn, kept: null } } : t)) } } }, [label], when);
+        }
+        const rec = recognitionOf(next);
+        next = writtenWithoutKeys(next, rec, { kind: 'gone', tuple: label }, when, termsFor(next, rec.anchors)).state;
+    }
+    return next;
 }

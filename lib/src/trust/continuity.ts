@@ -287,7 +287,7 @@ import { ADMISSION_BOUND, activeTuple, entryOf, liveRel, tupleByLabel } from './
 import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared } from './star.js'
 import { unite } from './unite.js'
 import { begun, recognitionOf } from './recognition-holder.js'
-import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withForgotten, withLife, withOpened, written } from './recognition-wire.js'
+import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withForgotten, withLife, withReleased, withOpened, written } from './recognition-wire.js'
 import type { RegisterPrep } from './recognition-wire.js'
 import { plan } from './pair-register.js'
 import type { Chained } from './unite.js'
@@ -359,10 +359,10 @@ const flowOpen = (t: Readonly<Tuple>): boolean =>
 /** The own rkids of deactivated prior tuples that a live fresh tuple with
  *  an open flow still names (2300, 6200): their keys verify mac1 (6970)
  *  and issue it, so tick keeps them (engine keepKeys). */
-export function continuityKeys (state: Readonly<HolderState>): string[] {
+export function continuityKeys (state: Readonly<HolderState>, when: Millis): string[] {
   // a holder that keeps the recognition register keeps the keys its register counts as there
   // (trust/recognition-wire.ts): no flow of 0.31 runs on it
-  if (recognitionOf(state) !== null) return recognitionKeys(state)
+  if (recognitionOf(state) !== null) return recognitionKeys(state, when)
   const out = new Set<string>()
   let byLabel: Map<string, Tuple> | null = null       // every tuple by its own label, once per call
   for (const rel of Object.values(state.relationships)) {
@@ -1126,8 +1126,10 @@ export function keptDeadlines (state: Readonly<HolderState>): Millis[] {
 // ── the module's parts ─────────────────────────────────────────────────
 
 /** What trustModule registers for continuity. */
-export function continuityParts (bound: bigint, limit: number): Pick<HolderModule, 'tasks' | 'duties' | 'acks' | 'failures' | 'ownRetries' | 'keepKeys' | 'retain' | 'deadlines' | 'accepted'> {
+export function continuityParts (bound: bigint, limit: number): Pick<HolderModule, 'tasks' | 'duties' | 'acks' | 'failures' | 'ownRetries' | 'keepKeys' | 'retain' | 'deadlines' | 'accepted' | 'released'> {
   return {
+    // a holder with the register: a tuple whose address key the tick let go is gone for the register too
+    released: withReleased,
     // a holder with the register: every document taken on a tuple is a sign of life of its counterpart
     accepted: (state, doc, arrival) => withLife(state, arrival.rkid, doc.issuedAt, arrival.when),
     // the kept probes, then (a holder with the register) the hand-overs whose document the outbox let go, and the

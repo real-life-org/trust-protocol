@@ -228,6 +228,11 @@
 //     comes last, its live set and keepKeys read on what the hooks left, so
 //     a key whose last claim (an act's pin, 8290) left in this tick leaves in
 //     the same tick and no passed key deadline outlives it
+//   - where the tick made address keys tombstones it then runs every
+//     module's `released` hook with their rkids, in the same commit: what
+//     a module holds about a tuple whose key is gone leaves with the key
+//     (the trust module counts the tuple as gone in the recognition
+//     register); the hook writes neither the addresses nor the effect cache
 //   - without an Access port, EngineOptions.accessFrom (createHolder: the
 //     membership module's localAccess) builds one over each preparation's
 //     own snapshot, so it describes exactly the state the commit lands on
@@ -498,6 +503,7 @@ class HolderEngine {
     #failures;
     #ownRetries;
     #keepKeys;
+    #released;
     #retain;
     #accepted;
     #changed;
@@ -611,6 +617,7 @@ class HolderEngine {
         const failures = new Map();
         const ownRetries = new Set();
         const keepKeys = [];
+        const released = [];
         const retain = [];
         const accepted = [];
         const changed = [];
@@ -695,6 +702,11 @@ class HolderEngine {
                     throw new TypeError(`keepKeys (module ${m.name}) must be a function`);
                 keepKeys.push(m.keepKeys);
             }
+            if (m.released !== undefined) {
+                if (typeof m.released !== 'function')
+                    throw new TypeError(`released (module ${m.name}) must be a function`);
+                released.push(m.released);
+            }
             if (m.retain !== undefined) {
                 if (typeof m.retain !== 'function')
                     throw new TypeError(`retain (module ${m.name}) must be a function`);
@@ -735,6 +747,7 @@ class HolderEngine {
         this.#failures = failures;
         this.#ownRetries = ownRetries;
         this.#keepKeys = Object.freeze(keepKeys);
+        this.#released = Object.freeze(released);
         this.#deadlines = Object.freeze(deadlines);
         this.#retain = Object.freeze(retain);
         this.#accepted = Object.freeze(accepted);
@@ -1204,6 +1217,7 @@ class HolderEngine {
         const policy = () => this.#policy;
         const retainers = () => this.#retain;
         const keepers = () => this.#keepKeys;
+        const releasers = () => this.#released;
         return {
             human: false,
             apply(state, _p, _input, when) {
@@ -1260,6 +1274,7 @@ class HolderEngine {
                         live.add(rkid);
                 const tombstones = [...held.addresses.tombstones];
                 let gone = false;
+                const fell = [];
                 const keys = {};
                 for (const [rkid, k] of Object.entries(held.addresses.keys)) {
                     if (k.lastShown + retention > when || live.has(rkid)) {
@@ -1270,11 +1285,27 @@ class HolderEngine {
                     // a member key (group/…) is an identity context, not a delivery
                     // address of Delivery §5: it leaves without a tombstone, so the same
                     // derivation can serve the same group again (a re-invitation)
-                    if (!k.label.startsWith('group/') && !tombstones.includes(rkid))
+                    if (!k.label.startsWith('group/') && !tombstones.includes(rkid)) {
                         tombstones.push(rkid);
+                        fell.push(rkid);
+                    }
                 }
                 if (gone)
                     next = { ...held, addresses: { keys, tombstones } };
+                // what a module holds about a tuple whose key just became a tombstone leaves with it, in this commit
+                if (fell.length) {
+                    const rkids = Object.freeze([...fell]);
+                    // neither is the hook's to write. Both are frozen, so a write in place fails; the state handed to a
+                    // hook is frozen, so a member of it cannot be set; and what a hook returns is held against the two
+                    // the tick made, not against what the hook was handed
+                    const addresses = freezeDeep(next.addresses), effects = freezeDeep(next.effects);
+                    for (const r of releasers()) {
+                        const after = r(Object.freeze(next), rkids, when);
+                        if (after.addresses !== addresses || after.effects !== effects)
+                            throw new Error('engine: a module\'s released wrote the addresses or the effect cache');
+                        next = after;
+                    }
+                }
                 return { state: next }; // unchanged: the engine still commits a raised lastWhen
             },
         };

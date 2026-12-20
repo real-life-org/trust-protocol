@@ -280,7 +280,7 @@ import { ADMISSION_BOUND, activeTuple, entryOf, liveRel, tupleByLabel } from './
 import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared } from './star.js';
 import { unite } from './unite.js';
 import { begun, recognitionOf } from './recognition-holder.js';
-import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withForgotten, withLife, withOpened, written } from './recognition-wire.js';
+import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withForgotten, withLife, withReleased, withOpened, written } from './recognition-wire.js';
 import { plan } from './pair-register.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
 /** The registered task types of 6a (Delivery §4.4, 6810). */
@@ -340,11 +340,11 @@ const flowOpen = (t) => !t.continuityOut.aligned && (t.continuityOut.chosen !== 
 /** The own rkids of deactivated prior tuples that a live fresh tuple with
  *  an open flow still names (2300, 6200): their keys verify mac1 (6970)
  *  and issue it, so tick keeps them (engine keepKeys). */
-export function continuityKeys(state) {
+export function continuityKeys(state, when) {
     // a holder that keeps the recognition register keeps the keys its register counts as there
     // (trust/recognition-wire.ts): no flow of 0.31 runs on it
     if (recognitionOf(state) !== null)
-        return recognitionKeys(state);
+        return recognitionKeys(state, when);
     const out = new Set();
     let byLabel = null; // every tuple by its own label, once per call
     for (const rel of Object.values(state.relationships)) {
@@ -1129,6 +1129,8 @@ export function keptDeadlines(state) {
 /** What trustModule registers for continuity. */
 export function continuityParts(bound, limit) {
     return {
+        // a holder with the register: a tuple whose address key the tick let go is gone for the register too
+        released: withReleased,
         // a holder with the register: every document taken on a tuple is a sign of life of its counterpart
         accepted: (state, doc, arrival) => withLife(state, arrival.rkid, doc.issuedAt, arrival.when),
         // the kept probes, then (a holder with the register) the hand-overs whose document the outbox let go, and the

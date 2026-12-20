@@ -1017,8 +1017,12 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     // replaced only by one that completed after it
     if (JSON.stringify(a.candidates) !== JSON.stringify(b.candidates)) v.push({ invariant: 'tuples', detail: `${label}: the candidates as opened changed` })
     if (b.probeIn.kept !== null && a.probeIn.kept !== null && big(a.probeIn.kept.probe) < big(b.probeIn.kept.probe)) v.push({ invariant: 'salts', detail: `${label}: the kept probe fell` })
-    // it leaves with a tick after its time (trust/continuity.ts retainKept), and by nothing else
-    if (b.probeIn.kept !== null && a.probeIn.kept === null && !(op.kind === 'tick' && b.probeIn.kept.at + KEPT_PROBE_MS < after.lastWhen)) v.push({ invariant: 'salts', detail: `${label}: the kept probe was dropped before its time` })
+    // it leaves with a tick after its time (trust/continuity.ts retainKept), or with the tick that makes the
+    // tuple's address key a tombstone and counts the tuple as gone in the register (a holder that keeps one,
+    // trust/recognition-wire.ts withReleased), and by nothing else
+    const keyFell = Object.hasOwn(before.addresses.keys, b.rkid) && !Object.hasOwn(after.addresses.keys, b.rkid) && after.addresses.tombstones.includes(b.rkid) &&
+      before.recognition !== undefined && !before.recognition.register.facts.gone.includes(b.ownPairLabel) && after.recognition !== undefined && after.recognition.register.facts.gone.includes(b.ownPairLabel)
+    if (b.probeIn.kept !== null && a.probeIn.kept === null && !(op.kind === 'tick' && (b.probeIn.kept.at + KEPT_PROBE_MS < after.lastWhen || keyFell))) v.push({ invariant: 'salts', detail: `${label}: the kept probe was dropped before its time` })
     // and only a probe that completes in the commit is kept: while the highest completed sequence stands, the
     // kept probe is the one held before, value for value, and one that left does not come back
     if (a.probeIn.kept !== null && a.probeIn.hwm === b.probeIn.hwm) {

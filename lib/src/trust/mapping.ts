@@ -621,6 +621,7 @@ export function trustModule (opts: TrustModuleOptions = {}): HolderModule {
     retain: (state: Readonly<HolderState>, when: Millis) => cont.retain!(retainInflight(state), when),
     deadlines: cont.deadlines,
     accepted: cont.accepted,
+    released: cont.released,
   })
 }
 

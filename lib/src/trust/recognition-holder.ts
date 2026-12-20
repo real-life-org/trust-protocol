@@ -21,6 +21,10 @@
 //     (trust/recognition-wire.ts)
 //   - a departure is refused (trust/entries.ts): no tuple leaves the
 //     register yet
+//   - the tick keeps the address key of a tuple that no longer leads for
+//     as long as recognition needs it (trust/recognition-keys.ts), and
+//     the tuple whose key it lets go is gone for the register in the same
+//     commit, with the probe it kept (`withReleased`)
 //   - a probe that completes is named in the register in the commit that
 //     keeps it, a hit is taken on with the mapping 0.2 issued for it, and
 //     a tuple opened later is read against the kept probes by the duty
