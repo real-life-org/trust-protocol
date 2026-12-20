@@ -419,13 +419,49 @@ export function webpushHosts(env) {
   const v = env.find((e) => e.startsWith("GATEWAY_WEBPUSH_ALLOWED_HOSTS="))?.slice(30);
   return (v ?? "@default").split(",").map((h) => h.trim()).filter(Boolean);
 }
+/** The gateway's built-in Web Push hosts, what `@default` stands for (its egress.rs). */
+const DEFAULT_WEBPUSH_HOSTS = ["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com", "*.notify.windows.com"];
+/** Whether the gateway's list `hosts` admits `host`, matched as the gateway does: entries
+ *  lowercased, `@default` expanded, exact or `*.suffix` strictly below the suffix. Null: unknown. */
+export function hostAllowed(hosts, host) {
+  if (!Array.isArray(hosts)) return null;
+  const h = host.toLowerCase();
+  return hosts.flatMap((e) => (e === "@default" ? DEFAULT_WEBPUSH_HOSTS : [e.toLowerCase()])).some((e) => (e.startsWith("*.") ? h.length > e.length - 1 && h.endsWith(e.slice(1)) : h === e));
+}
+/** Whether the gateway was started in open mode: GATEWAY_ALLOWED_CONTROLLERS is exactly `*`. */
+export function openMode(env) {
+  if (!Array.isArray(env)) return { ok: false, why: "the gateway's environment is not readable" };
+  const v = env.find((e) => e.startsWith("GATEWAY_ALLOWED_CONTROLLERS="))?.slice(28);
+  const entries = (v ?? "").split(/[,\s]+/).filter(Boolean);
+  return entries.length === 1 && entries[0] === "*" ? { ok: true, why: "" } : { ok: false, why: `GATEWAY_ALLOWED_CONTROLLERS is ${v === undefined ? "unset" : JSON.stringify(v)}` };
+}
+/** One replacement of the gateway's store: a checked stop (`stop()` gives { ok, why }), then the
+ *  store as it is kept (`read()`), `bytes` written, and `start(stopRecord)` (gives { ok, why }).
+ *  A failed stop reads, writes and starts nothing. */
+export async function replaceStore({ stop, read, write, start }, bytes) {
+  const s = stop();
+  if (!s.ok) return { ok: false, why: `the gateway was not shown stopped (${s.why}); nothing written, nothing started` };
+  const kept = read();
+  write(bytes);
+  const r = await start(s);
+  return r.ok ? { ok: true, kept } : { ok: false, kept, why: `the restart was not shown (${r.why})` };
+}
+/** A measurement with a restore that runs whatever happens to it: the measurement's error, if
+ *  any, and whether the restore succeeded (`restore` gives { ok, why } or throws). */
+export async function withRestore(measure, restore) {
+  let error = null, restored;
+  try { await measure(); } catch (e) { error = e?.message ?? String(e); } finally {
+    try { restored = await restore(); } catch (e) { restored = { ok: false, why: e?.message ?? String(e) }; }
+  }
+  return { error, restored };
+}
 /** The first sweep that can concern registrations made by `registeredAt` (ms): one that dropped
  *  handles at or after `registeredAt + ttl` seconds. Earlier drops (another run's handles) are not
  *  it; an unknown TTL or an unreadable log is no sweep. */
-export function qualifyingSweep(ev, registeredAt, ttl) {
+export function qualifyingSweep(ev, registeredAt, ttl, notBefore = 0) {
   if (!ev.ok) return { ok: false, why: `the gateway's log could not be read: ${ev.why}` };
   if (!Number.isFinite(ttl) || !Number.isFinite(registeredAt)) return { ok: false, why: "the TTL or the registration time is unknown" };
-  const s = ev.sweeps.find((x) => x.at >= registeredAt + ttl * 1000 && x.dropped > 0);
+  const s = ev.sweeps.find((x) => x.at >= Math.max(registeredAt + ttl * 1000, notBefore) && x.dropped > 0);
   return s ? { ok: true, at: s.at, why: "" } : { ok: false, why: "no sweep that dropped handles after the registrations aged past the TTL" };
 }
 /** An account's wake record from HEXISTS (a number, or a failed reading) and HGET of WAKE_HANDLES. */

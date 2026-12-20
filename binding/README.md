@@ -1041,13 +1041,15 @@ gateway, and never in an unfiltered run. They are:
 
 `restart.rollback` changes the whole registry, not only its own entries.
 Run it only on this disposable gateway, and afterwards
-`docker compose down -v`. Before it writes, it checks that the host file
+`docker compose down -v` and `rm -f test-gateway/state/gateway-store.json`.
+`down -v` removes Docker's volumes, but not the host file the store is
+mounted from. Before it writes, it checks that the host file
 is the gateway's store: `docker inspect` must show the store's directory
 mounted from `test-gateway/state/`; otherwise nothing is written. Each
 replacement keeps the store as it was after a checked stop, writes, and
 starts. After the measurement the newer registry is put back the same
-way. If that fails, the probe says so in a warning that asks for
-`down -v`.
+way, also when the measurement in between stops early (`withRestore`). If
+that fails, the probe says so in a warning that asks for both steps.
 
 Every stop goes through one checked operation (`stopGateway`): the kill
 must succeed before anything waits, the wait must end with an exit code,
@@ -1174,12 +1176,14 @@ preconditions.
 under the same controller, as a new token would, provisions it with MG,
 and B sets it at MG.
 - MG then holds only the new handle.
-- The gateway still holds the old one, provisioned. Register 0.2 says
-  rotation is the deletion path and that the gateway SHOULD drop the
-  superseded registration. This gateway cannot tell that a registration
-  supersedes another, so the old one stays until its list is emptied (B1).
-- If the change is interrupted before MG learns the new handle, MG rings
-  the old one and the gateway delivers it.
+- The gateway still holds the old one. Register 0.2 says rotation is the
+  deletion path and that the gateway SHOULD drop the superseded
+  registration. This gateway cannot tell that a registration supersedes
+  another, so the old one stays until its list is emptied (B1). The
+  existence probe is a provision with the old list, so it shows that the
+  old handle exists; it could itself have restored that list.
+- The interrupted change is staged with a second account that still has
+  the old handle set at MG. MG rings it, and the gateway delivers it.
 
 **B5, open mode (`open.foreign`, judged).** The gateway starts with the
 warning "OPEN MODE: any controller VTA may register handles here". It
@@ -1197,8 +1201,15 @@ The limits were only read from the log, not run up against.
   `taskFailed`, "too many handles for this push token".
 - After the fourth handle is provisioned and emptied, a registration is
   still refused before the sweep (observed).
-- After a sweep that dropped handles past the TTL (`qualifyingSweep`), a
-  registration on the token is answered with a handle.
+- The judged statement rests on these preconditions, each checked by G2's
+  rule in its own controller's record:
+  - the four registrations, all with distinct handles;
+  - the provisions and the emptying;
+  - a sweep after both the expiry and the emptying (`qualifyingSweep`
+    with a time it must not precede);
+  - the emptied handle answering "unknown handle".
+
+  A registration on the token after them is answered with a handle.
 - The limit counts across controllers. Handles left behind on a channel
   block it until they are emptied and swept.
 

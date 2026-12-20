@@ -311,8 +311,10 @@ async function notAllowed({ logs, http, provision, request, gatewayDid }) {
 async function held({ logs, http, probe, holds, want, before = [], facts = [], gatewayDid }) {
   const opens = [];
   const p = await exchange({ logs, http, request: probe, want: want ?? (holds ? "success" : { error: "taskFailed", message: "unknown handle" }), gatewayDid });
-  for (const doc of before) {
-    const r = await exchange({ logs, http, request: doc, want: "success", gatewayDid });
+  for (const item of before) {
+    // a precondition is a document C posted, or { doc, http } posted by another party
+    const doc = item?.doc ?? item, by = item?.http ?? http;
+    const r = await exchange({ logs, http: by, request: doc, want: item?.want ?? "success", gatewayDid });
     if (r.v.status !== "pass") opens.push(`precondition ${show(doc.type?.split("/spec/")[1])} ${show(doc.id)}: ${r.v.lines.join("; ")}`);
     else if (p.seq && r.seq > p.seq) opens.push(`precondition ${show(doc.id)} was posted after the probe`);
   }
