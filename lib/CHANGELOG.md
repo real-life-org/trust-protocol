@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- A holder whose recognition register carries a chain of the earlier rule follows it (trust-protocol#271, step
+  4b-3c c-1a; no act brings a chain into a register yet, the step that takes old stock over does). The verified
+  acknowledgement of the own mapping makes the relationships follow the register in its commit, as a mapping
+  verified does: over a chained pair the two tuples become ends, and the one of the higher rank leads, with what a
+  head that moves owes. Fixed: where the projection opened a duty (the probe of a tuple that comes to lead and never
+  completed one), it wrote the duty into the state and handed it to the engine as well, which refused the commit
+  (`duty … already exists`); the duties a projection opens are in the state alone (`Projected.opened` names them).
+  The rules take a register with a chain that was upgraded; a start that was not upgraded stays refused, and a
+  chain head is an end of a chained pair.
+
 - A tuple no longer carries the list of its candidates (trust-protocol#271). The candidates of a tuple are the tuples
   that led the holder's relationships when it was opened; kept as a list in every tuple, and again in the
   recognition register, the stored state grew with the square of the number of contacts. They now follow from the

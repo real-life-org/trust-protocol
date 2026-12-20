@@ -568,8 +568,8 @@ export function stateViolations(state) {
  *   - the register names what a kept probe lists only for a tuple that
  *     keeps one
  *   - a document a pair has under way is in the outbox
- * and, until the steps that bring them: the register names no chain and is
- * no start carried over.
+ *   - the register is no start carried over that was not upgraded (a chain
+ *     carried over stands in one that was)
  *
  * What only two states show (a group that split, a union no mapping
  * explains, a record whose end was rewritten, an anchor that changed) is
@@ -647,10 +647,14 @@ function recognitionViolations(v, state) {
         if (r.out.flight !== null && !Object.hasOwn(state.outbox, r.out.flight))
             say(`${p}: the document it has under way is not in the outbox`);
     }
-    if (Object.keys(f.chained).length || f.chainHeads.length)
-        say('the register names chained pairs or chain heads: no step carries a chain over yet');
+    // a chain carried over stands in a register that was upgraded; a start that was not is no state a holder keeps
+    // (the chained pairs group tuples like united ones, so the relationships must hold them together: checked
+    // above with the groups. A chain head is a tuple of a chained pair)
+    for (const h of f.chainHeads)
+        if (!Object.keys(f.chained).some((p) => pairTuples(p).includes(h)))
+            say(`${h} is named a chain head and is the end of no chained pair`);
     if (rec.register.old)
-        say('the register is a start carried over: no step upgrades one yet');
+        say('the register is a start carried over that was not upgraded');
     // the names the register holds are those of a probe the tuple keeps: no probe kept, no names (they go with it
     // in the same commit), and none on a tuple whose keys are gone. Whether they are the names of the bytes kept
     // only the keys say
