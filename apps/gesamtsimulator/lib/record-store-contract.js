@@ -506,32 +506,47 @@ export function recordStoreContract(open, { test, assert }) {
         const act = tokens.fresh(await committed(a.commit(m2, { kind: 'activate', head: 'h1', lock: LOCK }), '12b: activate'), '12b: activate');
         await aborted(act, write('h2', { put: [row('s/a', 1)], del: ['s/b'] }), 'after the switch');
     });
-    T('13: a head whose lock an old-port write replaced: readHead fails, never empty, and nothing is created over it', async (t) => {
+    /** a damaged stock: readHead, every read and every commit reject `damaged`, and nothing is created over it */
+    const damagedEverywhere = async (s, token, where) => {
+        await rejects(s.readHead(), isError('damaged'), `${where}: readHead rejects damaged`);
+        await rejects(s.get(['s/1']), isError('damaged'), `${where}: a get rejects damaged`);
+        await rejects(s.scan({ from: LOWEST, limit: 10 }), isError('damaged'), `${where}: a scan rejects damaged`);
+        if (token !== null) {
+            await rejects(s.get(['s/1'], token), isError('damaged'), `${where}: a get with the version rejects damaged`);
+            await rejects(s.commit(token, write('h9', { put: [row('s/9')] })), isError('damaged'), `${where}: a write rejects damaged`);
+        }
+        await rejects(s.commit(null, { kind: 'create', head: 'h9', lock: LOCK }), isError('damaged'), `${where}: a create over it rejects damaged`);
+        await rejects(s.readHead(), isError('damaged'), `${where}: readHead still rejects damaged, nothing was written`);
+    };
+    T('13: a head whose lock an old-port write replaced is damaged: readHead, reads and commits reject damaged, never empty, nothing is created over it', async (t) => {
         const { stock, a, b } = await two();
         if (!needs(t, stock, ['oldPort']))
             return;
         const tokens = tokenBook();
-        await create(a, tokens);
+        const v = await create(a, tokens, 'h0', [row('s/1')]);
         const old = await stock.oldPort();
         const lock = await old.read();
         assert.ok(isLock(lock.state), '13: the old port finds the lock after create');
         assert.ok((await old.commit(lock.version, LEGACY)).ok, '13: a raw old port replaces the lock');
-        await rejects(b.readHead(), isError('failed'), '13: a head without the lock fails readHead');
-        const r = await b.commit(null, { kind: 'create', head: 'h9', lock: LOCK }).catch((e) => e);
-        assert.ok(!r.ok, '13: a create over a head without the lock does not succeed');
+        await damagedEverywhere(b, v, '13: a head without the lock');
+        const a2 = await reopen(stock, a);
+        await damagedEverywhere(a2, v, '13: a head without the lock, reopened');
     });
-    T('13b: a head without the lock, the lock without a head, rows without either: readHead fails, never empty, and nothing is created over it', async (t) => {
-        for (const what of ['drop-lock', 'drop-head', 'stray-row']) {
+    T('13b: a head without the lock, the lock without a head (damaged, not legacy), rows without either: readHead, reads and commits reject damaged', async (t) => {
+        const cases = [['drop-lock', 'records'], ['drop-head', 'records'], ['stray-row', 'empty'], ['stray-row', 'legacy']];
+        for (const [what, on] of cases) {
             const { stock, a, b } = await two();
-            if (!needs(t, stock, ['damage']))
+            if (!needs(t, stock, on === 'legacy' ? ['damage', 'oldPort'] : ['damage']))
                 return;
-            if (what !== 'stray-row')
-                await create(a, tokenBook(), 'h0', [row('s/1')]);
+            let token = null;
+            if (on === 'records')
+                token = await create(a, tokenBook(), 'h0', [row('s/1')]);
+            if (on === 'legacy') {
+                assert.ok((await (await stock.oldPort()).commit(null, LEGACY)).ok, '13b: legacy');
+                token = (await a.readHead()).version;
+            }
             await stock.damage(what);
-            await rejects(b.readHead(), isError('failed'), `13b: ${what}: readHead fails`);
-            const r = await b.commit(null, { kind: 'create', head: 'h9', lock: LOCK }).catch((e) => e);
-            assert.ok(!r.ok, `13b: ${what}: a create over it does not succeed`);
-            await rejects(b.readHead(), isError('failed'), `13b: ${what}: readHead still fails`);
+            await damagedEverywhere(b, token, `13b: ${what} on ${on}`);
         }
     });
     T('14: get: the hits in the order asked, a gap left out, an empty text and a leading U+FEFF kept; two stocks with the same key do not mix', async () => {

@@ -61,7 +61,7 @@ class Stock {
         }
     }
 }
-const damaged = (why) => new RecordStoreError('failed', `record store: the stock is damaged: ${why}`);
+const damaged = (why) => new RecordStoreError('damaged', `record store: the stock is damaged: ${why}`);
 export class InMemoryRecordStore {
     #stock;
     #closed = false;
@@ -132,6 +132,9 @@ export class InMemoryRecordStore {
             s.readFaults--;
             throw new RecordStoreError('failed', 'record store: the read failed');
         }
+        const st = s.state();
+        if ('damaged' in st)
+            throw damaged(st.damaged);
         return s;
     }
     /** whether a versioned read may go on: the token read in the same transaction as the rows */
@@ -203,6 +206,9 @@ export class InMemoryRecordStore {
         this.#open();
         // from here to the end no pause: one transaction
         s.commitsBegun++;
+        const st = s.state();
+        if ('damaged' in st)
+            throw damaged(st.damaged);
         const fault = s.faults.shift();
         if (fault?.end === 'failed')
             throw new RecordStoreError('failed', 'record store: the commit failed before writing');

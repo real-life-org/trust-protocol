@@ -1055,7 +1055,7 @@ Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
 | `login/profile`, `login/transport` | none (experimental, as above) | the outer link (`readLink`: exactly `client_id` and `request_uri`, RFC 9101 5.2; OpenID4VP 1.0 Client Identifier Prefixes), the Request Object against a `VerifiedService` (`checkRequestObject`: `typ` and `kid` after OpenID4VP 1.0, `aud` and the claims after SIOPv2, no `request` or `request_uri` inside, RFC 9101 4), the one window rule (`checkWindow`, RFC 7519 4.1.4), `subjectSupported` (SIOPv2 `subject_syntax_types_supported`), the one origin rule (`onOrigin`); the limits of every exchange (`limitedTransport`) and the platform's `fetch` as its way to send (`fetchSend`) |
 | `login/holder` | none (experimental, as above) | the login on the holder: `open` (two fetches, the checks of `login/profile` and `login/state`, the handle), the attempt and its decision in the act journal, the gated acts `login.confirm` (the person's identifier, the ID token, name and picture by `profileGiven`), `login.cancel` and `login.deactivated`, `readReply`, the view `logins()` |
 | `login/issue`, `login/token`, `login/given`, `login/http` | none (experimental, as above) | the service's side: `windowFrom`, `signRequestObject` and `loginLink`, each with the wallet side's reader as its postcondition; `checkIdToken` (the token against a verified head, without the time) and `tokenWindowHolds`; the one rule for a name and a picture that go with a login (`givenOf`: the form of a picture, its content as a single still picture of the kind named, read from the header of a JPEG, a WebP or a PNG, and its size), which `profileGiven` of the holder and `readProfileClaims` both decide by; `loginResponseHeaders` (CORS and caching of the three answers a wallet reads) |
-| `record-store`, `record-store-memory`, `record-store-contract` | none (experimental) | `RecordStore` (rows under text keys behind one head with the compare-and-swap: one fresh token per commit, the token before `exists`, all or nothing, three ends, copies before the first wait, one complete stock per read, the legacy stock and its move, the lock) with the checks of a request, the reference `InMemoryRecordStore` and the suite `recordStoreContract` |
+| `record-store`, `record-store-memory`, `record-store-contract` | none (experimental) | `RecordStore` (rows under text keys behind one head with the compare-and-swap: one fresh token per commit, the token before `exists`, all or nothing, three ends, copies before the first wait, one complete stock per read, the legacy stock and its move, the lock, a damaged stock) with the checks of a request, the reference `InMemoryRecordStore` and the suite `recordStoreContract` |
 | `login/store`, `login/store-contract`, `login/verifier` | none (experimental, as above) | `LoginStore` (a transaction over named rows: ordered per row, the last run written, all or nothing, three ends) with `memoryLoginStock` and the suite `loginStoreContract`; `step`, which reads the clock and decides inside that transaction; the verifier of a service: one copy of each identifier's log (did:vh, Applying Peer-to-Peer Updates: same, continued, stale, a fork kept as evidence and contested for good), a login admitted in one step that spends its nonce |
 | `login/self` | none (experimental, as above) | the service's own did:webvh log in one row of its store: installed once from the log the operator wrote, continued by a key change or the deactivation (did:webvh 1.0, Update, Deactivate, under pre-rotation) in a step that holds the row against the head the change was built on; the keys held against the head before anything signs; the calls of one instance in one order |
 | `login/attempts` | none (experimental, as above) | the attempts of a service: a reservation (the starts of 300 s in slices of 30 s, one row, and the serial of every attempt), a Request Object signed under the head read (`signRequestObject`, SIOPv2, OpenID4VP 1.0 Client Identifier Prefixes), four rows in a step that holds the service's log against that reading and the window against its time; `requestObject` (RFC 9101 5.2: the request behind `request_uri`); `receive` and `receiveForm` (OpenID4VP 1.0 Response Mode `direct_post`: the answer and the error answer, read off the form and answered as the JSON the wallet reads; the login decided in the verifier's step with the attempt's rows in it) and `forget`; one rule for an attempt that is open; `collect` and `redeem` (the admitted login handed out once, in a step that asks the verifier whether the identifier still stands) |
@@ -1276,9 +1276,15 @@ force, with a move prepared beside it; `activate` writes the head and replaces
 the old value by the `lock` an older library refuses. The adapter is handed
 no clock, no codec and no meaning of a key: a fresh token for every
 successful commit and never one twice, the token checked before `exists`,
-all or nothing, three ends (`ok`, `RecordStoreError('failed')` with nothing
-written, `RecordStoreError('unknown')`), copies before the first wait, one
-complete stock per read, a lock and a head that stand together. The header
+all or nothing, three ends on a sound stock (`ok`, `RecordStoreError('failed')`
+with nothing written, `RecordStoreError('unknown')`), copies before the first
+wait, one complete stock per read, a lock and a head that stand together. A
+stock the store cannot stand behind (a head without the lock, the lock without
+a head, rows without either and without a move, a row or head that does not
+open) is damaged: `readHead`, every read and every commit reject
+`RecordStoreError('damaged')` and nothing is written; it is never read as
+`empty` or `legacy`. An adapter tells the lock it wrote from a legacy value
+without interpreting the text, by a mark older readers ignore. The header
 of `record-store.ts` states every promise, `RECORD_LIMITS` what an adapter
 must carry. `recordCommitRequest`, `recordGetRequest` and `recordScanRequest`
 read a request once and refuse a malformed one with a TypeError.
@@ -1286,7 +1292,8 @@ read a request once and refuse a malformed one with a TypeError.
 `InMemoryRecordStore` of `./testing` is the reference: connections on one
 stock (`connect()`, `close()`), the old port on the same stock (`oldPort()`),
 and for tests the ends of the next commit (`fail`), a failing read
-(`failRead`), barriers (`hold`) and damage (`damage`). The suite runs two
+(`failRead`), barriers (`hold`) and damage after which every call rejects
+`damaged` (`damage`). The suite runs two
 connections on a fresh stock per case and reads the whole stock after every
 outcome; a case whose hook the driver does not offer is reported as skipped:
 

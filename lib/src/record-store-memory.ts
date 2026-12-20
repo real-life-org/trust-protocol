@@ -15,7 +15,8 @@
 // port on the same stock (`oldPort()`, a `Store` whose value and version are
 // the legacy stock, written as an older library would), the ends of the next
 // commits (`fail`), a failing read (`failRead`), barriers at a call's wait
-// (`hold`), damage the port cannot cause (`damage`), and the number of
+// (`hold`), damage the port cannot cause and after which every call rejects
+// `damaged` (`damage`), and the number of
 // commits that reached their transaction (`commitsBegun`).
 import type { CommitResult, Store, StoreSnapshot } from './ports.js'
 import type { OpaqueHolderState } from './state.js'
@@ -39,13 +40,13 @@ export type RecordFault =
   /** the disk is full: nothing stands, `failed`; the next commit is not affected */
   | { end: 'full' }
 
-/** Damage the port cannot cause, for the failures of `readHead`. */
+/** Damage the port cannot cause: after it the stock is damaged (`RecordStoreError('damaged')`). */
 export type RecordDamage =
-  /** a records stock loses its lock (the old value goes) */
+  /** a records stock loses its lock (the old value goes): a head without the lock */
   | 'drop-lock'
-  /** a records stock loses its head (the lock stays) */
+  /** a records stock loses its head (the lock stays): the lock without a head, never a legacy stock */
   | 'drop-head'
-  /** a row appears beside no head and no move */
+  /** a row appears beside no head and no move (on an empty or a legacy stock): rows without either */
   | 'stray-row'
 
 /** A barrier: the next call of its kind on the stock stops at its wait until released. */
@@ -55,6 +56,8 @@ export interface RecordHold {
   release (): void
 }
 
+/** the old value; `lock` is the mark beside it that tells the lock this store wrote from a legacy value, without
+ *  reading the text (an adapter keeps such a mark where older readers ignore it) */
 interface Old { state: unknown, version: string, lock: boolean }
 type State = { kind: RecordHead['kind'], token: string | null } | { damaged: string }
 
@@ -113,7 +116,7 @@ class Stock {
   }
 }
 
-const damaged = (why: string): RecordStoreError => new RecordStoreError('failed', `record store: the stock is damaged: ${why}`)
+const damaged = (why: string): RecordStoreError => new RecordStoreError('damaged', `record store: the stock is damaged: ${why}`)
 
 export class InMemoryRecordStore implements RecordStore {
   readonly #stock: Stock
@@ -188,6 +191,8 @@ export class InMemoryRecordStore implements RecordStore {
     await s.wait('read')
     this.#open()
     if (s.readFaults > 0) { s.readFaults--; throw new RecordStoreError('failed', 'record store: the read failed') }
+    const st = s.state()
+    if ('damaged' in st) throw damaged(st.damaged)
     return s
   }
 
@@ -250,6 +255,8 @@ export class InMemoryRecordStore implements RecordStore {
     this.#open()
     // from here to the end no pause: one transaction
     s.commitsBegun++
+    const st = s.state()
+    if ('damaged' in st) throw damaged(st.damaged)
     const fault = s.faults.shift()
     if (fault?.end === 'failed') throw new RecordStoreError('failed', 'record store: the commit failed before writing')
     if (fault?.end === 'unknown' && !fault.written) throw new RecordStoreError('unknown')

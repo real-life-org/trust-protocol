@@ -6,9 +6,12 @@
   compare-and-swap, for the engine to write through in a later step (nothing in the library uses it yet; the
   one-value `Store` stays the engine's port). With `RecordStoreError`, `RECORD_LIMITS`, the checks of a request
   (`recordCommitRequest`, `recordGetRequest`, `recordScanRequest`, `recordKindFits`) and `recordTextBytes` in the
-  root; in `./testing` the reference `InMemoryRecordStore` (connections on one stock, the old port on the same
+  root. `RecordStoreError` has three codes: `failed` (nothing written, a later commit can succeed) and `unknown`
+  for a commit on a sound stock, and `damaged` for a stock the store cannot stand behind (a head without the lock,
+  the lock without a head, rows without either): `readHead`, every read and every commit reject with it and
+  nothing is written. In `./testing` the reference `InMemoryRecordStore` (connections on one stock, the old port on the same
   stock, fault plans, barriers, damage) and the suite `recordStoreContract` for adapter authors, which reports a
-  case it cannot drive as skipped. 24 deliberately wrong adapters in the tests each fail the suite at the
+  case it cannot drive as skipped. 27 deliberately wrong adapters in the tests each fail the suite at the
   comparison that holds the promise they break.
 
 - The pair register no longer has the event `unaccepted` (trust-protocol#271, step 4b-3b-3). No holder called it. A

@@ -27,7 +27,8 @@
 //                 the n-th write of the commit fails after earlier ones were
 //                 accepted. Success is reported when the transaction has
 //                 completed, not when its last request succeeded.
-//   three ends    `ok`; or `RecordStoreError('failed', cause)`: confirmed
+//   three ends    on a sound stock (see "a damaged stock" below): `ok`; or
+//                 `RecordStoreError('failed', cause)`: confirmed
 //                 that nothing was written, the store stays readable and a
 //                 later commit can succeed once the cause is gone; or
 //                 `RecordStoreError('unknown')`. Before an adapter reports
@@ -45,8 +46,8 @@
 //                 was written to. An adapter that seals rows binds store
 //                 name, row format and the full key into each seal, and the
 //                 head with its token as well. A row that does not open, or
-//                 opens under another binding, fails the whole read: it is
-//                 never left out and never read as absent.
+//                 opens under another binding, fails the whole read with
+//                 `damaged`: it is never left out and never read as absent.
 //   reads         every read call sees one complete stock, the one of some
 //                 moment during the call: every row of the range committed
 //                 before the call began is returned, with or without
@@ -71,14 +72,24 @@
 //   lock          the text the library hands over for readers that know only
 //                 the old port: an old-format state that every older library
 //                 refuses as newer than itself and never initialises over.
-//                 `create` writes it too. A store that finds a head without
-//                 the lock, the lock without a head, or rows without either
-//                 (and without a move in progress) fails `readHead`; it never
-//                 reports `empty`.
+//                 `create` writes it too. An adapter can tell the lock it
+//                 wrote from a legacy value without opening or interpreting
+//                 the text (for example by a mark on the stored row that
+//                 older readers ignore), so that the lock without a head is
+//                 found and never read as a legacy stock.
 //   one writer    the adapter guarantees one writer per holder for the life
 //                 of the engine. The contract still holds two raw
 //                 connections to the compare-and-swap, and no cache of one
 //                 connection may hide a commit of the other.
+//
+// A damaged stock: one the store cannot stand behind. A head without the
+// lock, the lock without a head, rows without either and without a move in
+// progress, and, for an adapter that seals, a row or a head that does not
+// open or opens under another binding. While the stock is so, `readHead`,
+// every read and every commit reject with `RecordStoreError('damaged',
+// cause)` and nothing is written; a damaged stock is never reported as
+// `empty` or `legacy`, and nothing is created over it. Repairing it is not
+// the port's work.
 //
 // Capacity an adapter must carry (RECORD_LIMITS): a value up to 256 KiB, a
 // commit up to 4 MiB in at most 2,000 rows (head, lock, progress, keys and
@@ -163,11 +174,13 @@ export type RecordStoreErrorCode =
   | 'failed'
   /** it may have been written: its end is not known */
   | 'unknown'
+  /** the stock is one the store cannot stand behind; nothing was written */
+  | 'damaged'
 
 export class RecordStoreError extends Error {
   readonly code: RecordStoreErrorCode
   constructor (code: RecordStoreErrorCode, message?: string, options?: { cause?: unknown }) {
-    super(message ?? (code === 'failed' ? 'record store: nothing was written' : 'record store: the end of the commit is not known'), options)
+    super(message ?? (code === 'failed' ? 'record store: nothing was written' : code === 'unknown' ? 'record store: the end of the commit is not known' : 'record store: the stock is damaged'), options)
     this.name = 'RecordStoreError'
     this.code = code
   }
