@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Internal: a private test format of a holder state in a `RecordStore` (`src/rows-format.ts`: the canonical text in
+  chunks, a strict head, versioned loading against prepared stocks); nothing in the library uses it yet.
+
 - A tuple no longer carries the list of its candidates (trust-protocol#271). The candidates of a tuple are the tuples
   that led the holder's relationships when it was opened; kept as a list in every tuple, and again in the
   recognition register, the stored state grew with the square of the number of contacts. They now follow from the
