@@ -98,7 +98,7 @@ import type { CommandDef, DutyHandler, EventDraft, IdentityRename, Refusal, Appl
 import type { ClassOnDuty, Contact, Dec, Duty, HolderState, MergeDuty, Prompt, ReissueMappingDuty, Relationship, Setting, StarPair, TrustClass, Tuple } from '../state.js'
 import { petnameOf } from '../state.js'
 import {
-  CLASSES, anchorSet, classOnToward, conflicts, entryOf, entryRelationships, feeding, findContact, husksOf, joins, lags, liveRel, newestHeads, newestOf, supersededIn,
+  CLASSES, anchorSet, classOnToward, conflicts, entryOf, entryRelationships, feeding, findContact, husksOf, joins, lags, liveRel, newestHeads, newestOf, supersededIn, withLeads,
 } from './state.js'
 import { viewDigest } from './star.js'
 import { dropOff, followClasses } from './duties.js'
@@ -690,10 +690,11 @@ export function depart (state: Readonly<HolderState>, input: TrustDepartInput, b
       ? { ...r, awaitHead: Object.fromEntries(Object.entries(r.awaitHead).filter(([k]) => !leaving.has(k))) }
       : r
   }
-  let next: HolderState = {
+  // (a tuple that leaves leads no more; its entry in the openings stays: a tuple opened before had it as a candidate)
+  let next: HolderState = withLeads({
     ...state, relationships, contacts, duties, rotations,
     entryOrder: { ...state.entryOrder, heads: state.entryOrder.heads.filter((id) => !leaving.has(id)) },
-  }
+  })
   // 6160: an accepted star matches the holder's contacts; one that left matches nothing
   next = dropMatches(next, removedIds)
   // the block and the rates of a departed relationship leave with it (Message Tasks 6.1, 4.2)

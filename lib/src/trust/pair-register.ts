@@ -307,7 +307,9 @@ function advance (s: Register, given: unknown, now: number, terms: Terms): Step 
     if (f.tuples.includes(e.tuple)) break ev
     const probes = { ...f.probes }
     for (const k of e.namedBy) if (own(probes, k) && k !== e.tuple) probes[k] = strs([...probes[k]!, e.tuple])
-    f = { ...f, tuples: strs([...f.tuples, e.tuple]), candidates: { ...f.candidates, [e.tuple]: heads(f, t.above) }, probes }
+    // its candidates are the heads held now (R1): written as a list, or, where the holder lays its openings
+    // over the facts, not written at all (they follow from the openings, which the holder wrote with the tuple)
+    f = { ...f, tuples: strs([...f.tuples, e.tuple]), ...(f.openings === undefined ? { candidates: { ...f.candidates, [e.tuple]: heads(f, t.above) } } : {}), probes }
   } else if (e.kind === 'probe') {
     if (!f.tuples.includes(e.on)) break ev
     // the probe kept on a tuple is the one that arrived last: what it lists replaces what the one before

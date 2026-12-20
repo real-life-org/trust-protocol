@@ -48,11 +48,17 @@ export const RECOGNITION_RETENTION = 90 * 86_400_000;
 export const RECOGNITION_GAP = 86_400_000;
 /** The state's recognition register with the own anchors of its tuples, or null where the state carries none. */
 export function recognitionOf(state) {
-    return state.recognition ?? null;
+    const rec = state.recognition;
+    if (rec === undefined)
+        return null;
+    // the holder's openings laid over the facts: the candidates of a tuple that keeps no list follow from them
+    return { ...rec, register: { ...rec.register, facts: { ...rec.register.facts, openings: state.openings } } };
 }
 /** The state with this recognition register; the state given is left as it is. */
 export function withRecognition(state, recognition) {
-    return { ...state, recognition };
+    // (the openings are the state's own, laid over the facts by `recognitionOf`: not stored with the register)
+    const { openings: _, ...facts } = recognition.register.facts;
+    return { ...state, recognition: { ...recognition, register: { ...recognition.register, facts } } };
 }
 /** A holder begins to keep the register: the empty one, on a state that never held anyone. A state that keeps
  *  one already comes back as it is; one without a register that holds a relationship or a contact, or what the

@@ -36,6 +36,7 @@ export interface OpaqueHolderState { readonly [OPAQUE]: 'HolderState' }
 /** The structural state as the opaque one, for the store and the facade. */
 export const toOpaque = (s: Readonly<HolderState>): OpaqueHolderState => s as unknown as OpaqueHolderState
 
+import type { Openings } from './trust/openings.js'
 export interface HolderState {
   /** state format version (codec.ts) */
   codec: number
@@ -51,6 +52,9 @@ export interface HolderState {
   /** keyed by relationship id */
   relationships: Record<string, Relationship>
   entryOrder: EntryOrder
+  /** which tuples led the holder's relationships, counted in openings: what a tuple's candidates follow from
+   *  (trust/openings.ts, codec 15) */
+  openings: Openings
   /** keyed by group genesis digest */
   groups: Record<string, Group>
   profile: OwnProfile
@@ -315,8 +319,11 @@ export interface Tuple {
    *  `priorCandidates` is rewritten by the candidate substitution (spec
    *  follow-up 17), and what it named before cannot be read back from it.
    *  For a tuple opened before codec 9 the migration reads the set from
-   *  what is left (codec.ts, MIGRATIONS[8]). Nothing reads it yet */
-  candidates: string[]
+   *  what is left (codec.ts, MIGRATIONS[8]). From codec 15 on only a tuple
+   *  opened before that codec has it: the candidates of a later one follow
+   *  from the holder's openings (`candidatesOf`, trust/state.ts). Where it
+   *  is there it holds, an empty set too */
+  candidates?: string[]
   starOut: StarOut
   starIn: StarIn
   /** the group star's own scope and domain (5730) */
@@ -1022,6 +1029,7 @@ export function emptyState (codec: number): HolderState {
     contacts: {},
     relationships: {},
     entryOrder: { nextPos: '0', heads: [] },
+    openings: { count: 0, led: {} },
     groups: {},
     profile: { body: null, revision: '0' },
     effects: {},

@@ -39,6 +39,8 @@
 //               a hit; a sign of life wakes it for one sending (R14)
 
 /** Two tuples, the lower name first, joined by '+' (a pair label holds none). */
+import { anyNamedAt, candidatesAt, namedAt } from './openings.js'
+import type { Openings } from './openings.js'
 export type Pair = string
 export const pairOf = (x: string, y: string): Pair => (x < y ? `${x}+${y}` : `${y}+${x}`)
 export const tuplesOf = (p: Pair): [string, string] => { const i = p.indexOf('+'); return [p.slice(0, i), p.slice(i + 1)] }
@@ -47,8 +49,12 @@ export const tuplesOf = (p: Pair): [string, string] => { const i = p.indexOf('+'
 export interface RecognitionFacts {
   /** the tuples held */
   tuples: readonly string[]
-  /** per tuple the person opened: the heads its opening holder held then (R1) */
+  /** per tuple the person opened: the heads its opening holder held then (R1). A tuple without a list here has
+   *  its candidates by `openings` */
   candidates: Readonly<Record<string, readonly string[]>>
+  /** the holder's openings (trust/openings.ts): what the candidates of a tuple without a list follow from. A
+   *  view the holder lays over the facts it keeps; no fact of the register, never stored with it */
+  openings?: Readonly<Openings>
   /** per tuple on which the counterpart's probe is kept: the tuples it lists (R2, R5) */
   probes: Readonly<Record<string, readonly string[]>>
   /** pairs united: the counterpart's mapping over them verified (R6) */
@@ -84,10 +90,13 @@ export function unionFacts (a: RecognitionFacts, b: RecognitionFacts): Recogniti
     for (const k of sorted([...Object.keys(x), ...Object.keys(y)])) out[k] = sorted([...(x[k] ?? []), ...(y[k] ?? [])])
     return out
   }
+  const listed = (f: RecognitionFacts): Record<string, string[]> => Object.fromEntries(sorted([...f.tuples, ...Object.keys(f.candidates)]).map((t) => [t, candidatesIn(f, t)]))
   const chained: Record<Pair, string> = {}
   for (const k of sorted([...Object.keys(a.chained), ...Object.keys(b.chained)])) chained[k] = sorted([a.chained[k], b.chained[k]].filter((t): t is string => t !== undefined))[0]!
   return {
-    tuples: sorted([...a.tuples, ...b.tuples]), candidates: lists(a.candidates, b.candidates), probes: lists(a.probes, b.probes),
+    // (each side's candidates as its own facts say them: a list where a tuple has one, else by that side's
+    // openings, which mean nothing on the other side. The union holds lists and no openings)
+    tuples: sorted([...a.tuples, ...b.tuples]), candidates: lists(listed(a), listed(b)), probes: lists(a.probes, b.probes),
     united: sorted([...a.united, ...b.united]), owed: lists(a.owed, b.owed), acknowledged: sorted([...a.acknowledged, ...b.acknowledged]),
     chained, chainHeads: sorted([...a.chainHeads, ...b.chainHeads]), gone: sorted([...a.gone, ...b.gone]),
   }
@@ -127,9 +136,16 @@ export const heads = (f: RecognitionFacts, above: Above): string[] => {
   }))
 }
 
+/** Whether `named` was a candidate of `tuple` (R1): by the list the tuple has, else by the openings. */
+export const namedBy = (f: RecognitionFacts, tuple: string, named: string): boolean =>
+  (Object.hasOwn(f.candidates, tuple) ? f.candidates[tuple]!.includes(named) : f.openings !== undefined && namedAt(f.openings, tuple, named))
+
+/** The candidates of `tuple` (R1), a sorted set: the list it has, else the tuples that led when it was opened. */
+export const candidatesIn = (f: RecognitionFacts, tuple: string): string[] =>
+  (Object.hasOwn(f.candidates, tuple) ? [...f.candidates[tuple]!] : f.openings !== undefined ? candidatesAt(f.openings, tuple) : [])
+
 /** R3: one was a candidate of the other, either way round. */
-export const admitted = (f: RecognitionFacts, x: string, y: string): boolean =>
-  (f.candidates[x] ?? []).includes(y) || (f.candidates[y] ?? []).includes(x)
+export const admitted = (f: RecognitionFacts, x: string, y: string): boolean => namedBy(f, x, y) || namedBy(f, y, x)
 
 /** R10: `named`, listed in the probe on `t`, is a head now (`now`: the
  *  heads of these facts) and a proven pair, united and acknowledged, joins
@@ -138,7 +154,8 @@ export const admitted = (f: RecognitionFacts, x: string, y: string): boolean =>
  *  pair proves nothing until both its facts stand. */
 export const provenHead = (f: RecognitionFacts, now: readonly string[], t: string, named: string): boolean =>
   now.includes(named) &&
-  (f.candidates[t] ?? []).some((c) => f.united.includes(pairOf(c, named)) && f.acknowledged.includes(pairOf(c, named)))
+  // (read from the proven pairs with `named`, not from the list of candidates: that one grows with the contacts)
+  f.united.some((p) => { const [x, y] = tuplesOf(p); return (x === named || y === named) && f.acknowledged.includes(p) && namedBy(f, t, x === named ? y : x) })
 
 /** The tuple the person sends its mapping over `pair` on: the lowest of
  *  those named for it (one sending per pair, whoever of its holders
@@ -221,7 +238,7 @@ export function withUpgrade (f: RecognitionFacts, found: Readonly<Record<Pair, s
  *  gone without a kept probe of the counterpart that were opened with a
  *  candidate (RECOGNITION.md, "An upgrade sends the probe once more"). */
 export const reprobes = (f: RecognitionFacts, above: Above): string[] =>
-  heads(f, above).filter((h) => !f.gone.includes(h) && !Object.hasOwn(f.probes, h) && (f.candidates[h] ?? []).length > 0)
+  heads(f, above).filter((h) => !f.gone.includes(h) && !Object.hasOwn(f.probes, h) && (Object.hasOwn(f.candidates, h) ? f.candidates[h]!.length > 0 : f.openings !== undefined && anyNamedAt(f.openings, h)))
 
 // ── what rests (R14) ───────────────────────────────────────────────────
 

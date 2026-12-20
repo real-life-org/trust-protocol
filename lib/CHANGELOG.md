@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- A tuple no longer carries the list of its candidates (trust-protocol#271). The candidates of a tuple are the tuples
+  that led the holder's relationships when it was opened; kept as a list in every tuple, and again in the
+  recognition register, the stored state grew with the square of the number of contacts. They now follow from the
+  holder's openings (codec 15, below), read with `candidatesOf(state, tuple)`. A holder that keeps the recognition
+  register also writes no `priorCandidates` into a tuple it opens (that is the list of the earlier rule's flow,
+  which does not run on it), and its probe names the candidates by the openings: its state grows with the number of
+  contacts. A holder without the register still writes `priorCandidates` in full, so its state keeps growing with
+  the square until the register is the rule for every holder. A tuple opened before codec 15 keeps its list, and the
+  list holds wherever one is there. New rules: the openings say who leads, an entry never leaves and its past never
+  changes, and a tuple new in a commit has as candidates the tuples that led before it.
+
+- **Codec 15:** the holder keeps its openings, `state.openings` (`trust/openings.ts`): which tuples led its
+  relationships, counted in openings (`count`, and per own pair label the bounds of its stretches, `led`). A tuple
+  opened from codec 15 on keeps no list of candidates (`Tuple.candidates` is optional); they follow from the
+  openings. The recognition register keeps no list for such a tuple either: an entry of `facts.candidates` it holds
+  names a tuple of `facts.tuples`, and not every tuple has one. `MIGRATIONS[14]` gives every tuple held a number, in
+  the order of its own pair label, and a stretch, open where the tuple is not deactivated, closed where it is; the
+  lists stay as they are. Fixtures `test/fixtures/state-v15*.json`, schema `schemas/holder-state-v15.schema.json`.
+
 - The engine parses the state once per commit instead of twice (internal): the tree its encoding parsed and
   validated becomes the decoded state of the new version, instead of parsing the stored text again.
 

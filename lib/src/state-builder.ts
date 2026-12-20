@@ -102,6 +102,8 @@ export function stateBuilder (opts: { at?: Millis } = {}): StateBuilder {
       for (const t of full) {
         if (!s.register.labels.includes(t.ownPairLabel)) s.register.labels.push(t.ownPairLabel)
         if (!Object.hasOwn(s.addresses.keys, t.rkid)) s.addresses.keys[t.rkid] = { label: t.ownPairLabel, lastShown: at }
+        // (as a migration counts a tuple it finds: a number, and a stretch that says whether it leads)
+        if (!Object.hasOwn(s.openings.led, t.ownPairLabel)) { s.openings.count++; s.openings.led[t.ownPairLabel] = [s.openings.count] }
       }
       s.relationships[id] = {
         id, contactId, tuples: full, activeHead: full[full.length - 1].ownPairLabel,
@@ -123,7 +125,13 @@ export function stateBuilder (opts: { at?: Millis } = {}): StateBuilder {
     address (rkid, label, lastShown = at) { s.addresses.keys[rkid] = { label, lastShown }; return b },
     duty (d) { s.duties[d.id] = structuredClone(d); return b },
     with (fn) { fn(s); return b },
-    build () { return JSON.parse(encodeState(s)) as HolderState },
+    build () {
+      // who leads, as the relationships built say it: a tuple that is deactivated, or that a later call for the
+      // same relationship replaced, has a closed stretch
+      const leading = new Set(Object.values(s.relationships).flatMap((r) => r.tuples.filter((t) => !t.deactivated).map((t) => t.ownPairLabel)))
+      for (const [l, b] of Object.entries(s.openings.led)) if (!leading.has(l) && b.length === 1) b.push(b[0]!)
+      return JSON.parse(encodeState(s)) as HolderState
+    },
   }
   return b
 }

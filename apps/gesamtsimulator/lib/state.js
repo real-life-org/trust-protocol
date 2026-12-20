@@ -51,6 +51,7 @@ export function emptyState(codec) {
         contacts: {},
         relationships: {},
         entryOrder: { nextPos: '0', heads: [] },
+        openings: { count: 0, led: {} },
         groups: {},
         profile: { body: null, revision: '0' },
         effects: {},

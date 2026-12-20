@@ -12,7 +12,9 @@
 // This answers for recognition alone. That a tuple is the head of its
 // relationship, that its address key was shown lately (Delivery §5, the
 // minimum retention) or that a ticket still names it is the holder's to
-// add: it keeps the union of its own reasons and these.
+// add: it keeps the union of its own reasons and these. Where the holder's
+// openings lie over the facts, a reason that holds two leading tuples for
+// each other is not listed: both are kept as leading tuples.
 //
 // A tuple whose keys are there is held for as long as one of these stands.
 // Each is a reason of a pair of tuples, and a pair holds only while the
@@ -60,6 +62,7 @@
 // is awake): the table is the same whether or when the holder told the
 // register the time.
 import { admitted, relationships, tuplesOf } from './recognition.js';
+import { leads } from './openings.js';
 const later = (a, b) => (a === null || b === null ? null : Math.max(a, b));
 /** Every tuple recognition needs the keys of, by name, each with the time
  *  its last reason ends (see the header). `retention`: the term of a pair,
@@ -88,10 +91,23 @@ export function holds(s, retention) {
     const of = new Map();
     relationships(f.tuples, f.united.filter((p) => f.acknowledged.includes(p))).forEach((g, i) => { for (const t of g)
         of.set(t, i); });
-    for (const x of f.tuples) {
-        for (const y of f.tuples)
-            if (x < y && of.get(x) !== of.get(y) && admitted(f, x, y))
-                both(x, y, null);
+    // (where the holder lays its openings over the facts, two tuples that both lead are passed over: a tuple that
+    // leads is kept by the holder whatever this says, and with many contacts nearly every pair is such a pair. A
+    // tuple that does not lead is still held for a candidate that leads)
+    const o = f.openings;
+    const open = (x, y) => { if (x !== y && of.get(x) !== of.get(y) && admitted(f, x, y))
+        both(x, y, null); };
+    if (o === undefined) {
+        for (const x of f.tuples)
+            for (const y of f.tuples)
+                if (x < y)
+                    open(x, y);
+    }
+    else {
+        for (const x of f.tuples)
+            if (!leads(o, x))
+                for (const y of f.tuples)
+                    open(x, y);
     }
     // owed before the upgrade took it on: a chained pair
     for (const p of Object.keys(f.chained)) {

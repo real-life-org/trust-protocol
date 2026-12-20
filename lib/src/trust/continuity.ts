@@ -283,7 +283,8 @@ import type { AckHandler, Applied, CommandDef, DutyHandler, FailureHandler, Hold
 import { triasOf } from '../state.js'
 import type { ClassOnDuty, Contact, ContinuityDuty, ContinuityOut, Dec, Duty, HolderState, Millis, ReissueMappingDuty, Relationship, Tuple, TupleRef } from '../state.js'
 import { emptyTuple } from '../state-builder.js'
-import { ADMISSION_BOUND, activeTuple, entryOf, liveRel, tupleByLabel } from './state.js'
+import { withOpening } from './openings.js'
+import { ADMISSION_BOUND, activeTuple, candidatesOf, entryOf, liveRel, tupleByLabel } from './state.js'
 import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared } from './star.js'
 import { unite } from './unite.js'
 import { begun, recognitionOf } from './recognition-holder.js'
@@ -436,16 +437,18 @@ export function openTuple (state: Readonly<HolderState>, i: NewTupleInput, rkid:
   if (Object.hasOwn(state.contacts, i.contactId) || Object.values(state.contacts).some((c) => c.aliases.includes(i.contactId))) throw new Error(`${NEW_TUPLE}: contact ${i.contactId} exists`)
   if (tupleByLabel(state, i.ownPairLabel)) throw new Error(`${NEW_TUPLE}: label ${i.ownPairLabel} is in use`)
   const heads = state.entryOrder.heads
-  const priorCandidates: TupleRef[] = Object.values(state.relationships)
+  // (the prior candidates of the earlier rule's flow; a holder that keeps the recognition register writes none)
+  const priorCandidates: TupleRef[] = recognitionOf(state) !== null ? [] : Object.values(state.relationships)
     .filter((r) => liveRel(r))
     .sort((a, b) => (heads.indexOf(a.id) - heads.indexOf(b.id)) || cmp(a.id, b.id))
     .map((r) => activeTuple(r)!)
     .map((t) => ({ ownPairLabel: t.ownPairLabel, counterpartAnchor: t.counterpartAnchor }))
-  const tuple = emptyTuple({
+  // the candidates as the tuple is opened are not written into it: they follow from the holder's openings
+  // (trust/openings.ts). A holder that keeps the recognition register writes no prior-candidate set either:
+  // that is the list of the earlier rule's flow, which does not run on it, and its probe names the candidates
+  const { candidates: _, ...tuple } = emptyTuple({
     ownPairLabel: i.ownPairLabel, counterpartAnchor: i.counterpartAnchor, counterpartKeyAgreement: i.counterpartKeyAgreement, rkid,
     entryId: i.contactId, priorCandidates,
-    // the set as it is opened, kept beside the one the substitution rewrites (follow-up 17)
-    candidates: priorCandidates.map((pc) => pc.ownPairLabel).sort(cmp),
   })
   const rel: Relationship = {
     id: i.relId, contactId: i.contactId, tuples: [tuple], activeHead: i.ownPairLabel, earliestAnchor: null, links: [], bindings: {},
@@ -466,6 +469,7 @@ export function openTuple (state: Readonly<HolderState>, i: NewTupleInput, rkid:
       contacts: { ...state.contacts, [i.contactId]: contact },
       relationships: { ...state.relationships, [i.relId]: rel },
       entryOrder: { ...state.entryOrder, heads: [...state.entryOrder.heads, i.relId] },
+      openings: withOpening(state.openings, i.ownPairLabel),
     }, state, i.ownPairLabel, when),
     events: [{ type: 'contact.added', contactId: i.contactId }],
     duties: [duty],
@@ -709,7 +713,9 @@ async function prepareProbe (ctx: PrepareCtx, label: string): Promise<ProbeIssue
   const own = (await ctx.keys.anchorOf(t.ownPairLabel)).anchor
   // 6730, 6740: the own pair anchors of the prior-candidate set, never the fresh tuple's
   const priors: string[] = []
-  for (const pc of t.priorCandidates) if (pc.ownPairLabel !== t.ownPairLabel) priors.push((await ctx.keys.anchorOf(pc.ownPairLabel)).anchor)
+  // (a holder that keeps the recognition register names the candidates of the tuple, by the openings)
+  const named = recognitionOf(st) === null ? t.priorCandidates.map((pc) => pc.ownPairLabel) : candidatesOf(st, t)
+  for (const l of named) if (l !== t.ownPairLabel) priors.push((await ctx.keys.anchorOf(l)).anchor)
   const k = await probeKeyOf(shared, own, t.counterpartAnchor, S)
   const chunks = await buildProbeChunks(k, seq, priors.filter((a) => a !== own), () => ctx.entropy.bytes('pad', 32), S)
   // one probe = one thread (Delivery §4.4)

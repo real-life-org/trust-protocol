@@ -55,7 +55,9 @@ export function carriedFacts (state: HolderState, names: Readonly<Record<string,
   for (const rel of Object.values(state.relationships)) {
     for (const [i, t] of rel.tuples.entries()) {
       tuples.push(t.ownPairLabel)
-      candidates[t.ownPairLabel] = sorted(t.candidates)
+      // (the list a tuple keeps; a tuple opened since codec 15 keeps none, and its candidates follow from the
+      // openings the holder lays over the facts)
+      if (t.candidates !== undefined) candidates[t.ownPairLabel] = sorted(t.candidates)
       if (state.addresses.tombstones.includes(t.rkid)) gone.push(t.ownPairLabel)
       if (i > 0) chained[pairOf(rel.tuples[i - 1]!.ownPairLabel, t.ownPairLabel)] = t.ownPairLabel
     }
@@ -75,7 +77,9 @@ export function carriedFacts (state: HolderState, names: Readonly<Record<string,
     if (listed.some((n) => !tuples.includes(n as string) || n === t)) return null
     probes[t] = sorted(listed as string[])
   }
-  return { ...noFacts(), tuples: sorted(tuples), candidates, probes, chained, chainHeads: sorted(chainHeads), gone: sorted(gone) }
+  // (the holder's openings laid over the facts, as `recognitionOf` lays them: the candidates of a tuple that
+  // keeps no list)
+  return { ...noFacts(), tuples: sorted(tuples), candidates, probes, chained, chainHeads: sorted(chainHeads), gone: sorted(gone), openings: state.openings }
 }
 
 /** The register such a holder starts with: its facts carried over, nothing

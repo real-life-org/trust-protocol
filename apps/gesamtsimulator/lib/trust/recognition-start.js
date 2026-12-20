@@ -53,7 +53,10 @@ export function carriedFacts(state, names = {}) {
     for (const rel of Object.values(state.relationships)) {
         for (const [i, t] of rel.tuples.entries()) {
             tuples.push(t.ownPairLabel);
-            candidates[t.ownPairLabel] = sorted(t.candidates);
+            // (the list a tuple keeps; a tuple opened since codec 15 keeps none, and its candidates follow from the
+            // openings the holder lays over the facts)
+            if (t.candidates !== undefined)
+                candidates[t.ownPairLabel] = sorted(t.candidates);
             if (state.addresses.tombstones.includes(t.rkid))
                 gone.push(t.ownPairLabel);
             if (i > 0)
@@ -80,7 +83,9 @@ export function carriedFacts(state, names = {}) {
             return null;
         probes[t] = sorted(listed);
     }
-    return { ...noFacts(), tuples: sorted(tuples), candidates, probes, chained, chainHeads: sorted(chainHeads), gone: sorted(gone) };
+    // (the holder's openings laid over the facts, as `recognitionOf` lays them: the candidates of a tuple that
+    // keeps no list)
+    return { ...noFacts(), tuples: sorted(tuples), candidates, probes, chained, chainHeads: sorted(chainHeads), gone: sorted(gone), openings: state.openings };
 }
 /** The register such a holder starts with: its facts carried over, nothing
  *  taken on yet. Its first event is `upgraded`. Null as `carriedFacts`. */

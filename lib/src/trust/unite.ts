@@ -65,7 +65,7 @@ import type { Json } from '../core.js'
 import type { EventDraft, IdentityRename } from '../engine.js'
 import type { Contact, Duty, HolderState, Relationship } from '../state.js'
 import { isKnownDuty } from '../codec.js'
-import { activeTuple, classOnToward, entryOf, findContact, liveRel, unionBindings } from './state.js'
+import { activeTuple, classOnToward, entryOf, findContact, liveRel, unionBindings, withLeads } from './state.js'
 import { discardAssemblies } from './star.js'
 import { mergeDutiesAfter, mergeInto, settleHead } from './entries.js'
 import { afterChain, classOnDuty, followClasses, moveDuties } from './duties.js'
@@ -187,10 +187,10 @@ export function unite (state: Readonly<HolderState>, into: string, from: string,
   for (const [id, c] of Object.entries(state.contacts)) {
     contacts[id] = c.relIds.includes(Rn.id) ? { ...c, relIds: [...new Set(c.relIds.map((x) => (x === Rn.id ? R0.id : x)))] } : c
   }
-  let next: HolderState = {
+  let next: HolderState = withLeads({
     ...state, relationships: { ...state.relationships, [R0.id]: united, [Rn.id]: husk }, duties, rotations, contacts,
     entryOrder: { ...state.entryOrder, heads }, messages,
-  }
+  })
   // the entries (2145, 2140)
   let entryId: string
   const out: Duty[] = []
@@ -316,7 +316,7 @@ export function lead (state: Readonly<HolderState>, relId: string, head: string)
     tuples: R.tuples.map((x) => (x.ownPairLabel === led.ownPairLabel ? discardAssemblies({ ...x, deactivated: true }) : x.ownPairLabel === head ? { ...x, deactivated: false } : x)),
     activeHead: head,
   }
-  let next: HolderState = { ...state, relationships: { ...state.relationships, [relId]: moved } }
+  let next: HolderState = withLeads({ ...state, relationships: { ...state.relationships, [relId]: moved } })
   const En = entryOf(next, moved)
   // a relationship no entry stands for (its contact gone from the state): the head moves, nothing is owed toward anyone
   if (!En) return { state: next, events: [], duties: [], renames: [] }

@@ -197,7 +197,8 @@ import { adoptedStands, triasOf } from './state.js'
 import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } from './state.js'
 import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, tuplesOf as pairTuples } from './trust/recognition.js'
 import { RECOGNITION_DUTY, nextHandOver, termsFor } from './trust/recognition-wire.js'
-import { ADMISSION_BOUND, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
+import { ADMISSION_BOUND, candidatesOf, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
+import { recognitionOf } from './trust/recognition-holder.js'
 import { classOfDuty, classOnId, hasArtifact, onFor, owedOn } from './trust/duties.js'
 import { CONTINUITY_MAPPING_TYPE, CONTINUITY_PROBE_TYPE, KEPT_PROBE_MS } from './trust/continuity.js'
 import { PROBE_CHUNK } from './continuity.js'
@@ -348,9 +349,67 @@ function socialViolations (v: Violation[], state: Readonly<HolderState>): void {
   }
 }
 
+/**
+ * The holder's openings against its relationships (trust/openings.ts): every tuple held has its entry; the
+ * tuples that lead (the one tuple of a relationship that is not deactivated) are exactly those with an open
+ * stretch; the bounds of an entry do not fall, begin at the number of an opening and lie within the count; two
+ * tuples were not opened under one number. An entry of a tuple no longer held stays, closed.
+ */
+function openingsViolations (v: Violation[], state: Readonly<HolderState>): void {
+  const say = (detail: string): void => { v.push({ invariant: 'openings', detail }) }
+  const o = state.openings
+  const leading = new Set<string>(), held = new Set<string>()
+  for (const r of Object.values(state.relationships)) for (const t of r.tuples) { held.add(t.ownPairLabel); if (!t.deactivated) leading.add(t.ownPairLabel) }
+  for (const l of held) if (!Object.hasOwn(o.led, l)) say(`${l} is held and was never opened`)
+  const numbers = new Set<number>()
+  for (const [l, b] of Object.entries(o.led)) {
+    if (b.length < 1 || b[0]! < 1 || b.some((x, i) => x > o.count || (i > 0 && x < b[i - 1]!))) say(`${l}: its bounds ${jcs(b)} do not begin at an opening, fall, or pass the count ${o.count}`)
+    if (numbers.has(b[0]!)) say(`${l}: opened under the number ${b[0]} of another tuple`)
+    numbers.add(b[0]!)
+    if ((b.length % 2 === 1) !== leading.has(l)) say(`${l}: ${leading.has(l) ? 'leads and its stretch is closed' : 'does not lead and its stretch is open'}`)
+  }
+}
+
+/**
+ * The openings from one commit to the next: the count does not fall, and a tuple new in the commit took the
+ * next number each; no entry leaves; what an entry said of the time before the count that stood stays (its
+ * bounds below that count are a prefix of what it holds after), and the number of its opening never changes; and
+ * the candidates of a tuple new in the commit, by the openings after, are the tuples that led the holder's
+ * relationships before it (R1, 2300: read from the state before, not from what the state after says of itself).
+ * A commit opens one tuple: what led before it is then what led before the commit.
+ */
+function openingsTransition (v: Violation[], before: Readonly<HolderState>, after: Readonly<HolderState>): void {
+  const say = (detail: string): void => { v.push({ invariant: 'openings', detail }) }
+  const ob = before.openings, oa = after.openings
+  if (oa.count < ob.count) say(`the count fell from ${ob.count} to ${oa.count}`)
+  for (const [l, b] of Object.entries(ob.led)) {
+    if (!Object.hasOwn(oa.led, l)) { say(`the entry of ${l} left`); continue }
+    // the bounds below the count that stood, on both sides: none of them changes, and none is added among them
+    const a = oa.led[l]!, past = (xs: readonly number[]): number[] => xs.filter((x) => x < ob.count)
+    if (a[0] !== b[0] || jcs(past(a)) !== jcs(past(b))) say(`${l}: its bounds before the count ${ob.count} changed, ${jcs(b)} to ${jcs(a)}`)
+  }
+  const fresh = Object.keys(oa.led).filter((l) => !Object.hasOwn(ob.led, l))
+  if (oa.count - ob.count !== fresh.length) say(`${fresh.length} tuples were opened and the count rose by ${oa.count - ob.count}`)
+  const was = new Set(Object.values(before.relationships).flatMap((r) => r.tuples.map((t) => t.ownPairLabel)))
+  const heads = Object.values(before.relationships).flatMap((r) => r.tuples.filter((t) => !t.deactivated).map((t) => t.ownPairLabel)).sort(cmp)
+  const opened = Object.values(after.relationships).flatMap((r) => r.tuples).filter((t) => !was.has(t.ownPairLabel))
+  if (opened.length > 1) say(`${opened.length} tuples were opened in one commit`)
+  // an entry new in the commit is that of a tuple opened in it, under the number that follows
+  if (jcs(fresh.slice().sort(cmp)) !== jcs(opened.map((t) => t.ownPairLabel).sort(cmp))) say(`the entries ${jcs(fresh)} are new, the tuples opened are ${jcs(opened.map((t) => t.ownPairLabel))}`)
+  for (const l of fresh) if (oa.led[l]![0] !== ob.count + 1) say(`${l}: opened under the number ${oa.led[l]![0]}, the next was ${ob.count + 1}`)
+  for (const t of opened) {
+    const named = candidatesOf(after, t)
+    if (jcs(named) !== jcs(heads)) say(`${t.ownPairLabel}: opened with the candidates ${jcs(named)}, the tuples that led before were ${jcs(heads)}`)
+    // a holder of the earlier rule writes the same set as its prior candidates; one with the register writes none
+    const prior = t.priorCandidates.map((pc) => pc.ownPairLabel).sort(cmp)
+    if (jcs(prior) !== jcs(after.recognition === undefined ? heads : [])) say(`${t.ownPairLabel}: opened with the prior candidates ${jcs(prior)}`)
+  }
+}
+
 export function stateViolations (state: Readonly<HolderState>): Violation[] {
   const v: Violation[] = []
   registerViolations(v, state)
+  openingsViolations(v, state)
   recognitionViolations(v, state)
   // a block names a relationship the holder holds (Message Tasks 6010)
   for (const r of state.messages.blocked) if (!Object.hasOwn(state.relationships, r)) v.push({ invariant: 'messages', detail: `blocked ${r} names no relationship` })
@@ -453,8 +512,9 @@ export function stateViolations (state: Readonly<HolderState>): Violation[] {
  * `recognitionTransition`.
  */
 function recognitionViolations (v: Violation[], state: Readonly<HolderState>): void {
-  const rec = state.recognition
-  if (rec === undefined) return
+  // (with the holder's openings laid over the facts: the candidates of a tuple that keeps no list)
+  const rec = recognitionOf(state)
+  if (rec === null) return
   const say = (detail: string): void => { v.push({ invariant: 'recognition', detail }) }
   const f = rec.register.facts
   const held = Object.values(state.relationships).filter((r) => r.tuples.length > 0)
@@ -480,8 +540,9 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
   }
   for (const r of held) {
     for (const t of r.tuples) {
+      // a list the tuple keeps is the one the register holds for it; a tuple that keeps none has none there
       const named = Object.hasOwn(f.candidates, t.ownPairLabel) ? f.candidates[t.ownPairLabel] : undefined
-      if (jcs(t.candidates) !== jcs(named ?? null)) say(`${t.ownPairLabel}: opened with the candidates ${jcs(t.candidates)}, the register holds ${jcs(named ?? null)}`)
+      if (jcs((t.candidates ?? null) as never) !== jcs((named ?? null) as never)) say(`${t.ownPairLabel}: opened with the candidates ${jcs((t.candidates ?? null) as never)}, the register holds ${jcs((named ?? null) as never)}`)
     }
   }
   const retired = held.flatMap((r) => r.tuples).filter((t) => state.addresses.tombstones.includes(t.rkid)).map((t) => t.ownPairLabel).sort(cmp)
@@ -560,13 +621,6 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
       if (!seen.has(j)) say(`the groups ${jcs(gb[i])} and ${jcs(gb[j])} are one, and no pair over them was verified in this commit`)
     }
   }
-  const heads = Object.values(before.relationships).filter(liveRel).map((r) => r.activeHead).sort(cmp)
-  for (const r of Object.values(after.relationships)) {
-    for (const t of r.tuples) {
-      if (was.has(t.ownPairLabel)) continue
-      if (jcs(t.candidates) !== jcs(heads)) say(`${t.ownPairLabel}: opened with the candidates ${jcs(t.candidates)}, the heads before were ${jcs(heads)}`)
-    }
-  }
   for (const [t, a] of Object.entries(before.recognition.anchors)) if (after.recognition.anchors[t] !== a) say(`the own anchor of ${t} changed`)
   for (const [p, r] of Object.entries(before.recognition.register.pairs)) {
     if (r.closed === null) continue
@@ -637,8 +691,8 @@ function freshViolations (t: Readonly<Tuple>): string[] {
   if (!seqInFresh(t.starIn)) out.push('starIn')
   if (!seqInFresh(t.groupStarIn)) out.push('groupStarIn')
   if (!seqInFresh(t.probeIn) || t.probeIn.kept !== null) out.push('probeIn')
-  // opened with its candidates as they stand: the labels of its prior-candidate set (2300)
-  if (JSON.stringify(t.candidates) !== JSON.stringify(t.priorCandidates.map((pc) => pc.ownPairLabel).sort(cmp))) out.push('candidates')
+  // opened without a list of its candidates: they follow from the holder's openings (`openingsTransition`)
+  if (t.candidates !== undefined) out.push('candidates')
   if (t.probeOut.seq !== '0' || Object.keys(t.probeOut.inflight).length || t.probeOut.done) out.push('probeOut')
   if (t.mappingOut.rev !== '0' || t.mappingOut.body !== null) out.push('mappingOut')
   if (t.mappingIn.rev !== '0' || t.mappingIn.body !== null) out.push('mappingIn')
@@ -885,6 +939,7 @@ function seqInTransition (v: Violation[], where: string, b: Readonly<{ hwm: stri
 export function transitionViolations (before: Readonly<HolderState>, after: Readonly<HolderState>, op: CommitOp): Violation[] {
   const v: Violation[] = []
   recognitionTransition(v, before, after)
+  openingsTransition(v, before, after)
   // 6560 behind a relationship two entries share (2145): an anchor head set in this commit is a newest head of
   // the entry's relationships (the state rule does not read these entries, see headViolations)
   {
@@ -1015,7 +1070,7 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     seqInTransition(v, `${label} probeIn`, b.probeIn, a.probeIn)
     // what a tuple keeps for recognition is never taken back: the candidates stay as opened, a kept probe is
     // replaced only by one that completed after it
-    if (JSON.stringify(a.candidates) !== JSON.stringify(b.candidates)) v.push({ invariant: 'tuples', detail: `${label}: the candidates as opened changed` })
+    if (JSON.stringify(a.candidates ?? null) !== JSON.stringify(b.candidates ?? null)) v.push({ invariant: 'tuples', detail: `${label}: the candidates as opened changed` })
     if (b.probeIn.kept !== null && a.probeIn.kept !== null && big(a.probeIn.kept.probe) < big(b.probeIn.kept.probe)) v.push({ invariant: 'salts', detail: `${label}: the kept probe fell` })
     // it leaves with a tick after its time (trust/continuity.ts retainKept), or with the tick that makes the
     // tuple's address key a tombstone and counts the tuple as gone in the register (a holder that keeps one,
