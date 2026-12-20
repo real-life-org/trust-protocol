@@ -360,6 +360,24 @@ export function relaySettings(env) {
   const v = (n) => env.find((e) => e.startsWith(`${n}=`))?.slice(n.length + 1);
   return { mode: v("PROCESSOR_FORWARDING_RELAY_MODE") ?? "blind (default)", trusted: (v("PROCESSOR_FORWARDING_RELAY_TRUSTED_MEDIATORS") ?? "").split(",").map((x) => x.trim()).filter(Boolean) };
 }
+/** The gateway's store file and sweep TTL from its container's environment (TTL default 3600). */
+export function gatewaySettings(env) {
+  if (!Array.isArray(env)) return { store: null, ttl: null };
+  const v = (n) => env.find((e) => e.startsWith(`${n}=`))?.slice(n.length + 1);
+  return { store: v("GATEWAY_STORE_FILE") ?? null, ttl: Number(v("GATEWAY_UNPROVISIONED_TTL_SECS") ?? 3600) };
+}
+/** The gateway's sweeps (how many handles each dropped) and snapshot loads (how many handles) in a
+ *  log read (readLog), at or after `since` (ms); a failed read is passed on, never no events. */
+export function logEvents(read, since) {
+  if (!read.ok) return read;
+  const after = read.lines.filter((l) => l.at >= since);
+  const num = (t, f) => Number(new RegExp(`${f}=(\\d+)`).exec(t)?.[1]);
+  return {
+    ok: true,
+    sweeps: after.filter((l) => l.text.includes("swept handles that were never provisioned")).map((l) => ({ at: l.at, dropped: num(l.text, "dropped") })),
+    loads: after.filter((l) => l.text.includes("gateway store loaded from snapshot")).map((l) => ({ at: l.at, handles: num(l.text, "handles") })),
+  };
+}
 /** An account's wake record from HEXISTS (a number, or a failed reading) and HGET of WAKE_HANDLES. */
 export function wakeRecordOf(exists, text) {
   if (typeof exists !== "number") return { state: "failed", why: exists?.failed };
@@ -405,9 +423,10 @@ export async function until(fn, timeoutMs, everyMs = 20) {
     if (performance.now() >= end) return null;
   }
 }
-/** What changed between two metric readings; when either reading failed, not measured (never
- *  zeros, never totals taken for a change). */
+/** What changed between two metric readings; when either reading failed, or a counter went down
+ *  (a restart), not measured (never zeros, never totals or negatives taken for a change). */
 export const delta = (a, b) => (a?.unavailable !== undefined ? { notMeasured: `before: ${a.unavailable}` } : b?.unavailable !== undefined ? { notMeasured: `after: ${b.unavailable}` }
+  : Object.keys(a).some((k) => (b[k] ?? 0) < a[k]) ? { notMeasured: "a counter went down: the process restarted between the readings" }
   : Object.fromEntries(Object.keys(b).filter((k) => b[k] !== (a[k] ?? 0)).map((k) => [k, b[k] - (a[k] ?? 0)])));
 /** Wait for an event, at most `ms`: seen with its value, or a note that the wait timed out. */
 export async function waitFor(fn, ms, what) {

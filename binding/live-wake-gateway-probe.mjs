@@ -23,7 +23,7 @@
 // 127.0.0.1:7039 (MG) for the parties at MG, to 127.0.0.1:8300 (the gateway's POST /trust-tasks)
 // for the controller C, which also logs in at MG as C@MG.
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import * as k from "./wake-kit.mjs";
 import { judgeEffect, judgeSetIssued, judgeAnswer, judgeNotAllowed, judgeQueueId, settle, summary } from "./wake-judge.mjs";
 import { depositAddressing } from "../lib/dist/adapters/vti-mediator.js";
@@ -317,6 +317,154 @@ await kase("ret.tsp", `counter-checks of TSP relays (MG: ${RELAY.mode})`, [QID],
   const res = await Fp.post(`${B.auth.mediator.restEndpoint}/inbound`, outer, "application/octet-stream", { id: "urn:uuid:anonymous-routed", type: "tsp/routed" });
   const held = await k.stored(MG.redis, await k.queueIdOf(inner.bytes), B.id.did, docker);
   c.note(`F's anonymous routed message to B via MG: HTTP ${res.status}; stored for B: ${held.state}${held.why ? ` (${held.why})` : ""}`);
+});
+
+// ── C2: the life of a registration (B1), restarts of the gateway (B3), and the counter-flows (B3b) ─
+const gwInspect = spawnSync(docker[0], [...docker.slice(1), "inspect", "--format", "{{json .Config.Env}}", GW.container], { encoding: "utf8" });
+let gwEnv = null;
+try { gwEnv = JSON.parse(gwInspect.stdout); } catch { /* reported below */ }
+const GWSET = k.gatewaySettings(gwEnv);
+say(`gateway store: ${GWSET.store ?? "none (in memory)"}; unprovisioned TTL ${GWSET.ttl ?? "unknown"} s`);
+const dk = (...args) => spawnSync(docker[0], [...docker.slice(1), ...args], { encoding: "utf8" });
+/** C, a controller over HTTP, with its own handles: register, provision, and the existence probe
+ *  (a provision with the list the handle should hold: unchanged it spends nothing and is answered
+ *  with the handle; a handle the gateway does not hold is answered taskFailed). */
+function controller(c, name = "C") {
+  const C = (c.parties[name] = new k.Party(name, k.newDidKey(), MG.did, { origin: GW.origin, bodies: true }));
+  const post = posting(c, C);
+  return {
+    C,
+    register: async () => { const h = (await post(regDoc(C, token())))?.payload?.wakeHandle?.handle; if (typeof h !== "string") throw new Error("no handle in the register answer"); return h; },
+    provision: async (handle, list) => { const doc = await k.taskDoc(k.T.provision, { handle, policy: { allowedTriggers: list } }, C.id, GW.did); await post(doc); return doc; },
+    wake: async (handle) => { const doc = await k.taskDoc(k.T.pushWake, { handle, v: 1 }, C.id, GW.did); await post(doc); return doc; },
+  };
+}
+/** Stop the gateway with `signal` and start it again; when it is up, what it loaded. */
+async function restartGateway(c, signal) {
+  const at = Date.now();
+  dk("kill", "-s", signal, GW.container);
+  const code = dk("wait", GW.container).stdout.trim();
+  dk("start", GW.container);
+  const up = await k.waitFor(async () => { const r = await k.readLog(GW.container, new Date(at).toISOString(), docker); return r.ok && r.lines.some((l) => l.text.includes("vti-push-gateway up")); }, WAIT, "the gateway up again");
+  const ev = k.logEvents(await k.readLog(GW.container, new Date(at).toISOString(), docker), at);
+  c.note(`gateway stopped by ${signal} (exit ${code || "unknown"}), started: ${up.seen ? "up" : up.note}; ${ev.ok ? (ev.loads.length ? `loaded ${ev.loads.map((l) => l.handles).join(", ")} handles from its snapshot` : "no snapshot loaded") : `log not readable: ${ev.why}`}`);
+  await sleep(QUIET); // its mediator listener logs in after "up"; the ring waits in its queue meanwhile
+}
+const HOLDS = (what) => `${what}: the gateway answers the existence probe (a provision with its list unchanged) as for a handle it holds`;
+const GONE = (what) => `${what}: the gateway answers the existence probe taskFailed, as for a handle it does not hold`;
+const probe = (c, ctl, name, handle, list, holds) => ctl.provision(handle, list).then((doc) => c.judge(name, (logs) => judgeAnswer({ logs, http: "C", request: doc, want: holds ? "success" : { error: "taskFailed" }, gatewayDid: GW.did })));
+
+const B1_S = [GONE("B1 never provisioned, after a sweep"), GONE("B1 provisioned, then emptied, after a sweep"), HOLDS("B1 provisioned, after a sweep"), HOLDS("B1 provisioned, after one more sweep period")];
+await kase("life.sweep", `three handles registered together: never provisioned, emptied, provisioned; the sweep (TTL ${GWSET.ttl} s, every 60 s)`, B1_S, async (c) => {
+  const ctl = controller(c);
+  const t0 = Date.now();
+  const [h0, he, hp] = [await ctl.register(), await ctl.register(), await ctl.register()];
+  await ctl.provision(he, [MG.did]);
+  await ctl.provision(he, []);
+  await ctl.provision(hp, [MG.did]);
+  const swept = await k.waitFor(async () => { const ev = k.logEvents(await k.readLog(GW.container, new Date(t0).toISOString(), docker), t0); return ev.ok && ev.sweeps.length ? ev.sweeps : null; }, (GWSET.ttl + 130) * 1000, "a sweep that drops handles");
+  c.note(swept.seen ? `sweeps after the registrations: ${swept.value.map((x) => `+${Math.round((x.at - t0) / 1000)} s dropped ${x.dropped}`).join(", ")}` : swept.note);
+  await probe(c, ctl, B1_S[0], h0, [], false);
+  await probe(c, ctl, B1_S[1], he, [], false);
+  await probe(c, ctl, B1_S[2], hp, [MG.did], true);
+  // what MG does with a swept handle: wake/set and the next request
+  const B = await wakeableAt(c, GW.did, h0);
+  c.note(`MG's wake record for B, set to the swept handle: ${(await k.wakeRecord(MG.redis, B.id.did, docker)).state}`);
+  await ringAndNext(c, B, () => askCounted(c, B, 'gateway_wake_total{outcome="unknown_handle"}', "the gateway counting a wake for a handle it does not hold"), "the gateway counting the ring for the swept handle as unknown");
+  await sleep(Math.max(0, 61000 - (Date.now() - (swept.value?.at(-1)?.at ?? Date.now()))));
+  await probe(c, ctl, B1_S[3], hp, [MG.did], true);
+});
+
+const B3_NO = GONE("B3 a provisioned handle after a clean restart without a store");
+const B3_ST = [HOLDS("B3 a provisioned handle after a clean restart (SIGINT) with the store"), HOLDS("B3 a provisioned handle written 2 s before a crash (SIGKILL), with the store")];
+if (!GWSET.store) await kase("restart.nostore", "a handle set at MG; the gateway restarted cleanly without a store; MG rings it", [B3_NO], async (c) => {
+  const ctl = controller(c);
+  const h = await ctl.register();
+  await ctl.provision(h, [MG.did]);
+  const B = await wakeableAt(c, GW.did, h);
+  await restartGateway(c, "SIGINT");
+  await probe(c, ctl, B3_NO, h, [MG.did], false);
+  const rec = await k.wakeRecord(MG.redis, B.id.did, docker);
+  c.note(`MG's wake record for B after the restart: ${rec.state}${rec.record ? `, the same handle ${rec.record.handle === h}` : ""}`);
+  await ringAndNext(c, B, () => askCounted(c, B, 'gateway_wake_total{outcome="unknown_handle"}', "the gateway counting a wake for a handle it does not hold"), "the gateway counting the ring as unknown handle (taskFailed)");
+});
+else await kase("restart.store", "the gateway with its store: clean restart, crash, crash right after a write, and an older snapshot put back", B3_ST, async (c) => {
+  const ctl = controller(c);
+  const h = await ctl.register();
+  await ctl.provision(h, [MG.did]);
+  await restartGateway(c, "SIGINT");
+  await probe(c, ctl, B3_ST[0], h, [MG.did], true);
+  const hc = await ctl.register();
+  await ctl.provision(hc, [MG.did]);
+  await sleep(2000); // the snapshot is written at most once a second (GATEWAY_SNAPSHOT_FLUSH_MS)
+  await restartGateway(c, "SIGKILL");
+  await probe(c, ctl, B3_ST[1], hc, [MG.did], true);
+  const hq = await ctl.register();
+  await ctl.provision(hq, [MG.did]);
+  await restartGateway(c, "SIGKILL"); // at once: observed
+  const q = await ctl.provision(hq, [MG.did]);
+  c.note(`a handle provisioned just before a crash: the probe was answered ${JSON.parse(c.parties.C.log.filter((e) => e.kind === "http-in").at(-1)?.body ?? "null")?.payload?.code ?? "as held"} (request ${q.id})`);
+  // an older snapshot put back (B3b): h allows MG in it; then h allows C and h2 is registered
+  const file = `${new URL("./test-gateway/state/", import.meta.url).pathname}gateway-store.json`;
+  const old = readFileSync(file);
+  await ctl.provision(h, [ctl.C.id.did]);
+  const h2 = await ctl.register();
+  dk("kill", "-s", "SIGINT", GW.container);
+  dk("wait", GW.container);
+  writeFileSync(file, old, { mode: 0o600 });
+  await restartGateway(c, "SIGINT"); // already stopped: the kill finds nothing, the start brings the old state
+  await ctl.wake(h);
+  c.note(`after the older snapshot: C's wake for h (allowed in the newer state only) was answered ${JSON.parse(c.parties.C.log.filter((e) => e.kind === "http-in").at(-1)?.body ?? "null")?.payload?.code ?? "delivered"}`);
+  await ctl.provision(h2, []);
+  c.note(`the handle registered after the snapshot: the probe was answered ${JSON.parse(c.parties.C.log.filter((e) => e.kind === "http-in").at(-1)?.body ?? "null")?.payload?.code ?? "as held"}`);
+});
+
+await kase("life.flows", "counter-flows to E4/E5: an unknown handle set at MG; the allowlist restored without a new set; a late set after the clear", [], async (c) => {
+  const ctl = controller(c);
+  const Bu = await wakeableAt(c, GW.did, `never-issued-${crypto.randomUUID().slice(0, 8)}`);
+  const ru = await k.wakeRecord(MG.redis, Bu.id.did, docker);
+  c.note(`a handle the gateway never issued, set at MG: wake record ${ru.state} (the set's answer is in B's record above)`);
+  const h = await ctl.register();
+  await ctl.provision(h, [ctl.C.id.did]);
+  const B = await wakeableAt(c, GW.did, h);
+  await ringAndNext(c, B, async () => {
+    const r = await askCounted(c, B, 'gateway_wake_total{outcome="not_allowed"}', "the gateway counting a refused wake");
+    await ctl.provision(h, [MG.did]); // the allowlist restored at the gateway, no new wake/set
+    return r;
+  }, "refused while MG was not allowed; then the allowlist restored at the gateway");
+  // a late set after the clear: the set signed first, the clear sent, then the earlier set
+  const late = await k.taskDoc(k.T.set, { wakeHandle: { gateway: GW.did, handle: h } }, B.id, MG.did);
+  await B.connect();
+  await send(B, await k.taskDoc(k.T.set, {}, B.id, MG.did));
+  const cleared = await k.wakeRecord(MG.redis, B.id.did, docker);
+  await send(B, late);
+  const after = await k.wakeRecord(MG.redis, B.id.did, docker);
+  B.close();
+  c.note(`a late set after the clear: record after the clear ${cleared.state}, after the late set ${after.state}${after.record ? ` (the same handle ${after.record.handle === h})` : ""}`);
+});
+
+await kase("life.d3", "D3: an installation with one handle on three accounts deregisters (each account cleared, the handle emptied); another is interrupted after the first account", [], async (c) => {
+  for (const [label, full] of [["full", true], ["interrupted", false]]) {
+    const ctl = controller(c, `C-${label}`);
+    const h = await ctl.register();
+    await ctl.provision(h, [MG.did]);
+    const Bs = [];
+    for (let i = 0; i < 3; i++) Bs.push(await wakeableAt(c, GW.did, h));
+    for (const [i, B] of Bs.entries()) {
+      if (!full && i > 0) break;
+      await B.connect();
+      await send(B, await k.taskDoc(k.T.set, {}, B.id, MG.did));
+      B.close();
+    }
+    if (full) await ctl.provision(h, []);
+    const recs = [];
+    for (const B of Bs) recs.push((await k.wakeRecord(MG.redis, B.id.did, docker)).state);
+    c.note(`${label}: MG's wake records of the three accounts: ${recs.join(", ")}`);
+    const m0 = await mediatorMetrics();
+    await ask(c, Bs[1], async () => true, "-");
+    await sleep(QUIET);
+    c.note(`${label}: a request for the second account: MG counted ${counted(k.delta(m0, await mediatorMetrics()))}`);
+  }
 });
 
 const tally = summary(judged);

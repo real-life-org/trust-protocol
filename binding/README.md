@@ -1008,3 +1008,98 @@ What this shows, within its limits:
   documentation).
 - **Load and timing.** Each case rang once. The counters are aggregates
   over a fresh mediator with one case running at a time.
+
+### Part C2: the life of a registration and restarts (B1, B3, B3b)
+
+The cases `life.*` and `restart.*` run with the sweep TTL set to 60 s.
+`GATEWAY_UNPROVISIONED_TTL_SECS=60` at `docker compose up`; the default
+stays 3600. The gateway sweeps every 60 s. `restart.*` stops the gateway
+container with a signal, starts it again, and waits for its "up" line.
+With `-f store.yml`, the handle registry is durable:
+
+- `GATEWAY_STORE_FILE` lives in `test-gateway/state/`, which outlives the
+  container.
+- It is encrypted under `secrets/gateway-store.key`, made with the
+  gateway's own `store-keygen`:
+  `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/secrets:/out" rltp-test-gateway:a29632a store-keygen /out/gateway-store.key`.
+- The identity stays the same.
+
+The probe reads both settings from the gateway's environment. It runs
+`restart.nostore` without a store and `restart.store` with one.
+
+Whether the gateway holds a handle is read by an **existence probe**: the
+controller provisions the handle with the list it should hold. A held
+handle with that list unchanged is answered as provisioned and spends
+nothing (`api.rs`). A handle the gateway does not hold is answered
+`taskFailed`. These answers are judged with G2's rule (`judgeAnswer`), so
+each statement below is judged. What MG does is observed with its
+counters and wake records, as in C1.
+
+**B1, a registration's life (`life.sweep`, judged).** Three handles are
+registered together:
+
+- one never provisioned;
+- one provisioned with MG and then emptied;
+- one provisioned with MG.
+
+The probe waits for the gateway's log line of a sweep that drops handles.
+In every run the first such sweep came about 118 s after the
+registrations and dropped 2. After it, the never-provisioned and the
+emptied handle are gone (`taskFailed`), and the provisioned one is held.
+One more sweep period (61 s) later it is still held. This agrees with the
+source: the sweeper removes only handles whose list is empty, measured
+from registration (`store.rs` `sweep_unprovisioned`). **A provisioned
+handle does not disappear.** There is no deletion operation and no expiry
+for it; only emptying its list lets the next sweep remove it, once it is
+older than the TTL. The run shows this for two sweep periods; the rest
+comes from the source.
+
+MG accepts a `wake/set` naming the swept handle: the record is present.
+On the next request MG rings it, and the gateway counts the wake as an
+unknown handle:
+
+- **production:** MG counts the ring only as `sent`, and the next request
+  rings again;
+- **`rewrap`:** MG counts the answer (`taskFailed`) as `answered`, keeps
+  the handle, and the next request rings again.
+
+Neither profile lets MG notice a lost handle.
+
+**B3, restarts (`restart.*`, judged where stated).**
+
+| Store | Restart | Result |
+|---|---|---|
+| none | clean (SIGINT) | the handle is gone (judged); MG still holds it and rings it; production: `sent` only; `rewrap`: `answered` (taskFailed), the handle kept, the next request rings again |
+| durable | clean (SIGINT) | held (judged); the log says it loaded the snapshot |
+| durable | crash (SIGKILL), 2 s after the provision | held (judged) |
+| durable | crash right after the provision | observed: lost (`taskFailed`). The snapshot is written at most once a second (`GATEWAY_SNAPSHOT_FLUSH_MS`) |
+
+**B3b, counter-flows (`restart.store`, `life.flows`, `life.d3`, observed).**
+
+- **An older snapshot put back:** the gateway loads it without complaint.
+  A handle's newer allowlist is gone: C's wake, allowed only in the newer
+  state, is answered `permissionDenied`. A handle registered after the
+  snapshot is unknown (`taskFailed`). The store has no protection against
+  rollback.
+- **A handle the gateway never issued:** MG accepts it in `wake/set`; the
+  record is present.
+- **The allowlist restored at the gateway, without a new `wake/set`:**
+  - production: MG never learned the refusal, so the next request rings;
+  - `rewrap`: MG marked the handle `notAllowed` and answers the next
+    request `gateway_refused` without ringing, until the account sets a
+    handle again.
+- **A late `wake/set` after the clear:** the record is absent after the
+  clear and present again after the earlier-signed set. MG keeps no
+  generation; the later write wins.
+- **D3, one handle on three accounts, deregistering:**
+  - complete: each account cleared, the handle emptied. All three records
+    are absent, and a request is `no_handle`;
+  - interrupted after the first account: the other two still hold the
+    handle, and a request for one of them rings. The gateway delivers it,
+    because the handle is still provisioned.
+
+**Not measured:** a late refusal arriving after the same handle was set
+again. The gateway answers at once, and a delayed answerer would need a
+further trusted relay. From the source, MG matches an answer by thread,
+gateway and handle, not by generation (`ring.rs` `receive_answer`), so
+such a refusal would mark the newer setting `notAllowed`.
