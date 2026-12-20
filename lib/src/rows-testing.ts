@@ -10,6 +10,10 @@
 // A handle gives tests what they need of the stock: raw connections of their own (faults, barriers, raw
 // commits, the old port), the record store calls of the engines opened on it, the commits begun, the stored
 // state, and a state seeded as an earlier opening left it.
+//
+// `moveToRows` moves a one-value stock (written through `connect().oldPort()`) of such a handle into the format
+// (rows-move.ts): an explicit call, made before an engine is opened; the factories keep refusing a `legacy` or
+// `moving` stock.
 import { decodeState, encodeKeeping } from './codec.js'
 import { InMemoryRecordStore } from './record-store-memory.js'
 import { recordCommitRequest } from './record-store.js'
@@ -17,6 +21,8 @@ import type { RecordChange, RecordStore } from './record-store.js'
 import { ROWS_LOCK, chunkKey, chunksOf, headOf, loadRows } from './rows-format.js'
 import { rows } from './engine-rows.js'
 import type { RowsOptions } from './engine-rows.js'
+import { moveRows } from './rows-move.js'
+import type { MoveOptions, MoveResult } from './rows-move.js'
 import { createEngineOn } from './engine.js'
 import type { Engine, EngineOptions, EnginePorts, HolderModule } from './engine.js'
 import { createHolderOn } from './holder-api.js'
@@ -137,4 +143,17 @@ export async function createRowsEngine (ports: Omit<EnginePorts, 'store'>, modul
 export async function createRowsHolder (ports: Omit<EnginePorts, 'store'>, opts?: HolderOptions, opening?: RowsOpening): Promise<{ holder: Holder, stock: RowsStock }> {
   const { stock, records, options } = openingOf(ports, opening)
   return { holder: await createHolderOn(rows(records, options), ports, opts), stock }
+}
+
+/**
+ * EXPERIMENTAL, test stocks only: move the one-value stock of a stock `rowsStock()` made into the rows test
+ * format (rows-move.ts), on a connection of its own. A result value for everything the stock can cause; the old
+ * value stays in force until the activation. `predecessorEnded`: the caller states that no other mover is alive,
+ * so a move found in progress is cleared and begun again.
+ */
+export async function moveToRows (stock: RowsStock, options: MoveOptions): Promise<MoveResult> {
+  const own = STOCKS.get(stock)
+  if (own === undefined) throw new TypeError('rows: a stock is one rowsStock() made')
+  const conn = own.root.connect()
+  try { return await moveRows(conn, options) } finally { conn.close() }
 }

@@ -804,6 +804,7 @@
   "freezeDeep",
   "loginStoreContract",
   "memoryLog",
+  "moveToRows",
   "openPromptModule",
   "recordStoreContract",
   "rowsStock",
