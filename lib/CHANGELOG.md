@@ -45,11 +45,14 @@
   `rowsStock()` made (written through its old port) into the rows test format, as an explicit call before an
   engine is opened (`src/rows-move.ts`). The old value is decoded and migrated, its canonical text staged in pages
   of one commit each, read back under the last stage's token and compared, then activated with the head, the lock
-  and one attempt of the mover; until the activation the old value stays in force. After a conflict or an unknown
-  outcome the call decides again from the head: it begins again on the new old value, clears only its own staged
-  rows (any move only where the caller states that no other mover is alive), and never clears a stock another
-  mover activated. The result is a value (`moved`, `already`, `refused`, `busy` after a bounded number of fresh
-  starts, `fault`). `createRowsEngine` keeps refusing a `legacy` or `moving` stock.
+  and one attempt of the mover; until the activation the old value stays in force, and the activation's success
+  is the move's (writes on the stock after it are no fault). After a conflict or an unknown outcome the call
+  decides again from the head: it begins again on the new old value, and clears a move in progress only where it
+  knows from its own commits that the move is its own, never from an id read from the stock; a move found at the
+  start, or one it cannot tell from its own after an unknown outcome, is cleared only where the caller states
+  that no other mover is alive. Of two movers at most one reports `moved`. The result is a value (`moved`,
+  `already`, `refused`, `busy` after a bounded number of fresh starts, `fault`). `createRowsEngine` keeps refusing
+  a `legacy` or `moving` stock.
 - Internal: the engine's persistence prepares a commit with waits where it needs them (the rows format's digest and
   its check of a fresh attempt); the one-value store is prepared as before, with no wait between `check` and the
   commit.
