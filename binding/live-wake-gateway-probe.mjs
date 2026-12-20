@@ -536,6 +536,89 @@ await kase("life.d3", "D3: an installation with one handle on three accounts der
   }
 });
 
+// ── C3: channel change (B2), open mode (B5), four handles per channel (B5b), Web Push hosts (B6) ─
+const WPHOSTS = k.webpushHosts(gwEnv);
+say(`gateway Web Push hosts: ${WPHOSTS ? WPHOSTS.join(", ") : "unknown (environment not readable)"}`);
+/** A judged statement about a registration or request posted by C: its own expectation, after its
+ *  preconditions (judgeHeld with want). */
+const expect = (c, ctl, name, doc, want, { before = [], facts = [] } = {}) => c.judge(name, (logs) => judgeHeld({ logs, http: ctl.C.name, probe: doc, want, before, facts, gatewayDid: GW.did }));
+const regWith = async (c, ctl, registration) => { const doc = { id: `urn:uuid:${crypto.randomUUID()}`, type: k.T.register, payload: { registration, controllerVtaDid: ctl.C.id.did } }; const a = await posting(c, ctl.C)(doc); return { doc, handle: a?.payload?.wakeHandle?.handle }; };
+
+await kase("chan.rotate", "B2: a channel change: a new token, a new handle set at MG; what stays of the old handle at the gateway and at MG; and one change interrupted before MG", [], async (c) => {
+  const ctl = controller(c);
+  const h1 = await ctl.register();
+  await ctl.provision(h1, [MG.did]);
+  const B = await wakeableAt(c, GW.did, h1);
+  const h2 = await ctl.register(); // the new token: another registration under the same controller
+  await ctl.provision(h2, [MG.did]);
+  await B.connect();
+  await send(B, await k.taskDoc(k.T.set, { wakeHandle: { gateway: GW.did, handle: h2 } }, B.id, MG.did));
+  B.close();
+  const rec = await k.wakeRecord(MG.redis, B.id.did, docker);
+  c.note(`MG's wake record after the change: ${rec.state}${rec.record ? `, the new handle ${rec.record.handle === h2}, the old one ${rec.record.handle === h1}` : ""}`);
+  c.note(`the old handle at the gateway after the change, by G2's rule: ${await classify(ctl, await ctl.provision(h1, [MG.did]), [["still held (provisioned)", "success"], ["not held (unknown handle)", UNKNOWN]])}`);
+  // interrupted: the new handle registered and provisioned, MG not told; MG rings the old one
+  const Bi = await wakeableAt(c, GW.did, h1);
+  await ringAndNext(c, Bi, () => askCounted(c, Bi, 'gateway_wake_total{outcome="delivered"}', "the gateway counting a delivered wake"), "interrupted change: MG rings the old handle, the gateway delivers it");
+});
+
+const B5_S = [`B5 a foreign controller's registration (open mode): answered with a handle`, `B5 its provision of its own handle with itself as trigger: answered`, `B5 its wake: delivered`];
+await kase("open.foreign", "B5: open mode: the startup warning and the limits the gateway reports; a foreign controller F registers, provisions itself and wakes", B5_S, async (c) => {
+  const log = await k.readLog(GW.container, "1970-01-01T00:00:00Z", docker);
+  if (!log.ok) c.note(`the gateway's log could not be read: ${log.why}`);
+  for (const l of (log.lines ?? []).filter((l) => /OPEN MODE|handle registry limits|rate limits/.test(l.text))) c.note(`gateway log: ${l.text.replace(/did:peer:\S+/g, "did:peer:…").slice(0, 220)}`);
+  const F = controller(c, "F");
+  const r = await regWith(c, F, { platform: "fcm", token: token() });
+  expect(c, F, B5_S[0], r.doc, "success");
+  if (typeof r.handle !== "string") throw new Error("no handle for F");
+  const pv = await F.provision(r.handle, [F.C.id.did]);
+  expect(c, F, B5_S[1], pv, "success", { before: [r.doc] });
+  expect(c, F, B5_S[2], await F.wake(r.handle), "success", { before: [r.doc, pv] });
+});
+
+const B5B_S = ["B5b a fifth handle on one push token (two controllers hold four) is refused: taskFailed, too many handles for this push token", "B5b after one of the four was emptied and swept, a new registration on the token is answered with a handle"];
+await kase("limit.token", `B5b: four handles per push token, across controllers; a fifth; one emptied; the sweep (TTL ${GWSET.ttl} s)`, B5B_S, async (c) => {
+  const T1 = token(), C1 = controller(c, "C"), C2 = controller(c, "C2"), C3 = controller(c, "C3");
+  const t0 = Date.now();
+  const regs = [];
+  for (const ctl of [C1, C1, C2, C2]) regs.push({ ctl, ...(await regWith(c, ctl, { platform: "fcm", token: T1 })) });
+  const registeredAt = Date.now();
+  if (regs.some((x) => typeof x.handle !== "string")) throw new Error("not all four registrations gave a handle");
+  const provs = [];
+  for (const x of regs.slice(0, 3)) provs.push(await x.ctl.provision(x.handle, [MG.did]));
+  const fifth = await regWith(c, C3, { platform: "fcm", token: T1 });
+  expect(c, C3, B5B_S[0], fifth.doc, { error: "taskFailed", message: "too many handles for this push token" }, { before: [] });
+  const e1 = await C2.provision(regs[3].handle, [MG.did]);
+  const e2 = await C2.provision(regs[3].handle, []);
+  const early = await regWith(c, C3, { platform: "fcm", token: T1 });
+  c.note(`a registration on the token after one was emptied, before the sweep, by G2's rule: ${await classify(C3, early.doc, [["answered with a handle", "success"], ["refused: too many handles", { error: "taskFailed", message: "too many handles for this push token" }]])}`);
+  const read = async () => k.qualifyingSweep(k.logEvents(await k.readLog(GW.container, new Date(t0).toISOString(), docker), t0), registeredAt, GWSET.ttl);
+  const swept = GWSET.ttl ? await k.waitFor(async () => { const q = await read(); return q.ok ? q : null; }, (GWSET.ttl + 130) * 1000, "a sweep after the registrations aged past the TTL") : { seen: false, note: "the TTL is unknown" };
+  const after = await regWith(c, C3, { platform: "fcm", token: T1 });
+  expect(c, C3, B5B_S[1], after.doc, "success", { facts: [{ name: "a sweep after the emptying", ok: swept.seen, why: swept.note }] });
+  c.note(`the first four: registrations, by G2's rule: ${(await Promise.all(regs.map((x) => classify(x.ctl, x.doc, [["handle", "success"]])))).join(", ")}; provisions: ${(await Promise.all(provs.map((d, i) => classify(regs[i].ctl, d, [["ok", "success"]])))).join(", ")}; emptying: ${await classify(C2, e1, [["ok", "success"]])}, ${await classify(C2, e2, [["ok", "success"]])}`);
+});
+
+const B6_S = ["B6 a Web Push subscription at an allowed synthetic host (push.example.org, P-256 key and auth) is answered with a handle", "B6 a subscription at a host not on the list is refused: malformedRequest", "B6 a subscription URL without keys is refused: malformedRequest"];
+await kase("hosts.webpush", "B6: Web Push registrations: an allowed synthetic host, a host not allowed, a URL without keys; no push is sent (echo sender)", B6_S, async (c) => {
+  const ctl = controller(c);
+  const { createECDH, randomBytes } = await import("node:crypto");
+  const ecdh = createECDH("prime256v1"); ecdh.generateKeys();
+  const keys = { p256dh: ecdh.getPublicKey().toString("base64url"), auth: randomBytes(16).toString("base64url") };
+  const allowed = { name: "push.example.org is on the gateway's list", ok: Boolean(WPHOSTS?.includes("push.example.org")), why: `the list is ${WPHOSTS ? WPHOSTS.join(",") : "unknown"}` };
+  const notListed = { name: "push.not-listed.example is not on the gateway's list", ok: Boolean(WPHOSTS) && !WPHOSTS.some((h) => h.includes("not-listed")), why: `the list is ${WPHOSTS ? WPHOSTS.join(",") : "unknown"}` };
+  const a = await regWith(c, ctl, { platform: "webpush", endpoint: "https://push.example.org/x", keys });
+  expect(c, ctl, B6_S[0], a.doc, "success", { facts: [allowed] });
+  const b = await regWith(c, ctl, { platform: "webpush", endpoint: "https://push.not-listed.example/x", keys });
+  expect(c, ctl, B6_S[1], b.doc, { error: "malformedRequest" }, { facts: [notListed] });
+  const u = await regWith(c, ctl, { platform: "webpush", endpoint: "https://push.example.org/x" });
+  expect(c, ctl, B6_S[2], u.doc, { error: "malformedRequest" });
+  if (typeof a.handle === "string") {
+    const pv = await ctl.provision(a.handle, [ctl.C.id.did]);
+    c.note(`a wake for the Web Push handle (the echo sender, no push sent), by G2's rule: ${await classify(ctl, await ctl.wake(a.handle), [["delivered", "success"]])} (provision: ${await classify(ctl, pv, [["ok", "success"]])})`);
+  }
+});
+
 const tally = summary(judged);
 say(`\n${judged.length} statements judged (${tally.pass} pass, ${tally.fail} fail, ${tally.open} open); ${observed.n} observations printed, judged by nobody; ${notRun.length} cases not run`);
 if (judged.length === 0) console.error("live-wake-gateway-probe: CASES selects no case");
