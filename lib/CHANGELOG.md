@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Experimental: `RecordStore`, a storage port of rows under text keys behind one head that carries the
+  compare-and-swap, for the engine to write through in a later step (nothing in the library uses it yet; the
+  one-value `Store` stays the engine's port). With `RecordStoreError`, `RECORD_LIMITS`, the checks of a request
+  (`recordCommitRequest`, `recordGetRequest`, `recordScanRequest`, `recordKindFits`) and `recordTextBytes` in the
+  root; in `./testing` the reference `InMemoryRecordStore` (connections on one stock, the old port on the same
+  stock, fault plans, barriers, damage) and the suite `recordStoreContract` for adapter authors, which reports a
+  case it cannot drive as skipped.
+
 - The pair register no longer has the event `unaccepted` (trust-protocol#271, step 4b-3b-3). No holder called it. A
   duty to send a mapping that arose from a hit alone does not end at the end of acceptance of the act that
   introduced a tuple: it ends with the pair's term, and a sign of life, a new hit or a verified mapping take it up

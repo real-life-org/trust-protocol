@@ -1,0 +1,830 @@
+// record-store-contract — the contract of `RecordStore` (record-store.ts) as
+// an exported test suite. EXPERIMENTAL, like the port. An adapter author runs
+// it against the adapter:
+//
+//   import { test } from 'node:test'
+//   import assert from 'node:assert/strict'
+//   import { recordStoreContract } from '@real-life/trust-protocol/testing'
+//   recordStoreContract(async () => { const db = await freshDatabase(); return { connect: () => new MyRecordStore(db) } }, { test, assert })
+//
+// `open` answers a fresh, EMPTY stock each call; `connect` a store on a
+// connection of its own to that stock (with `close()` where the adapter can
+// close one: the suite closes and connects again, a reopening). What the
+// adapter's driver can do beyond that it offers as hooks: the old port on
+// the same stock, the ends of the next commit, a failing read, barriers and
+// damage. A case that needs a hook the driver does not offer is reported as
+// skipped, "not checked", never passed.
+//
+// After every outcome the suite reads the head, the token and every row of
+// the stock, those the commit concerned and those it did not, through the
+// second connection or a reopened one, and compares them with its own model.
+// Every value names its key (`<key>#<n>`), so a value read under another key
+// is seen as that.
+//
+// What the suite cannot force from outside: a synchronous error after an
+// accepted write, a request error, an abort after the last request's success
+// in the database itself, a real quota end, a lost connection, a restart,
+// sealed rows moved between keys and databases, real exclusivity of the
+// host. An adapter is tested for those against its database and host.
+import { jcs } from './core.js'
+import type { Json } from './core.js'
+import type { Store } from './ports.js'
+import type { OpaqueHolderState } from './state.js'
+import { RECORD_LIMITS, RecordStoreError } from './record-store.js'
+import type { RecordChange, RecordCommitResult, RecordHead, RecordRow, RecordScanRange, RecordStore } from './record-store.js'
+import type { RecordDamage, RecordFault, RecordHold } from './record-store-memory.js'
+
+/** A connection the suite can close; without `close` a reopening only connects again. */
+export type RecordStoreConnection = RecordStore & { close? (): unknown }
+
+/** One fresh stock and what its driver can do with it. */
+export interface RecordStock {
+  /** a store on a connection of its own to this stock */
+  connect (): RecordStoreConnection | Promise<RecordStoreConnection>
+  /** the old port (`Store`) on this stock: an older library's reader and writer of the legacy value */
+  oldPort? (): Store | Promise<Store>
+  /** make the next commit on this stock end as said */
+  fail? (fault: RecordFault): void
+  /** make the next read call on this stock fail (`failed`) */
+  failRead? (): void
+  /** a barrier at the next read call or commit on this stock, between its version check and its row fetch where an
+   *  adapter has a gap there, else before its transaction */
+  hold? (point: 'read' | 'commit'): RecordHold
+  /** damage the stock as only a fault outside the port could */
+  damage? (what: RecordDamage): void | Promise<void>
+}
+
+/** The slice of node:test and node:assert the suite uses. A test context with `skip` marks a case not checked. */
+export interface RecordStoreHarness {
+  test: (name: string, fn: (t?: { skip?: (message?: string) => void }) => Promise<void>) => unknown
+  assert: {
+    equal: (actual: unknown, expected: unknown, message?: string) => void
+    ok: (value: unknown, message?: string) => void
+  }
+}
+
+const j = (x: unknown): string => (x === undefined ? 'undefined' : jcs(x as Json))
+/** a value that names its key */
+const val = (key: string, n = 0): string => `${key}#${n}`
+const row = (key: string, n = 0): RecordRow => ({ key, value: val(key, n) })
+/** the lock the suite hands over: canonical JSON text */
+const LOCK = '{"lock":"record-store-contract"}'
+const LEGACY = { codec: 1, stock: 'legacy' }
+const LEGACY2 = { codec: 1, stock: 'legacy, written again' }
+/** the lowest key there is */
+const LOWEST = '-'
+const byCodeUnit = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0)
+const isError = (code: 'failed' | 'unknown') => (e: unknown): boolean =>
+  (e instanceof RecordStoreError || (e as { name?: unknown } | null)?.name === 'RecordStoreError') && (e as RecordStoreError).code === code
+const isTypeError = (e: unknown): boolean => e instanceof TypeError
+const turns = async (n: number): Promise<void> => { for (let i = 0; i < n; i++) await Promise.resolve() }
+/** small deterministic numbers for generated cases */
+const seeded = (seed: number) => (): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 }
+
+export function recordStoreContract (open: () => Promise<RecordStock> | RecordStock, { test, assert }: RecordStoreHarness): void {
+  const T = (name: string, fn: (t?: { skip?: (message?: string) => void }) => Promise<void>): void => { test(`record store contract ${name}`, fn) }
+  const two = async (): Promise<{ stock: RecordStock, a: RecordStoreConnection, b: RecordStoreConnection }> => {
+    const stock = await open()
+    return { stock, a: await stock.connect(), b: await stock.connect() }
+  }
+  const reopen = async (stock: RecordStock, s: RecordStoreConnection): Promise<RecordStoreConnection> => {
+    if (typeof s.close === 'function') await s.close()
+    return stock.connect()
+  }
+  /** a case that needs hooks the driver does not offer: not checked, said as that */
+  const needs = (t: { skip?: (message?: string) => void } | undefined, stock: RecordStock, hooks: Array<keyof RecordStock>): boolean => {
+    const missing = hooks.filter((h) => typeof stock[h] !== 'function')
+    if (missing.length === 0) return true
+    t?.skip?.(`not checked: the driver offers no ${missing.join(', ')}`)
+    return false
+  }
+  const rejects = async (p: Promise<unknown>, what: (e: unknown) => boolean, message: string): Promise<void> => {
+    let thrown: unknown, threw = false
+    try { await p } catch (e) { threw = true; thrown = e }
+    assert.ok(threw && what(thrown), `${message}${threw ? `: ${String(thrown)}` : ': it resolved'}`)
+  }
+  /** the tokens of one case: every successful commit gives one it never gave */
+  const tokenBook = () => {
+    const seen = new Set<string>()
+    return {
+      fresh (v: unknown, message: string): string {
+        assert.ok(typeof v === 'string', `${message}: a token is text`)
+        assert.ok(!seen.has(v as string), `${message}: the token is fresh (${String(v)})`)
+        seen.add(v as string)
+        return v as string
+      },
+      note (v: string): void { seen.add(v) },
+      has: (v: string): boolean => seen.has(v),
+    }
+  }
+  /** a commit that must succeed: a rejection is a failed assertion at this step, not a throw somewhere */
+  const committed = async (p: Promise<RecordCommitResult> | RecordCommitResult, message: string): Promise<string> => {
+    let r: RecordCommitResult
+    try { r = await p } catch (e) { assert.ok(false, `${message}: the commit succeeds (it rejects: ${String(e)})`); throw e }
+    assert.ok(r.ok, `${message}: the commit succeeds (${j(r)})`)
+    return (r as { version: string }).version
+  }
+  /** every row of the stock, page by page, without a version */
+  const everyRow = async (s: RecordStore, message: string): Promise<RecordRow[]> => {
+    const out: RecordRow[] = []
+    let after: string | undefined
+    for (let pages = 0; pages < 100; pages++) {
+      const r = await s.scan(after === undefined ? { from: LOWEST, limit: RECORD_LIMITS.scanLimit } : { from: LOWEST, after, limit: RECORD_LIMITS.scanLimit })
+      assert.ok(r.ok, `${message}: a scan without version answers rows`)
+      if (!r.ok) return out
+      assert.ok(r.rows.length > 0 || !r.more, `${message}: a page that says more has a row`)
+      out.push(...r.rows)
+      if (!r.more) return out
+      after = r.rows[r.rows.length - 1].key
+    }
+    assert.ok(false, `${message}: the scan ends`)
+    return out
+  }
+  /** the whole stock against the model: every row concerned and not concerned */
+  const rowsAre = async (s: RecordStore, model: ReadonlyMap<string, string>, message: string): Promise<void> => {
+    const have = (await everyRow(s, message)).map((r) => [r.key, r.value])
+    const want = [...model].sort((x, y) => byCodeUnit(x[0], y[0]))
+    assert.equal(j(have), j(want), `${message}: the rows of the stock`)
+  }
+  const headIs = async (s: RecordStore, want: RecordHead, message: string): Promise<void> => {
+    const h = await s.readHead()
+    assert.equal(j(h), j(want), `${message}: the head`)
+  }
+  const tokenOf = async (s: RecordStore): Promise<string | null> => {
+    const h = await s.readHead()
+    return h.kind === 'empty' ? null : h.version
+  }
+  const create = async (s: RecordStore, tokens: ReturnType<typeof tokenBook>, head = 'h0', put: RecordRow[] = [], message = 'create'): Promise<string> =>
+    tokens.fresh(await committed(s.commit(null, { kind: 'create', head, lock: LOCK, put }), message), message)
+  /** the old port reads the lock: as the text handed over, or as its JSON */
+  const isLock = (state: unknown): boolean => (typeof state === 'string' ? state : j(state)) === LOCK
+  const write = (head: string, parts: { put?: RecordRow[], add?: RecordRow[], del?: string[] } = {}): RecordChange => ({ kind: 'write', head, ...parts })
+  const apply = (model: Map<string, string>, parts: { put?: RecordRow[], add?: RecordRow[], del?: string[] }): void => {
+    for (const r of [...(parts.put ?? []), ...(parts.add ?? [])]) model.set(r.key, r.value)
+    for (const k of parts.del ?? []) model.delete(k)
+  }
+
+  T('1: append only: the rows are readable, the token is new, and both are there after reopening', async () => {
+    const { stock, a, b } = await two()
+    const tokens = tokenBook()
+    const model = new Map<string, string>()
+    let v = await create(a, tokens)
+    for (const step of [['l/a/000001', 'l/a/000002'], ['l/a/000003']]) {
+      const parts = { add: step.map((k) => row(k)) }
+      v = tokens.fresh(await committed(a.commit(v, write('h0', parts)), '1: an append with the same head text'), '1: an append with the same head text')
+      apply(model, parts)
+      await headIs(b, { kind: 'records', version: v, head: 'h0' }, '1: after the append, read by the other connection')
+      await rowsAre(b, model, '1: after the append, read by the other connection')
+    }
+    const a2 = await reopen(stock, a)
+    await headIs(a2, { kind: 'records', version: v, head: 'h0' }, '1: after reopening')
+    await rowsAre(a2, model, '1: after reopening')
+  })
+
+  T('2: an append and a state change with an abort injected after every write: both or neither', async (t) => {
+    const { stock, a, b } = await two()
+    if (!needs(t, stock, ['fail'])) return
+    const tokens = tokenBook()
+    const model = new Map<string, string>([['s/1', val('s/1')], ['l/a/1', val('l/a/1')]])
+    const v = await create(a, tokens, 'h0', [row('s/1'), row('l/a/1')])
+    const parts = { put: [row('s/1', 1)], add: [row('l/a/2')] }
+    for (let n = 0; n <= 6; n++) {
+      stock.fail!({ end: 'abort', after: n })
+      await rejects(a.commit(v, write('h1', parts)), isError('failed'), `2: an abort after ${n} writes ends failed`)
+      await headIs(b, { kind: 'records', version: v, head: 'h0' }, `2: an abort after ${n} writes leaves the head and the token`)
+      await rowsAre(b, model, `2: an abort after ${n} writes leaves neither`)
+    }
+    const w = tokens.fresh(await committed(a.commit(v, write('h1', parts)), '2: without a fault'), '2: without a fault')
+    apply(model, parts)
+    await headIs(b, { kind: 'records', version: w, head: 'h1' }, '2: without a fault')
+    await rowsAre(b, model, '2: without a fault: both')
+  })
+
+  T('3: two commits prepared on the same token: one wins, nothing of the loser is visible, the loser adds its keys in its retry', async () => {
+    for (let round = 0; round < 8; round++) {
+      const { a, b } = await two()
+      const tokens = tokenBook()
+      const v = await create(a, tokens, 'h0', [row('s/x')])
+      const ofA = { put: [row('s/x', 1)], add: [row('l/a/A')] }
+      const ofB = { put: [row('s/x', 2)], add: [row('l/a/B')] }
+      const pa = a.commit(v, write('hA', ofA))
+      const pb = turns(round).then(() => b.commit(v, write('hB', ofB)))
+      const [x, y] = await Promise.all([pa, pb])
+      assert.equal([x, y].filter((r) => r.ok).length, 1, `3: round ${round}: exactly one of two commits on one token succeeds (${j([x, y])})`)
+      const aWon = x.ok
+      const loser = aWon ? y : x
+      assert.equal(j(loser), j({ ok: false, reason: 'conflict' }), `3: round ${round}: the loser is a conflict`)
+      const won = tokens.fresh(await committed(aWon ? x : y, '3'), `3: round ${round}: the winner's token`)
+      const model = new Map([['s/x', val('s/x')]])
+      apply(model, aWon ? ofA : ofB)
+      await headIs(b, { kind: 'records', version: won, head: aWon ? 'hA' : 'hB' }, `3: round ${round}: the winner's head`)
+      await rowsAre(b, model, `3: round ${round}: nothing of the loser is visible`)
+      const retry = aWon ? { add: ofB.add } : { add: ofA.add }
+      const again = tokens.fresh(await committed((aWon ? b : a).commit(won, write('hR', retry)), `3: round ${round}: the loser's retry`), `3: round ${round}: the retry`)
+      apply(model, retry)
+      await headIs(a, { kind: 'records', version: again, head: 'hR' }, `3: round ${round}: after the retry`)
+      await rowsAre(a, model, `3: round ${round}: the loser's keys after its retry`)
+    }
+  })
+
+  T('4: two creates from null at once, one wins; then A, B, A with identical text and reopening: every token is new, every older token conflicts', async () => {
+    for (let round = 0; round < 4; round++) {
+      const { a, b } = await two()
+      const [x, y] = await Promise.all([a.commit(null, { kind: 'create', head: 'ha', lock: LOCK }), turns(round).then(() => b.commit(null, { kind: 'create', head: 'hb', lock: LOCK }))])
+      assert.equal([x, y].filter((r) => r.ok).length, 1, `4: round ${round}: one of two creates succeeds (${j([x, y])})`)
+      assert.equal(j(x.ok ? y : x), j({ ok: false, reason: 'conflict' }), `4: round ${round}: the other is a conflict`)
+      await headIs(a, { kind: 'records', version: await committed(x.ok ? x : y, '4'), head: x.ok ? 'ha' : 'hb' }, `4: round ${round}: the winner's head`)
+    }
+    const { stock, a } = await two()
+    const tokens = tokenBook()
+    const all: string[] = []
+    let s = a
+    let v = await create(s, tokens, 'A')
+    all.push(v)
+    for (const [i, text] of ['B', 'A', 'A', 'B', 'A'].entries()) {
+      s = await reopen(stock, s)
+      v = tokens.fresh(await committed(s.commit(v, write(text)), `4: commit ${i + 2}`), `4: commit ${i + 2} (${text}) after reopening`)
+      all.push(v)
+    }
+    const last = await stock.connect()
+    for (const old of [null, ...all.slice(0, -1)]) {
+      assert.equal(j(await last.commit(old, write('stale'))), j({ ok: false, reason: 'conflict' }), `4: the older token ${String(old)} conflicts`)
+    }
+    await headIs(last, { kind: 'records', version: v, head: 'A' }, '4: no stale commit changed the head or the token')
+  })
+
+  T('4b: a create and an old-port write from empty at once: one wins', async (t) => {
+    for (let round = 0; round < 4; round++) {
+      const { stock, a } = await two()
+      if (!needs(t, stock, ['oldPort'])) return
+      const old = await stock.oldPort!()
+      const [x, y] = await Promise.all([a.commit(null, { kind: 'create', head: 'h0', lock: LOCK }), turns(round).then(() => old.commit(null, LEGACY as unknown as OpaqueHolderState))])
+      assert.equal([x.ok, y.ok].filter(Boolean).length, 1, `4b: round ${round}: one of the create and the old write succeeds (${j([x, y])})`)
+      const h = await a.readHead()
+      assert.equal(h.kind, x.ok ? 'records' : 'legacy', `4b: round ${round}: the state of the winner`)
+    }
+  })
+
+  T('5: add meets a row: exists with the first such key and nothing written; a stale token wins over an occupied add; a collision after a put and a del leaves nothing', async () => {
+    const { a, b } = await two()
+    const tokens = tokenBook()
+    const model = new Map<string, string>()
+    const first = { put: [row('s/1'), row('s/2')], add: [row('c/1'), row('c/2')] }
+    const v0 = await create(a, tokens)
+    const v1 = tokens.fresh(await committed(a.commit(v0, write('h1', first)), '5'), '5')
+    apply(model, first)
+    const occupied = await a.commit(v1, write('h2', { add: [row('c/new'), row('c/2', 9), row('c/1', 9)] }))
+    assert.equal(j(occupied), j({ ok: false, reason: 'exists', key: 'c/2' }), '5: exists names the first added key that has a row')
+    await headIs(b, { kind: 'records', version: v1, head: 'h1' }, '5: exists writes nothing')
+    await rowsAre(b, model, '5: exists writes nothing, and add never overwrites')
+    const mixed = await a.commit(v1, write('h2', { put: [row('s/1', 5)], del: ['s/2'], add: [row('c/3'), row('c/1', 5)] }))
+    assert.equal(j(mixed), j({ ok: false, reason: 'exists', key: 'c/1' }), '5: a collision after a put and a del')
+    await headIs(b, { kind: 'records', version: v1, head: 'h1' }, '5: a collision after a put and a del')
+    await rowsAre(b, model, '5: a collision after a put and a del leaves nothing standing')
+    const v2 = tokens.fresh(await committed(b.commit(v1, write('h2', { put: [row('s/1', 1)], del: ['nothing/here'] })), '5: put replaces, del of a missing key'), '5')
+    apply(model, { put: [row('s/1', 1)] })
+    const stale = await a.commit(v1, write('h3', { add: [row('c/1', 7)] }))
+    assert.equal(j(stale), j({ ok: false, reason: 'conflict' }), '5: a stale token and an occupied add: conflict, not exists')
+    await headIs(b, { kind: 'records', version: v2, head: 'h2' }, '5: the stale commit wrote nothing')
+    await rowsAre(b, model, '5: put replaced, del of a missing key was no error, the stale commit wrote nothing')
+  })
+
+  T('6: a late place: …/000000000007 committed before …/000000000005, a scan answers them in key order', async () => {
+    const { a, b } = await two()
+    const tokens = tokenBook()
+    let v = await create(a, tokens)
+    for (const p of ['000000000007', '000000000005', '000000000006']) v = tokens.fresh(await committed(a.commit(v, write('h', { add: [row(`l/w/x/${p}`)] })), '6'), '6')
+    const r = await b.scan({ from: 'l/w/x/', to: 'l/w/x0', limit: 10 })
+    assert.equal(j(r), j({ ok: true, rows: ['5', '6', '7'].map((d) => row(`l/w/x/00000000000${d}`)), more: false }), '6: the places in key order')
+    const firstPage = await b.scan({ from: 'l/w/x/', to: 'l/w/x0', limit: 1 }, v)
+    assert.equal(j(firstPage), j({ ok: true, rows: [row('l/w/x/000000000005')], more: true }), '6: the first page with limit 1')
+  })
+
+  T('7: unknown outcome: the commit rejects unknown; reopened, the attempt row is there exactly when it was written, and stays so after a foreign commit and another reopening', async (t) => {
+    for (const written of [true, false]) {
+      const { stock, a, b } = await two()
+      if (!needs(t, stock, ['fail'])) return
+      const tokens = tokenBook()
+      const v0 = await create(a, tokens)
+      const v1 = tokens.fresh(await committed(a.commit(v0, write('h1', { put: [row('s/1')] })), '7'), '7')
+      // read as a library does before it commits
+      assert.equal(j(await a.get(['a/att1', 's/1'])), j({ ok: true, rows: [row('s/1')] }), '7: before the attempt')
+      stock.fail!({ end: 'unknown', written })
+      await rejects(a.commit(v1, write('h2', { add: [row('a/att1')], put: [row('s/1', 1)] })), isError('unknown'), `7 (written ${String(written)}): the commit rejects unknown`)
+      const model = new Map([['s/1', val('s/1')]])
+      if (written) apply(model, { add: [row('a/att1')], put: [row('s/1', 1)] })
+      const settle = async (s: RecordStore, where: string): Promise<string> => {
+        const h = await s.readHead()
+        const got = await s.get(['a/att1', 's/1'])
+        assert.ok(h.kind === 'records' && got.ok, `${where}: readable`)
+        const there = got.ok && got.rows.some((r) => r.key === 'a/att1')
+        const moved = h.kind === 'records' && h.version !== v1
+        assert.equal(j({ there, moved }), j({ there: written, moved: written }), `${where}: the attempt row and the token tell the same, and what was written`)
+        assert.equal(j(got.ok && got.rows), j(written ? [row('a/att1'), row('s/1', 1)] : [row('s/1')]), `${where}: the rows of the attempt`)
+        return (h as { version: string }).version
+      }
+      const a2 = await reopen(stock, a)
+      const v2 = await settle(a2, `7 (written ${String(written)}): reopened`)
+      await settle(b, `7 (written ${String(written)}): the other connection`)
+      if (written) {
+        tokens.fresh(v2, '7: the written attempt has a fresh token')
+        assert.equal(j(await a2.commit(v1, write('again'))), j({ ok: false, reason: 'conflict' }), '7: the token before the written attempt conflicts')
+      }
+      const v3 = tokens.fresh(await committed(b.commit(v2, write('h3', { add: [row('f/1')] })), '7: a foreign commit'), '7: a foreign commit')
+      apply(model, { add: [row('f/1')] })
+      const a3 = await reopen(stock, a2)
+      const h = await a3.readHead()
+      assert.equal(h.kind === 'records' && h.version, v3, `7 (written ${String(written)}): after the foreign commit and reopening: the head`)
+      await rowsAre(a3, model, `7 (written ${String(written)}): after the foreign commit and reopening, the same answer`)
+    }
+  })
+
+  T('7b: a failed read rejects failed and changes nothing: the next read answers the same', async (t) => {
+    const { stock, a, b } = await two()
+    if (!needs(t, stock, ['failRead'])) return
+    const tokens = tokenBook()
+    const v = await create(a, tokens, 'h0', [row('s/1')])
+    for (const read of [() => a.readHead(), () => a.get(['s/1']), () => a.scan({ from: LOWEST, limit: 5 }), () => a.get(['s/1'], v)]) {
+      stock.failRead!()
+      await rejects(read(), isError('failed'), '7b: the failed read')
+      await headIs(b, { kind: 'records', version: v, head: 'h0' }, '7b: after the failed read')
+      await rowsAre(a, new Map([['s/1', val('s/1')]]), '7b: after the failed read')
+    }
+  })
+
+  T('8: a scan without version over a range that only grows, up to a key bound taken at the start, answers exactly the rows up to it', async () => {
+    const { a, b } = await two()
+    const tokens = tokenBook()
+    const place = (n: number): string => `l/a/${String(n).padStart(6, '0')}`
+    let v = await create(a, tokens, 'h0', Array.from({ length: 9 }, (_, i) => row(place(i + 1))))
+    const bound = place(9)
+    const got: RecordRow[] = []
+    let after: string | undefined, n = 10
+    for (let pages = 0; pages < 20; pages++) {
+      const range: RecordScanRange = { from: 'l/a/', to: `${bound}-`, limit: 2 }
+      if (after !== undefined) range.after = after
+      const r = await b.scan(range)
+      assert.ok(r.ok, '8: a page')
+      if (!r.ok) return
+      got.push(...r.rows)
+      // meanwhile the range grows above the bound, and other rows change
+      v = tokens.fresh(await committed(a.commit(v, write('h0', { add: [row(place(n++))], put: [row('s/1', n)] })), '8: a commit between pages'), '8')
+      if (!r.more) break
+      after = r.rows[r.rows.length - 1].key
+    }
+    assert.equal(j(got), j(Array.from({ length: 9 }, (_, i) => row(place(i + 1)))), '8: exactly the rows up to the bound')
+  })
+
+  T('9: a del of rows and the add of their replacement in one commit, aborted after every write: the old rows or the new one', async (t) => {
+    const { stock, a, b } = await two()
+    if (!needs(t, stock, ['fail'])) return
+    const tokens = tokenBook()
+    const v = await create(a, tokens, 'h0', [row('s/old/1'), row('s/old/2')])
+    const model = new Map([['s/old/1', val('s/old/1')], ['s/old/2', val('s/old/2')]])
+    const parts = { del: ['s/old/1', 's/old/2'], add: [row('s/new')] }
+    for (let n = 0; n <= 6; n++) {
+      stock.fail!({ end: 'abort', after: n })
+      await rejects(a.commit(v, write('h1', parts)), isError('failed'), `9: an abort after ${n} writes`)
+      await rowsAre(b, model, `9: an abort after ${n} writes leaves the old rows`)
+    }
+    tokens.fresh(await committed(a.commit(v, write('h1', parts)), '9'), '9')
+    apply(model, parts)
+    await rowsAre(b, model, '9: without a fault, the new row alone')
+  })
+
+  T('10: a full disk and a failure before writing: failed, nothing written, readable, a later commit succeeds', async (t) => {
+    const { stock, a, b } = await two()
+    if (!needs(t, stock, ['fail'])) return
+    const tokens = tokenBook()
+    const v = await create(a, tokens, 'h0', [row('s/1')])
+    const model = new Map([['s/1', val('s/1')]])
+    for (const fault of [{ end: 'full' }, { end: 'failed' }] as RecordFault[]) {
+      stock.fail!(fault)
+      await rejects(a.commit(v, write('h1', { put: [row('s/1', 1)], add: [row('s/2')] })), isError('failed'), `10: ${fault.end} ends failed`)
+      await headIs(b, { kind: 'records', version: v, head: 'h0' }, `10: ${fault.end}: nothing written, readable`)
+      await rowsAre(b, model, `10: ${fault.end}: nothing written`)
+    }
+    tokens.fresh(await committed(a.commit(v, write('h1', { put: [row('s/1', 1)] })), '10: the later commit'), '10: the later commit')
+  })
+
+  /** every change kind, for the refusals by state */
+  const kinds = (): Record<RecordChange['kind'], RecordChange> => ({
+    write: write('hx'),
+    create: { kind: 'create', head: 'hx', lock: LOCK },
+    stage: { kind: 'stage', progress: 'px' },
+    discard: { kind: 'discard', progress: null },
+    activate: { kind: 'activate', head: 'hx', lock: LOCK },
+  })
+  const misfits = async (s: RecordStore, token: string | null, fitting: Array<RecordChange['kind']>, where: string): Promise<void> => {
+    const before = await s.readHead()
+    for (const [kind, change] of Object.entries(kinds())) {
+      if (fitting.includes(kind as RecordChange['kind'])) continue
+      await rejects(s.commit(token, change), isTypeError, `11: a ${kind} on ${where} is refused`)
+      assert.equal(j(await s.readHead()), j(before), `11: the refused ${kind} on ${where} wrote nothing`)
+    }
+  }
+
+  T('11: readHead first; empty and records; a change kind that does not fit the state is refused; a create on a store that is not empty conflicts', async () => {
+    const { a, b } = await two()
+    await headIs(a, { kind: 'empty' }, '11: a fresh stock')
+    await misfits(a, null, ['create'], 'empty')
+    const tokens = tokenBook()
+    const v = await create(a, tokens)
+    await headIs(b, { kind: 'records', version: v, head: 'h0' }, '11: after create')
+    await misfits(b, v, ['write'], 'records')
+    assert.equal(j(await b.commit(null, kinds().create)), j({ ok: false, reason: 'conflict' }), '11: a create on records conflicts')
+  })
+
+  T('11b: legacy and moving: readHead says so; a change kind that does not fit is refused', async (t) => {
+    const { stock, a } = await two()
+    if (!needs(t, stock, ['oldPort'])) return
+    const old = await stock.oldPort!()
+    assert.ok((await old.commit(null, LEGACY as unknown as OpaqueHolderState)).ok, '11b: the old port writes the legacy value')
+    const h = await a.readHead()
+    assert.ok(h.kind === 'legacy' && j(h.state) === j(LEGACY), `11b: legacy (${j(h)})`)
+    const lv = (h as { version: string }).version
+    await misfits(a, lv, ['stage'], 'legacy')
+    const mv = await committed(a.commit(lv, { kind: 'stage', progress: 'p1' }), '11b: stage')
+    const m = await a.readHead()
+    assert.equal(j(m), j({ kind: 'moving', version: mv, state: LEGACY, progress: 'p1' }), '11b: moving')
+    await misfits(a, mv, ['stage', 'discard', 'activate'], 'moving')
+  })
+
+  T('12: a legacy stock moves: staged in pages, read back with the version, activated; an old-port write conflicts every prepared step; after the switch the old port finds the lock; after discard(null) the token is new', async (t) => {
+    const { stock, a, b } = await two()
+    if (!needs(t, stock, ['oldPort'])) return
+    const tokens = tokenBook()
+    const old = await stock.oldPort!()
+    const o1 = await old.commit(null, LEGACY as unknown as OpaqueHolderState)
+    assert.ok(o1.ok, '12: the old port writes')
+    const legacy = await a.readHead()
+    assert.ok(legacy.kind === 'legacy', '12: legacy')
+    const l0 = tokens.fresh((legacy as { version: string }).version, '12: the legacy token')
+    const m1 = tokens.fresh(await committed(a.commit(l0, { kind: 'stage', progress: 'p1', put: [row('s/1/a'), row('s/1/b')] }), '12: stage page 1'), '12: stage page 1')
+    await headIs(b, { kind: 'moving', version: m1, state: LEGACY, progress: 'p1' }, '12: after stage page 1')
+    const seenOld = await old.read()
+    assert.equal(j([seenOld.state, seenOld.version]), j([LEGACY, o1.ok && o1.version]), '12: stage never touches the old value')
+    const m2 = tokens.fresh(await committed(a.commit(m1, { kind: 'stage', progress: 'p2', put: [row('s/1/c')] }), '12: stage page 2'), '12: stage page 2')
+    const staged = [row('s/1/a'), row('s/1/b'), row('s/1/c')]
+    assert.equal(j(await b.get(staged.map((r) => r.key), m2)), j({ ok: true, rows: staged }), '12: read back with the version')
+    assert.equal(j(await b.scan({ from: 's/', to: 's0', limit: 10 }, m2)), j({ ok: true, rows: staged, more: false }), '12: scanned back with the version')
+    // an older library writes its value now
+    const o2 = await old.commit(o1.ok ? o1.version : null, LEGACY2 as unknown as OpaqueHolderState)
+    assert.ok(o2.ok, '12: the old port can still write while the move is prepared')
+    const after = await b.readHead()
+    assert.ok(after.kind === 'moving' && j(after.state) === j(LEGACY2) && after.progress === 'p2', `12: moving, with the old port's value (${j(after)})`)
+    const m3 = tokens.fresh((after as { version: string }).version, '12: the old-port write changes the token')
+    const conflict = j({ ok: false, reason: 'conflict' })
+    assert.equal(j(await a.commit(m2, { kind: 'stage', progress: 'p3', put: [row('s/1/d')] })), conflict, '12: after an old-port write, a prepared stage conflicts')
+    assert.equal(j(await b.get(['s/1/a'], m2)), conflict, '12: after an old-port write, a read with the version conflicts')
+    assert.equal(j(await b.scan({ from: 's/', limit: 10 }, m2)), conflict, '12: after an old-port write, a scan with the version conflicts')
+    assert.equal(j(await a.commit(m2, { kind: 'activate', head: 'h1', lock: LOCK })), conflict, '12: after an old-port write, activate conflicts')
+    assert.equal(j(await a.commit(m2, { kind: 'discard', progress: null, del: staged.map((r) => r.key) })), conflict, '12: after an old-port write, discard conflicts')
+    // the library discards and plans anew
+    const d1 = tokens.fresh(await committed(a.commit(m3, { kind: 'discard', progress: 'p-gone', del: ['s/1/a'] }), '12: discard a page'), '12: discard a page')
+    const d2 = tokens.fresh(await committed(a.commit(d1, { kind: 'discard', progress: null, del: ['s/1/b', 's/1/c'] }), '12: discard(null)'), '12: discard(null): the legacy token never had before')
+    await headIs(b, { kind: 'legacy', version: d2, state: LEGACY2 }, '12: legacy again after discard(null)')
+    await rowsAre(b, new Map(), '12: no row after discard(null)')
+    const n1 = tokens.fresh(await committed(a.commit(d2, { kind: 'stage', progress: 'q1', put: [row('s/2/a')] }), '12: a new move'), '12: a new move')
+    const act = tokens.fresh(await committed(a.commit(n1, { kind: 'activate', head: 'h1', lock: LOCK, put: [row('s/2/b')] }), '12: activate'), '12: activate')
+    await headIs(b, { kind: 'records', version: act, head: 'h1' }, '12: records after activate')
+    await rowsAre(b, new Map([['s/2/a', val('s/2/a')], ['s/2/b', val('s/2/b')]]), '12: the rows after activate')
+    const lockSeen = await old.read()
+    assert.ok(isLock(lockSeen.state), `12: after the switch the old port finds the lock (${j(lockSeen.state)})`)
+    assert.ok(lockSeen.version !== (o2.ok && o2.version), '12: the lock has a version of its own')
+    assert.equal(j(await old.commit(o2.ok ? o2.version : null, LEGACY as unknown as OpaqueHolderState)), conflict, '12: an old-port write prepared before the switch conflicts')
+    await headIs(b, { kind: 'records', version: act, head: 'h1' }, '12: the conflicting old write changed nothing')
+  })
+
+  T('12b: a move aborted after each page, after the check, at the switch, during discard, and after the switch: the stock stays as it was and the old value readable', async (t) => {
+    const { stock, a, b } = await two()
+    if (!needs(t, stock, ['oldPort', 'fail'])) return
+    const old = await stock.oldPort!()
+    assert.ok((await old.commit(null, LEGACY as unknown as OpaqueHolderState)).ok, '12b: legacy')
+    const tokens = tokenBook()
+    const aborted = async (token: string, change: RecordChange, where: string): Promise<void> => {
+      const before = j(await b.readHead())
+      const rows = await everyRow(b, where)
+      for (const n of [0, 1, 2, 5]) {
+        stock.fail!({ end: 'abort', after: n })
+        await rejects(a.commit(token, change), isError('failed'), `12b: ${where}: an abort after ${n} writes`)
+        assert.equal(j(await b.readHead()), before, `12b: ${where}: an abort after ${n} writes leaves the head`)
+        assert.equal(j(await everyRow(b, where)), j(rows), `12b: ${where}: an abort after ${n} writes leaves the rows`)
+        const oldState = (await old.read()).state
+        assert.ok(before.includes('"records"') ? isLock(oldState) : j(oldState) === j(LEGACY), `12b: ${where}: the old value is readable (${j(oldState)})`)
+      }
+    }
+    const l0 = (await a.readHead() as { version: string }).version
+    await aborted(l0, { kind: 'stage', progress: 'p1', put: [row('s/a'), row('s/b')] }, 'the first page')
+    const m1 = tokens.fresh(await committed(a.commit(l0, { kind: 'stage', progress: 'p1', put: [row('s/a'), row('s/b')] }), '12b'), '12b')
+    await aborted(m1, { kind: 'stage', progress: 'p2', put: [row('s/c')] }, 'a later page')
+    const m2 = tokens.fresh(await committed(a.commit(m1, { kind: 'stage', progress: 'p2', put: [row('s/c')] }), '12b'), '12b')
+    assert.ok((await b.get(['s/a', 's/b', 's/c'], m2)).ok, '12b: the check reads')
+    await aborted(m2, { kind: 'activate', head: 'h1', lock: LOCK, put: [row('s/d')] }, 'the switch')
+    await aborted(m2, { kind: 'discard', progress: null, del: ['s/a', 's/b', 's/c'] }, 'a discard')
+    const act = tokens.fresh(await committed(a.commit(m2, { kind: 'activate', head: 'h1', lock: LOCK }), '12b: activate'), '12b: activate')
+    await aborted(act, write('h2', { put: [row('s/a', 1)], del: ['s/b'] }), 'after the switch')
+  })
+
+  T('13: a head whose lock an old-port write replaced: readHead fails, never empty, and nothing is created over it', async (t) => {
+    const { stock, a, b } = await two()
+    if (!needs(t, stock, ['oldPort'])) return
+    const tokens = tokenBook()
+    await create(a, tokens)
+    const old = await stock.oldPort!()
+    const lock = await old.read()
+    assert.ok(isLock(lock.state), '13: the old port finds the lock after create')
+    assert.ok((await old.commit(lock.version, LEGACY as unknown as OpaqueHolderState)).ok, '13: a raw old port replaces the lock')
+    await rejects(b.readHead(), isError('failed'), '13: a head without the lock fails readHead')
+    const r = await b.commit(null, { kind: 'create', head: 'h9', lock: LOCK }).catch((e: unknown) => e)
+    assert.ok(!(r as { ok?: unknown }).ok, '13: a create over a head without the lock does not succeed')
+  })
+
+  T('13b: a head without the lock, the lock without a head, rows without either: readHead fails, never empty, and nothing is created over it', async (t) => {
+    for (const what of ['drop-lock', 'drop-head', 'stray-row'] as RecordDamage[]) {
+      const { stock, a, b } = await two()
+      if (!needs(t, stock, ['damage'])) return
+      if (what !== 'stray-row') await create(a, tokenBook(), 'h0', [row('s/1')])
+      await stock.damage!(what)
+      await rejects(b.readHead(), isError('failed'), `13b: ${what}: readHead fails`)
+      const r = await b.commit(null, { kind: 'create', head: 'h9', lock: LOCK }).catch((e: unknown) => e)
+      assert.ok(!(r as { ok?: unknown }).ok, `13b: ${what}: a create over it does not succeed`)
+      await rejects(b.readHead(), isError('failed'), `13b: ${what}: readHead still fails`)
+    }
+  })
+
+  T('14: get: the hits in the order asked, a gap left out, an empty text and a leading U+FEFF kept; two stocks with the same key do not mix', async () => {
+    const { a, b } = await two()
+    const tokens = tokenBook()
+    const kept = [row('g/1'), row('g/2'), row('g/3'), { key: 'g/empty', value: '' }, { key: 'g/bom', value: '\uFEFFbom' }, { key: 'g/wide', value: 'ä€😀' }]
+    const v = await create(a, tokens, 'h0', kept)
+    const ask = ['g/3', 'g/1', 'g/missing', 'g/empty', 'g/2', 'g/bom', 'g/wide']
+    const want = { ok: true, rows: [row('g/3'), row('g/1'), { key: 'g/empty', value: '' }, row('g/2'), { key: 'g/bom', value: '\uFEFFbom' }, { key: 'g/wide', value: 'ä€😀' }] }
+    assert.equal(j(await b.get(ask)), j(want), '14: the hits of a get, each under its key, in the order asked')
+    assert.equal(j(await b.get(ask, v)), j(want), '14: the same with the version')
+    assert.equal(j(await b.get([])), j({ ok: true, rows: [] }), '14: a get of nothing')
+    const page = await b.scan({ from: 'g/', to: 'g0', limit: 10 })
+    assert.equal(j(page.ok && page.rows.find((r) => r.key === 'g/empty')), j({ key: 'g/empty', value: '' }), '14: a scan keeps the empty text')
+    const other = await open()
+    const o = await other.connect()
+    await create(o, tokenBook(), 'h0', [row('g/1', 7)])
+    assert.equal(j(await o.get(['g/1', 'g/2'])), j({ ok: true, rows: [row('g/1', 7)] }), '14: the other stock answers its own row')
+    assert.equal(j(await b.get(['g/1'])), j({ ok: true, rows: [row('g/1')] }), '14: this stock answers its own row')
+  })
+
+  T('15: scan: limit 1, exactly full, one more, one more only outside the range, after naming no row, digits, capitals, underscore, a key that is a prefix of another, no to; generated ranges against a model', async () => {
+    const { a, b } = await two()
+    const tokens = tokenBook()
+    const keys = ['-', '-a', '.', '/', '0', '00', '09', '1', '9', 'A', 'AZ', 'B', 'Z', '_', '_a', 'a', 'a-', 'a.', 'a/', 'a/b', 'a0', 'a9', 'aA', 'aZ', 'a_', 'aa', 'ab', 'b', 'z', 'zz']
+    const rnd = seeded(15)
+    const shuffled = [...keys].sort(() => rnd() - 0.5)
+    const distinct = '15: keys that differ by case, digits or punctuation are distinct keys'
+    let v = await create(a, tokens, 'h0', shuffled.slice(0, 10).map((k) => row(k)), distinct)
+    v = tokens.fresh(await committed(a.commit(v, write('h0', { add: shuffled.slice(10, 20).map((k) => row(k)) })), distinct), distinct)
+    v = tokens.fresh(await committed(a.commit(v, write('h0', { put: shuffled.slice(20).map((k) => row(k)) })), distinct), distinct)
+    const sorted = [...keys].sort(byCodeUnit)
+    const model = (r: RecordScanRange): { ok: true, rows: RecordRow[], more: boolean } => {
+      const hits = sorted.filter((k) => k >= r.from && (r.to === undefined || k < r.to) && (r.after === undefined || k > r.after))
+      return { ok: true, rows: hits.slice(0, r.limit).map((k) => row(k)), more: hits.length > r.limit }
+    }
+    const named: Array<[string, RecordScanRange]> = [
+      ['digits', { from: '0', to: 'A', limit: 10 }],
+      ['capitals and underscore', { from: 'A', to: 'a', limit: 10 }],
+      ['a key that is a prefix of another', { from: 'a/', to: 'a/c', limit: 5 }],
+      ['limit 1', { from: 'a', limit: 1 }],
+      ['exactly full', { from: 'a', to: 'a0', limit: 5 }],
+      ['one more', { from: 'a', to: 'a0', limit: 4 }],
+      ['one more only outside the range', { from: 'a/', to: 'a0', limit: 2 }],
+      ['after naming no row', { from: 'A', after: 'a1', limit: 3 }],
+      ['after below from', { from: 'a', after: 'A', limit: 2 }],
+      ['after at or beyond to', { from: 'a', to: 'a9', after: 'a9', limit: 2 }],
+      ['from equals to', { from: 'a', to: 'a', limit: 2 }],
+      ['no to', { from: 'aZ', limit: 10 }],
+    ]
+    for (const [name, range] of named) {
+      assert.equal(j(await b.scan(range)), j(model(range)), `15: ${name}`)
+      assert.equal(j(await b.scan(range, v)), j(model(range)), `15: ${name}, with the version`)
+    }
+    for (const limit of [1, 2, 3, 7]) {
+      const got: string[] = []
+      let after: string | undefined
+      for (let pages = 0; pages < 40; pages++) {
+        const r = await b.scan(after === undefined ? { from: '0', to: 'b', limit } : { from: '0', to: 'b', after, limit })
+        if (!r.ok) break
+        got.push(...r.rows.map((x) => x.key))
+        if (!r.more) break
+        after = r.rows[r.rows.length - 1].key
+      }
+      assert.equal(j(got), j(sorted.filter((k) => k >= '0' && k < 'b')), `15: paging with limit ${limit} continues after the last key, exclusively`)
+    }
+    const pick = (): string => (rnd() < 0.7 ? keys[Math.floor(rnd() * keys.length)] : ['a1', 'A0', '_b', '-0', 'zzz', '/a', 'Za'][Math.floor(rnd() * 7)])
+    for (let i = 0; i < 300; i++) {
+      const range: RecordScanRange = { from: pick(), limit: 1 + Math.floor(rnd() * 6) }
+      if (rnd() < 0.6) range.to = pick()
+      if (rnd() < 0.5) range.after = pick()
+      if (range.to !== undefined && range.from > range.to) continue
+      assert.equal(j(await b.scan(range, rnd() < 0.5 ? v : undefined)), j(model(range)), `15: a generated range ${j(range)}`)
+    }
+  })
+
+  T('16: a write between pages, also before an empty page: the later page conflicts; reads begun around a commit each see one complete stock', async () => {
+    const { a, b } = await two()
+    const tokens = tokenBook()
+    const v = await create(a, tokens, 'h0', ['p/1', 'p/2', 'p/3', 'q/1', 'q/2'].map((k) => row(k)))
+    const page1 = await a.scan({ from: 'p/', to: 'p0', limit: 2 }, v)
+    assert.equal(j(page1), j({ ok: true, rows: [row('p/1'), row('p/2')], more: true }), '16: the first page')
+    const w = tokens.fresh(await committed(b.commit(v, write('h1', { put: [row('x/1')] })), '16: a write between pages'), '16')
+    const conflict = j({ ok: false, reason: 'conflict' })
+    assert.equal(j(await a.scan({ from: 'p/', to: 'p0', after: 'p/2', limit: 2 }, v)), conflict, '16: a later page after a write between pages conflicts')
+    assert.equal(j(await a.scan({ from: 'p/', to: 'p0', after: 'p/3', limit: 2 }, v)), conflict, '16: an empty later page after a write between pages conflicts')
+    assert.equal(j(await a.get(['p/3'], v)), conflict, '16: a get with the old version conflicts')
+    // a read begun some turns before a commit lands sees the stock before it or after it, never a mix
+    let token = w, n = 1
+    for (let k = 0; k < 8; k++) {
+      const before = [row('q/1', n - 1), row('q/2', n - 1)]
+      const plain = b.get(['q/1', 'q/2'])
+      const versioned = b.get(['q/1', 'q/2'], token)
+      const commit = turns(k).then(() => a.commit(token, write('h1', { put: [row('q/1', n), row('q/2', n)] })))
+      const [p, q, c] = await Promise.all([plain, versioned, commit])
+      const after = [row('q/1', n), row('q/2', n)]
+      assert.ok(p.ok && (j(p.rows) === j(before) || j(p.rows) === j(after)), `16: turn ${k}: a get without version sees one complete stock (${j(p)})`)
+      assert.ok(!q.ok || j(q.rows) === j(before), `16: turn ${k}: a get with the version that answers rows answers those of that version (${j(q)})`)
+      token = tokens.fresh(await committed(c, `16: turn ${k}`), `16: turn ${k}`)
+      n++
+    }
+  })
+
+  T('16b: a write at the barrier between the version check and the row fetch: conflict', async (t) => {
+    const { stock, a, b } = await two()
+    if (!needs(t, stock, ['hold'])) return
+    const tokens = tokenBook()
+    let v = await create(a, tokens, 'h0', [row('p/1'), row('p/2')])
+    const reads: Array<[string, (token: string) => Promise<unknown>]> = [
+      ['a get', (token) => a.get(['p/1', 'p/2'], token)],
+      ['a scan', (token) => a.scan({ from: 'p/', to: 'p0', limit: 5 }, token)],
+      ['an empty later page', (token) => a.scan({ from: 'p/', to: 'p0', after: 'p/2', limit: 5 }, token)],
+    ]
+    for (const [i, [name, read]] of reads.entries()) {
+      const hold = stock.hold!('read')
+      const pending = read(v)
+      await hold.reached
+      v = tokens.fresh(await committed(b.commit(v, write('h0', { put: [row('p/1', i + 1)] })), '16b'), '16b')
+      hold.release()
+      assert.equal(j(await pending), j({ ok: false, reason: 'conflict' }), `16b: ${name} with a write at the barrier conflicts`)
+    }
+  })
+
+  T('17: the request is the caller\'s at the call: changed right after it, nothing stored changes; what is handed out is a copy', async () => {
+    const { a, b } = await two()
+    const tokens = tokenBook()
+    const v0 = await create(a, tokens, 'h0', [row('m/0')])
+    const put = [row('m/1')], add = [row('m/2')], del = ['m/0']
+    const change = { kind: 'write', head: 'h1', put, add, del } as RecordChange & { head: string }
+    const pending = a.commit(v0, change)
+    put[0].key = 'm/9'; put[0].value = 'changed'; put.push(row('m/8')); add[0].value = 'changed'; add.push(row('m/7')); del[0] = 'm/6'; del.push('m/1')
+    change.head = 'changed'
+    const v1 = tokens.fresh(await committed(pending, '17: the commit'), '17: the commit')
+    await headIs(b, { kind: 'records', version: v1, head: 'h1' }, '17: the commit wrote what was asked at the call')
+    await rowsAre(b, new Map([['m/1', val('m/1')], ['m/2', val('m/2')]]), '17: the commit wrote what was asked at the call')
+    const keys = ['m/1', 'm/2']
+    const got = b.get(keys, v1)
+    keys[0] = 'm/2'; keys.push('m/0')
+    assert.equal(j(await got), j({ ok: true, rows: [row('m/1'), row('m/2')] }), '17: the get read the keys asked at the call')
+    const range: RecordScanRange = { from: 'm/', to: 'm0', limit: 1 }
+    const scanned = b.scan(range, v1)
+    range.from = 'm/2'; range.limit = 5; range.to = 'm/2'
+    assert.equal(j(await scanned), j({ ok: true, rows: [row('m/1')], more: true }), '17: the scan read the range asked at the call')
+    const handed = await b.get(['m/1'])
+    if (handed.ok) handed.rows[0].value = 'changed outside'
+    const page = await b.scan({ from: 'm/', limit: 5 })
+    if (page.ok) page.rows[0].value = 'changed outside'
+    assert.equal(j(await a.get(['m/1'])), j({ ok: true, rows: [row('m/1')] }), '17: a row handed out is a copy')
+  })
+
+  T('17b: legacy.state handed out is a copy, and the old value is the caller\'s at the old port\'s call', async (t) => {
+    const { stock, a: c } = await two()
+    if (!needs(t, stock, ['oldPort'])) return
+    const legacy = { codec: 1, list: [1, 2] }
+    const written = (await stock.oldPort!()).commit(null, legacy as unknown as OpaqueHolderState)
+    legacy.list.push(9)
+    assert.ok((await written).ok, '17b: legacy')
+    const h = await c.readHead()
+    ;(h as { state: { list: number[] } }).state.list.push(3)
+    const again = await c.readHead()
+    assert.equal(j((again as { state: unknown }).state), j({ codec: 1, list: [1, 2] }), '17b: legacy.state handed out is a copy')
+  })
+
+  T('18: malformed requests are refused with a TypeError and write nothing: the alphabet, 0 and 241 characters, a key twice in every combination of lists, limits, from > to, ill-formed text', async () => {
+    const { a, b } = await two()
+    const tokens = tokenBook()
+    const v = await create(a, tokens, 'h0', [row('k/1')])
+    const unchanged = async (where: string): Promise<void> => {
+      await headIs(b, { kind: 'records', version: v, head: 'h0' }, `18: ${where}: nothing written`)
+      await rowsAre(b, new Map([['k/1', val('k/1')]]), `18: ${where}: nothing written`)
+    }
+    const badKeys: unknown[] = ['', 'x'.repeat(241), 'a b', 'ä', 'a*', 'a\n', 'a+b', 'a:b', 5, null]
+    for (const k of badKeys) {
+      const name = j(typeof k === 'string' && k.length > 20 ? `${k.length} characters` : k)
+      await rejects(a.commit(v, write('h1', { put: [{ key: k as string, value: 'v' }] })), isTypeError, `18: put under the key ${name}`)
+      await rejects(a.commit(v, write('h1', { add: [{ key: k as string, value: 'v' }] })), isTypeError, `18: add under the key ${name}`)
+      await rejects(a.commit(v, write('h1', { del: [k as string] })), isTypeError, `18: del of the key ${name}`)
+      await rejects(a.get([k as string]), isTypeError, `18: get of the key ${name}`)
+      await rejects(a.scan({ from: k as string, limit: 1 }), isTypeError, `18: scan from ${name}`)
+      if (k !== null) await rejects(a.scan({ from: 'a', to: k as string, limit: 1 }), isTypeError, `18: scan to ${name}`)
+      if (k !== null) await rejects(a.scan({ from: 'a', after: k as string, limit: 1 }), isTypeError, `18: scan after ${name}`)
+    }
+    await unchanged('keys outside the alphabet or the length')
+    const twice: Array<[string, { put?: RecordRow[], add?: RecordRow[], del?: string[] }]> = [
+      ['put and put', { put: [row('d/1'), row('d/1', 1)] }],
+      ['put and add', { put: [row('d/1')], add: [row('d/1', 1)] }],
+      ['put and del', { put: [row('d/1')], del: ['d/1'] }],
+      ['add and add', { add: [row('d/1'), row('d/1', 1)] }],
+      ['add and del', { add: [row('d/1')], del: ['d/1'] }],
+      ['del and del', { del: ['k/1', 'k/1'] }],
+    ]
+    for (const [name, parts] of twice) await rejects(a.commit(v, write('h1', parts)), isTypeError, `18: a key twice: ${name}`)
+    await rejects(a.get(['k/1', 'k/1']), isTypeError, '18: a key twice in a get')
+    await unchanged('a key twice')
+    for (const limit of [0, 501, 1.5, NaN, Infinity, -1, '3', undefined]) await rejects(a.scan({ from: 'a', limit: limit as number }), isTypeError, `18: the limit ${String(limit)}`)
+    await rejects(a.scan({ from: 'b', to: 'a', limit: 1 }), isTypeError, '18: from > to')
+    for (const [name, bad] of [['a lone high surrogate', '\uD800'], ['a lone low surrogate', 'a\uDC00b'], ['a number', 5]]) {
+      await rejects(a.commit(v, write('h1', { put: [{ key: 'u/1', value: bad as string }] })), isTypeError, `18: a value that is ${name}`)
+      await rejects(a.commit(v, write(bad as string)), isTypeError, `18: a head that is ${name}`)
+    }
+    for (const change of [null, 'write', { kind: 'nope' }, { kind: 'write' }, { kind: 'write', head: 'h', lock: LOCK }, { kind: 'discard', progress: null, put: [] }, { kind: 'stage' }, { kind: 'write', head: 'h', put: [null] }, { kind: 'write', head: 'h', put: row('k/2') }]) {
+      await rejects(a.commit(v, change as unknown as RecordChange), isTypeError, `18: the change ${j(change)}`)
+    }
+    await rejects(a.commit(5 as unknown as string, write('h1')), isTypeError, '18: a token that is no text')
+    await unchanged('limits, from > to, ill-formed text, changes of no kind')
+    assert.ok((await a.scan({ from: 'k', to: 'k', limit: RECORD_LIMITS.scanLimit })).ok, '18: from = to and the limit 500 are valid')
+    assert.ok((await a.get(['x'.repeat(240), 'x'])).ok, '18: keys of 240 and of 1 character are valid')
+  })
+
+  /** a text of exactly `bytes` UTF-8 bytes, of letters and of two, three and four bytes per code point */
+  const wideText = (bytes: number): string => {
+    const unit = 'aaaaé€😀' // 13 bytes, 8 UTF-16 units
+    return unit.repeat(Math.floor(bytes / 13)) + 'a'.repeat(bytes % 13)
+  }
+  const sameText = (x: unknown, y: string): boolean => x === y
+
+  T('19: capacity: a value of 256 KiB with multi-byte characters', async () => {
+    const { a, b } = await two()
+    const tokens = tokenBook()
+    const big = wideText(RECORD_LIMITS.valueBytes)
+    const v = await create(a, tokens)
+    tokens.fresh(await committed(a.commit(v, write('h1', { put: [{ key: 'c/v', value: big }] })), '19: a value of 256 KiB'), '19')
+    const r = await b.get(['c/v'])
+    assert.ok(r.ok && r.rows.length === 1 && sameText(r.rows[0].value, big), '19: a value of 256 KiB is kept exactly')
+  })
+
+  T('19: capacity: a commit of 4 MiB', async () => {
+    const { a, b } = await two()
+    const tokens = tokenBook()
+    const v = await create(a, tokens)
+    // head (1 byte) + 16 keys of 6 bytes + the values: exactly 4 MiB
+    let rest = RECORD_LIMITS.commitBytes - 1 - 16 * 6
+    const put: RecordRow[] = []
+    for (let i = 0; i < 16; i++) { const size = Math.min(RECORD_LIMITS.valueBytes, rest); rest -= size; put.push({ key: `c/b/${String(i).padStart(2, '0')}`, value: 'x'.repeat(size) }) }
+    tokens.fresh(await committed(a.commit(v, write('h', { put })), '19: a commit of 4 MiB'), '19: a commit of 4 MiB')
+    const got = await everyRow(b, '19: a commit of 4 MiB')
+    assert.ok(got.length === 16 && got.every((r, i) => r.key === put[i].key && sameText(r.value, put[i].value)), '19: a commit of 4 MiB is there in full')
+  })
+
+  T('19: capacity: a commit of 2,000 rows and a get of 500 keys', async () => {
+    const { a, b } = await two()
+    const tokens = tokenBook()
+    const v = await create(a, tokens)
+    const add = Array.from({ length: RECORD_LIMITS.commitRows - 1 }, (_, i) => row(`c/r/${String(i).padStart(4, '0')}`))
+    tokens.fresh(await committed(a.commit(v, write('h', { add })), '19: a commit of 2,000 rows with its head'), '19: 2,000 rows')
+    const got = await everyRow(b, '19: 2,000 rows')
+    assert.equal(got.length, add.length, '19: every row of the commit of 2,000 rows')
+    assert.ok(got.every((r, i) => r.key === add[i].key && r.value === add[i].value), '19: the rows of the commit of 2,000 rows, each under its key')
+    const ask = add.slice(0, RECORD_LIMITS.getKeys).reverse()
+    const r = await b.get(ask.map((x) => x.key))
+    assert.ok(r.ok && r.rows.length === ask.length && r.rows.every((x, i) => x.key === ask[i].key && x.value === ask[i].value), '19: a get of 500 keys, in the order asked')
+  })
+
+  T('19: capacity: a page cut by bytes says more, and the next page goes on', async () => {
+    const { a, b } = await two()
+    const tokens = tokenBook()
+    let v = await create(a, tokens)
+    const value = '€'.repeat(Math.floor(RECORD_LIMITS.valueBytes / 3))
+    const keys = Array.from({ length: 20 }, (_, i) => `c/p/${String(i).padStart(2, '0')}`)
+    for (const part of [keys.slice(0, 10), keys.slice(10)]) v = tokens.fresh(await committed(a.commit(v, write('h', { add: part.map((key) => ({ key, value })) })), '19: the big rows'), '19')
+    const got: string[] = []
+    let after: string | undefined
+    for (let pages = 0; pages < 25; pages++) {
+      const r = await b.scan(after === undefined ? { from: 'c/p/', limit: RECORD_LIMITS.scanLimit } : { from: 'c/p/', after, limit: RECORD_LIMITS.scanLimit })
+      assert.ok(r.ok && r.rows.length > 0, '19: a page has a row')
+      if (!r.ok) return
+      const bytes = r.rows.reduce((n, x) => n + new TextEncoder().encode(x.key).length + new TextEncoder().encode(x.value).length, 0)
+      assert.ok(r.rows.length === 1 || bytes <= RECORD_LIMITS.pageBytes, `19: a page cut by bytes is no larger than 4 MiB (${bytes} bytes in ${r.rows.length} rows)`)
+      assert.ok(r.rows.every((x) => x.value === value), '19: the big rows are kept')
+      got.push(...r.rows.map((x) => x.key))
+      if (pages === 0) assert.ok(r.more, '19: the first page is cut by bytes and says more')
+      if (!r.more) break
+      after = r.rows[r.rows.length - 1].key
+    }
+    assert.equal(j(got), j(keys), '19: the pages cut by bytes together answer every row once')
+  })
+}
