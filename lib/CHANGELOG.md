@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- A holder that keeps the recognition register no longer runs what the earlier rule left behind
+  (trust-protocol#271, step 4b-3c c-2a). A `continuity-mapping/0.1` it completed before and that is delivered
+  again is refused as a fresh one is (`unknown-type`, stage 6): nothing is released from the cache for it and no
+  answer becomes due; a task type whose handler does not take it on the state (`applies`) is refused the same way
+  when the document is a known one. What was earned before stays: the acknowledgement in the cache and an answer
+  already due are still with the transport. A duty of the mapping 0.1 ends at its next run and issues nothing, an
+  acknowledgement of a mapping 0.1 completes its delivery and aligns no tuple, and one that fails is not made due
+  again; nothing is prepared for one (no key asked, no entropy drawn). A mapping 0.1 still in the outbox is tried
+  again as any document is.
 - A document refused because its arrival tuple no longer leads is a sign of life all the same, where its handler
   proves it the counterpart's (trust-protocol#271, step 4b-3c c-1b; a holder that keeps the recognition register).
   Two sides can lead different tuples of one relationship for a while, and then each refuses what the other sends

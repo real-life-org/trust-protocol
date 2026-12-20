@@ -301,7 +301,14 @@ export async function prepareReceive (ctx: PrepareCtx, env: unknown, tasks: Read
   // 1–4
   const agree = (rkid: string, epk: Uint8Array): Promise<KeyAnswer> => ctx.keys.agree(rkid, epk, ctx.release)
   const r = await receiveByAgreement(env, agree, (d) => Object.hasOwn(state.effects, d), S)
-  if (r.disposition === 'duplicate-known') return { kind: 'duplicate', digest: r.digest! }
+  if (r.disposition === 'duplicate-known') {
+    // a document this holder completed, of a type its handler no longer takes on this state (`applies`): the
+    // type is refused as a fresh one is at stage 6, and nothing answers it. What it earned before stays in the
+    // cache and with the transport. (The built-in acknowledgement has no handler.)
+    const h = tasks.get((r.document as { type: string }).type)
+    if (h?.applies !== undefined && !h.applies(state)) return failed('unknown-type', 6, { digest: r.digest! })
+    return { kind: 'duplicate', digest: r.digest! }
+  }
   if (r.disposition !== 'unique') {
     const stage = r.stages[r.stages.length - 1].stage
     const reason = r.disposition.slice('failed('.length, -1) as ReceiveFailure
