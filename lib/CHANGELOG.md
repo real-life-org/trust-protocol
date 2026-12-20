@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The engine parses the state once per commit instead of twice (internal): the tree its encoding parsed and
+  validated becomes the decoded state of the new version, instead of parsing the stored text again.
+
 - Experimental: `RecordStore`, a storage port of rows under text keys behind one head that carries the
   compare-and-swap, for the engine to write through in a later step (nothing in the library uses it yet; the
   one-value `Store` stays the engine's port). With `RecordStoreError`, `RECORD_LIMITS`, the checks of a request
