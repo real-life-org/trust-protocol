@@ -14,6 +14,7 @@
 export const ENTROPY_PURPOSES = Object.freeze([
     'seal.eph', 'seal.nonce', 'doc.id', 'thread.id', 'ack.id', 'challenge',
     'group.seed', 'founding.nonce', 'intro.act', 'intro.target', 'groupstar.nonce', 'pad', 'message.mid',
+    'store.writer',
 ]);
 export class EntropyError extends Error {
     code;

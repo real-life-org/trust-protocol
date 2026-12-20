@@ -25,10 +25,12 @@ export type EntropyPurpose =
   | 'intro.target'       // a mediator's target designator, 32 bytes (Trust 8610)
   | 'groupstar.nonce'    // AEAD nonce of a group-star `c` (5.2b)
   | 'pad'                // padding and filler bytes
+  | 'store.writer'       // the writer mark of one opening of a record store, 16 bytes (rows-write.ts)
 
 export const ENTROPY_PURPOSES: readonly EntropyPurpose[] = Object.freeze([
   'seal.eph', 'seal.nonce', 'doc.id', 'thread.id', 'ack.id', 'challenge',
   'group.seed', 'founding.nonce', 'intro.act', 'intro.target', 'groupstar.nonce', 'pad', 'message.mid',
+  'store.writer',
 ])
 
 export interface Entropy {

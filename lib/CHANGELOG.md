@@ -4,6 +4,12 @@
 
 - Internal: a private test format of a holder state in a `RecordStore` (`src/rows-format.ts`: the canonical text in
   chunks, a strict head, versioned loading against prepared stocks); nothing in the library uses it yet.
+- Internal: the write request of that test format (`src/rows-write.ts`: one `write` with the changed chunks, an attempt
+  row and the head listing it, capacity refused before any adapter call); a new entropy purpose `store.writer` for the
+  writer mark of an opening. Nothing in the library calls it yet.
+- Internal: settling an attempt of that test format (`src/rows-settle.ts`: an attempt landed when its row and its
+  listing in the head stand under one token, is absent when neither does, and is a contradiction otherwise; a writer
+  deletes only attempt rows whose outcome it knows and carries every other).
 
 - A holder whose recognition register carries a chain of the earlier rule follows it (trust-protocol#271, step
   4b-3c c-1a; no act brings a chain into a register yet, the step that takes old stock over does). The verified
