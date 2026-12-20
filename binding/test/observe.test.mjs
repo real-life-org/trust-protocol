@@ -58,11 +58,11 @@ test("settings: finite and not negative, or refused", () => {
 test("a watch: handed is handed however it ended; not handed needs a session that stood at the end", () => {
   assert.deepEqual([handed(true, true), handed(true, false), handed(false, true), handed(false, false)], ["yes", "yes", "no", "not determined"]);
 });
-test("after a break: the request and what a later fetch says are named apart; a failed later fetch is neither", () => {
-  assert.equal(afterBreak({ cut: true, answered: false }, "there"), "broken off, the document afterwards there");
-  assert.equal(afterBreak({ cut: true, answered: false }, "gone"), "broken off, the document afterwards gone");
-  assert.equal(afterBreak({ cut: false, answered: true }, "gone"), "answered as carried out, the document afterwards gone");
-  assert.equal(afterBreak({ cut: false, answered: false }, "there"), "answered as not carried out, the document afterwards there");
-  assert.equal(afterBreak({ cut: true, answered: false }, "undetermined"), "broken off, afterwards not determined");
+test("after a break: the request and what a later fetch gave are named apart; a failed later fetch is neither", () => {
+  assert.equal(afterBreak({ cut: true, answered: false }, "there"), "broken off, the id in the later fetch");
+  assert.equal(afterBreak({ cut: true, answered: false }, "gone"), "broken off, the id not in the later fetch");
+  assert.equal(afterBreak({ cut: false, answered: true }, "gone"), "answered as carried out, the id not in the later fetch");
+  assert.equal(afterBreak({ cut: false, answered: false }, "there"), "answered as not carried out, the id in the later fetch");
+  assert.equal(afterBreak({ cut: true, answered: false }, "undetermined"), "broken off, the later fetch failed: not determined");
   assert.throws(() => afterBreak({ cut: true, answered: false }, "maybe"));
 });

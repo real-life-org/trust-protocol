@@ -313,31 +313,34 @@ devices that share a DID change places faster.
     and a `/delete` by the id fetched under the old token released.
 
   - A request broken off while it was under way (`BREAK=1`, 20 December
-    2026, three runs; the probe ends its own request after 0 to 40 ms and
-    asks again 300 ms later; one document per trial). A `/delete` broken
-    off: in 14 of 16 trials the document was gone afterwards, in two it
-    was still there; a `/delete` repeated after such a break named the id
-    as failed (`not_found`). A `/fetch` under `Optimistic` broken off: in
-    13 of 15 trials the document was gone afterwards, and the device had
-    read no answer. A `/fetch` under `DoNotDelete` broken off: the
-    document was there afterwards, in all 15. Requests that were answered
-    before the break are not counted here.
+    2026, three runs). The probe sets a break 0 to 8 ms after it starts a
+    request, 14 per kind and run, each in a fresh inbox that holds the one
+    document, and fetches the inbox again 300 ms later. Only requests
+    that ended by the probe's own break count; those answered before it
+    do not. Of 20 `/delete` requests broken off, the id was not in the
+    later fetch after 10, and a `/delete` of it repeated then named it as
+    failed (`not_found`, all 10); after the other 10 the id was in the
+    later fetch, and the repeated `/delete` released it (all 10). Of 11
+    `/fetch` requests under `Optimistic` broken off, the id was not in the
+    later fetch after 2, and the device had read no answer. Of 10 under
+    `DoNotDelete` broken off, the id was in the later fetch after all 10.
   - The mediator killed between a fetch and its release (`PHASE=leave`,
     `docker kill`, `docker compose start`, `PHASE=return`, one run each):
     with the mediator alone killed, both documents were there afterwards
     under their ids, and the release took. With the mediator and its
     Redis killed, both were gone: the test stack runs Redis with
-    `--appendonly no` and without a volume. The same with Redis started
-    with `--appendonly yes --appendfsync everysec`: both were there (the
-    kill came three seconds after the deposit).
+    `--appendonly no` and names no Redis volume in its Compose file. The
+    same with Redis started with `--appendonly yes --appendfsync
+    everysec`: both were there. The kill came three seconds after the
+    deposit; a failure right after a deposit was accepted is not measured.
 
   What follows for a device that works over HTTP, as a reading and not as
   a measurement: fetch with `DoNotDelete` and release after the document
   is written (under `Optimistic` a device that ends in between has
   nothing to ask for again, unless another copy exists); a release may be
   repeated, the answer does not tell a repeated one from an unknown id,
-  so after a release without an answer the device learns from a fetch
-  whether it took;
+  and a release that got no answer was carried out in half of the trials
+  above, so the device repeats it and takes either answer;
   and at a shared address a release by one session ends the document for
   the other, so which device may release is a rule the devices keep.
 

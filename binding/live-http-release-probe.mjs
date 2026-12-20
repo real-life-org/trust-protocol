@@ -51,7 +51,7 @@
 //                 releases the first and fetches again. Restart the mediator between the two runs if that is
 //                 to be measured. The state file holds the throwaway identities of the run; `return` removes it.
 //   BREAK=1       step 10 alone: a release, an optimistic fetch and a plain fetch, each broken off by the probe
-//                 after each of CUTS milliseconds (default 0,1,2,3,4,6,8,12,20,40), and what holds afterwards.
+//                 after each of CUTS milliseconds (default 0,1,1,1,2,2,2,2,3,3,3,4,5,8), and what holds afterwards.
 //   TOKEN=1       step 9 alone: waits until the access token ended (15 minutes in the stack's settings) and
 //                 PAST_MS more (default 120000).
 
@@ -101,9 +101,22 @@ const ctxOf = (root, nonce) => seedKeys(root, { exportConnectionSeed: true }).ca
 
 /** An HTTP request with a deadline that also covers reading the body: a mediator that keeps a
  *  response open ends as an observation (status 0), not as a probe that hangs. */
-const http = (method, url, init, cutMs) => fetch(url, { ...init, method, signal: AbortSignal.timeout(cutMs ?? HTTP_MS) })
-  .then(async (r) => ({ status: r.status, text: await r.text() }))
-  .catch((e) => ({ status: 0, cut: cutMs !== undefined, text: e?.name === "TimeoutError" || e?.name === "AbortError" ? (cutMs !== undefined ? `broken off by the probe after ${cutMs} ms` : `no complete answer within ${HTTP_MS} ms`) : String(e) }));
+/** `cutMs`: the probe ends the request itself after that time, body included (step 10). `cut` is true only
+ *  where the request ended by that signal of the probe; any other failure of a request with a break set is a
+ *  failure of its own and says so. The time is what was set, not a measured length of the request. */
+const CUT = Symbol("cut by the probe");
+async function http (method, url, init, cutMs) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(CUT), cutMs ?? HTTP_MS);
+  try {
+    const r = await fetch(url, { ...init, method, signal: ctl.signal });
+    return { status: r.status, text: await r.text() };
+  } catch (e) {
+    const ours = ctl.signal.aborted && ctl.signal.reason === CUT;
+    if (ours && cutMs !== undefined) return { status: 0, cut: true, text: `broken off by the probe at the ${cutMs} ms set` };
+    return { status: 0, cut: false, text: ours ? `no complete answer within ${HTTP_MS} ms` : String(e) };
+  } finally { clearTimeout(timer); }
+}
 /** what an answer that is no success says, short: the mediator's code where it names one */
 const why = (r) => {
   try { const j = JSON.parse(r.text); const m = typeof j.message === "string" && j.message.startsWith("{") ? JSON.parse(j.message) : null; return m?.code ? `${m.code}${m.args?.length ? ` [${m.args.join(", ")}]` : ""}` : String(j.message ?? r.text).slice(0, 140); } catch { return r.text.slice(0, 140); }
@@ -346,41 +359,43 @@ if (process.env.PHASE !== undefined || process.env.TOKEN === "1" || process.env.
       // The probe ends its own request after a set time, at any point of it, and then asks what holds: a
       // release or an optimistic fetch that was broken off may have been carried out or not, and the device
       // cannot tell from the request. Each trial has a document of its own.
-      const cuts = (process.env.CUTS ?? "0,1,2,3,4,6,8,12,20,40").split(",").map((x) => setting(x, null));
+      const cuts = (process.env.CUTS ?? "0,1,1,1,2,2,2,2,3,3,3,4,5,8").split(",").map((x) => setting(x, null));
       if (cuts.some((c) => c === null)) { console.error(`live-http-release-probe: CUTS is a list of times in ms, not "${process.env.CUTS}"`); process.exit(2); }
-      const { a, b } = await pair();
-      const A = await httpDevice("A (HTTP only)", a, b);
-      const B = await socketDevice("B", b, a.id.did);
-      ends.push(B);
       const kinds = [
-        ["a /delete", (id, cut) => A.release([id], cut), (r, id) => did(r, id)],
-        ["a /fetch under Optimistic", (_id, cut) => A.fetch(100, "Optimistic", undefined, cut), (r) => r.ok],
-        ["a /fetch under DoNotDelete", (_id, cut) => A.fetch(100, "DoNotDelete", undefined, cut), (r) => r.ok],
+        ["a /delete", (A, id, cut) => A.release([id], cut), (r, id) => did(r, id)],
+        ["a /fetch under Optimistic", (A, _id, cut) => A.fetch(100, "Optimistic", undefined, cut), (r) => r.ok],
+        ["a /fetch under DoNotDelete", (A, _id, cut) => A.fetch(100, "DoNotDelete", undefined, cut), (r) => r.ok],
       ];
       for (const [name, ask, answered] of kinds) {
-        const tally = {}; const lines = [];
+        const tally = {}; let broken = 0, answeredBefore = 0, noTrial = 0; const lines = [];
         for (const cut of cuts) {
-          // one document per trial, alone in the inbox: what an optimistic fetch takes is this document
+          // A fresh relationship per trial, so a fresh inbox: no trial leaves anything for the next, whatever
+          // its outcome. The trial begins only where a fetch holds exactly the one document, with its id.
+          const { a, b } = await pair();
+          const A = await httpDevice("A (HTTP only)", a, b);
+          const B = await socketDevice("B", b, a.id.did);
+          ends.push(B);
           const doc = stand(64);
           await deposit(B, doc);
           const w = await awaits(A, [doc]);
-          if (!w.all) { lines.push(`${cut} ms: no trial (the document was ${arrived(w, [doc])})`); continue; }
-          const id = idOf(w.f, doc);
-          const r = await ask(id, cut);
+          close(B);
+          const id = w.all ? idOf(w.f, doc) : undefined;
+          if (!w.all || w.f.items.length !== 1 || !id) { noTrial++; lines.push(`set ${cut} ms: no trial (before it the document was ${arrived(w, [doc])}${w.all ? `, in a fetch of ${w.f.items.length} message(s)` : ""})`); continue; }
+          const r = await ask(A, id, cut);
+          if (!r.cut && !r.ok) { noTrial++; lines.push(`set ${cut} ms: no trial (the request failed by itself: status ${r.status}, ${r.why})`); continue; }
           await sleep(300);
           const later = await A.fetch(100);
-          if (!r.cut && !r.ok) { lines.push(`${cut} ms: no trial (the request failed by itself: status ${r.status}, ${r.why})`); continue; }
-          const out = afterBreak({ cut: r.cut === true, answered: answered(r, id) }, later.ok ? (has(later, doc) ? "there" : "gone") : "undetermined");
-          tally[out] = (tally[out] ?? 0) + 1;
-          lines.push(`${cut} ms: ${out}`);
-          // leave the inbox empty for the next trial; a release repeated after a break is part of the measurement
-          if (later.ok && has(later, doc)) { const again = await A.release([id]); if (!did(again, id)) lines.push(`${cut} ms: the release afterwards was not confirmed (${answer(again)})`); }
-          else if (name === "a /delete" && r.cut) { const again = await A.release([id]); lines.push(`${cut} ms: a /delete repeated after the break: ${answer(again)}`); }
+          // by the id alone: whether the probe can read the message is another matter and is not asked here
+          const presence = !later.ok ? "undetermined" : later.items.some((x) => x.id === id) ? "there" : "gone";
+          const out = afterBreak({ cut: r.cut === true, answered: answered(r, id) }, presence);
+          if (r.cut) { broken++; tally[out] = (tally[out] ?? 0) + 1; } else answeredBefore++;
+          let line = `set ${cut} ms: ${out}`;
+          if (name === "a /delete" && r.cut) line += `; the /delete of this id repeated: ${answer(await A.release([id]))}`;
+          lines.push(line);
         }
-        note(10, `${name}, broken off after ${cuts.join(", ")} ms, each on a document of its own, asked again 300 ms later: ${Object.entries(tally).map(([k, n]) => `${n}× ${k}`).join("; ") || "no trial"}`);
+        note(10, `${name} with a break set after ${cuts.join(", ")} ms, each in an inbox of its own with the one document, the inbox fetched again 300 ms later: ${broken} request(s) were broken off (${Object.entries(tally).map(([k, n]) => `${n}× ${k.replace("broken off, ", "")}`).join("; ") || "none"}); ${answeredBefore} were answered before the break and are not counted; ${noTrial} gave no trial`);
         for (const l of lines) say(`    ${l}`);
       }
-      close(B);
     } else {
       say("── live probe: the access token ends between a fetch and its release ──");
       const { a, b } = await pair();
