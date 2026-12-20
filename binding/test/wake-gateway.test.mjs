@@ -330,3 +330,11 @@ test("G3: refused after the provision of that handle for C alone passes; without
     assert.equal(v.status, "open", `${what}: ${v.lines.join(" | ")}`);
   }
 });
+
+test("G3: a missing precondition comes first: the wake delivered while the provision did not take effect is open, not fail", async () => {
+  const fetch = async (u, init) => { const d = JSON.parse(init.body); return d.type === T.provision ? new Response(JSON.stringify(gwError(d, "taskFailed")), { status: 200 }) : d.type === T.register ? new Response(JSON.stringify(okReg)) : new Response(JSON.stringify(gwAnswer(d, { status: "delivered" })), { status: 200 }); };
+  const Ch = new Party("C", C_ID, MED.did, { origin: "127.0.0.1:8300", fetch, bodies: true });
+  for (const d of [REG, PROV_C, WAKE_O]) await Ch.post("http://127.0.0.1:8300/trust-tasks", JSON.stringify(d), "application/json", d);
+  const v = await judgeNotAllowed({ logs: { C: Ch.log }, http: "C", provision: PROV_C, request: WAKE_O, gatewayDid: GW.did });
+  assert.equal(v.status, "open", v.lines.join(" | "));
+});

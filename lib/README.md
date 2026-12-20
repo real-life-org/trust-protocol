@@ -363,6 +363,10 @@ journal, and acting anew is the human's decision. Custody:
   `InfraError`, `CryptoUnavailableError`, `HolderEvent`.
 - The state as an opaque type (`HolderState`), `decodeState`, `CODEC`,
   `StateCodecError`, and `storeContract`, the suite a Store adapter passes.
+- Experimental: the record store, the port the engine will write through (not yet used by it): `RecordStore`
+  and its types (`RecordKey`, `RecordRow`, `RecordHead`, `RecordChange`, …), `RecordStoreError`,
+  `RECORD_LIMITS`, the checks of a request (`recordCommitRequest`, `recordGetRequest`, `recordScanRequest`,
+  `recordKindFits`) and `recordTextBytes`. See [State, codec and storage](#state-codec-and-storage).
 - The pure wire builders and verifiers of every layer (`core`, `crypto`,
   `identity`, `profile`, `encounter`, `membership`, `message` —
   `MESSAGE_TYPE`, `messageKeyOf`, `messageMac`, `messageProblem`,
@@ -377,7 +381,7 @@ Other entry points:
 
 | Entry point | What it holds |
 |---|---|
-| `./testing` | `InMemoryStore`, `memoryLog`, `scriptedEntropy`, `storeContract`, `emptyState`, `stateBuilder`, `freezeDeep`, `sampleState`, `openPromptModule`, the invariant checks, `forgeMapping` (deniability, Trust 6.1), `SCHEMAS` and the generated `wire` types. For tests, vectors and adapter authors; not for production holders. |
+| `./testing` | `InMemoryStore`, `memoryLog`, `scriptedEntropy`, `storeContract`, `InMemoryRecordStore` and `recordStoreContract` (experimental), `emptyState`, `stateBuilder`, `freezeDeep`, `sampleState`, `openPromptModule`, the invariant checks, `forgeMapping` (deniability, Trust 6.1), `SCHEMAS` and the generated `wire` types. For tests, vectors and adapter authors; not for production holders. |
 | `./internal` | The structural `HolderState`, `encodeState` and the codec chain, the engine's module types, the pure view functions, the modules' factories and pure reads. For the library's own modules and tests; not an app contract. |
 | `./did-log` | Experimental. A did:webvh-format log of a login identifier: `create`, `rotate`, `deactivate` (signing through a `Signer`, never a private key; what they return verifies under the same profile), `verify`, `toJsonl`, `fromJsonl`, `loginKeys`, `didOf`, `didDocument`, `multikey`, `rawOfMultikey`, `keyHash`, and the profiles `vh`, `scidVh`, `webvh(host)`, `webvhSyntax`. See [A did:webvh-format log](#a-didwebvh-format-log-experimental). |
 | `./login` | Experimental. The building blocks of the wallet side of a login, without the flow: the compact JWS (`jwsSignWith`, `jwsRead`, `jwsVerify`, `edVerify`; EdDSA only), the verified service (`locate`, `verifyService`, `serviceOf`, `isVerifiedService`) and `keyContext`, the profile (`readLink`, `checkRequestObject`, `checkWindow`, `windowHolds`, `subjectSupported`, `onOrigin` and its constants) and the transport (`limitedTransport`, `fetchSend`, `LOGIN_LIMITS`). See [The login's building blocks](#the-logins-building-blocks-experimental). |
@@ -1051,6 +1055,7 @@ Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
 | `login/profile`, `login/transport` | none (experimental, as above) | the outer link (`readLink`: exactly `client_id` and `request_uri`, RFC 9101 5.2; OpenID4VP 1.0 Client Identifier Prefixes), the Request Object against a `VerifiedService` (`checkRequestObject`: `typ` and `kid` after OpenID4VP 1.0, `aud` and the claims after SIOPv2, no `request` or `request_uri` inside, RFC 9101 4), the one window rule (`checkWindow`, RFC 7519 4.1.4), `subjectSupported` (SIOPv2 `subject_syntax_types_supported`), the one origin rule (`onOrigin`); the limits of every exchange (`limitedTransport`) and the platform's `fetch` as its way to send (`fetchSend`) |
 | `login/holder` | none (experimental, as above) | the login on the holder: `open` (two fetches, the checks of `login/profile` and `login/state`, the handle), the attempt and its decision in the act journal, the gated acts `login.confirm` (the person's identifier, the ID token, name and picture by `profileGiven`), `login.cancel` and `login.deactivated`, `readReply`, the view `logins()` |
 | `login/issue`, `login/token`, `login/given`, `login/http` | none (experimental, as above) | the service's side: `windowFrom`, `signRequestObject` and `loginLink`, each with the wallet side's reader as its postcondition; `checkIdToken` (the token against a verified head, without the time) and `tokenWindowHolds`; the one rule for a name and a picture that go with a login (`givenOf`: the form of a picture, its content as a single still picture of the kind named, read from the header of a JPEG, a WebP or a PNG, and its size), which `profileGiven` of the holder and `readProfileClaims` both decide by; `loginResponseHeaders` (CORS and caching of the three answers a wallet reads) |
+| `record-store`, `record-store-memory`, `record-store-contract` | none (experimental) | `RecordStore` (rows under text keys behind one head with the compare-and-swap: one fresh token per commit, the token before `exists`, all or nothing, three ends, copies before the first wait, one complete stock per read, the legacy stock and its move, the lock, a damaged stock) with the checks of a request, the reference `InMemoryRecordStore` and the suite `recordStoreContract` |
 | `login/store`, `login/store-contract`, `login/verifier` | none (experimental, as above) | `LoginStore` (a transaction over named rows: ordered per row, the last run written, all or nothing, three ends) with `memoryLoginStock` and the suite `loginStoreContract`; `step`, which reads the clock and decides inside that transaction; the verifier of a service: one copy of each identifier's log (did:vh, Applying Peer-to-Peer Updates: same, continued, stale, a fork kept as evidence and contested for good), a login admitted in one step that spends its nonce |
 | `login/self` | none (experimental, as above) | the service's own did:webvh log in one row of its store: installed once from the log the operator wrote, continued by a key change or the deactivation (did:webvh 1.0, Update, Deactivate, under pre-rotation) in a step that holds the row against the head the change was built on; the keys held against the head before anything signs; the calls of one instance in one order |
 | `login/attempts` | none (experimental, as above) | the attempts of a service: a reservation (the starts of 300 s in slices of 30 s, one row, and the serial of every attempt), a Request Object signed under the head read (`signRequestObject`, SIOPv2, OpenID4VP 1.0 Client Identifier Prefixes), four rows in a step that holds the service's log against that reading and the window against its time; `requestObject` (RFC 9101 5.2: the request behind `request_uri`); `receive` and `receiveForm` (OpenID4VP 1.0 Response Mode `direct_post`: the answer and the error answer, read off the form and answered as the JSON the wallet reads; the login decided in the verifier's step with the attempt's rows in it) and `forget`; one rule for an attempt that is open; `collect` and `redeem` (the admitted login handed out once, in a step that asks the verifier whether the identifier still stands) |
@@ -1265,6 +1270,52 @@ storeContract(() => new MyStore(), { test, assert })   // a fresh, empty store p
 It checks snapshot isolation, CAS, atomicity, a lost result, the codec
 boundary and reopening. Durability across process loss is the persistent
 adapter's own test.
+
+**Writing a RecordStore adapter (experimental).** `RecordStore` keeps the
+holder's data as rows of text under keys (ASCII letters, digits and
+`/ _ . -`, 1 to 240 characters, ordered by code unit) behind one head that
+carries the compare-and-swap: `readHead()`, `get(keys, version?)`,
+`scan({ from, to?, after?, limit }, version?)` and `commit(expected, change)`,
+where `change` is a `write` (on `records`), a `create` (on `empty`), a
+`stage` (on `legacy` or `moving`), a `discard` or an `activate` (on
+`moving`). `legacy` and `moving` are the one value of the old `Store` still in
+force, with a move prepared beside it; `activate` writes the head and replaces
+the old value by the `lock` an older library refuses. The adapter is handed
+no clock, no codec and no meaning of a key: a fresh token for every
+successful commit and never one twice, the token checked before `exists`,
+all or nothing, three ends on a sound stock (`ok`, `RecordStoreError('failed')`
+with nothing written, `RecordStoreError('unknown')`), copies before the first
+wait, one complete stock per read, a lock and a head that stand together. A
+stock the store cannot stand behind (a head without the lock, the lock without
+a head, rows without either and without a move, a row or head that does not
+open) is damaged: `readHead`, every read and every commit reject
+`RecordStoreError('damaged')` and nothing is written; it is never read as
+`empty` or `legacy`. An adapter tells the lock it wrote from a legacy value
+without interpreting the text, by a mark older readers ignore. The header
+of `record-store.ts` states every promise, `RECORD_LIMITS` what an adapter
+must carry. `recordCommitRequest`, `recordGetRequest` and `recordScanRequest`
+read a request once and refuse a malformed one with a TypeError.
+
+`InMemoryRecordStore` of `./testing` is the reference: connections on one
+stock (`connect()`, `close()`), the old port on the same stock (`oldPort()`),
+and for tests the ends of the next commit (`fail`), a failing read
+(`failRead`), barriers (`hold`) and damage after which every call rejects
+`damaged` (`damage`). The suite runs two
+connections on a fresh stock per case and reads the whole stock after every
+outcome; a case whose hook the driver does not offer is reported as skipped:
+
+```ts
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { InMemoryRecordStore, recordStoreContract } from '@real-life/trust-protocol/testing'
+
+recordStoreContract(() => new InMemoryRecordStore(), { test, assert })   // a fresh, empty stock per call
+```
+
+What the suite cannot force from outside (an error after an accepted write
+in the database, an abort after the last request's success, a real quota
+end, a lost connection, a restart, sealed rows moved between keys, real
+exclusivity of the host) an adapter tests against its database.
 
 ## Invariants and the generator
 

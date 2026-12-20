@@ -969,22 +969,45 @@ export function decodeState (raw: unknown): HolderState {
 }
 
 /**
- * The state `decodeState` returns for a state stored from `text`, the output of
+ * The state `decodeState` returns for `tree`, parsed from the output of
  * `encodeState`: canonical JSON of a state that passed the current codec's
  * validation, so canonicalizing and validating it again changes nothing; only
- * the refusal of earlier type URIs is run. Throws as decodeState does.
+ * the refusal of earlier type URIs is run. Throws as decodeState does. The one
+ * rule behind decodeEncoded and encodeKeeping.
  */
+function admitEncoded (tree: unknown): HolderState {
+  refuseEarlierTypeUris(tree, '$')
+  return tree as HolderState
+}
+
+/** The state `decodeState` returns for a state stored from `text`, the output of `encodeState`. */
 export function decodeEncoded (text: string): HolderState {
-  const s = JSON.parse(text) as HolderState
-  refuseEarlierTypeUris(s, '$')
-  return s
+  return admitEncoded(JSON.parse(text))
+}
+
+/** `encodeState`'s text, and what decodeEncoded returns for it. */
+export interface Encoded {
+  readonly text: string
+  /** decodeEncoded(text) without parsing again: the tree parsed from `text` and validated. Throws as
+   *  decodeEncoded does; called after the text is stored, as decodeEncoded was. */
+  readonly decoded: () => HolderState
+}
+
+/**
+ * encodeState, keeping the tree it validated (internal: the engine's commit path). The tree is parsed from
+ * the canonical text, so it shares no object with `state` and holds its keys in canonical order; the
+ * validator only reads it.
+ */
+export function encodeKeeping (state: HolderState): Encoded {
+  const text = canonical(state)
+  const tree = JSON.parse(text) as unknown
+  validatorOf(LIBRARY_CHAIN, CODEC)(tree)
+  return { text, decoded: () => admitEncoded(tree) }
 }
 
 /** Serialize a state for storage: canonical JSON, validated first. */
 export function encodeState (state: HolderState): string {
-  const text = canonical(state)
-  validatorOf(LIBRARY_CHAIN, CODEC)(JSON.parse(text))
-  return text
+  return encodeKeeping(state).text
 }
 
 /** Deterministic equality of two states (their JCS forms). */

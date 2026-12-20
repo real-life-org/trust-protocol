@@ -161,6 +161,7 @@ async function answer(doc, { request, gatewayDid, want }) {
   const p = isObject(doc.payload) ? doc.payload : {};
   if (!ok) {
     if (p.code !== want.error) why.push(`code ${show(p.code)}`);
+    if (want.message !== undefined && !(typeof p.message === "string" && p.message.includes(want.message))) why.push(`message ${show(p.message)}`);
     if (p.inResponseTo?.id !== request.id || p.inResponseTo?.typeUri !== request.type) why.push("inResponseTo");
   } else if (request.type === TASKS.register.type) {
     if (p.wakeHandle?.gateway !== gatewayDid) why.push("wakeHandle.gateway");

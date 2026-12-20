@@ -312,17 +312,45 @@ devices that share a DID change places faster.
     token`), and under a new authentication a fetch gave both documents
     and a `/delete` by the id fetched under the old token released.
 
+  - A request broken off while it was under way (`BREAK=1`, 20 December
+    2026, three runs). The probe sets a break 0 to 8 ms after it starts a
+    request, 14 per kind and run, each in a fresh inbox that holds the one
+    document, and fetches the inbox again 300 ms later. Only requests
+    that ended by the probe's own break count; those answered before it
+    do not. Of 22 `/delete` requests broken off, the id was not in the
+    later fetch after 14, and a `/delete` repeated then named that id as
+    failed (`not_found`, all 14); after the other 8 the id was in the
+    later fetch, and the repeated `/delete` named it as released (all 8).
+    Of 10 `/fetch` requests under `Optimistic` broken off, the id was in
+    the later fetch after all 10; in an earlier set of three runs it was
+    missing after 2 of 11, and the device had read no complete answer.
+    Of 10 under `DoNotDelete` broken off, the id was in the later fetch
+    after all 10.
+  - The mediator killed between a fetch and its release (`PHASE=leave`,
+    `docker kill`, `docker compose start`, `PHASE=return`, one run each):
+    with the mediator alone killed, both documents were there afterwards
+    under their ids, and the release took. With the mediator and its
+    Redis killed, both were gone: the test stack runs Redis with
+    `--appendonly no` and names no Redis volume in its Compose file. The
+    same with Redis started with `--appendonly yes --appendfsync
+    everysec`: both were there. The kill came three seconds after the
+    deposit; a failure right after a deposit was accepted is not measured.
+
   What follows for a device that works over HTTP, as a reading and not as
   a measurement: fetch with `DoNotDelete` and release after the document
   is written (under `Optimistic` a device that ends in between has
   nothing to ask for again, unless another copy exists); a release may be
-  repeated, the answer does not tell a repeated one from an unknown id;
+  repeated, the answer does not tell a repeated one from an unknown id,
+  and after 14 of the 22 releases broken off above the id was missing
+  from the trial's own inbox (read here as: the release was carried out,
+  which the probe does not observe directly), so a device that read no
+  complete answer repeats the release and takes either answer;
   and at a shared address a release by one session ends the document for
   the other, so which device may release is a rule the devices keep.
 
-  What the probe does not say: no request was broken off while it was
-  under way, and no answer was lost; the mediator was restarted, not
-  killed; every
+  What the probe does not say: where in a request a break fell (before
+  it left, at the mediator, on the way back) is not observed, only what
+  held afterwards; every
   "not handed" and "not in a fetch" holds for the one fetch or the
   seconds named; the device learned of a document by asking, and no other
   way of telling it was tried.
@@ -1008,3 +1036,145 @@ What this shows, within its limits:
   documentation).
 - **Load and timing.** Each case rang once. The counters are aggregates
   over a fresh mediator with one case running at a time.
+
+### Part C2: the life of a registration and restarts (B1, B3, B3b)
+
+The cases `life.*` and `restart.*` run with the sweep TTL set to 60 s.
+`GATEWAY_UNPROVISIONED_TTL_SECS=60` at `docker compose up`; the default
+stays 3600. The gateway sweeps every 60 s. `restart.*` stops the gateway
+container with a signal, starts it again, and waits for its "up" line.
+With `-f store.yml`, the handle registry is durable:
+
+- `GATEWAY_STORE_FILE` lives in `test-gateway/state/`, which outlives the
+  container.
+- It is encrypted under `secrets/gateway-store.key`, made with the
+  gateway's own `store-keygen`:
+  `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/secrets:/out" rltp-test-gateway:a29632a store-keygen /out/gateway-store.key`.
+- The identity stays the same.
+
+Before the first start with `store.yml`, create `test-gateway/state/` as
+the user the gateway runs as (`mkdir -p test-gateway/state`). Docker would
+otherwise create the directory as root, and the gateway could not write
+to it.
+
+The probe reads both settings from the gateway's environment; an
+environment that cannot be read is unknown, not a gateway without a
+store. The TTL counts only as a decimal integer. The restart cases stop
+the gateway, and `restart.rollback` rewinds its whole registry. They run
+only when selected by name (`CASES=restart…`), on this disposable local
+gateway, and never in an unfiltered run. They are:
+
+- `restart.nostore`, without a store;
+- `restart.store` and `restart.rollback`, with one.
+
+Every stop goes through one checked operation (`stopGateway`): the kill
+must succeed before anything waits, the wait must end with an exit code,
+and the container must report that it is stopped. Without that, nothing
+is written or started, and the observation is not measured.
+
+Whether the gateway holds a handle is read by an **existence probe**: the
+controller provisions the handle with the list it should hold. A held
+handle with that list unchanged is answered as provisioned and spends
+nothing (`api.rs`). A handle the gateway does not hold is answered
+`taskFailed`. These answers are judged with G2's rule (`judgeAnswer`), so
+each statement below is judged. What MG does is observed with its
+counters and wake records, as in C1.
+
+**B1, a registration's life (`life.sweep`, judged).** Three handles are
+registered together:
+
+- one never provisioned;
+- one provisioned with MG and then emptied;
+- one provisioned with MG.
+
+The probe waits for the gateway's log line of a sweep that drops handles.
+In every run the first such sweep came about 118 s after the
+registrations and dropped 2. After it, the never-provisioned and the
+emptied handle are gone (`taskFailed`), and the provisioned one is held.
+One more sweep period (61 s) later it is still held. This agrees with the
+source: the sweeper removes only handles whose list is empty, measured
+from registration (`store.rs` `sweep_unprovisioned`). **A provisioned
+handle does not disappear on its own.** There is no public deletion
+operation, and no automatic expiry while its list is not empty. Two
+things remove it:
+
+- emptying its list, after which the next sweep removes it once it is
+  older than the TTL;
+- a push service answering that the token is permanently unregistered:
+  the gateway then drops the handle (`api.rs`, `PermanentlyUnregistered`).
+  The echo sender never answers that.
+
+The run shows this for two sweep periods; the rest comes from the source.
+
+Each judged statement rests on preconditions that are themselves judged
+(`judgeHeld`). The registration and the provisions before the probe must
+pass G2's rule, and the recorded facts must be shown:
+- a sweep that dropped handles after the tested registrations had aged
+  past the known TTL; earlier drops, for instance of another run's
+  handles, do not count, and an unknown TTL means no sweep;
+- a restart: docker's stop and start succeeded, both start times are
+  known and differ, and the gateway said it was up. A gateway whose
+  environment cannot be read gets no restart, and its statement is open;
+- the times waited. If one is missing, the statement is open.
+A handle not held is read as `taskFailed` with the message "unknown
+handle"; a rate limit also gives `taskFailed`, so the code alone is not
+enough.
+
+MG accepts a `wake/set` naming the swept handle: the record is present.
+On the next request MG rings it, and the gateway counts the wake as an
+unknown handle:
+
+- **production:** MG counts the ring only as `sent`, and the next request
+  rings again;
+- **`rewrap`:** MG counts the answer (`taskFailed`) as `answered`, keeps
+  the handle, and the next request rings again.
+
+Neither profile lets MG notice a lost handle.
+
+**B3, restarts (`restart.*`, judged where stated).**
+
+| Store | Restart | Result |
+|---|---|---|
+| none | clean (SIGINT) | the handle is gone (judged); MG still holds it and rings it; production: `sent` only; `rewrap`: `answered` (taskFailed), the handle kept, the next request rings again |
+| durable | clean (SIGINT) | held (judged); the log says it loaded the snapshot |
+| durable | crash (SIGKILL), 2 s after the provision | held (judged) |
+| durable | crash right after the provision | observed: lost (`taskFailed`). The snapshot is written at most once a second (`GATEWAY_SNAPSHOT_FLUSH_MS`) |
+
+The judged statements of B3 show that the handle **exists** after the
+restart, nothing more. The existence probe is itself a provision, so it
+could restore an allowlist that had been lost. Whether an allowlist
+survived is read only in `restart.rollback`, by a wake and before any
+write.
+
+**B3b, counter-flows (`restart.rollback`, `life.flows`, `life.d3`, observed).**
+Each answer named in an observation is read by G2's rule
+(`classifyAnswer`); an answer that is none of the expected ones is "not
+measured".
+
+- **An older snapshot put back:** the gateway loads it without complaint.
+  A handle's newer allowlist is gone: C's wake, allowed only in the newer
+  state and sent before any write, is answered `permissionDenied`. A handle registered after the
+  snapshot is unknown (`taskFailed`). The store has no protection against
+  rollback.
+- **A handle the gateway never issued:** MG accepts it in `wake/set`; the
+  record is present.
+- **The allowlist restored at the gateway, without a new `wake/set`:**
+  - production: MG never learned the refusal, so the next request rings;
+  - `rewrap`: MG marked the handle `notAllowed` and answers the next
+    request `gateway_refused` without ringing, until the account sets a
+    handle again.
+- **A late `wake/set` after the clear:** the record is absent after the
+  clear and present again after the earlier-signed set. MG keeps no
+  generation; the later write wins.
+- **D3, one handle on three accounts, deregistering:**
+  - complete: each account cleared, the handle emptied. All three records
+    are absent, and a request is `no_handle`;
+  - interrupted after the first account: the other two still hold the
+    handle, and a request for one of them rings. The gateway delivers it,
+    because the handle is still provisioned.
+
+**Not measured:** a late refusal arriving after the same handle was set
+again. The gateway answers at once, and a delayed answerer would need a
+further trusted relay. From the source, MG matches an answer by thread,
+gateway and handle, not by generation (`ring.rs` `receive_answer`), so
+such a refusal would mark the newer setting `notAllowed`.
