@@ -23,7 +23,7 @@
 // 127.0.0.1:7039 (MG) for the parties at MG, to 127.0.0.1:8300 (the gateway's POST /trust-tasks)
 // for the controller C, which also logs in at MG as C@MG.
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, realpathSync } from "node:fs";
 import * as k from "./wake-kit.mjs";
 import { judgeEffect, judgeSetIssued, judgeAnswer, judgeNotAllowed, judgeQueueId, judgeHeld, classifyAnswer, settle, summary } from "./wake-judge.mjs";
 import { depositAddressing } from "../lib/dist/adapters/vti-mediator.js";
@@ -447,24 +447,48 @@ else await kase("restart.store", "the gateway with its store: clean restart, cra
   c.note(`a handle provisioned just before a crash, by G2's rule: ${await classify(ctl, q, [["held", "success"], ["not held (unknown handle)", UNKNOWN]])}`);
 });
 
-if (GWSET.readable && GWSET.store) await kase("restart.rollback", "an older snapshot put back (B3b): the allowlist read by a wake before any write, then one checked stop, the old file, a start", [], async (c) => {
+if (GWSET.readable && GWSET.store) await kase("restart.rollback", "an older snapshot put back (B3b), on a disposable gateway: the store's host file shown, one checked stop, the old file, a start, the allowlist read by a wake; then the newer snapshot put back the same way", [], async (c) => {
+  // the file written must be the store the container uses: a mount of exactly this directory
+  let mounts = null;
+  try { mounts = JSON.parse(dk("inspect", "--format", "{{json .Mounts}}", GW.container).stdout); } catch { /* unreadable */ }
+  const map = k.storeMapping(mounts, GWSET.store, realpathSync(new URL("./test-gateway/state/", import.meta.url).pathname));
+  if (!map.ok) { c.note(`the older snapshot: not measured, the host file is not shown to be the gateway's store (${map.why}); nothing written`); return; }
+  const file = map.hostFile;
   const ctl = controller(c);
   const h = await ctl.register();
   await ctl.provision(h, [MG.did]);
   await sleep(2000); // flushed at most once a second
-  const file = `${new URL("./test-gateway/state/", import.meta.url).pathname}gateway-store.json`;
   const old = readFileSync(file);
   await ctl.provision(h, [ctl.C.id.did]);
   const h2 = await ctl.register();
-  const startedBefore = dk("inspect", "--format", "{{.State.StartedAt}}", GW.container).stdout.trim() || undefined;
-  const stop = k.stopGateway(run, GW.container, "SIGINT");
-  if (!stop.ok) { c.note(`the older snapshot: not measured, the gateway was not shown stopped (${stop.why}); nothing written, nothing started`); return; }
-  writeFileSync(file, old, { mode: 0o600 });
-  const r = await restartGateway(c, "SIGINT", { stop, startedBefore });
-  if (!r.fact.ok) { c.note(`the older snapshot: not measured, the restart was not shown (${r.fact.why})`); return; }
-  // the policy read without writing: C's wake is allowed only by the newer allowlist
-  c.note(`C's wake for h after the older snapshot, by G2's rule: ${await classify(ctl, await ctl.wake(h), [["refused permissionDenied (the older allowlist)", { error: "permissionDenied" }], ["delivered (the newer allowlist)", "success"]])}`);
-  c.note(`the handle registered after the snapshot, by G2's rule: ${await classify(ctl, await ctl.provision(h2, []), [["held", "success"], ["not held (unknown handle)", UNKNOWN]])}`);
+  const startedAt = () => dk("inspect", "--format", "{{.State.StartedAt}}", GW.container).stdout.trim() || undefined;
+  /** One checked stop; then the store as it is (the newer registry, complete after the clean
+   *  stop) is kept, `bytes` written, the gateway started: the kept bytes, or why nothing was written. */
+  const swap = async (bytes, label) => {
+    let startedBefore;
+    const r = await k.replaceStore({
+      stop: () => { startedBefore = startedAt(); return k.stopGateway(run, GW.container, "SIGINT"); },
+      read: () => readFileSync(file),
+      write: (b) => writeFileSync(file, b, { mode: 0o600 }),
+      start: async (stop) => { const x = await restartGateway(c, "SIGINT", { stop, startedBefore }); return { ok: x.fact.ok, why: x.fact.why }; },
+    }, bytes);
+    return r.ok ? r : { ...r, why: `${label}: ${r.why}` };
+  };
+  const back = await swap(old, "the older snapshot");
+  if (!back.ok) {
+    c.note(`${back.why}; not measured`);
+    if (back.kept) c.note(`WARNING: the older snapshot was written; this gateway may hold the older registry: take it down (docker compose down -v)`);
+    return;
+  }
+  const kept = back.kept;
+  // the measurement, and in any case after it the newer snapshot put back (withRestore)
+  const { error, restored } = await k.withRestore(async () => {
+    // the policy read without writing: C's wake is allowed only by the newer allowlist
+    c.note(`C's wake for h after the older snapshot, by G2's rule: ${await classify(ctl, await ctl.wake(h), [["refused permissionDenied (the older allowlist)", { error: "permissionDenied" }], ["delivered (the newer allowlist)", "success"]])}`);
+    c.note(`the handle registered after the snapshot, by G2's rule: ${await classify(ctl, await ctl.provision(h2, []), [["held", "success"], ["not held (unknown handle)", UNKNOWN]])}`);
+  }, () => swap(kept, "putting the newer snapshot back"));
+  if (error) c.note(`the measurement after the older snapshot stopped: ${error}`);
+  c.note(restored.ok ? "the newer snapshot is put back: checked stop, written, restart shown" : `WARNING: the newer snapshot could NOT be put back (${restored.why}); this gateway now holds the older registry: take it down (docker compose down -v, then remove test-gateway/state/gateway-store.json)`);
 });
 
 await kase("life.flows", "counter-flows to E4/E5: an unknown handle set at MG; the allowlist restored without a new set; a late set after the clear", [], async (c) => {
@@ -513,6 +537,97 @@ await kase("life.d3", "D3: an installation with one handle on three accounts der
     await ask(c, Bs[1], async () => true, "-");
     await sleep(QUIET);
     c.note(`${label}: a request for the second account: MG counted ${counted(k.delta(m0, await mediatorMetrics()))}`);
+  }
+});
+
+// ── C3: channel change (B2), open mode (B5), four handles per channel (B5b), Web Push hosts (B6) ─
+const WPHOSTS = k.webpushHosts(gwEnv);
+say(`gateway Web Push hosts: ${WPHOSTS ? WPHOSTS.join(", ") : "unknown (environment not readable)"}`);
+/** A judged statement about a registration or request posted by C: its own expectation, after its
+ *  preconditions (judgeHeld with want). */
+const expect = (c, ctl, name, doc, want, { before = [], facts = [] } = {}) => c.judge(name, (logs) => judgeHeld({ logs, http: ctl.C.name, probe: doc, want, before, facts, gatewayDid: GW.did }));
+const regWith = async (c, ctl, registration) => { const doc = { id: `urn:uuid:${crypto.randomUUID()}`, type: k.T.register, payload: { registration, controllerVtaDid: ctl.C.id.did } }; const a = await posting(c, ctl.C)(doc); return { doc, handle: a?.payload?.wakeHandle?.handle }; };
+
+await kase("chan.rotate", "B2: a channel change: a new token, a new handle set at MG; what stays of the old handle at the gateway and at MG; and one change interrupted before MG", [], async (c) => {
+  const ctl = controller(c);
+  const h1 = await ctl.register();
+  await ctl.provision(h1, [MG.did]);
+  const B = await wakeableAt(c, GW.did, h1);
+  const h2 = await ctl.register(); // the new token: another registration under the same controller
+  await ctl.provision(h2, [MG.did]);
+  await B.connect();
+  await send(B, await k.taskDoc(k.T.set, { wakeHandle: { gateway: GW.did, handle: h2 } }, B.id, MG.did));
+  B.close();
+  const rec = await k.wakeRecord(MG.redis, B.id.did, docker);
+  c.note(`MG's wake record after the change: ${rec.state}${rec.record ? `, the new handle ${rec.record.handle === h2}, the old one ${rec.record.handle === h1}` : ""}`);
+  c.note(`the old handle at the gateway after the change, by G2's rule: ${await classify(ctl, await ctl.provision(h1, [MG.did]), [["still held (provisioned)", "success"], ["not held (unknown handle)", UNKNOWN]])}`);
+  // interrupted: the new handle registered and provisioned, MG not told; MG rings the old one
+  const Bi = await wakeableAt(c, GW.did, h1);
+  await ringAndNext(c, Bi, () => askCounted(c, Bi, 'gateway_wake_total{outcome="delivered"}', "the gateway counting a delivered wake"), "interrupted change: MG rings the old handle, the gateway delivers it");
+});
+
+const B5_S = [`B5 a foreign controller's registration (open mode): answered with a handle`, `B5 its provision of its own handle with itself as trigger: answered`, `B5 its wake: delivered`];
+await kase("open.foreign", "B5: open mode: the startup warning and the limits the gateway reports; a foreign controller F registers, provisions itself and wakes", B5_S, async (c) => {
+  const log = await k.readLog(GW.container, "1970-01-01T00:00:00Z", docker);
+  if (!log.ok) c.note(`the gateway's log could not be read: ${log.why}`);
+  for (const l of (log.lines ?? []).filter((l) => /OPEN MODE|handle registry limits|rate limits/.test(l.text))) c.note(`gateway log: ${l.text.replace(/did:peer:\S+/g, "did:peer:…").slice(0, 220)}`);
+  const open = { name: "the gateway in open mode (GATEWAY_ALLOWED_CONTROLLERS=*)", ...k.openMode(gwEnv) };
+  const F = controller(c, "F");
+  const r = await regWith(c, F, { platform: "fcm", token: token() });
+  expect(c, F, B5_S[0], r.doc, "success", { facts: [open] });
+  if (typeof r.handle !== "string") throw new Error("no handle for F");
+  const pv = await F.provision(r.handle, [F.C.id.did]);
+  expect(c, F, B5_S[1], pv, "success", { before: [r.doc], facts: [open] });
+  expect(c, F, B5_S[2], await F.wake(r.handle), "success", { before: [r.doc, pv], facts: [open] });
+});
+
+const B5B_S = ["B5b a fifth handle on one push token (two controllers hold four) is refused: taskFailed, too many handles for this push token", "B5b after one of the four was emptied and swept, a new registration on the token is answered with a handle"];
+await kase("limit.token", `B5b: four handles per push token, across controllers; a fifth; one emptied; the sweep (TTL ${GWSET.ttl} s)`, B5B_S, async (c) => {
+  const T1 = token(), C1 = controller(c, "C"), C2 = controller(c, "C2"), C3 = controller(c, "C3");
+  const t0 = Date.now();
+  const regs = [];
+  for (const ctl of [C1, C1, C2, C2]) regs.push({ ctl, ...(await regWith(c, ctl, { platform: "fcm", token: T1 })) });
+  const registeredAt = Date.now();
+  if (regs.some((x) => typeof x.handle !== "string")) throw new Error("not all four registrations gave a handle");
+  const provs = [];
+  for (const x of regs.slice(0, 3)) provs.push(await x.ctl.provision(x.handle, [MG.did]));
+  const fifth = await regWith(c, C3, { platform: "fcm", token: T1 });
+  const four = regs.map((x) => ({ doc: x.doc, http: x.ctl.C.name }));
+  const distinct = { name: "four distinct handles", ok: new Set(regs.map((x) => x.handle)).size === 4, why: "handles repeat" };
+  expect(c, C3, B5B_S[0], fifth.doc, { error: "taskFailed", message: "too many handles for this push token" }, { before: four, facts: [distinct] });
+  const e1 = await C2.provision(regs[3].handle, [MG.did]);
+  const e2 = await C2.provision(regs[3].handle, []);
+  const clearedAt = Date.now(); // the sweep that counts comes after the expiry and after this
+  const early = await regWith(c, C3, { platform: "fcm", token: T1 });
+  c.note(`a registration on the token after one was emptied, before the sweep, by G2's rule: ${await classify(C3, early.doc, [["answered with a handle", "success"], ["refused: too many handles", { error: "taskFailed", message: "too many handles for this push token" }]])}`);
+  const read = async () => k.qualifyingSweep(k.logEvents(await k.readLog(GW.container, new Date(t0).toISOString(), docker), t0), registeredAt, GWSET.ttl, clearedAt);
+  const swept = GWSET.ttl ? await k.waitFor(async () => { const q = await read(); return q.ok ? q : null; }, (GWSET.ttl + 130) * 1000, "a sweep after the registrations aged past the TTL") : { seen: false, note: "the TTL is unknown" };
+  // the emptied handle itself is gone: its existence probe is a precondition, expected unknown
+  const gone = await C2.provision(regs[3].handle, []);
+  const after = await regWith(c, C3, { platform: "fcm", token: T1 });
+  const prepared = [...four, ...provs.map((d, i) => ({ doc: d, http: regs[i].ctl.C.name })), { doc: e1, http: C2.C.name }, { doc: e2, http: C2.C.name }, { doc: gone, http: C2.C.name, want: UNKNOWN }];
+  expect(c, C3, B5B_S[1], after.doc, "success", { before: prepared, facts: [distinct, { name: "a sweep after the expiry and the emptying", ok: swept.seen, why: swept.note }] });
+  c.note(`the first four: registrations, by G2's rule: ${(await Promise.all(regs.map((x) => classify(x.ctl, x.doc, [["handle", "success"]])))).join(", ")}; provisions: ${(await Promise.all(provs.map((d, i) => classify(regs[i].ctl, d, [["ok", "success"]])))).join(", ")}; emptying: ${await classify(C2, e1, [["ok", "success"]])}, ${await classify(C2, e2, [["ok", "success"]])}`);
+});
+
+const B6_S = ["B6 a Web Push subscription at an allowed synthetic host (push.example.org, P-256 key and auth) is answered with a handle", "B6 a subscription at a host not on the list is refused: malformedRequest", "B6 a subscription URL without keys is refused: malformedRequest"];
+await kase("hosts.webpush", "B6: Web Push registrations: an allowed synthetic host, a host not allowed, a URL without keys; no push is sent (echo sender)", B6_S, async (c) => {
+  const ctl = controller(c);
+  const { createECDH, randomBytes } = await import("node:crypto");
+  const ecdh = createECDH("prime256v1"); ecdh.generateKeys();
+  const keys = { p256dh: ecdh.getPublicKey().toString("base64url"), auth: randomBytes(16).toString("base64url") };
+  // matched as the gateway matches its list (hostAllowed); an unknown list is no precondition
+  const allowed = { name: "push.example.org is on the gateway's list", ok: k.hostAllowed(WPHOSTS, "push.example.org") === true, why: `the list is ${WPHOSTS ? WPHOSTS.join(",") : "unknown"}` };
+  const notListed = { name: "push.not-listed.example is not on the gateway's list", ok: k.hostAllowed(WPHOSTS, "push.not-listed.example") === false, why: `the list is ${WPHOSTS ? WPHOSTS.join(",") : "unknown"}` };
+  const a = await regWith(c, ctl, { platform: "webpush", endpoint: "https://push.example.org/x", keys });
+  expect(c, ctl, B6_S[0], a.doc, "success", { facts: [allowed] });
+  const b = await regWith(c, ctl, { platform: "webpush", endpoint: "https://push.not-listed.example/x", keys });
+  expect(c, ctl, B6_S[1], b.doc, { error: "malformedRequest" }, { facts: [notListed] });
+  const u = await regWith(c, ctl, { platform: "webpush", endpoint: "https://push.example.org/x" });
+  expect(c, ctl, B6_S[2], u.doc, { error: "malformedRequest" });
+  if (typeof a.handle === "string") {
+    const pv = await ctl.provision(a.handle, [ctl.C.id.did]);
+    c.note(`a wake for the Web Push handle (the echo sender, no push sent), by G2's rule: ${await classify(ctl, await ctl.wake(a.handle), [["delivered", "success"]])} (provision: ${await classify(ctl, pv, [["ok", "success"]])})`);
   }
 });
 

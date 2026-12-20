@@ -1067,6 +1067,18 @@ gateway, and never in an unfiltered run. They are:
 - `restart.nostore`, without a store;
 - `restart.store` and `restart.rollback`, with one.
 
+`restart.rollback` changes the whole registry, not only its own entries.
+Run it only on this disposable gateway, and afterwards
+`docker compose down -v` and `rm -f test-gateway/state/gateway-store.json`.
+`down -v` removes Docker's volumes, but not the host file the store is
+mounted from. Before it writes, it checks that the host file
+is the gateway's store: `docker inspect` must show the store's directory
+mounted from `test-gateway/state/`; otherwise nothing is written. Each
+replacement keeps the store as it was after a checked stop, writes, and
+starts. After the measurement the newer registry is put back the same
+way, also when the measurement in between stops early (`withRestore`). If
+that fails, the probe says so in a warning that asks for both steps.
+
 Every stop goes through one checked operation (`stopGateway`): the kill
 must succeed before anything waits, the wait must end with an exit code,
 and the container must report that it is stopped. Without that, nothing
@@ -1178,3 +1190,65 @@ again. The gateway answers at once, and a delayed answerer would need a
 further trusted relay. From the source, MG matches an answer by thread,
 gateway and handle, not by generation (`ring.rs` `receive_answer`), so
 such a refusal would mark the newer setting `notAllowed`.
+
+### Part C3: channel change, open mode, the limit per channel, Web Push hosts (B2, B5, B5b, B6)
+
+The run uses `GATEWAY_UNPROVISIONED_TTL_SECS=60` and
+`GATEWAY_WEBPUSH_ALLOWED_HOSTS=@default,push.example.org` at
+`docker compose up`; the defaults are 3600 and `@default`. The probe reads
+the allowed hosts from the gateway's environment. Statements are judged
+with `judgeHeld`: G2's rule with the expectation stated, after shown
+preconditions.
+
+**B2, channel change (`chan.rotate`, observed).** C registers a new handle
+under the same controller, as a new token would, provisions it with MG,
+and B sets it at MG.
+- MG then holds only the new handle.
+- The gateway still holds the old one. Register 0.2 says rotation is the
+  deletion path and that the gateway SHOULD drop the superseded
+  registration. This gateway cannot tell that a registration supersedes
+  another, so the old one stays until its list is emptied (B1). The
+  existence probe is a provision with the old list, so it shows that the
+  old handle exists; it could itself have restored that list.
+- The interrupted change is staged with a second account that still has
+  the old handle set at MG. MG rings it, and the gateway delivers it.
+
+**B5, open mode (`open.foreign`, judged).** The gateway starts with the
+warning "OPEN MODE: any controller VTA may register handles here". It
+logs the limits that still apply: 100 000 handles, 4 per token, 4096 per
+controller; register 5/s burst 20, per DID 20/s burst 60, HTTP per IP
+10/s burst 40. A foreign controller F, a fresh `did:key`, registers a
+handle, provisions it with itself as trigger, and wakes it: delivered.
+Anyone can thus have the gateway deliver pushes to a token they hold.
+The limits were only read from the log, not run up against.
+
+**B5b, four handles per token (`limit.token`, judged).**
+- Two controllers register four handles on one token; three are
+  provisioned.
+- A fifth registration on the token, by a third controller, is refused:
+  `taskFailed`, "too many handles for this push token".
+- After the fourth handle is provisioned and emptied, a registration is
+  still refused before the sweep (observed).
+- The judged statement rests on these preconditions, each checked by G2's
+  rule in its own controller's record:
+  - the four registrations, all with distinct handles;
+  - the provisions and the emptying;
+  - a sweep after both the expiry and the emptying (`qualifyingSweep`
+    with a time it must not precede);
+  - the emptied handle answering "unknown handle".
+
+  A registration on the token after them is answered with a handle.
+- The limit counts across controllers. Handles left behind on a channel
+  block it until they are emptied and swept.
+
+**B6, Web Push hosts (`hosts.webpush`, judged).** Each case is a Web Push
+registration with a synthetic endpoint:
+- `https://push.example.org/x` with a P-256 key (65 bytes) and a 16-byte
+  `auth` is answered with a handle, given that host is on the list (a
+  precondition read from the environment);
+- a host not on the list is refused (`malformedRequest`);
+- a URL without keys is refused (`malformedRequest`).
+
+A wake for the allowed handle is delivered by the echo sender, observed;
+no push is sent, and the runtime network has no way out. Real UnifiedPush
+delivery is not measured.
