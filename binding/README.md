@@ -312,17 +312,45 @@ devices that share a DID change places faster.
     token`), and under a new authentication a fetch gave both documents
     and a `/delete` by the id fetched under the old token released.
 
+  - A request broken off while it was under way (`BREAK=1`, 20 December
+    2026, three runs). The probe sets a break 0 to 8 ms after it starts a
+    request, 14 per kind and run, each in a fresh inbox that holds the one
+    document, and fetches the inbox again 300 ms later. Only requests
+    that ended by the probe's own break count; those answered before it
+    do not. Of 22 `/delete` requests broken off, the id was not in the
+    later fetch after 14, and a `/delete` repeated then named that id as
+    failed (`not_found`, all 14); after the other 8 the id was in the
+    later fetch, and the repeated `/delete` named it as released (all 8).
+    Of 10 `/fetch` requests under `Optimistic` broken off, the id was in
+    the later fetch after all 10; in an earlier set of three runs it was
+    missing after 2 of 11, and the device had read no complete answer.
+    Of 10 under `DoNotDelete` broken off, the id was in the later fetch
+    after all 10.
+  - The mediator killed between a fetch and its release (`PHASE=leave`,
+    `docker kill`, `docker compose start`, `PHASE=return`, one run each):
+    with the mediator alone killed, both documents were there afterwards
+    under their ids, and the release took. With the mediator and its
+    Redis killed, both were gone: the test stack runs Redis with
+    `--appendonly no` and names no Redis volume in its Compose file. The
+    same with Redis started with `--appendonly yes --appendfsync
+    everysec`: both were there. The kill came three seconds after the
+    deposit; a failure right after a deposit was accepted is not measured.
+
   What follows for a device that works over HTTP, as a reading and not as
   a measurement: fetch with `DoNotDelete` and release after the document
   is written (under `Optimistic` a device that ends in between has
   nothing to ask for again, unless another copy exists); a release may be
-  repeated, the answer does not tell a repeated one from an unknown id;
+  repeated, the answer does not tell a repeated one from an unknown id,
+  and after 14 of the 22 releases broken off above the id was missing
+  from the trial's own inbox (read here as: the release was carried out,
+  which the probe does not observe directly), so a device that read no
+  complete answer repeats the release and takes either answer;
   and at a shared address a release by one session ends the document for
   the other, so which device may release is a rule the devices keep.
 
-  What the probe does not say: no request was broken off while it was
-  under way, and no answer was lost; the mediator was restarted, not
-  killed; every
+  What the probe does not say: where in a request a break fell (before
+  it left, at the mediator, on the way back) is not observed, only what
+  held afterwards; every
   "not handed" and "not in a fetch" holds for the one fetch or the
   seconds named; the device learned of a document by asking, and no other
   way of telling it was tried.

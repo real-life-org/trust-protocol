@@ -42,3 +42,15 @@ export async function awaitFull ({ ask, full, waitMs, now, sleep, gap = 100 }) {
 /** What a watch of a socket says of one document. A document that was handed was handed, however the watch
  *  ended. "Not handed" needs a session that stood at the end of the watch; otherwise it is not determined. */
 export const handed = (got, atEnd) => (got ? "yes" : atEnd ? "no" : "not determined");
+
+/** What was seen after a request that may have been broken off. `request`: `cut` (the probe ended it before a
+ *  complete answer was read) and `answered` (an answer was read that says the request was carried out).
+ *  `presence`: whether the document's id was in a later fetch that succeeded, "there" or "gone", or
+ *  "undetermined" where none succeeded. The outcome names both and claims no more: "not in the later fetch"
+ *  is what one fetch gave, by whatever cause. A failed later fetch never reads as either. */
+export function afterBreak (request, presence) {
+  const asked = request.cut ? "broken off" : request.answered ? "answered as carried out" : "answered as not carried out";
+  if (presence === "undetermined") return `${asked}, the later fetch failed: not determined`;
+  if (presence !== "there" && presence !== "gone") throw new Error(`afterBreak: presence is "there", "gone" or "undetermined", not ${JSON.stringify(presence)}`);
+  return `${asked}, the id ${presence === "there" ? "in" : "not in"} the later fetch`;
+}
