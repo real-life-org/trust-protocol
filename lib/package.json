@@ -47,6 +47,7 @@
     "dist/state-builder.*",
     "dist/keys-seed.*",
     "dist/engine.*",
+    "dist/engine-persistence.*",
     "dist/holder-api.*",
     "dist/views.*",
     "dist/invariants.*",
