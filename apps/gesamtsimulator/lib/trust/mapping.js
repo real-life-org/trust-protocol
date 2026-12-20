@@ -601,6 +601,7 @@ export function trustModule(opts = {}) {
         deadlines: cont.deadlines,
         accepted: cont.accepted,
         alive: cont.alive,
+        heedsAlive: cont.heedsAlive,
         released: cont.released,
     });
 }

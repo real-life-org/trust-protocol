@@ -1157,7 +1157,10 @@ export function continuityParts(bound, limit) {
         // a holder with the register: a tuple whose address key the tick let go is gone for the register too
         released: withReleased,
         // a holder with the register: every document taken on a tuple is a sign of life of its counterpart
-        accepted: (state, doc, arrival) => withLife(state, arrival.rkid, lifeMark(doc), arrival.when),
+        // (a type without a mark of its own counts where its handler took something new: one that takes the same
+        // document again and changes nothing is no sign of life a second time)
+        accepted: (state, doc, arrival, took) => { const mark = lifeMark(doc); return mark === undefined && !took ? state : withLife(state, arrival.rkid, mark, arrival.when); },
+        heedsAlive: (state) => recognitionOf(state) !== null,
         // and a document refused because its tuple no longer leads, which its handler proved the counterpart's
         alive: withAlive,
         // the kept probes, then (a holder with the register) the hand-overs whose document the outbox let go, and the

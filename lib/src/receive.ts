@@ -295,7 +295,7 @@ async function ackKey (ctx: PrepareCtx, rkid: string, counterpartKeyAgreement: s
  * Stages 1–8 against the preparation's snapshot. Never throws for
  * anything the envelope carries; port failures surface as InfraError.
  */
-export async function prepareReceive (ctx: PrepareCtx, env: unknown, tasks: ReadonlyMap<string, TaskEntry>, elsewhere: ((state: Readonly<HolderState>, ref: string) => boolean) | null = null): Promise<ReceivePlan> {
+export async function prepareReceive (ctx: PrepareCtx, env: unknown, tasks: ReadonlyMap<string, TaskEntry>, elsewhere: ((state: Readonly<HolderState>, ref: string) => boolean) | null = null, heedsAlive: (state: Readonly<HolderState>) => boolean = () => false): Promise<ReceivePlan> {
   const S = ctx.crypto.subtle
   const state = ctx.snapshot
   // 1–4
@@ -375,7 +375,8 @@ export async function prepareReceive (ctx: PrepareCtx, env: unknown, tasks: Read
       // refused, and it stays refused. Where the relationship lives and the handler can prove the document the
       // counterpart's under this tuple's keys, it is a sign of life all the same: the two sides may lead
       // different tuples of one relationship for a while, and then each refuses what the other sends
-      if (!h.evidence || !liveRel(at.rel)) return no
+      // (asked only where a module takes a sign of life on this state: otherwise no key is used for a refusal)
+      if (!h.evidence || !liveRel(at.rel) || !heedsAlive(state)) return no
       const proven = await h.evidence(ctx, rdoc, Object.freeze({ rkid, threadId: doc.threadId as string, digest, when: ctx.when }))
       return proven === null ? no : { ...no, alive: { rkid, ...proven } } as ReceivePlan
     }

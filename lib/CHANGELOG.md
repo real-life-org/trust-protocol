@@ -9,10 +9,14 @@
   cache entry, nothing of the document is taken. `TaskHandler.evidence` proves the document alone and says how
   fresh it is by what its proof covers: a message by the time it was sent, a probe by its sequence, which the tuple
   closes (`probeIn.lowerBound`) so that no further chunk of it counts. `HolderModule.alive` takes the sign of life
-  in the transaction of the refusal, and the refused result names the time to come back (`nextDueAt`).
+  in the transaction of the refusal, and the refused result names the time to come back (`nextDueAt`). It may
+  write the recognition register, the duties and the relationships and nothing else; where no module heeds a sign
+  of life on the state (`heedsAlive`: a holder without the register), the refused document is not proven at all.
 - The freshness of a sign of life no longer reads a document's `issuedAt`, which the MAC of a body does not cover:
   a message taken counts by its `sentAt`, an acknowledgement by its `issuedAt` (its proof covers the document), and
-  every other type is fresh by what its own handler keeps.
+  every other type counts where its handler took something new (`accepted` is told so: a handler may take the same
+  document again after its cache entry went and change nothing, as the profile of the revision held, and that is
+  no sign of life a second time).
 
 - A holder whose recognition register carries a chain of the earlier rule follows it (trust-protocol#271, step
   4b-3c c-1a; no act brings a chain into a register yet, the step that takes old stock over does). The verified

@@ -622,6 +622,7 @@ export function trustModule (opts: TrustModuleOptions = {}): HolderModule {
     deadlines: cont.deadlines,
     accepted: cont.accepted,
     alive: cont.alive,
+    heedsAlive: cont.heedsAlive,
     released: cont.released,
   })
 }

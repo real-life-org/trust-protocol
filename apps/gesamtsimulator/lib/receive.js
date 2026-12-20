@@ -197,7 +197,7 @@ async function ackKey(ctx, rkid, counterpartKeyAgreement, issuer, recipient) {
  * Stages 1–8 against the preparation's snapshot. Never throws for
  * anything the envelope carries; port failures surface as InfraError.
  */
-export async function prepareReceive(ctx, env, tasks, elsewhere = null) {
+export async function prepareReceive(ctx, env, tasks, elsewhere = null, heedsAlive = () => false) {
     const S = ctx.crypto.subtle;
     const state = ctx.snapshot;
     // 1–4
@@ -295,7 +295,8 @@ export async function prepareReceive(ctx, env, tasks, elsewhere = null) {
             // refused, and it stays refused. Where the relationship lives and the handler can prove the document the
             // counterpart's under this tuple's keys, it is a sign of life all the same: the two sides may lead
             // different tuples of one relationship for a while, and then each refuses what the other sends
-            if (!h.evidence || !liveRel(at.rel))
+            // (asked only where a module takes a sign of life on this state: otherwise no key is used for a refusal)
+            if (!h.evidence || !liveRel(at.rel) || !heedsAlive(state))
                 return no;
             const proven = await h.evidence(ctx, rdoc, Object.freeze({ rkid, threadId: doc.threadId, digest, when: ctx.when }));
             return proven === null ? no : { ...no, alive: { rkid, ...proven } };

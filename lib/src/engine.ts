@@ -574,13 +574,19 @@ export interface HolderModule {
    *  its ack handler), on the state it left: pure and
    *  synchronous, returning the same object where nothing changes; it must
    *  not write the effect cache (the readiness of a tuple, Message Tasks
-   *  5.1) */
-  accepted?: (state: Readonly<HolderState>, doc: ReceivedDocument, arrival: Arrival) => HolderState
+   *  5.1). `took`: whether the document's own handler changed the state: a
+   *  handler may take the same document again after its cache entry went
+   *  and change nothing (a profile of the revision held), and then it is
+   *  `unique` and nothing new */
+  accepted?: (state: Readonly<HolderState>, doc: ReceivedDocument, arrival: Arrival, took: boolean) => HolderState
   /** run in the transaction of a document that is refused at its arrival tuple (6240) and that its handler
    *  proved the counterpart's (`TaskHandler.evidence`): a sign of life on a tuple that no longer leads. Pure and
    *  synchronous, returning the same object where nothing changes; the refusal stands, no acknowledgement and no
    *  cache entry follow, and it writes neither the effect cache nor the outbox */
   alive?: (state: Readonly<HolderState>, alive: Alive, when: Millis) => HolderState
+  /** whether the module's `alive` does anything on this state: where no module's does, a document refused
+   *  at its arrival tuple is not proven at all (no key is used for it). Absent: always */
+  heedsAlive?: (state: Readonly<HolderState>) => boolean
   /** the acknowledgements of documents this holder holds no outbox item
    *  of; at most one module */
   elsewhere?: ElsewhereAcks
@@ -1016,6 +1022,9 @@ const dutyRunnable = (d: Duty, h: DutyHandler, state: Readonly<HolderState>, whe
 }
 
 const isHalt = (r: unknown): r is Halt => (r as Halt)?.halt === true
+/** Whether two states are the same object in every member but those named. */
+const sameBut = (a: Readonly<HolderState>, b: Readonly<HolderState>, but: readonly string[]): boolean =>
+  [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => but.includes(k) || (a as unknown as Record<string, unknown>)[k] === (b as unknown as Record<string, unknown>)[k])
 
 const actResult = (r: RunResult): ActResult => {
   if (isHalt(r)) throw new Error('engine: an act does not halt')
@@ -1050,6 +1059,7 @@ class HolderEngine implements Engine {
   readonly #retain: ReadonlyArray<(state: Readonly<HolderState>, when: Millis) => HolderState>
   readonly #accepted: ReadonlyArray<NonNullable<HolderModule['accepted']>>
   readonly #alive: ReadonlyArray<NonNullable<HolderModule['alive']>>
+  readonly #heeds: ReadonlyArray<(state: Readonly<HolderState>) => boolean>
   readonly #changed: ReadonlyArray<NonNullable<HolderModule['changed']>>
   readonly #elsewhere: ElsewhereAcks | null
   readonly #deadlines: ReadonlyArray<(state: Readonly<HolderState>) => Iterable<Millis>>
@@ -1157,6 +1167,7 @@ class HolderEngine implements Engine {
     const retain: Array<(state: Readonly<HolderState>, when: Millis) => HolderState> = []
     const accepted: Array<NonNullable<HolderModule['accepted']>> = []
     const alive: Array<NonNullable<HolderModule['alive']>> = []
+    const heeds: Array<(state: Readonly<HolderState>) => boolean> = []
     const changed: Array<NonNullable<HolderModule['changed']>> = []
     let elsewhere: ElsewhereAcks | null = null
     const deadlines: Array<(state: Readonly<HolderState>) => Iterable<Millis>> = []
@@ -1242,6 +1253,8 @@ class HolderEngine implements Engine {
       if (m.alive !== undefined) {
         if (typeof m.alive !== 'function') throw new TypeError(`alive (module ${m.name}) must be a function`)
         alive.push(m.alive)
+        if (m.heedsAlive !== undefined && typeof m.heedsAlive !== 'function') throw new TypeError(`heedsAlive (module ${m.name}) must be a function`)
+        heeds.push(m.heedsAlive ?? (() => true))
       }
     }
     this.#commands = commands
@@ -1260,6 +1273,7 @@ class HolderEngine implements Engine {
     this.#retain = Object.freeze(retain)
     this.#accepted = Object.freeze(accepted)
     this.#alive = Object.freeze(alive)
+    this.#heeds = Object.freeze(heeds)
     this.#changed = Object.freeze(changed)
     this.#elsewhere = elsewhere
     this.#builtins = Object.freeze({ tick: this.#tickDef(), resume: this.#resumeDef(), report: this.#reportDef(), receive: this.#receiveDef() })
@@ -2030,11 +2044,12 @@ class HolderEngine implements Engine {
     const acks = (): ReadonlyMap<string, AckHandler> => this.#acks
     const acceptedHooks = (): ReadonlyArray<NonNullable<HolderModule['accepted']>> => this.#accepted
     const aliveHooks = (): ReadonlyArray<NonNullable<HolderModule['alive']>> => this.#alive
+    const heeds = (): ReadonlyArray<(state: Readonly<HolderState>) => boolean> => this.#heeds
     const policy = (): Policy => this.#policy
     const elsewhere = (): ElsewhereAcks | null => this.#elsewhere
     return {
       human: false,
-      prepare: (ctx, env) => prepareReceive(ctx, env, tasks(), elsewhere() ? (s, ref) => elsewhere()!.admits(s, ref) : null),
+      prepare: (ctx, env) => prepareReceive(ctx, env, tasks(), elsewhere() ? (s, ref) => elsewhere()!.admits(s, ref) : null, (s) => heeds().some((f) => f(s))),
       apply (state, prepared, _env, when) {
         const plan = prepared.value as ReceivePlan
         const cached = (ack: Effect['ack']): Effect => ({ ack, expiresAt: Math.min(when + policy().retentionMs, Number.MAX_SAFE_INTEGER) })
@@ -2045,7 +2060,9 @@ class HolderEngine implements Engine {
             let next = state as HolderState
             for (const hook of aliveHooks()) {
               next = hook(next, plan.alive, when)
-              if (next.effects !== state.effects || next.outbox !== state.outbox) throw new Error('engine: an alive hook wrote the effect cache or the outbox')
+              // a refusal takes nothing of the document: what a sign of life may write is the recognition
+              // register, the duty that follows from it, and the mark on the arrival tuple, nothing else
+              if (!sameBut(next, state, ['recognition', 'duties', 'relationships'])) throw new Error('engine: an alive hook wrote more than the register, the duties and the relationships')
             }
             return next === state ? { halt: true, detail: plan.result } : { state: next, detail: plan.result }
           }
@@ -2074,8 +2091,9 @@ class HolderEngine implements Engine {
               if (kept === 'full') return { halt: true, detail: { disposition: 'failed', reason: 'rate-limited', stage: 9, digest: plan.digest } }
               let next = kept.state
               if (next.effects !== state.effects || next.outbox !== state.outbox) throw new Error('engine: keeping an acknowledgement wrote the effect cache or the outbox')
+              const took = kept.state !== state
               for (const hook of acceptedHooks()) {
-                next = hook(next, plan.doc, plan.arrival)
+                next = hook(next, plan.doc, plan.arrival, took)
                 if (next.effects !== state.effects) throw new Error('engine: an accepted hook wrote the effect cache')
               }
               return { state: { ...next, effects: { ...next.effects, [plan.digest]: cached(null) } }, detail: { disposition: 'unique', digest: plan.digest, type: ACK_TYPE, ref: plan.ref } }
@@ -2094,8 +2112,9 @@ class HolderEngine implements Engine {
             }
             // a verified ack is an accepted document of its issuer too: the
             // modules' accepted hooks, in the same transaction
+            const took = m.event !== null || next.outbox !== m.outbox || !sameBut(next, state, ['outbox'])
             for (const hook of acceptedHooks()) {
-              next = hook(next, plan.doc, plan.arrival)
+              next = hook(next, plan.doc, plan.arrival, took)
               if (next.effects !== state.effects) throw new Error('engine: an accepted hook wrote the effect cache')
             }
             return {
@@ -2122,8 +2141,9 @@ class HolderEngine implements Engine {
             if (r.state.effects !== state.effects) throw new Error(`engine: the handler of ${plan.type} wrote the effect cache; the core writes it`)
             // the modules' accepted hooks, in the same transaction
             let after = r.state
+            const took = r.state !== state
             for (const hook of acceptedHooks()) {
-              after = hook(after, plan.doc, plan.arrival)
+              after = hook(after, plan.doc, plan.arrival, took)
               if (after.effects !== state.effects) throw new Error('engine: an accepted hook wrote the effect cache')
             }
             return {
