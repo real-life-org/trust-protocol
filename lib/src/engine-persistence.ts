@@ -9,11 +9,13 @@
 //   - read   (#read):   the stored token and, unless it is the one the engine decoded last, the snapshot itself;
 //                       the decode, the cache and "the store holds no state" stay in the engine
 //   - open   (load):    initialise an empty stock or check an existing one, once, before the first operation
-//   - prepareWrite (#write): everything before the commit; the engine then asks the gate and makes the call
-//                       itself, with nothing in between (build rule 20: #write is the one place that commits)
+//   - prepareWrite (#write): everything before the commit, everything that waits included; the engine then
+//                       asks the gate and makes the call itself, with nothing in between (build rule 20:
+//                       #write is the one place that commits)
 //   - settle (#settle): after a commit threw, whether it landed, from a read the engine makes
 //
-// `oneValue` is the store port of ports.ts: the whole state as one value under one token.
+// `oneValue` is the store port of ports.ts: the whole state as one value under one token. `rows`
+// (engine-rows.ts) is the rows test format in a record store, reachable only through testing.ts.
 import { jcs } from './core.js'
 import { CODEC, decodeState } from './codec.js'
 import type { Encoded } from './codec.js'
@@ -22,6 +24,8 @@ import type { Dec, HolderState } from './state.js'
 import type { CommitResult, Store, StoreSnapshot } from './ports.js'
 import type { HolderEvent } from './events.js'
 import { InfraError } from './results.js'
+import type { RowsProof } from './rows-write.js'
+import type { Entropy } from './entropy.js'
 
 /** What a read found. Under the token named as known only that token: the snapshot's state is not looked at
  *  (a store may form it on access, ports.ts). Otherwise the snapshot as the port returned it, not copied, so
@@ -30,17 +34,35 @@ export type Stored =
   | { readonly hit: true, readonly version: string }
   | { readonly hit: false, readonly version: string | null, readonly snapshot: StoreSnapshot }
 
-/** What tells a commit of unknown outcome apart, kept from before the commit was called. */
-export interface WriteProof { readonly text: string }
+/** What tells a commit of unknown outcome apart, kept from before the commit was called: the text written
+ *  (`oneValue`), and for `rows` the attempt with its base. */
+export interface WriteProof { readonly text: string, readonly rows?: RowsProof }
 
 /** A commit whose outcome is unknown: what settling needs to tell whether it landed. */
 export interface Unsettled { readonly proof: WriteProof, readonly actId?: string, readonly commitSeq: Dec, readonly events: HolderEvent[] }
 
 /** A commit made ready: the call itself, bound, and what is kept as unsettled when it throws. */
 export interface PreparedWrite {
+  /** starts the adapter's commit at once, synchronously in its first step. It throws `WriteRefused` where the
+   *  store confirmed that nothing of the commit stands; every other throw is an unknown outcome */
   readonly commit: () => Promise<CommitResult>
   readonly proof: WriteProof
 }
+
+/**
+ * Thrown by a prepared commit whose end is known and is no commit: nothing of it stands, nothing is to be
+ * settled, and the engine throws `error` as it is (`store-commit`, `store-damaged`). Only a persistence of this
+ * library makes one; a store port's own throw stays an unknown outcome.
+ */
+export class WriteRefused extends Error {
+  readonly error: InfraError
+  constructor (error: InfraError) { super(error.message); this.name = 'WriteRefused'; this.error = error }
+}
+
+/** What a persistence is built with: the engine's entropy port and its probed WebCrypto. */
+export interface PersistenceCtx { readonly entropy: Entropy, readonly subtle: SubtleCrypto }
+/** How an engine keeps its state, chosen once before anything waits. */
+export type PersistenceOf = (ctx: PersistenceCtx) => Persistence
 
 export interface Persistence {
   /** The stored token, and the snapshot unless the token is `known` (null: nothing is known). A failing read
@@ -48,9 +70,10 @@ export interface Persistence {
   read (known: string | null): Promise<Stored>
   /** Initialise an empty stock with the empty state, or check that the stored one decodes. */
   open (): Promise<void>
-  /** Everything a commit needs before it is called. Synchronous: nothing waits between the engine's last
-   *  check and the commit. The engine makes the call. */
-  prepareWrite (version: string | null, next: HolderState, encoded: Encoded): PreparedWrite
+  /** Everything a commit needs before it is called, everything that waits included (a digest, a read of the
+   *  store): the engine awaits it before it asks the gate, so nothing waits between the engine's last check and
+   *  the commit. The engine makes the call. `oneValue` answers synchronously. */
+  prepareWrite (version: string | null, next: HolderState, encoded: Encoded): PreparedWrite | Promise<PreparedWrite>
   /** After a commit threw: did it land? Decided from `read`, the engine's own read, so that no
    *  implementation takes a state it holds as proof. A failing read throws, and the commit stays unsettled. */
   settle (unsettled: Unsettled, read: () => Promise<{ state: Readonly<HolderState>, version: string | null }>): Promise<boolean>

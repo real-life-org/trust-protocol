@@ -1,0 +1,116 @@
+// GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
+// Source of truth: lib/src/*.ts. CI enforces freshness (--check).
+// rows-testing — EXPERIMENTAL, TEST STOCKS ONLY: holders and engines over the rows test format
+// (engine-rows.ts) in an `InMemoryRecordStore`, exported from `./testing` and nowhere else.
+//
+// The boundary: `createHolder` and `createEngine` take a `store` and refuse a `records` member. The only way
+// to an engine on rows is here, and it never takes a record store from its caller: `rowsStock()` creates the
+// `InMemoryRecordStore` itself, and the factories accept only a stock handle this module made (a WeakMap,
+// not a shape a host could imitate). So no host can hand a real adapter, or a real database, to the rows
+// format; and the format itself refuses every stock that is not its own before any mutation.
+//
+// A handle gives tests what they need of the stock: raw connections of their own (faults, barriers, raw
+// commits, the old port), the record store calls of the engines opened on it, the commits begun, the stored
+// state, and a state seeded as an earlier opening left it.
+import { decodeState, encodeKeeping } from './codec.js';
+import { InMemoryRecordStore } from './record-store-memory.js';
+import { recordCommitRequest } from './record-store.js';
+import { ROWS_LOCK, chunkKey, chunksOf, headOf, loadRows } from './rows-format.js';
+import { rows } from './engine-rows.js';
+import { createEngineOn } from './engine.js';
+import { createHolderOn } from './holder-api.js';
+/** the handles this module made, and their stock's first connection */
+const STOCKS = new WeakMap();
+/**
+ * EXPERIMENTAL, test stocks only. A fresh, empty stock of the rows test format in memory, for
+ * `createRowsHolder` and `createRowsEngine`.
+ */
+export function rowsStock() {
+    const root = new InMemoryRecordStore();
+    const calls = [];
+    const handle = Object.freeze({
+        connect: () => root.connect(),
+        calls,
+        get commitsBegun() { return root.commitsBegun; },
+        async state() {
+            const conn = root.connect();
+            try {
+                const got = await loadRows(conn, null);
+                if (got.kind === 'empty')
+                    return null;
+                if (got.kind !== 'loaded')
+                    throw new Error(`rows: the stock cannot be read: ${JSON.stringify(got)}`);
+                return got.raw;
+            }
+            finally {
+                conn.close();
+            }
+        },
+        async seed(state) {
+            const encoded = encodeKeeping(decodeState(state));
+            const s = encoded.decoded();
+            const chunks = chunksOf(encoded.text);
+            const head = await headOf(encoded.text, s.codec, s.commitSeq, []);
+            const change = { kind: 'create', head, lock: ROWS_LOCK, put: chunks.map((value, i) => ({ key: chunkKey(1, i), value })) };
+            recordCommitRequest(null, change);
+            const conn = root.connect();
+            try {
+                const res = await conn.commit(null, change);
+                if (!res.ok)
+                    throw new Error('rows: seed needs an empty stock');
+            }
+            finally {
+                conn.close();
+            }
+        },
+    });
+    STOCKS.set(handle, { root, calls, openings: 0 });
+    return handle;
+}
+/** A connection that writes each call into the stock's log as it enters the adapter, and passes it on at once. */
+function logged(conn, calls, opening) {
+    const keysOf = (rs) => (Array.isArray(rs) ? rs.map((r) => (typeof r === 'string' ? r : String(r?.key))) : []);
+    return Object.freeze({
+        readHead() { calls.push({ opening, op: 'readHead' }); return conn.readHead(); },
+        get(keys, version) { calls.push({ opening, op: 'get', keys: [...keys] }); return conn.get(keys, version); },
+        scan(range, version) {
+            calls.push({ opening, op: 'scan', from: range.from, ...(range.after !== undefined ? { after: range.after } : {}) });
+            return conn.scan(range, version);
+        },
+        commit(expected, change) {
+            const c = change;
+            calls.push({ opening, op: 'commit', kind: c.kind, put: keysOf(c.put), add: keysOf(c.add), del: keysOf(c.del) });
+            return conn.commit(expected, change);
+        },
+    });
+}
+function openingOf(ports, opening) {
+    if (ports === null || typeof ports !== 'object')
+        throw new TypeError('rows: the ports are an object');
+    if ('store' in ports || 'records' in ports)
+        throw new TypeError('rows: the test factories create their record store themselves; the ports name no store');
+    const stock = opening?.stock ?? rowsStock();
+    const own = STOCKS.get(stock);
+    if (own === undefined)
+        throw new TypeError('rows: a stock is one rowsStock() made');
+    const records = logged(own.root.connect(), own.calls, ++own.openings);
+    return { stock, records, options: { predecessorEnded: opening?.predecessorEnded === true } };
+}
+/**
+ * EXPERIMENTAL, test stocks only: `createEngine` over the rows test format of a stock `rowsStock()` made. The
+ * ports are those of `createEngine` without `store`. Rejects, before any mutation, a stock that is not of the
+ * format (legacy, moving, another format or mode, damaged).
+ */
+export async function createRowsEngine(ports, modules, opts, opening) {
+    const { stock, records, options } = openingOf(ports, opening);
+    return { engine: await createEngineOn(rows(records, options), ports, modules, opts), stock };
+}
+/**
+ * EXPERIMENTAL, test stocks only: `createHolder` over the rows test format of a stock `rowsStock()` made. The
+ * ports are those of `createHolder` without `store`. Rejects, before any mutation, a stock that is not of the
+ * format (legacy, moving, another format or mode, damaged).
+ */
+export async function createRowsHolder(ports, opts, opening) {
+    const { stock, records, options } = openingOf(ports, opening);
+    return { holder: await createHolderOn(rows(records, options), ports, opts), stock };
+}
