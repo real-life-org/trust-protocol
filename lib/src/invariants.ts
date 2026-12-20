@@ -163,6 +163,11 @@
 //                   current issuance answered (aligned in this commit) —
 //                   the ack of one of that issuance's documents, or a
 //                   continuity mapping arriving on the tuple (6850)
+//               (g) the duty of a continuity mapping 0.1, in the commit
+//                   that begins the recognition register; a probe duty
+//                   that sends the probe once more (`from`) by the ack
+//                   completing a probe of that sequence or above, and
+//                   it says so only from that commit on, unchanged
 //               (f) a rotation duty, by its rotation's completion in this
 //                   commit (the act's step 2: the head moved, the rotation
 //                   gone)
@@ -195,10 +200,11 @@ import { ackAlive, ackFactKey, uncheckedVersionOf } from './own/holder.js'
 import { OWN_LOG_VERSIONS } from './own-log/record.js'
 import { adoptedStands, triasOf } from './state.js'
 import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } from './state.js'
-import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, relationships, tuplesOf as pairTuples } from './trust/recognition.js'
+import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, relationships, reprobes, tuplesOf as pairTuples, withHits, withUpgrade } from './trust/recognition.js'
 import { RECOGNITION_DUTY, nextHandOver, termsFor } from './trust/recognition-wire.js'
 import { ADMISSION_BOUND, candidatesOf, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
 import { recognitionOf } from './trust/recognition-holder.js'
+import { carriedFacts } from './trust/recognition-start.js'
 import { classOfDuty, classOnId, hasArtifact, onFor, owedOn } from './trust/duties.js'
 import { CONTINUITY_MAPPING_TYPE, CONTINUITY_PROBE_TYPE, KEPT_PROBE_MS } from './trust/continuity.js'
 import { PROBE_CHUNK } from './continuity.js'
@@ -585,8 +591,9 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
   }
 }
 
-/** The register from one commit to the next: a state that keeps one keeps it; one begins only on a fresh state
- *  (no relationship, contact, outbox item, effect or duty); no tuple leaves it and no group splits; two groups
+/** The register from one commit to the next: a state that keeps one keeps it; one begins empty on a fresh state
+ *  (no relationship, contact, outbox item, effect or duty) or as the start the state before gives, with the
+ *  earlier rule's machine ended in that commit (trust/recognition-begin.ts); no tuple leaves it and no group splits; two groups
  *  are one only where a pair over them was verified in this commit, one pair a commit, and a pair once united
  *  stays so; a tuple that is new was opened with the
  *  heads the holder had before as its candidates (R1: read from the state before, not from the two lists the
@@ -596,14 +603,58 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
   const say = (detail: string): void => { v.push({ invariant: 'recognition', detail }) }
   if (before.recognition !== undefined && after.recognition === undefined) { say('the register left the state'); return }
   if (after.recognition === undefined) return
-  if (before.recognition === undefined) {
-    if ([before.relationships, before.contacts, before.outbox, before.effects, before.duties].some((x) => Object.keys(x).length > 0)) say('the register began on a state that was not fresh')
-    return
-  }
   // where the register has a mapping to hand over, now or later, the duty that does it stands. A rule of the
   // commit: a state the version before wrote holds a mapping taken on and no duty, and stays as it is until a
   // commit writes the register or the tick takes it up; no commit makes such a state or ends the duty on one
   const bare = (s: Readonly<HolderState>): boolean => nextHandOver(s, s.lastWhen) !== null && !Object.hasOwn(s.duties, RECOGNITION_DUTY)
+  if (before.recognition === undefined) {
+    // the register begins: empty on a fresh state, or as the start the state before gives
+    // (trust/recognition-start.ts). What is read without keys is compared: the tuples, the candidate lists as
+    // the tuples keep them (one that keeps none has none here), the chained pairs and their heads, the tuples
+    // gone, and which tuples' kept probes are named (the names themselves only the keys say). Nothing is united
+    // or acknowledged by the start, and no relationship, contact or tuple is written by it
+    if (bare(after)) say('the register has a mapping to hand over and no duty stands for it')
+    const fa = after.recognition.register.facts
+    if (fa.united.length || fa.acknowledged.length) say('the register began with a pair united or acknowledged')
+    if (![before.relationships, before.contacts, before.outbox, before.effects, before.duties].some((x) => Object.keys(x).length > 0)) return
+    const start = carriedFacts(before as HolderState, fa.probes)
+    if (start === null) { say('the register began on a state it cannot be the start of (the probes it names are not those the state keeps)'); return }
+    for (const k of ['tuples', 'candidates', 'probes', 'chained', 'chainHeads', 'gone'] as const) if (jcs(start[k] as never) !== jcs(fa[k] as never)) say(`the register began with other ${k} than the state before gives`)
+    if (jcs(Object.keys(after.recognition.anchors).sort()) !== jcs(start.tuples)) say('the register began without the own anchor of every tuple, or with one of a tuple it does not hold')
+    if (after.relationships !== before.relationships && jcs(after.relationships as never) !== jcs(before.relationships as never)) say('the start of the register wrote a relationship')
+    if (after.contacts !== before.contacts && jcs(after.contacts as never) !== jcs(before.contacts as never)) say('the start of the register wrote a contact')
+    // the mapping over every chained pair whose two tuples have their keys is taken on (R12), and the probe goes
+    // out once more on exactly the heads the rule names for it, each from the sequence above the tuple's: a
+    // duty that named a lower one would be ended by the acknowledgement of a probe sent before
+    if (jcs(Object.keys(after.recognition.anchors).sort()) === jcs(start.tuples)) {
+      const up = withUpgrade(start)
+      for (const p of Object.keys(up.owed)) if (!Object.hasOwn(fa.owed, p)) say(`the register began without the mapping over ${p} taken on`)
+      const again = new Set(reprobes(up, termsFor(before, after.recognition.anchors).above))
+      for (const t of Object.values(before.relationships).flatMap((r) => r.tuples)) {
+        const id = `continuity:probe:${t.ownPairLabel}`
+        const d = Object.hasOwn(after.duties, id) ? after.duties[id]! : undefined
+        // (a duty of a version this library does not know stands as it was, whatever it says: the duties rule)
+        if (d !== undefined && !isKnownDuty(d)) continue
+        const from = (d as { from?: string } | undefined)?.from
+        const want = again.has(t.ownPairLabel) ? (big(t.probeOut.seq) + 1n).toString() : undefined
+        if (from !== want) say(`${id}: the probe goes out once more from ${from ?? 'nowhere'}, and the start names ${want ?? 'no such probe'}`)
+        // and the duty is the probe duty of that tuple in its relationship
+        const c = d as { tuple?: string, relId?: string, step?: string } | undefined
+        if (want !== undefined && from === want && (c!.step !== 'probe' || c!.tuple !== t.ownPairLabel || after.relationships[c!.relId!]?.activeHead !== t.ownPairLabel)) say(`${id}: the probe that goes out once more is not the probe duty of the head ${t.ownPairLabel}`)
+      }
+      // nothing is taken on beyond that: a chained pair, or a hit of a kept probe by the rule
+      const may = withHits(up, termsFor(before, after.recognition.anchors).above).owed
+      for (const p of Object.keys(fa.owed)) if (!Object.hasOwn(may, p)) say(`the register began with the mapping over ${p} taken on, which is no chained pair and no hit`)
+    }
+    // the start writes no duty but its own: one the codec does not know (another version of a known kind, a
+    // module's kind) stands after it as it was. A rule of this commit alone: a module's handler rewrites its own
+    for (const d of Object.values(before.duties)) if (!isKnownDuty(d) && Object.hasOwn(after.duties, d.id) && jcs(after.duties[d.id] as never) !== jcs(d as never)) say(`${d.id}: a duty the start does not know was rewritten by it`)
+    // the earlier rule's machine ends in this commit: no duty of its mapping stands, and none of its mappings is
+    // still under way
+    if (Object.values(after.duties).some((d) => isKnownDuty(d) && d.kind === 'continuity' && d.step === 'mapping')) say('the register began and a duty of the mapping 0.1 stands')
+    for (const [d, it] of Object.entries(after.outbox)) if (it.type === CONTINUITY_MAPPING_TYPE && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed') say(`the register began and the mapping 0.1 ${d} is still under way`)
+    return
+  }
   if (bare(after) && !(bare(before) && jcs(before.recognition.register as never) === jcs(after.recognition.register as never))) say('the register has a mapping to hand over and no duty stands for it')
   const fb = before.recognition.register.facts, fa = after.recognition.register.facts
   const was = new Set(fb.tuples), now = new Set(fa.tuples)
@@ -811,6 +862,8 @@ export function dutyDrops (before: Readonly<HolderState>, after: Readonly<Holder
   if (d.kind === 'merge') return false
   if (relGone) return true                                                      // (b) departed, moved
   if (d.kind === 'continuity') {
+    // (g) the duty of a mapping 0.1, in the commit that begins the recognition register
+    if ((d as { step: string }).step === 'mapping' && before.recognition === undefined && after.recognition !== undefined) return true
     // (e) on receive, by the end of its own step only
     if (op.kind !== 'receive') return false
     const label = (d as { tuple: string }).tuple
@@ -818,9 +871,11 @@ export function dutyDrops (before: Readonly<HolderState>, after: Readonly<Holder
     if (!tb || !ta) return false
     const ref = op.ref
     if ((d as { step: string }).step === 'probe') {
-      // 6830: the ack that completes an in-flight probe, done set in this commit
-      if (tb.probeOut.done || !ta.probeOut.done || ref === undefined) return false
-      return Object.values(tb.probeOut.inflight).some((e) => e.digests.includes(ref) && e.digests.every((x) => x === ref || e.acked.includes(x)))
+      // 6830: the ack that completes an in-flight probe, done set in this commit; where the probe goes out
+      // once more (`from`), a probe of that sequence or above, on a tuple that may have completed one before
+      const from = (d as { from?: string }).from
+      if ((from === undefined && tb.probeOut.done) || !ta.probeOut.done || ref === undefined) return false
+      return Object.entries(tb.probeOut.inflight).some(([s, e]) => (from === undefined || big(s) >= big(from)) && e.digests.includes(ref) && e.digests.every((x) => x === ref || e.acked.includes(x)))
     }
     // 6850: the current issuance answered, aligned in this commit — by the
     // ack of one of its own documents, or by a continuity mapping on the tuple
@@ -918,15 +973,17 @@ function seqOutTransition (v: Violation[], where: string, b: Readonly<SeqOut<unk
 /** The probe's sender side over a commit (6680, 6830): seq never falls; a
  *  probe's documents stay, `acked` grows within them; `done` is sticky and
  *  set only by the ack completing an in-flight probe, which empties the
- *  in-flight set; otherwise an entry leaves only with its documents gone
- *  from the outbox. */
+ *  in-flight set (also on a tuple done before, whose probe went out once
+ *  more); otherwise an entry leaves only with its documents gone from the
+ *  outbox. */
 function probeTransition (v: Violation[], where: string, b: Readonly<Tuple['probeOut']>, a: Readonly<Tuple['probeOut']>, after: Readonly<HolderState>, ack: string | undefined): void {
   if (big(a.seq) < big(b.seq)) v.push({ invariant: 'salts', detail: `${where}: probe seq fell` })
   if (b.done && !a.done) v.push({ invariant: 'baseline', detail: `${where}: probe done is sticky` })
-  const completed = !b.done && a.done
-  if (completed && !Object.values(b.inflight).some((e) => ack !== undefined && e.digests.includes(ack) && e.digests.every((x) => x === ack || e.acked.includes(x)))) {
-    v.push({ invariant: 'baseline', detail: `${where}: probe done without the ack completing one (6830)` })
-  }
+  const byAck = Object.values(b.inflight).some((e) => ack !== undefined && e.digests.includes(ack) && e.digests.every((x) => x === ack || e.acked.includes(x)))
+  if (!b.done && a.done && !byAck) v.push({ invariant: 'baseline', detail: `${where}: probe done without the ack completing one (6830)` })
+  // the in-flight set is emptied where the tuple came to be done (said above where no ack completed one), and
+  // where an ack completes a probe on a tuple done before, whose probe went out once more
+  const completed = a.done && (!b.done || byAck)
   for (const [s, e] of Object.entries(a.inflight)) {
     const was = Object.hasOwn(b.inflight, s) ? b.inflight[s] : undefined
     if (!was) { if (big(s) <= big(b.seq)) v.push({ invariant: 'salts', detail: `${where}: probe ${s} issued again` }); continue }
@@ -1140,6 +1197,13 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     const n = (x: typeof it): number => x.history.filter((s) => s.status === 'accepted').length
     if (n(it) > n(was) && op.kind !== 'report') v.push({ invariant: 'outbox', detail: `${digest}: accepted without a report (${op.kind})` })
     if (triasOf(was) === 'delivered' && triasOf(it) !== 'delivered') v.push({ invariant: 'outbox', detail: `${digest}: stepped back from delivered` })
+    // an act ends a document of the holder's own only where the recognition register begins: a mapping 0.1
+    // still under way, failed(task-expired), its envelope and what its history said kept, its retry gone
+    if (op.kind === 'act' && triasOf(was) !== 'failed' && triasOf(it) === 'failed') {
+      const last = it.history[it.history.length - 1] as { status: string, reason?: string }
+      const kept = jcs(it.envelope as never) === jcs(was.envelope as never) && it.history.length === was.history.length + 1 && jcs(it.history.slice(0, -1) as never) === jcs(was.history as never)
+      if (!(before.recognition === undefined && after.recognition !== undefined && it.type === CONTINUITY_MAPPING_TYPE && last.reason === 'task-expired' && kept && it.nextAttemptAt === undefined)) v.push({ invariant: 'outbox', detail: `${digest}: failed by the act ${op.command} without a rule` })
+    }
   }
   // an item leaves the outbox only when it is terminal
   for (const [digest, was] of Object.entries(before.outbox)) {
@@ -1197,6 +1261,21 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     if (gone.length) v.push({ invariant: 'effects', detail: `${jcs(gone)} left the cache by ${op.kind}` })
     const acts = Object.keys(before.acts).filter((a) => !Object.hasOwn(after.acts, a))
     if (acts.length) v.push({ invariant: 'journal', detail: `${jcs(acts)} left the journal by ${op.kind}` })
+  }
+  // a probe duty says "once more" (`from`) only from the commit that begins the recognition register, and
+  // says the same while it stands
+  for (const d of Object.values(after.duties)) {
+    const from = (d as { from?: string }).from
+    if (!isKnownDuty(d) || d.kind !== 'continuity' || from === undefined) continue
+    const was = Object.hasOwn(before.duties, d.id) ? before.duties[d.id] as { from?: string } : undefined
+    if (was?.from === from) continue
+    if (was?.from !== undefined) v.push({ invariant: 'duties', detail: `${d.id}: the first sequence of the probe that goes out once more changed` })
+    else if (!(before.recognition === undefined && after.recognition !== undefined)) v.push({ invariant: 'duties', detail: `${d.id}: a probe goes out once more without the start of the register` })
+  }
+  for (const d of Object.values(before.duties)) {
+    if (!isKnownDuty(d)) continue
+    const from = (d as { from?: string }).from
+    if (d.kind === 'continuity' && from !== undefined && Object.hasOwn(after.duties, d.id) && (after.duties[d.id] as { from?: string }).from === undefined) v.push({ invariant: 'duties', detail: `${d.id}: the probe that goes out once more lost its first sequence` })
   }
   // duties
   for (const d of Object.values(before.duties)) {

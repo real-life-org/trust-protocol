@@ -1103,7 +1103,12 @@ A holder's state is pure JSON under a codec version. The Store port takes
 the state as opaque JSON and gives it back; the library decodes it
 (`decodeState`), the adapter never migrates.
 
-- **Codec 15** is the format this library writes: codec 14, and the
+- **Codec 16** is the format this library writes: codec 15, and the
+  optional `from` of a continuity duty (`ContinuityDuty.from`): a probe
+  duty whose probe goes out once more names the first sequence that
+  fulfils it (`trust/recognition-begin.ts`). Codec 15 is read through a
+  migration that changes the version alone.
+- **Codec 15**: codec 14, and the
   holder's openings (`openings`, `trust/openings.ts`): which tuples led
   its relationships, counted in openings. A tuple opened from codec 15 on
   keeps no list of candidates; they follow from the openings, and the
@@ -1138,7 +1143,9 @@ the state as opaque JSON and gives it back; the library decodes it
   recognition as a rule over facts (trust-protocol#271); `recognitionOf` and
   `withRecognition` (`./internal`) read and set it. No act of a holder
   writes the field; a holder whose state carries it (the testing command
-  `recognition.begin`) enters the tuples it opens into the register, takes
+  `recognition.begin`: the empty register on a fresh state, the start of the
+  state the earlier rule left on any other, `trust/recognition-begin.ts`)
+  enters the tuples it opens into the register, takes
   no `continuity-mapping/0.1`, takes and hands over `continuity-mapping/0.2` and unites
   the relationships its register groups, and refuses a departure
   (`trust/recognition-holder.ts`, `trust/recognition-wire.ts`). Codec 11 is read through a migration

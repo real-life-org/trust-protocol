@@ -280,7 +280,9 @@ import { withOpening } from './openings.js';
 import { ADMISSION_BOUND, activeTuple, candidatesOf, entryOf, liveRel, tupleByLabel } from './state.js';
 import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared } from './star.js';
 import { unite } from './unite.js';
-import { begun, recognitionOf } from './recognition-holder.js';
+import { isKnownDuty } from '../codec.js';
+import { recognitionOf } from './recognition-holder.js';
+import { applyStart, prepareStart } from './recognition-begin.js';
 import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withAlive, withForgotten, withLife, withReleased, lifeMark, withOpened, written } from './recognition-wire.js';
 import { plan } from './pair-register.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
@@ -298,6 +300,14 @@ const inc = (d) => (BigInt(d) + 1n).toString();
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const refuse = (reason, ref) => ({ ok: false, reason, ...(ref ? { ref } : {}) });
 const probeDutyId = (label) => `continuity:probe:${label}`;
+/** The continuity duty of this library that stands under `id`, or undefined: none stands, or one of a kind or
+ *  version it does not know (another library's, kept as it is: never read, rewritten or removed here). */
+const ownDuty = (state, id) => {
+    const d = Object.hasOwn(state.duties, id) ? state.duties[id] : undefined;
+    return d !== undefined && isKnownDuty(d) && d.kind === 'continuity' ? d : undefined;
+};
+/** A duty this library does not know stands under `id`. */
+const foreignAt = (state, id) => Object.hasOwn(state.duties, id) && ownDuty(state, id) === undefined;
 /** The probe duty of the tuple `label` of relationship `relId`: owed from its creation (6820), and again by a
  *  tuple that comes to lead without a completed probe (trust/recognition-wire.ts). */
 export const probeDutyOf = (label, relId) => ({ kind: 'continuity', v: 1, id: probeDutyId(label), relId, tuple: label, step: 'probe' });
@@ -332,8 +342,14 @@ function withTuple(state, label, fn) {
     const tuples = at.rel.tuples.map((t) => (t.ownPairLabel === label ? fn(t) : t));
     return { ...state, relationships: { ...state.relationships, [at.rel.id]: { ...at.rel, tuples } } };
 }
-/** A probe is owed until one completed (6830). */
-const probeOwed = (_state, t) => !t.probeOut.done;
+/** The first sequence that fulfils the tuple's probe duty where its probe goes out once more
+ *  (`ContinuityDuty.from`), or null: no such duty stands. */
+const probeFrom = (state, label) => {
+    const d = ownDuty(state, probeDutyId(label));
+    return d?.step !== 'probe' || d.from === undefined ? null : BigInt(d.from);
+};
+/** A probe is owed until one completed (6830), and once more where its duty says so. */
+const probeOwed = (state, t) => !t.probeOut.done || probeFrom(state, t.ownPairLabel) !== null;
 /** The fresh tuple's continuity flow is still open: no answered
  *  issuance, and something chosen, reported, owed or not yet probed. */
 const flowOpen = (t) => !t.continuityOut.aligned && (t.continuityOut.chosen !== null || t.continuityIn.recordPrior !== null || t.continuityOut.reported !== null ||
@@ -600,12 +616,14 @@ const nextAt = (d, backoff) => Math.min((d.lastAt ?? 0) + Math.max(0, Math.ceil(
 /** A failure (6830/6840) makes the standing duty due as soon as its
  *  backoff allows, never earlier: max(when, lastAt + backoff(attempt)). */
 const dueOnFailure = (state, d, when, backoff) => {
-    const cur = Object.hasOwn(state.duties, d.id) ? state.duties[d.id] : d;
+    if (foreignAt(state, d.id))
+        return state;
+    const cur = ownDuty(state, d.id) ?? d;
     const dueAt = cur.lastAt === undefined ? when : Math.max(when, nextAt(cur, backoff));
     return cur.dueAt === dueAt ? state : { ...state, duties: { ...state.duties, [d.id]: { ...cur, dueAt } } };
 };
 const dropDuty = (state, id) => {
-    if (!Object.hasOwn(state.duties, id))
+    if (ownDuty(state, id) === undefined)
         return state;
     const { [id]: _, ...duties } = state.duties;
     return { ...state, duties };
@@ -837,7 +855,9 @@ const probeAck = (state, ref) => {
         return { state: state };
     const [seq, f] = hit;
     const acked = f.acked.includes(ref) ? f.acked : [...f.acked, ref];
-    const done = f.digests.every((x) => acked.includes(x));
+    // a probe sent before the one that goes out once more completes nothing: its acknowledgement is recorded
+    const from = probeFrom(state, at.tuple.ownPairLabel);
+    const done = f.digests.every((x) => acked.includes(x)) && (from === null || BigInt(seq) >= from);
     const next = withTuple(state, at.tuple.ownPairLabel, (t) => ({
         ...t, probeOut: done ? { ...t.probeOut, inflight: {}, done: true } : { ...t.probeOut, inflight: { ...t.probeOut.inflight, [seq]: { ...f, acked } } },
     }));
@@ -1209,16 +1229,12 @@ export const continuityTestModule = Object.freeze({
             },
             apply: (state, prepared, input, when) => openTuple(state, input, prepared.value, when),
         },
-        // the holder begins to keep the recognition register (trust/recognition-holder.ts `begun`): only on a fresh
-        // state; a state that keeps one already is left as it is
+        // the holder begins to keep the recognition register (trust/recognition-begin.ts): the empty one on a fresh
+        // state, the one its state of the earlier rule starts with otherwise; a state that keeps one is left as it is
         [RECOGNITION_BEGIN]: {
             human: false,
-            apply: (state) => {
-                const next = begun(state);
-                if (next === null)
-                    throw new Error(`${RECOGNITION_BEGIN}: the state holds no register and is not a fresh one (a relationship, a contact, an outbox item, an effect or a duty)`);
-                return { state: next };
-            },
+            prepare: (ctx) => prepareStart(ctx),
+            apply: (state, prepared, _input, when) => applyStart(state, prepared.value, when),
         },
     }),
 });

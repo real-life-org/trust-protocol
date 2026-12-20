@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+- A holder of the earlier rule can begin to keep the recognition register on the state it has
+  (trust-protocol#271, step 4b-3c c-2b; `trust/recognition-begin.ts`). The testing command `recognition.begin`
+  no longer needs a fresh state: on any other it carries the state over and upgrades it in one commit. The
+  register starts with the tuples as the relationships hold them, the own pair anchor of each, the names its
+  kept probes list, and the `continuity-mapping/0.2` over every chained pair and every hit of a kept probe,
+  issued. The machine of the earlier rule ends in that commit: its mapping duties leave, and every
+  `continuity-mapping/0.1` of the holder still under way is failed by the engine (`failed(task-expired)`,
+  envelope and history kept, a `delivery.status` event). The probe goes out once more on every head opened with
+  a candidate that keeps no probe of its counterpart, eight heads an hour. No relationship, contact or head moves
+  by the start; two relationships with one person become one when a mapping is verified, without a new meeting.
+  The start also takes a state without tuples that still holds what the earlier rule left after a departure.
+  Nothing an app runs calls the start yet.
+- `Applied.close`: a transition names documents of the holder that end with it, and the engine fails them in
+  the commit. Which transition may end what is a rule of the commit: an act ends only a mapping 0.1, and only
+  where the register begins.
+- `ContinuityDuty.from` (codec 16, optional): a probe duty whose probe goes out once more names the first
+  sequence that fulfils it. The acknowledgement of a probe sent before is recorded and completes nothing; the
+  duty stands on a tuple that completed a probe before, and the tuple's probe state is not reset. **Codec 16** is
+  codec 15 plus this optional field; codec 15 is read through a migration that changes the version alone
+  (`MIGRATIONS[15]`), and a codec-15 state that carries the field is refused as a shape error. Fixtures
+  `test/fixtures/state-v16*.json`, schema `schemas/holder-state-v16.schema.json`.
+- The rules of the commit (`transitionViolations`): a register begins empty on a fresh state or as the start the
+  state before gives (tuples, kept candidate lists, chained pairs and their heads, tuples gone, which kept
+  probes are named, an own anchor for every tuple), writes no relationship or contact, and leaves no mapping
+  0.1 under way and no duty of it standing.
+- A duty of a kind this library knows in a version it does not is another library's and stays the record it
+  was: the acknowledgement and the failure of a probe, the projection of the relationships and the register's own
+  duty neither read, rewrite nor remove one that stands under their id. The start leaves such a duty in the place
+  of a mapping duty as it is; where one stands under an id the start needs (the probe duty of a head that is to
+  probe once more, the duty that hands the mappings over) the start fails and commits nothing, so the earlier
+  rule is not ended where what replaces it could not run. The rules of the commit refuse a start that rewrites
+  a duty the codec does not know.
+- The time an act names to come back (`nextDueAt`) counts the retention of the documents it closed.
 - A holder that keeps the recognition register no longer runs what the earlier rule left behind
   (trust-protocol#271, step 4b-3c c-2a). A `continuity-mapping/0.1` it completed before and that is delivered
   again is refused as a fresh one is (`unknown-type`, stage 6): nothing is released from the cache for it and no

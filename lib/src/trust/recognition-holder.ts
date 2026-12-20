@@ -5,8 +5,10 @@
 // The switch is the state: a holder whose state carries the register
 // follows the rule of trust/recognition.ts, one whose state carries none
 // follows Trust 0.31 as before, and nothing but the testing command
-// `recognition.begin` ever writes the register into a state. The acts of a
-// holder do not create it, so no state an app holds today is touched.
+// `recognition.begin` ever writes the register into a state: the empty one
+// on a fresh state, the start of the state the earlier rule left on any
+// other (trust/recognition-begin.ts). The acts of a holder do not create
+// it, so no state an app holds today is touched.
 //
 // What a holder with the register does, and what it does not yet:
 //   - a tuple it opens is entered into the register in the commit that
@@ -65,12 +67,10 @@ export function withRecognition (state: Readonly<HolderState>, recognition: Reco
   return { ...state, recognition: { ...recognition, register: { ...recognition.register, facts } } }
 }
 
-/** A holder begins to keep the register: the empty one, on a state that never held anyone. A state that keeps
+/** A holder begins to keep the register on a state that never held anyone: the empty one. A state that keeps
  *  one already comes back as it is; one without a register that holds a relationship or a contact, or what the
- *  earlier rule left behind after them (a document in the outbox, a completed effect, a duty), is not taken
- *  (null). A departure removes relationships and leaves the outbox and the effect cache: a holder that began
- *  after one would send its mapping 0.1 again and answer a known one from the cache. What a holder of the
- *  earlier rule carries over is another step's (trust/recognition-start.ts). */
+ *  earlier rule left behind after them (a document in the outbox, a completed effect, a duty), is not fresh
+ *  (null): it begins as the start it gives, with the earlier rule's machine ended (trust/recognition-begin.ts). */
 export function begun (state: Readonly<HolderState>): HolderState | null {
   if (recognitionOf(state) !== null) return state as HolderState
   const held = [state.relationships, state.contacts, state.outbox, state.effects, state.duties]
