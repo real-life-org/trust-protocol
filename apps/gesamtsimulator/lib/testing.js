@@ -14,8 +14,10 @@ export { loginStoreContract } from './login/store-contract.js';
 export { InMemoryRecordStore } from './record-store-memory.js';
 export { recordStoreContract } from './record-store-contract.js';
 // experimental, test stocks only: holders and engines over the rows test format in an InMemoryRecordStore the
-// factory creates itself (rows-testing.ts); createHolder and createEngine refuse a record store
-export { rowsStock, createRowsHolder, createRowsEngine } from './rows-testing.js';
+// factory creates itself (rows-testing.ts), the explicit move of such a stock's one value into that format, and
+// the clearing of a move whose mover has ended, at an observed version;
+// createHolder and createEngine refuse a record store
+export { rowsStock, createRowsHolder, createRowsEngine, moveToRows, clearMove } from './rows-testing.js';
 export { emptyState } from './state.js';
 export { stateBuilder, emptyTuple } from './state-builder.js';
 export { freezeDeep } from './util-freeze.js';

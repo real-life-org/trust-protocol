@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Internal: the recognition register is tested against the published library (trust-protocol#271, step 4b-3c
+  c-3; `test/recognition-versions.test.mjs`, the dev dependency `rltp-0-51`: 0.51.0 as npm serves it). The nine
+  scenarios of the earlier rule end the same whether 0.51.0 or this library without the register runs either
+  side, and 0.51.0 against itself rests after a day as written (`test/recognition-legacy.test.mjs`). A holder
+  written by 0.51.0 is opened by this library over its store and begins while the other side stays on 0.51.0,
+  for hours and days, with messages exchanged across the two rules; then the other follows, in both orders. A
+  holder that keeps the register meets one of 0.51.0, either way round; a message under way and an open request
+  cross the upgrade. The scenarios take a library per person (`test/fixtures/gen-recognition-legacy.mjs`).
 - A holder of the earlier rule can begin to keep the recognition register on the state it has
   (trust-protocol#271, step 4b-3c c-2b; `trust/recognition-begin.ts`). The testing command `recognition.begin`
   no longer needs a fresh state: on any other it carries the state over and upgrades it in one commit. The
@@ -74,9 +82,30 @@
   is refused before any change; a stock found damaged later locks the engine (`InfraError('store-damaged')` for
   every later call); a commit larger than a record store carries is `InfraError('store-capacity')`, before the
   store is called. `createHolder` and `createEngine` take a `store` as before and now refuse a `records` member.
+- Experimental, test stocks only: `moveToRows(stock, { entropy })` in `./testing` moves the one value of a stock
+  `rowsStock()` made (written through its old port) into the rows test format, as an explicit call before an
+  engine is opened (`src/rows-move.ts`). The old value is decoded and migrated, its canonical text staged in pages
+  of one commit each, read back under the last stage's token and compared, then activated with the head, the lock
+  and one attempt of the mover; until the activation the old value stays in force, and the activation's success
+  is the move's (writes on the stock after it are no fault). A `moving` stock at entry is refused. After a conflict
+  or an unknown outcome the call decides again from the head: it begins again on the new old value, and discards
+  only rows of its own accepted stage chain, never by an id read from the stock. Of two movers at most one
+  reports `moved`. The result is a value (`moved`, `already`, `refused`, `busy` after a bounded number of fresh
+  starts, `fault`); `refused` and `already` mean the call changed nothing, and after a commit of it that was
+  accepted or may have been, the same outcome is a `fault`. `createRowsEngine` keeps refusing a `legacy` or
+  `moving` stock.
+- Experimental, test stocks only: `clearMove(stock, { expectedMovingVersion, predecessorEnded: true })` in
+  `./testing` clears a move whose mover has ended (`src/rows-clear.ts`): only the stock observed `moving` at
+  exactly that version, only if its old value decodes, page by page on the version each discard returned. It
+  stops at the first conflict, failure or unknown outcome and says whether anything may have changed, and a
+  successful final discard ends it. The statement about the mover is bound to the observed version: a token
+  cannot establish that a mover has ended.
 - Internal: the engine's persistence prepares a commit with waits where it needs them (the rows format's digest and
   its check of a fresh attempt); the one-value store is prepared as before, with no wait between `check` and the
   commit.
+- Internal: `resume` copies the effect cache only where it re-offers an acknowledgement or ends one at the horizon,
+  and no longer canonicalises the whole cache twice to learn whether it changed; held and not yet due
+  acknowledgements cost nothing in the size of the stock.
 
 - A holder whose recognition register carries a chain of the earlier rule follows it (trust-protocol#271, step
   4b-3c c-1a; no act brings a chain into a register yet, the step that takes old stock over does). The verified
