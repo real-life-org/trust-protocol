@@ -85,6 +85,8 @@ export function chunksOf(text) {
 export const joinChunks = (chunks) => chunks.join('');
 const MEMBERS = ['attempts', 'chunks', 'codec', 'commitSeq', 'digest', 'format', 'mode', 'rev'];
 const ATTEMPT = /^[A-Za-z0-9_.-]{1,238}$/; // the part after 'a/' of a key
+/** Whether `x` is an attempt id the head may list: the part after 'a/' of a key. */
+export const isAttemptId = (x) => typeof x === 'string' && ATTEMPT.test(x);
 const DEC = /^(0|[1-9][0-9]{0,17})$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
@@ -135,7 +137,7 @@ export function parseHead(headText) {
         if (typeof h.digest !== 'string' || !HEX64.test(h.digest))
             return bad('digest is not 64 lowercase hex digits');
         const at = h.attempts;
-        if (!Array.isArray(at) || at.some((a) => typeof a !== 'string' || !ATTEMPT.test(a)))
+        if (!Array.isArray(at) || at.some((a) => !isAttemptId(a)))
             return bad('attempts is no list of key parts');
         if (new Set(at).size !== at.length)
             return bad('an attempt stands twice');

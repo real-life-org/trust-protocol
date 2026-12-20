@@ -275,12 +275,21 @@ export interface RecordCommitRequest {
   readonly del: readonly RecordKey[]
 }
 
+/** A commit request checked and copied, with its size; not yet held to the limits of a commit. */
+export interface RecordCommitMeasure {
+  readonly request: RecordCommitRequest
+  /** UTF-8 bytes: head, lock, progress, every key and value of `put` and `add`, every key of `del` */
+  readonly bytes: number
+  /** head, lock, progress, and every row of `put`, `add` and `del` */
+  readonly rows: number
+}
+
 /**
- * A commit request read once, checked and copied (every list, row and text
- * its own); a malformed one throws a TypeError. Whether the kind fits the
- * state is not decided here: that needs the stock.
+ * Internal, not in the root: `recordCommitRequest` without the two limits of a commit (RECORD_LIMITS.commitBytes,
+ * .commitRows), and the size it measures. A malformed request throws a TypeError as there. For a writer that tells a
+ * request over capacity apart from every other malformed one; the size is measured here and nowhere else.
  */
-export function recordCommitRequest (expected: unknown, change: unknown): RecordCommitRequest {
+export function recordCommitMeasure (expected: unknown, change: unknown): RecordCommitMeasure {
   if (expected !== null && typeof expected !== 'string') refuse('expected is a token or null')
   if (change === null || typeof change !== 'object' || Array.isArray(change)) refuse('a change is an object')
   const c = change as Record<string, unknown>
@@ -312,9 +321,22 @@ export function recordCommitRequest (expected: unknown, change: unknown): Record
   for (const r of [...put, ...add]) bytes += recordTextBytes(r.key) + recordTextBytes(r.value)
   for (const key of del) bytes += key.length
   const rows = put.length + add.length + del.length + (head === null ? 0 : 1) + (lock === null ? 0 : 1) + (k === 'stage' || k === 'discard' ? 1 : 0)
+  const request: RecordCommitRequest = Object.freeze({
+    expected: expected as string | null, kind: k, head, lock, progress, put: Object.freeze(put), add: Object.freeze(add), del: Object.freeze(del),
+  })
+  return Object.freeze({ request, bytes, rows })
+}
+
+/**
+ * A commit request read once, checked and copied (every list, row and text
+ * its own); a malformed one throws a TypeError. Whether the kind fits the
+ * state is not decided here: that needs the stock.
+ */
+export function recordCommitRequest (expected: unknown, change: unknown): RecordCommitRequest {
+  const { request, bytes, rows } = recordCommitMeasure(expected, change)
   if (bytes > RECORD_LIMITS.commitBytes) refuse(`a commit is over ${RECORD_LIMITS.commitBytes} bytes`)
   if (rows > RECORD_LIMITS.commitRows) refuse(`a commit is over ${RECORD_LIMITS.commitRows} rows`)
-  return Object.freeze({ expected: expected as string | null, kind: k, head, lock, progress, put: Object.freeze(put), add: Object.freeze(add), del: Object.freeze(del) })
+  return request
 }
 
 const versionOf = (v: unknown): string | undefined => {
