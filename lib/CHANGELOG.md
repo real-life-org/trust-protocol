@@ -17,9 +17,12 @@
 - `Applied.close`: a transition names documents of the holder that end with it, and the engine fails them in
   the commit. Which transition may end what is a rule of the commit: an act ends only a mapping 0.1, and only
   where the register begins.
-- `ContinuityDuty.from` (codec 15, optional): a probe duty whose probe goes out once more names the first
+- `ContinuityDuty.from` (codec 16, optional): a probe duty whose probe goes out once more names the first
   sequence that fulfils it. The acknowledgement of a probe sent before is recorded and completes nothing; the
-  duty stands on a tuple that completed a probe before, and the tuple's probe state is not reset.
+  duty stands on a tuple that completed a probe before, and the tuple's probe state is not reset. **Codec 16** is
+  codec 15 plus this optional field; codec 15 is read through a migration that changes the version alone
+  (`MIGRATIONS[15]`), and a codec-15 state that carries the field is refused as a shape error. Fixtures
+  `test/fixtures/state-v16*.json`, schema `schemas/holder-state-v16.schema.json`.
 - The rules of the commit (`transitionViolations`): a register begins empty on a fresh state or as the start the
   state before gives (tuples, kept candidate lists, chained pairs and their heads, tuples gone, which kept
   probes are named, an own anchor for every tuple), writes no relationship or contact, and leaves no mapping

@@ -11,6 +11,11 @@
 // versions and the codec are independent; a migration never re-issues
 // stored documents, outbound or acks.
 //
+// Codec 16 is codec 15 plus the optional `from` of a continuity duty (the probe that goes out once more,
+// trust/recognition-begin.ts). MIGRATIONS[15] only sets the version. Its fixtures are
+// lib/test/fixtures/state-v16*.json (test/fixtures/gen-state-v16.mjs); those of codec 15 are kept as written and
+// decode through the migration.
+//
 // Codec 13 is the format of 0.50.0: codec 12 plus the slice `own`, the
 // stock of the person's own devices' records (own/holder.ts): records as
 // they came, original envelopes, the acknowledgement facts, and the
@@ -79,7 +84,7 @@ import type { HolderEventType } from './events.js'
 import { pairOf, tuplesOf } from './trust/recognition.js'
 
 /** The codec this library writes. */
-export const CODEC = 15
+export const CODEC = 16
 
 /**
  * Migrations keyed by the codec they read: MIGRATIONS[n] maps a valid
@@ -99,6 +104,7 @@ export const CODEC = 15
  * 13 → 14 sets the version and gives every pair record of the recognition register `sign`: codec 14 only widens what the stock and the journal may hold.
  * 14 → 15 adds the holder's openings (trust/openings.ts): every tuple held gets a number, and a stretch that is
  * open where it leads; the candidates a tuple keeps stay as the list they are.
+ * 15 → 16 is the version alone: codec 16 only adds an optional field.
  */
 export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.freeze({
   3: (state: any) => ({ ...state, codec: 4 }),
@@ -147,6 +153,8 @@ export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.
     tuples.forEach((t, i) => { Object.defineProperty(led, t.ownPairLabel, { value: t.deactivated ? [i + 1, i + 1] : [i + 1], enumerable: true, writable: true, configurable: true }) })
     return { ...state, codec: 15, openings: { count: tuples.length, led } }
   },
+  // codec 16: a continuity duty may carry `from`, the first sequence of a probe that goes out once more; the version alone
+  15: (state: any) => ({ ...state, codec: 16 }),
   // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
   8: (state: any) => {
     // the labels of the held tuples by counterpart anchor, built once
@@ -410,25 +418,30 @@ const storedAck: V = (x, p) => {
   if (a.sent && a.held !== undefined) fail(`${p}.held`, 'only while unsent')
 }
 
-const KNOWN_DUTIES: Record<KnownDuty['kind'], { v: number, shape: V }> = {
-  'reissue-mapping': { v: 1, shape: obj({ kind: str, v: positive, id: str, contactId: str, relId: str, awaitHead: nullable(str) }, DUE) },
-  'class-on': { v: 1, shape: obj({ kind: str, v: positive, id: str, contactId: str, relId: str, cls: trustClass }, DUE) },
-  profile: { v: 1, shape: obj({ kind: str, v: positive, id: str, contactId: str, relId: str, rev: dec }, DUE) },
-  continuity: { v: 1, shape: obj({ kind: str, v: positive, id: str, relId: str, tuple: str, step: lit('probe', 'mapping') }, { ...DUE, attempt: natural, lastAt: millis, from: dec }) },
-  merge: { v: 1, shape: obj({ kind: str, v: positive, id: str, entryIds: set(str), relId: str, witness: obj({ heads: rec(str), superseded: rec(set(str)) }) }, DUE) },
-  rotation: { v: 1, shape: obj({ kind: str, v: positive, id: str, rotationId: str }, { ...DUE, attempt: natural, lastAt: millis }) },
-  'intro-ack': { v: 1, shape: obj({ kind: str, v: positive, id: str, act: str }, DUE) },
+/** The known duties by kind: their version and their shape at codec n. */
+const KNOWN_DUTIES: Record<KnownDuty['kind'], { v: number, shape: (n: number) => V }> = {
+  'reissue-mapping': { v: 1, shape: () => obj({ kind: str, v: positive, id: str, contactId: str, relId: str, awaitHead: nullable(str) }, DUE) },
+  'class-on': { v: 1, shape: () => obj({ kind: str, v: positive, id: str, contactId: str, relId: str, cls: trustClass }, DUE) },
+  profile: { v: 1, shape: () => obj({ kind: str, v: positive, id: str, contactId: str, relId: str, rev: dec }, DUE) },
+  // codec 16: a probe step may name the first sequence that fulfils it (`from`)
+  continuity: { v: 1, shape: (n) => obj({ kind: str, v: positive, id: str, relId: str, tuple: str, step: lit('probe', 'mapping') }, { ...DUE, attempt: natural, lastAt: millis, ...(n >= 16 ? { from: dec } : {}) }) },
+  merge: { v: 1, shape: () => obj({ kind: str, v: positive, id: str, entryIds: set(str), relId: str, witness: obj({ heads: rec(str), superseded: rec(set(str)) }) }, DUE) },
+  rotation: { v: 1, shape: () => obj({ kind: str, v: positive, id: str, rotationId: str }, { ...DUE, attempt: natural, lastAt: millis }) },
+  'intro-ack': { v: 1, shape: () => obj({ kind: str, v: positive, id: str, act: str }, DUE) },
 }
 
 /** Is this a duty kind and version this library handles? Unknown ones are kept as they are. */
 export const isKnownDuty = (d: Duty): d is KnownDuty =>
   Object.hasOwn(KNOWN_DUTIES, d.kind) && KNOWN_DUTIES[d.kind as KnownDuty['kind']].v === d.v
 
-const duty: V = (x, p) => {
-  if (!isObj(x)) fail(p, 'object expected')
-  const d = x as Record<string, unknown>
-  str(d.kind, `${p}.kind`); natural(d.v, `${p}.v`); str(d.id, `${p}.id`)
-  if (isKnownDuty(d as unknown as Duty)) KNOWN_DUTIES[d.kind as KnownDuty['kind']].shape(x, p)
+const dutyOf = (n: number): V => {
+  const shapes = Object.fromEntries(Object.entries(KNOWN_DUTIES).map(([k, d]) => [k, d.shape(n)])) as Record<KnownDuty['kind'], V>
+  return (x, p) => {
+    if (!isObj(x)) fail(p, 'object expected')
+    const d = x as Record<string, unknown>
+    str(d.kind, `${p}.kind`); natural(d.v, `${p}.v`); str(d.id, `${p}.id`)
+    if (isKnownDuty(d as unknown as Duty)) shapes[d.kind as KnownDuty['kind']](x, p)
+  }
 }
 
 const EVENT_FIELDS: Record<HolderEventType, [Record<string, V>, Record<string, V>?]> = {
@@ -744,7 +757,7 @@ const codecShape = (n: number): V => obj({
   profile: obj({ body: json, revision: dec }),
   effects: rec(obj({ ack: nullable(storedAck), expiresAt: millis })),
   outbox: rec(outboxItemOf(n)),
-  duties: keyed(duty, 'id'),
+  duties: keyed(dutyOf(n), 'id'),
   rotations: keyed(obj({
     id: str, from: dec, to: dec, step: lit('register', 'log', 'duties'), startedAt: millis,
     entry: json, overHead: logHead, awaitHead: rec(nullable(str)),
@@ -825,6 +838,7 @@ const codec12 = codecShape(12)
 const codec13 = codecShape(13)
 const codec14 = codecShape(14)
 const codec15 = codecShape(15)
+const codec16 = codecShape(16)
 /** codec 10 on: no act names an adopted item among the documents it issued.
  *  An act's documents are handed out again when the act is repeated; an
  *  adopted one was issued by no act of this holder. */
@@ -880,6 +894,7 @@ export const VALIDATORS: Readonly<Record<number, StateValidator>> = Object.freez
   13: (raw: unknown) => { codec13(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 13) },
   14: (raw: unknown) => { codec14(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 14) },
   15: (raw: unknown) => { codec15(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 15) },
+  16: (raw: unknown) => { codec16(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 16) },
 })
 
 // ── the codec ──────────────────────────────────────────────────────────

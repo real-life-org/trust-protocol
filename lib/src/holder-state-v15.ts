@@ -154,7 +154,7 @@ export type HolderStateV15 = {
     acks: Record<string, OwnAckV15>
     legacy: string[]
   }
-  /** the recognition register (codec 12, trust/recognition-holder.ts): only the testing command recognition.begin writes the field (trust/recognition-begin.ts), so no holder an app runs carries it; a holder whose state carries it opens the state and keeps the register */
+  /** the recognition register (codec 12, trust/recognition-holder.ts): only the testing command recognition.begin writes the field, on a fresh state, so no holder an app runs carries it; a holder whose state carries it opens the state and keeps the register */
   recognition?: RecognitionStateV15
   openings: {
     count: number
@@ -502,7 +502,6 @@ export type ContinuityDutyV15 = {
   dueAt?: MillisV15
   attempt?: number
   lastAt?: MillisV15
-  from?: DecV15
 }
 
 export type MergeDutyV15 = {

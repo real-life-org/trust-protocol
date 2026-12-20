@@ -102,6 +102,8 @@
     "schemas/holder-state-v14.schema.json",
     "dist/holder-state-v15.*",
     "schemas/holder-state-v15.schema.json",
+    "dist/holder-state-v16.*",
+    "schemas/holder-state-v16.schema.json",
     "dist/connection-seed.*",
     "dist/did-log.*",
     "dist/own-log.*",
