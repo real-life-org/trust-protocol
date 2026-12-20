@@ -1,0 +1,12 @@
+# The gateway with a durable handle registry (part C2, B3): GATEWAY_STORE_FILE in a directory
+# that outlives the container (./state), encrypted under its own key (secrets/gateway-store.key,
+# made with the gateway's `store-keygen`), the same identity. Only for measuring restarts.
+#   docker compose -f docker-compose.yml -f store.yml up -d
+services:
+  gateway:
+    environment:
+      GATEWAY_STORE_FILE: /var/lib/gateway/gateway-store.json
+      GATEWAY_STORE_KEY_FILE: /etc/gateway/store.key
+    volumes:
+      - ./state:/var/lib/gateway
+      - ./secrets/gateway-store.key:/etc/gateway/store.key:ro

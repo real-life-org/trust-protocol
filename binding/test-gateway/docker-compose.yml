@@ -47,6 +47,7 @@ services:
       GATEWAY_DEV_ECHO_SENDER: "1"
       GATEWAY_ALLOWED_CONTROLLERS: "*"
       GATEWAY_STRICT_KEY_PERMS: "1"
+      GATEWAY_UNPROVISIONED_TTL_SECS: ${GATEWAY_UNPROVISIONED_TTL_SECS:-3600}
       RUST_LOG: ${GATEWAY_RUST_LOG:-vti_push_gateway=info}
     labels: ["com.centurylinklabs.watchtower.enable=false"]
 

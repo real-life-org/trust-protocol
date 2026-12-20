@@ -360,6 +360,58 @@ export function relaySettings(env) {
   const v = (n) => env.find((e) => e.startsWith(`${n}=`))?.slice(n.length + 1);
   return { mode: v("PROCESSOR_FORWARDING_RELAY_MODE") ?? "blind (default)", trusted: (v("PROCESSOR_FORWARDING_RELAY_TRUSTED_MEDIATORS") ?? "").split(",").map((x) => x.trim()).filter(Boolean) };
 }
+/** The gateway's store file and sweep TTL from its container's environment (TTL default 3600). */
+export function gatewaySettings(env) {
+  if (!Array.isArray(env)) return { readable: false, store: null, ttl: null };
+  const v = (n) => env.find((e) => e.startsWith(`${n}=`))?.slice(n.length + 1);
+  const raw = v("GATEWAY_UNPROVISIONED_TTL_SECS") ?? "3600";
+  return { readable: true, store: v("GATEWAY_STORE_FILE") ?? null, ttl: /^[1-9][0-9]*$/.test(raw.trim()) ? Number(raw.trim()) : null };
+}
+/** The gateway's sweeps (how many handles each dropped) and snapshot loads (how many handles) in a
+ *  log read (readLog), at or after `since` (ms); a failed read is passed on, never no events. */
+export function logEvents(read, since) {
+  if (!read.ok) return read;
+  const after = read.lines.filter((l) => l.at >= since);
+  const num = (t, f) => Number(new RegExp(`${f}=(\\d+)`).exec(t)?.[1]);
+  return {
+    ok: true,
+    sweeps: after.filter((l) => l.text.includes("swept handles that were never provisioned")).map((l) => ({ at: l.at, dropped: num(l.text, "dropped") })),
+    loads: after.filter((l) => l.text.includes("gateway store loaded from snapshot")).map((l) => ({ at: l.at, handles: num(l.text, "handles") })),
+  };
+}
+/** The one checked stop of a container: `run(args)` runs a docker command and gives
+ *  { status, stdout } (spawnSync). The kill must exit 0 before anything waits; then the wait must
+ *  exit 0 with the container's exit code, and the container must report it is not running. */
+export function stopGateway(run, container, signal) {
+  const kill = run(["kill", "-s", signal, container]);
+  if (kill.status !== 0) return { ok: false, code: null, why: `docker kill exited ${kill.status}` };
+  const wait = run(["wait", container], { timeout: 30000 });
+  const code = String(wait.stdout ?? "").trim();
+  if (wait.status !== 0 || !/^[0-9]+$/.test(code)) return { ok: false, code: null, why: `docker wait exited ${wait.status}` };
+  const running = String(run(["inspect", "--format", "{{.State.Running}}", container]).stdout ?? "").trim();
+  if (running !== "false") return { ok: false, code, why: `the container is not reported stopped (${running || "no answer"})` };
+  return { ok: true, code, why: "" };
+}
+/** Whether a gateway restart happened, from what the probe recorded: a checked stop (stopGateway,
+ *  or the record of the earlier checked stop), the start succeeded, the container has a new start
+ *  time (both known), and the gateway said it was up again. */
+export function restartEvidence({ stop, start, startedBefore, startedAfter, up }) {
+  const why = [];
+  if (!stop?.ok) why.push(`no checked stop: ${stop?.why ?? "none on record"}`);
+  if (start !== 0) why.push(`docker start exited ${start}`);
+  if (!startedBefore || !startedAfter || startedAfter === startedBefore) why.push("the container has no new start time (both start times needed)");
+  if (!up) why.push("the gateway was not seen up again");
+  return { ok: why.length === 0, why: why.join("; ") };
+}
+/** The first sweep that can concern registrations made by `registeredAt` (ms): one that dropped
+ *  handles at or after `registeredAt + ttl` seconds. Earlier drops (another run's handles) are not
+ *  it; an unknown TTL or an unreadable log is no sweep. */
+export function qualifyingSweep(ev, registeredAt, ttl) {
+  if (!ev.ok) return { ok: false, why: `the gateway's log could not be read: ${ev.why}` };
+  if (!Number.isFinite(ttl) || !Number.isFinite(registeredAt)) return { ok: false, why: "the TTL or the registration time is unknown" };
+  const s = ev.sweeps.find((x) => x.at >= registeredAt + ttl * 1000 && x.dropped > 0);
+  return s ? { ok: true, at: s.at, why: "" } : { ok: false, why: "no sweep that dropped handles after the registrations aged past the TTL" };
+}
 /** An account's wake record from HEXISTS (a number, or a failed reading) and HGET of WAKE_HANDLES. */
 export function wakeRecordOf(exists, text) {
   if (typeof exists !== "number") return { state: "failed", why: exists?.failed };
@@ -405,9 +457,10 @@ export async function until(fn, timeoutMs, everyMs = 20) {
     if (performance.now() >= end) return null;
   }
 }
-/** What changed between two metric readings; when either reading failed, not measured (never
- *  zeros, never totals taken for a change). */
+/** What changed between two metric readings; when either reading failed, or a counter went down
+ *  (a restart), not measured (never zeros, never totals or negatives taken for a change). */
 export const delta = (a, b) => (a?.unavailable !== undefined ? { notMeasured: `before: ${a.unavailable}` } : b?.unavailable !== undefined ? { notMeasured: `after: ${b.unavailable}` }
+  : Object.keys(a).some((k) => (b[k] ?? 0) < a[k]) ? { notMeasured: "a counter went down: the process restarted between the readings" }
   : Object.fromEntries(Object.keys(b).filter((k) => b[k] !== (a[k] ?? 0)).map((k) => [k, b[k] - (a[k] ?? 0)])));
 /** Wait for an event, at most `ms`: seen with its value, or a note that the wait timed out. */
 export async function waitFor(fn, ms, what) {
