@@ -295,7 +295,9 @@ export interface DeliveryItemView {
   /** for accepted: the counterpart answered with a next step — arrived,
    *  open at the recipient; no horizon ends it (Delivery RLTP-DEL-6140) */
   held?: true
-  /** for failed; task-expired: the sender lifetime its type declares ran out (Delivery 6110) */
+  /** for failed; task-expired: the sender lifetime its type declares ran out (Delivery 6110), or the holder
+   *  ended the document itself because the task it belongs to is over for it (a continuity mapping 0.1 still
+   *  under way when the holder begins to keep the recognition register) */
   reason?: DeliveryFailure | 'task-expired'
   code?: ReceiverRefusalCode
   attempt: number

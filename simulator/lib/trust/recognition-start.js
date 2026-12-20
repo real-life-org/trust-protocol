@@ -2,8 +2,9 @@
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
 // The start of the pair register for a holder that comes from the earlier
 // version (Trust 0.31, the state of codec 9): what that state says in the
-// words of the rule (trust/recognition.ts, R12, R13). Pure, and not used by
-// the holder yet (trust-protocol#271).
+// words of the rule (trust/recognition.ts, R12, R13). Pure; the holder's
+// start reads it with the keys (trust/recognition-begin.ts,
+// trust-protocol#271).
 //
 // What is read, and from where:
 //   tuples      every tuple of every relationship, by its own pair label

@@ -287,7 +287,10 @@ import { withOpening } from './openings.js'
 import { ADMISSION_BOUND, activeTuple, candidatesOf, entryOf, liveRel, tupleByLabel } from './state.js'
 import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared } from './star.js'
 import { unite } from './unite.js'
-import { begun, recognitionOf } from './recognition-holder.js'
+import { isKnownDuty } from '../codec.js'
+import { recognitionOf } from './recognition-holder.js'
+import { applyStart, prepareStart } from './recognition-begin.js'
+import type { StartPrep } from './recognition-begin.js'
 import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withAlive, withForgotten, withLife, withReleased, lifeMark, withOpened, written } from './recognition-wire.js'
 import type { RegisterPrep } from './recognition-wire.js'
 import { plan } from './pair-register.js'
@@ -311,6 +314,14 @@ const inc = (d: Dec): Dec => (BigInt(d) + 1n).toString()
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 const refuse = (reason: TaskRefusal['reason'], ref?: string): TaskRefusal => ({ ok: false, reason, ...(ref ? { ref } : {}) })
 const probeDutyId = (label: string): string => `continuity:probe:${label}`
+/** The continuity duty of this library that stands under `id`, or undefined: none stands, or one of a kind or
+ *  version it does not know (another library's, kept as it is: never read, rewritten or removed here). */
+const ownDuty = (state: Readonly<HolderState>, id: string): ContinuityDuty | undefined => {
+  const d = Object.hasOwn(state.duties, id) ? state.duties[id]! : undefined
+  return d !== undefined && isKnownDuty(d) && d.kind === 'continuity' ? d : undefined
+}
+/** A duty this library does not know stands under `id`. */
+const foreignAt = (state: Readonly<HolderState>, id: string): boolean => Object.hasOwn(state.duties, id) && ownDuty(state, id) === undefined
 /** The probe duty of the tuple `label` of relationship `relId`: owed from its creation (6820), and again by a
  *  tuple that comes to lead without a completed probe (trust/recognition-wire.ts). */
 export const probeDutyOf = (label: string, relId: string): ContinuityDuty => ({ kind: 'continuity', v: 1, id: probeDutyId(label), relId, tuple: label, step: 'probe' })
@@ -348,8 +359,15 @@ function withTuple (state: Readonly<HolderState>, label: string, fn: (t: Tuple) 
   return { ...state, relationships: { ...state.relationships, [at.rel.id]: { ...at.rel, tuples } } }
 }
 
-/** A probe is owed until one completed (6830). */
-const probeOwed = (_state: Readonly<HolderState>, t: Readonly<Tuple>): boolean => !t.probeOut.done
+/** The first sequence that fulfils the tuple's probe duty where its probe goes out once more
+ *  (`ContinuityDuty.from`), or null: no such duty stands. */
+const probeFrom = (state: Readonly<HolderState>, label: string): bigint | null => {
+  const d = ownDuty(state, probeDutyId(label))
+  return d?.step !== 'probe' || d.from === undefined ? null : BigInt(d.from)
+}
+
+/** A probe is owed until one completed (6830), and once more where its duty says so. */
+const probeOwed = (state: Readonly<HolderState>, t: Readonly<Tuple>): boolean => !t.probeOut.done || probeFrom(state, t.ownPairLabel) !== null
 
 /** The fresh tuple's continuity flow is still open: no answered
  *  issuance, and something chosen, reported, owed or not yet probed. */
@@ -630,13 +648,14 @@ const nextAt = (d: Readonly<ContinuityDuty>, backoff: (attempt: number) => numbe
 /** A failure (6830/6840) makes the standing duty due as soon as its
  *  backoff allows, never earlier: max(when, lastAt + backoff(attempt)). */
 const dueOnFailure = (state: HolderState, d: ContinuityDuty, when: Millis, backoff: (attempt: number) => number): HolderState => {
-  const cur = Object.hasOwn(state.duties, d.id) ? state.duties[d.id] as ContinuityDuty : d
+  if (foreignAt(state, d.id)) return state
+  const cur = ownDuty(state, d.id) ?? d
   const dueAt = cur.lastAt === undefined ? when : Math.max(when, nextAt(cur, backoff))
   return cur.dueAt === dueAt ? state : { ...state, duties: { ...state.duties, [d.id]: { ...cur, dueAt } } }
 }
 
 const dropDuty = (state: HolderState, id: string): HolderState => {
-  if (!Object.hasOwn(state.duties, id)) return state
+  if (ownDuty(state, id) === undefined) return state
   const { [id]: _, ...duties } = state.duties
   return { ...state, duties }
 }
@@ -854,7 +873,9 @@ const probeAck: AckHandler = (state, ref) => {
   if (!hit) return { state: state as HolderState }
   const [seq, f] = hit
   const acked = f.acked.includes(ref) ? f.acked : [...f.acked, ref]
-  const done = f.digests.every((x) => acked.includes(x))
+  // a probe sent before the one that goes out once more completes nothing: its acknowledgement is recorded
+  const from = probeFrom(state, at.tuple.ownPairLabel)
+  const done = f.digests.every((x) => acked.includes(x)) && (from === null || BigInt(seq) >= from)
   const next = withTuple(state, at.tuple.ownPairLabel, (t) => ({
     ...t, probeOut: done ? { ...t.probeOut, inflight: {}, done: true } : { ...t.probeOut, inflight: { ...t.probeOut.inflight, [seq]: { ...f, acked } } },
   }))
@@ -1200,15 +1221,12 @@ export const continuityTestModule: HolderModule = Object.freeze({
       },
       apply: (state: Readonly<HolderState>, prepared: { value: string }, input: NewTupleInput, when: Millis) => openTuple(state, input, prepared.value, when),
     } satisfies CommandDef<NewTupleInput, string>,
-    // the holder begins to keep the recognition register (trust/recognition-holder.ts `begun`): only on a fresh
-    // state; a state that keeps one already is left as it is
+    // the holder begins to keep the recognition register (trust/recognition-begin.ts): the empty one on a fresh
+    // state, the one its state of the earlier rule starts with otherwise; a state that keeps one is left as it is
     [RECOGNITION_BEGIN]: {
       human: false,
-      apply: (state: Readonly<HolderState>): Applied => {
-        const next = begun(state)
-        if (next === null) throw new Error(`${RECOGNITION_BEGIN}: the state holds no register and is not a fresh one (a relationship, a contact, an outbox item, an effect or a duty)`)
-        return { state: next }
-      },
-    } satisfies CommandDef<unknown>,
+      prepare: (ctx: PrepareCtx) => prepareStart(ctx),
+      apply: (state: Readonly<HolderState>, prepared: { value: StartPrep | null }, _input: unknown, when: Millis): Applied => applyStart(state, prepared.value, when),
+    } satisfies CommandDef<unknown, StartPrep | null>,
   }),
 })

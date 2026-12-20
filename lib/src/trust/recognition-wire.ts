@@ -62,6 +62,7 @@ import { ACK_TYPE } from '../ack.js'
 import { MESSAGE_TYPE } from '../message.js'
 import type { Alive, TaskRefusal } from '../receive.js'
 import type { Duty, HolderState, Millis, RecognitionState, Relationship, Tuple } from '../state.js'
+import { isKnownDuty } from '../codec.js'
 import { TASK_NAMESPACE } from '../task-uri.js'
 import { checkMapping, hitEntry, issueMapping, keptNames, mapping2FormOk } from '../continuity-mapping.js'
 import type { CheckTuple, Mapping2 } from '../continuity-mapping.js'
@@ -158,7 +159,9 @@ export function projected (state: Readonly<HolderState>, bound: bigint, opts: { 
       take(lead(next, rel.id, head))
       // the probe of a tuple that leads now and never completed one: its duty ended when it was deactivated
       const t = tuplesByLabel(next).get(head)!.tuple
-      if (!t.probeOut.done) take({ state: next, events: [], duties: [probeDutyOf(head, rel.id)], renames: [] })
+      // (a duty that sends the probe once more stands as it is, and so does one this library does not know)
+      const standing = next.duties[probeDutyOf(head, rel.id).id] as (Duty & { from?: string }) | undefined
+      if (!t.probeOut.done && (standing === undefined || (isKnownDuty(standing) && standing.from === undefined))) take({ state: next, events: [], duties: [probeDutyOf(head, rel.id)], renames: [] })
     }
   }
   return { state: next, events, renames, opened: [...opened].filter((id) => Object.hasOwn(next.duties, id)).map((id) => next.duties[id]!) }
@@ -287,11 +290,16 @@ export const RECOGNITION_DUTY = 'recognition'
 type RecognitionDuty = Duty & { kind: 'recognition', read?: true, dueAt?: Millis }
 const dutyOfState = (state: Readonly<HolderState>): RecognitionDuty | undefined =>
   (Object.hasOwn(state.duties, RECOGNITION_DUTY) ? state.duties[RECOGNITION_DUTY] as RecognitionDuty : undefined)
+/** A duty of another kind or version stands under the id: it is another library's, and no writer here replaces it. */
+const foreignDuty = (state: Readonly<HolderState>): boolean => {
+  const d = Object.hasOwn(state.duties, RECOGNITION_DUTY) ? state.duties[RECOGNITION_DUTY]! : undefined
+  return d !== undefined && !(d.kind === RECOGNITION_DUTY && d.v === 1)
+}
 
 /** The state with a reading owed, due at once: written by every place that leaves a hit unissued or opens a
  *  tuple a kept probe may name. An owed reading is never taken back here; the handler ends it. */
 export function readOwed (state: Readonly<HolderState>): HolderState {
-  if (recognitionOf(state) === null) return state as HolderState
+  if (recognitionOf(state) === null || foreignDuty(state)) return state as HolderState
   const cur = dutyOfState(state)
   if (cur?.read === true && cur.dueAt === undefined) return state as HolderState
   return { ...state, duties: { ...state.duties, [RECOGNITION_DUTY]: { kind: RECOGNITION_DUTY, v: 1, id: RECOGNITION_DUTY, read: true } as unknown as Duty } }
@@ -329,7 +337,7 @@ function dutyFor (state: Readonly<HolderState>, when: Millis, read: boolean): Du
 /** The state with the duty it asks for after a write of the register. A duty that stands is never removed here
  *  (only its handler ends it): where nothing is left to do it runs once more and ends. */
 export function withDuty (state: Readonly<HolderState>, when: Millis): HolderState {
-  if (recognitionOf(state) === null) return state as HolderState
+  if (recognitionOf(state) === null || foreignDuty(state)) return state as HolderState
   const cur = dutyOfState(state)
   const want = dutyFor(state, when, cur?.read === true)
   if (want === null || (cur !== undefined && jcs(cur as unknown as Json) === jcs(want as unknown as Json))) return state as HolderState

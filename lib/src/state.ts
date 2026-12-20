@@ -86,7 +86,7 @@ export interface HolderState {
   /** the stock of the person's own devices' records (own/holder.ts; experimental) */
   own: OwnState
   /** the recognition register (codec 12, trust/recognition-holder.ts): only the testing command
-   *  `recognition.begin` writes the field, on a fresh state, so no holder an app runs carries it; a holder whose
+   *  `recognition.begin` writes the field (trust/recognition-begin.ts), so no holder an app runs carries it; a holder whose
    *  state carries it opens the state and keeps the register (trust-protocol#271) */
   recognition?: RecognitionState
 }
@@ -727,6 +727,10 @@ export interface ContinuityDuty {
   /** when the last of them was sent: the next is due no earlier than
    *  lastAt + backoff(attempt), a failure included */
   lastAt?: Millis
+  /** a probe step whose probe goes out once more (the start of the recognition register on a state of the
+   *  earlier rule): the first sequence that fulfils the duty. A probe below it, sent before, completes
+   *  nothing of it; the duty stands though the tuple completed one (`probeOut.done`). */
+  from?: Dec
 }
 
 /** The persisted continuation of a merge (2230): the verification has

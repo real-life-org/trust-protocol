@@ -13,6 +13,11 @@
 // versions and the codec are independent; a migration never re-issues
 // stored documents, outbound or acks.
 //
+// Codec 16 is codec 15 plus the optional `from` of a continuity duty (the probe that goes out once more,
+// trust/recognition-begin.ts). MIGRATIONS[15] only sets the version. Its fixtures are
+// lib/test/fixtures/state-v16*.json (test/fixtures/gen-state-v16.mjs); those of codec 15 are kept as written and
+// decode through the migration.
+//
 // Codec 13 is the format of 0.50.0: codec 12 plus the slice `own`, the
 // stock of the person's own devices' records (own/holder.ts): records as
 // they came, original envelopes, the acknowledgement facts, and the
@@ -28,7 +33,7 @@
 // Codec 12 is codec 11 plus the
 // optional `recognition` of the state (the pair register of trust/pair-register.ts and the own anchor of each
 // tuple it holds), its form checked closed here (`recognition`). Only the testing command `recognition.begin` writes
-// the field, on a fresh state; a holder whose state carries it opens the state and keeps the register
+// the field (trust/recognition-begin.ts); a holder whose state carries it opens the state and keeps the register
 // (trust/recognition-holder.ts, trust-protocol#271).
 // MIGRATIONS[11] only sets the version. Its fixtures are lib/test/fixtures/state-v12*.json
 // (test/fixtures/gen-state-v12.mjs); those of codec 11 are kept as written and decode through the migration.
@@ -78,7 +83,7 @@ import { OWN_LOG } from './own-log/record.js';
 import { serviceViolations } from './login/state.js';
 import { pairOf, tuplesOf } from './trust/recognition.js';
 /** The codec this library writes. */
-export const CODEC = 15;
+export const CODEC = 16;
 /**
  * Migrations keyed by the codec they read: MIGRATIONS[n] maps a valid
  * codec-n state to a codec-(n+1) state. Pure, never async, never keys.
@@ -97,6 +102,7 @@ export const CODEC = 15;
  * 13 → 14 sets the version and gives every pair record of the recognition register `sign`: codec 14 only widens what the stock and the journal may hold.
  * 14 → 15 adds the holder's openings (trust/openings.ts): every tuple held gets a number, and a stretch that is
  * open where it leads; the candidates a tuple keeps stay as the list they are.
+ * 15 → 16 is the version alone: codec 16 only adds an optional field.
  */
 export const MIGRATIONS = Object.freeze({
     3: (state) => ({ ...state, codec: 4 }),
@@ -145,6 +151,8 @@ export const MIGRATIONS = Object.freeze({
         tuples.forEach((t, i) => { Object.defineProperty(led, t.ownPairLabel, { value: t.deactivated ? [i + 1, i + 1] : [i + 1], enumerable: true, writable: true, configurable: true }); });
         return { ...state, codec: 15, openings: { count: tuples.length, led } };
     },
+    // codec 16: a continuity duty may carry `from`, the first sequence of a probe that goes out once more; the version alone
+    15: (state) => ({ ...state, codec: 16 }),
     // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
     8: (state) => {
         // the labels of the held tuples by counterpart anchor, built once
@@ -418,26 +426,31 @@ const storedAck = (x, p) => {
     if (a.sent && a.held !== undefined)
         fail(`${p}.held`, 'only while unsent');
 };
+/** The known duties by kind: their version and their shape at codec n. */
 const KNOWN_DUTIES = {
-    'reissue-mapping': { v: 1, shape: obj({ kind: str, v: positive, id: str, contactId: str, relId: str, awaitHead: nullable(str) }, DUE) },
-    'class-on': { v: 1, shape: obj({ kind: str, v: positive, id: str, contactId: str, relId: str, cls: trustClass }, DUE) },
-    profile: { v: 1, shape: obj({ kind: str, v: positive, id: str, contactId: str, relId: str, rev: dec }, DUE) },
-    continuity: { v: 1, shape: obj({ kind: str, v: positive, id: str, relId: str, tuple: str, step: lit('probe', 'mapping') }, { ...DUE, attempt: natural, lastAt: millis }) },
-    merge: { v: 1, shape: obj({ kind: str, v: positive, id: str, entryIds: set(str), relId: str, witness: obj({ heads: rec(str), superseded: rec(set(str)) }) }, DUE) },
-    rotation: { v: 1, shape: obj({ kind: str, v: positive, id: str, rotationId: str }, { ...DUE, attempt: natural, lastAt: millis }) },
-    'intro-ack': { v: 1, shape: obj({ kind: str, v: positive, id: str, act: str }, DUE) },
+    'reissue-mapping': { v: 1, shape: () => obj({ kind: str, v: positive, id: str, contactId: str, relId: str, awaitHead: nullable(str) }, DUE) },
+    'class-on': { v: 1, shape: () => obj({ kind: str, v: positive, id: str, contactId: str, relId: str, cls: trustClass }, DUE) },
+    profile: { v: 1, shape: () => obj({ kind: str, v: positive, id: str, contactId: str, relId: str, rev: dec }, DUE) },
+    // codec 16: a probe step may name the first sequence that fulfils it (`from`)
+    continuity: { v: 1, shape: (n) => obj({ kind: str, v: positive, id: str, relId: str, tuple: str, step: lit('probe', 'mapping') }, { ...DUE, attempt: natural, lastAt: millis, ...(n >= 16 ? { from: dec } : {}) }) },
+    merge: { v: 1, shape: () => obj({ kind: str, v: positive, id: str, entryIds: set(str), relId: str, witness: obj({ heads: rec(str), superseded: rec(set(str)) }) }, DUE) },
+    rotation: { v: 1, shape: () => obj({ kind: str, v: positive, id: str, rotationId: str }, { ...DUE, attempt: natural, lastAt: millis }) },
+    'intro-ack': { v: 1, shape: () => obj({ kind: str, v: positive, id: str, act: str }, DUE) },
 };
 /** Is this a duty kind and version this library handles? Unknown ones are kept as they are. */
 export const isKnownDuty = (d) => Object.hasOwn(KNOWN_DUTIES, d.kind) && KNOWN_DUTIES[d.kind].v === d.v;
-const duty = (x, p) => {
-    if (!isObj(x))
-        fail(p, 'object expected');
-    const d = x;
-    str(d.kind, `${p}.kind`);
-    natural(d.v, `${p}.v`);
-    str(d.id, `${p}.id`);
-    if (isKnownDuty(d))
-        KNOWN_DUTIES[d.kind].shape(x, p);
+const dutyOf = (n) => {
+    const shapes = Object.fromEntries(Object.entries(KNOWN_DUTIES).map(([k, d]) => [k, d.shape(n)]));
+    return (x, p) => {
+        if (!isObj(x))
+            fail(p, 'object expected');
+        const d = x;
+        str(d.kind, `${p}.kind`);
+        natural(d.v, `${p}.v`);
+        str(d.id, `${p}.id`);
+        if (isKnownDuty(d))
+            shapes[d.kind](x, p);
+    };
 };
 const EVENT_FIELDS = {
     'contact.added': [{ contactId: str }],
@@ -789,7 +802,7 @@ const codecShape = (n) => obj({
     profile: obj({ body: json, revision: dec }),
     effects: rec(obj({ ack: nullable(storedAck), expiresAt: millis })),
     outbox: rec(outboxItemOf(n)),
-    duties: keyed(duty, 'id'),
+    duties: keyed(dutyOf(n), 'id'),
     rotations: keyed(obj({
         id: str, from: dec, to: dec, step: lit('register', 'log', 'duties'), startedAt: millis,
         entry: json, overHead: logHead, awaitHead: rec(nullable(str)),
@@ -871,6 +884,7 @@ const codec12 = codecShape(12);
 const codec13 = codecShape(13);
 const codec14 = codecShape(14);
 const codec15 = codecShape(15);
+const codec16 = codecShape(16);
 /** codec 10 on: no act names an adopted item among the documents it issued.
  *  An act's documents are handed out again when the act is repeated; an
  *  adopted one was issued by no act of this holder. */
@@ -937,6 +951,7 @@ export const VALIDATORS = Object.freeze({
     13: (raw) => { codec13(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 13); },
     14: (raw) => { codec14(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 14); },
     15: (raw) => { codec15(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 15); },
+    16: (raw) => { codec16(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 16); },
 });
 // ── the codec ──────────────────────────────────────────────────────────
 /** Canonical JSON text of a JSON-pure value, or not-json. */
