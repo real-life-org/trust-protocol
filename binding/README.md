@@ -1063,10 +1063,14 @@ The run shows this for two sweep periods; the rest comes from the source.
 
 Each judged statement rests on preconditions that are themselves judged
 (`judgeHeld`). The registration and the provisions before the probe must
-pass G2's rule, and the recorded facts must be shown: a sweep that
-dropped handles after the preparations, a restart (docker's stop and
-start succeeded, the container has a new start time, the gateway said it
-was up), and the times waited. If one is missing, the statement is open.
+pass G2's rule, and the recorded facts must be shown:
+- a sweep that dropped handles after the tested registrations had aged
+  past the known TTL; earlier drops, for instance of another run's
+  handles, do not count, and an unknown TTL means no sweep;
+- a restart: docker's stop and start succeeded, both start times are
+  known and differ, and the gateway said it was up. A gateway whose
+  environment cannot be read gets no restart, and its statement is open;
+- the times waited. If one is missing, the statement is open.
 A handle not held is read as `taskFailed` with the message "unknown
 handle"; a rate limit also gives `taskFailed`, so the code alone is not
 enough.

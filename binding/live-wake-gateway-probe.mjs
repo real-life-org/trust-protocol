@@ -350,6 +350,11 @@ async function restartGateway(c, signal, { stopped = false } = {}) {
   const startedBefore = startedAt();
   const at = Date.now();
   const kill = stopped ? null : dk("kill", "-s", signal, GW.container).status;
+  if (kill !== null && kill !== 0) { // not stopped: no blocking wait, no start, no restart shown
+    const fact = { name: `a restart (${signal})`, ...k.restartEvidence({ kill, start: null, startedBefore, startedAfter: startedBefore, up: false }) };
+    c.note(`gateway not stopped by ${signal}: ${fact.why}`);
+    return { fact, at };
+  }
   const code = dk("wait", GW.container).stdout.trim();
   const start = dk("start", GW.container).status;
   const up = await k.waitFor(async () => { const r = await k.readLog(GW.container, new Date(at).toISOString(), docker); return r.ok && r.lines.some((l) => l.text.includes("vti-push-gateway up")); }, WAIT, "the gateway up again");
@@ -376,13 +381,18 @@ await kase("life.sweep", `three handles registered together: never provisioned, 
   const ctl = controller(c);
   const t0 = Date.now();
   const [h0, he, hp] = [await ctl.register(), await ctl.register(), await ctl.register()];
+  const registeredAt = Date.now(); // the three are older than the TTL from registeredAt + TTL on
   const pe1 = await ctl.provision(he, [MG.did]);
   const pe2 = await ctl.provision(he, []);
   const pp = await ctl.provision(hp, [MG.did]);
   const prepared = Date.now();
-  const swept = await k.waitFor(async () => { const ev = k.logEvents(await k.readLog(GW.container, new Date(t0).toISOString(), docker), t0); return ev.ok && ev.sweeps.length ? ev.sweeps : null; }, (GWSET.ttl + 130) * 1000, "a sweep that drops handles");
-  c.note(swept.seen ? `sweeps after the registrations: ${swept.value.map((x) => `+${Math.round((x.at - t0) / 1000)} s dropped ${x.dropped}`).join(", ")}` : swept.note);
-  const sweep = { name: "a sweep after the preparations", ...k.sweepEvidence(k.logEvents(await k.readLog(GW.container, new Date(t0).toISOString(), docker), t0), prepared, Date.now()) };
+  // the sweep that counts: one that dropped handles after these registrations aged past the TTL
+  // (an earlier drop, of another run's handles, is not it); with an unknown TTL there is none
+  const read = async () => k.qualifyingSweep(k.logEvents(await k.readLog(GW.container, new Date(t0).toISOString(), docker), t0), registeredAt, GWSET.ttl);
+  const swept = GWSET.ttl ? await k.waitFor(async () => { const q = await read(); return q.ok ? q : null; }, (GWSET.ttl + 130) * 1000, "a sweep after the registrations aged past the TTL") : { seen: false, note: "the TTL is unknown" };
+  const sweptAt = swept.value?.at;
+  c.note(swept.seen ? `the qualifying sweep: +${Math.round((sweptAt - t0) / 1000)} s after the registrations began` : swept.note);
+  const sweep = { name: "a sweep after the registrations aged past the TTL, after the preparations", ok: swept.seen && sweptAt >= prepared, why: swept.seen ? "it came before the preparations ended" : swept.note };
   await probe(c, ctl, B1_S[0], h0, [], false, { facts: [sweep] });
   await probe(c, ctl, B1_S[1], he, [], false, { before: [pe1, pe2], facts: [sweep] });
   await probe(c, ctl, B1_S[2], hp, [MG.did], true, { before: [pp], facts: [sweep] });
@@ -390,7 +400,6 @@ await kase("life.sweep", `three handles registered together: never provisioned, 
   const B = await wakeableAt(c, GW.did, h0);
   c.note(`MG's wake record for B, set to the swept handle: ${(await k.wakeRecord(MG.redis, B.id.did, docker)).state}`);
   await ringAndNext(c, B, () => askCounted(c, B, 'gateway_wake_total{outcome="unknown_handle"}', "the gateway counting a wake for a handle it does not hold"), "the gateway counting the ring for the swept handle as unknown");
-  const sweptAt = swept.value?.at(-1)?.at;
   if (sweptAt) await sleep(Math.max(0, 61000 - (Date.now() - sweptAt)));
   const later = { name: "61 s after the sweep", ok: Boolean(sweptAt) && Date.now() - sweptAt >= 61000, why: sweptAt ? "too early" : "no sweep seen" };
   await probe(c, ctl, B1_S[3], hp, [MG.did], true, { before: [pp], facts: [sweep, later] });
@@ -398,7 +407,8 @@ await kase("life.sweep", `three handles registered together: never provisioned, 
 
 const B3_NO = GONE("B3 a provisioned handle after a clean restart without a store");
 const B3_ST = [HOLDS("B3 a provisioned handle after a clean restart (SIGINT) with the store"), HOLDS("B3 a provisioned handle written 2 s before a crash (SIGKILL), with the store")];
-if (!GWSET.store) await kase("restart.nostore", "a handle set at MG; the gateway restarted cleanly without a store; MG rings it", [B3_NO], async (c) => {
+if (!GWSET.readable) await kase("restart.unknown", "the gateway's store mode could not be read: no restart", [B3_NO], async () => { throw new Error(`the gateway's environment is not readable: ${gwInspect.stderr?.trim().slice(0, 100)}`); });
+else if (!GWSET.store) await kase("restart.nostore", "a handle set at MG; the gateway restarted cleanly without a store; MG rings it", [B3_NO], async (c) => {
   const ctl = controller(c);
   const h = await ctl.register();
   const p = await ctl.provision(h, [MG.did]);

@@ -362,9 +362,10 @@ export function relaySettings(env) {
 }
 /** The gateway's store file and sweep TTL from its container's environment (TTL default 3600). */
 export function gatewaySettings(env) {
-  if (!Array.isArray(env)) return { store: null, ttl: null };
+  if (!Array.isArray(env)) return { readable: false, store: null, ttl: null };
   const v = (n) => env.find((e) => e.startsWith(`${n}=`))?.slice(n.length + 1);
-  return { store: v("GATEWAY_STORE_FILE") ?? null, ttl: Number(v("GATEWAY_UNPROVISIONED_TTL_SECS") ?? 3600) };
+  const ttl = Number(v("GATEWAY_UNPROVISIONED_TTL_SECS") ?? 3600);
+  return { readable: true, store: v("GATEWAY_STORE_FILE") ?? null, ttl: Number.isInteger(ttl) && ttl > 0 ? ttl : null };
 }
 /** The gateway's sweeps (how many handles each dropped) and snapshot loads (how many handles) in a
  *  log read (readLog), at or after `since` (ms); a failed read is passed on, never no events. */
@@ -385,15 +386,18 @@ export function restartEvidence({ kill, start, startedBefore, startedAfter, up }
   const why = [];
   if (kill !== null && kill !== 0) why.push(`docker kill exited ${kill}`);
   if (start !== 0) why.push(`docker start exited ${start}`);
-  if (!startedAfter || startedAfter === startedBefore) why.push("the container has no new start time");
+  if (!startedBefore || !startedAfter || startedAfter === startedBefore) why.push("the container has no new start time (both start times needed)");
   if (!up) why.push("the gateway was not seen up again");
   return { ok: why.length === 0, why: why.join("; ") };
 }
-/** Whether the gateway's log shows a sweep that dropped handles between `from` and `to` (ms). */
-export function sweepEvidence(ev, from, to) {
+/** The first sweep that can concern registrations made by `registeredAt` (ms): one that dropped
+ *  handles at or after `registeredAt + ttl` seconds. Earlier drops (another run's handles) are not
+ *  it; an unknown TTL or an unreadable log is no sweep. */
+export function qualifyingSweep(ev, registeredAt, ttl) {
   if (!ev.ok) return { ok: false, why: `the gateway's log could not be read: ${ev.why}` };
-  const s = ev.sweeps.filter((x) => x.at >= from && x.at <= to && x.dropped > 0);
-  return s.length ? { ok: true, why: "" } : { ok: false, why: "no sweep that dropped handles in the window" };
+  if (!Number.isFinite(ttl) || !Number.isFinite(registeredAt)) return { ok: false, why: "the TTL or the registration time is unknown" };
+  const s = ev.sweeps.find((x) => x.at >= registeredAt + ttl * 1000 && x.dropped > 0);
+  return s ? { ok: true, at: s.at, why: "" } : { ok: false, why: "no sweep that dropped handles after the registrations aged past the TTL" };
 }
 /** An account's wake record from HEXISTS (a number, or a failed reading) and HGET of WAKE_HANDLES. */
 export function wakeRecordOf(exists, text) {

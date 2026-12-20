@@ -5,9 +5,10 @@ import assert from "node:assert/strict";
 import { gatewaySettings, logEvents, delta } from "../wake-kit.mjs";
 
 test("gatewaySettings: the store file and the sweep TTL the gateway was started with; defaults when unset", () => {
-  assert.deepEqual(gatewaySettings(["GATEWAY_STORE_FILE=/var/lib/gateway/s.json", "GATEWAY_UNPROVISIONED_TTL_SECS=60"]), { store: "/var/lib/gateway/s.json", ttl: 60 });
-  assert.deepEqual(gatewaySettings(["A=1"]), { store: null, ttl: 3600 });
-  assert.deepEqual(gatewaySettings(null), { store: null, ttl: null });
+  assert.deepEqual(gatewaySettings(["GATEWAY_STORE_FILE=/var/lib/gateway/s.json", "GATEWAY_UNPROVISIONED_TTL_SECS=60"]), { readable: true, store: "/var/lib/gateway/s.json", ttl: 60 });
+  assert.deepEqual(gatewaySettings(["A=1"]), { readable: true, store: null, ttl: 3600 });
+  assert.deepEqual(gatewaySettings(["GATEWAY_UNPROVISIONED_TTL_SECS=x"]), { readable: true, store: null, ttl: null });
+  assert.deepEqual(gatewaySettings(null), { readable: false, store: null, ttl: null });
 });
 
 test("logEvents: the sweeps (with how many were dropped) and snapshot loads after a time; a failed read is no events", () => {
@@ -27,7 +28,7 @@ test("delta: a counter that went down (the process restarted) is no difference, 
 });
 
 // ── preconditions are evidence, not assumptions (astra 19) ─────────────────────────────────────
-import { restartEvidence, sweepEvidence, newDidKey, newPeer2, Party, T } from "../wake-kit.mjs";
+import { restartEvidence, newDidKey, newPeer2, Party, T } from "../wake-kit.mjs";
 import { judgeHeld } from "../wake-judge.mjs";
 import { checkAnswer } from "../wake-check.mjs";
 
@@ -38,14 +39,6 @@ test("restartEvidence: a restart is shown by the docker commands succeeding, a n
     assert.equal(restartEvidence({ ...good, ...bad }).ok, false, what);
   }
   assert.equal(restartEvidence({ ...good, kill: null }).ok, true, "already stopped: no kill");
-});
-
-test("sweepEvidence: a sweep that dropped handles inside the window; a sweep outside it, none, or an unreadable log is no evidence", () => {
-  const ev = (sweeps) => ({ ok: true, sweeps, loads: [] });
-  assert.equal(sweepEvidence(ev([{ at: 150, dropped: 2 }]), 100, 200).ok, true);
-  assert.equal(sweepEvidence(ev([{ at: 50, dropped: 2 }]), 100, 200).ok, false);
-  assert.equal(sweepEvidence(ev([]), 100, 200).ok, false);
-  assert.equal(sweepEvidence({ ok: false, why: "x" }, 100, 200).ok, false);
 });
 
 const GWD = newPeer2([{ kind: "didcomm-service", address: "did:peer:2.med" }], { edSecret: new Uint8Array(32).fill(50), xSecret: new Uint8Array(32).fill(51) }).did;
@@ -79,4 +72,22 @@ test("judgeHeld: the probe is judged only on its preconditions: each provision b
 test("judgeHeld: a missing precondition comes first: no restart shown and a contradicting probe is open, not fail", async () => {
   const v = await held({ facts: [{ name: "a restart (SIGINT)", ok: false, why: "docker kill exited 1" }], probeAnswer: (d) => ans(d, { handle: "h", policy: { allowedTriggers: [] } }) });
   assert.equal(v.status, "open", v.lines.join(" | "));
+});
+
+// ── loop review of c103917: facts that are incomplete are no facts ─────────────────────────────
+import { qualifyingSweep } from "../wake-kit.mjs";
+test("qualifyingSweep: only a sweep after the registrations have aged past the TTL counts; an earlier, unrelated drop is ignored", () => {
+  const ev = (sweeps) => ({ ok: true, sweeps, loads: [] });
+  const early = { at: 10_000, dropped: 1 }, late = { at: 120_000, dropped: 2 };
+  assert.deepEqual(qualifyingSweep(ev([early, late]), 1_000, 60), { ok: true, at: 120_000, why: "" });
+  assert.equal(qualifyingSweep(ev([early]), 1_000, 60).ok, false, "the early drop alone");
+  assert.equal(qualifyingSweep(ev([late]), 1_000, null).ok, false, "the TTL unknown");
+  assert.equal(qualifyingSweep({ ok: false, why: "x" }, 1_000, 60).ok, false, "the log unreadable");
+});
+test("restartEvidence: without the start time before, no change is shown", () => {
+  assert.equal(restartEvidence({ kill: 0, start: 0, startedBefore: undefined, startedAfter: "t2", up: true }).ok, false);
+});
+test("gatewaySettings: an environment that could not be read is unknown, not a gateway without a store", () => {
+  assert.equal(gatewaySettings(null).readable, false);
+  assert.equal(gatewaySettings(["A=1"]).readable, true);
 });
