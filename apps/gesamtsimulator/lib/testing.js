@@ -13,6 +13,9 @@ export { loginStoreContract } from './login/store-contract.js';
 // experimental: the record store's reference in memory and its suite
 export { InMemoryRecordStore } from './record-store-memory.js';
 export { recordStoreContract } from './record-store-contract.js';
+// experimental, test stocks only: holders and engines over the rows test format in an InMemoryRecordStore the
+// factory creates itself (rows-testing.ts); createHolder and createEngine refuse a record store
+export { rowsStock, createRowsHolder, createRowsEngine } from './rows-testing.js';
 export { emptyState } from './state.js';
 export { stateBuilder, emptyTuple } from './state-builder.js';
 export { freezeDeep } from './util-freeze.js';
