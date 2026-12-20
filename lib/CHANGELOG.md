@@ -12,6 +12,10 @@
   The rules take a register with a chain that was upgraded; a start that was not upgraded stays refused, and a
   chain head is an end of a chained pair.
 
+- Internal: the engine reads, opens, commits and settles its state through one private seam (`engine-persistence.ts`,
+  not exported) whose only implementation is the store port as before; the store calls are unchanged in number and
+  order, pinned by `test/engine-store-calls.test.mjs`.
+
 - A tuple no longer carries the list of its candidates (trust-protocol#271). The candidates of a tuple are the tuples
   that led the holder's relationships when it was opened; kept as a list in every tuple, and again in the
   recognition register, the stored state grew with the square of the number of contacts. They now follow from the
