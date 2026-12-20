@@ -364,8 +364,8 @@ export function relaySettings(env) {
 export function gatewaySettings(env) {
   if (!Array.isArray(env)) return { readable: false, store: null, ttl: null };
   const v = (n) => env.find((e) => e.startsWith(`${n}=`))?.slice(n.length + 1);
-  const ttl = Number(v("GATEWAY_UNPROVISIONED_TTL_SECS") ?? 3600);
-  return { readable: true, store: v("GATEWAY_STORE_FILE") ?? null, ttl: Number.isInteger(ttl) && ttl > 0 ? ttl : null };
+  const raw = v("GATEWAY_UNPROVISIONED_TTL_SECS") ?? "3600";
+  return { readable: true, store: v("GATEWAY_STORE_FILE") ?? null, ttl: /^[1-9][0-9]*$/.test(raw.trim()) ? Number(raw.trim()) : null };
 }
 /** The gateway's sweeps (how many handles each dropped) and snapshot loads (how many handles) in a
  *  log read (readLog), at or after `since` (ms); a failed read is passed on, never no events. */
@@ -379,12 +379,25 @@ export function logEvents(read, since) {
     loads: after.filter((l) => l.text.includes("gateway store loaded from snapshot")).map((l) => ({ at: l.at, handles: num(l.text, "handles") })),
   };
 }
-/** Whether a gateway restart happened, from what the probe recorded: the stop (`kill`, its exit
- *  status, or null when the container was already stopped) and the start succeeded, the container
- *  has a new start time, and the gateway said it was up again. */
-export function restartEvidence({ kill, start, startedBefore, startedAfter, up }) {
+/** The one checked stop of a container: `run(args)` runs a docker command and gives
+ *  { status, stdout } (spawnSync). The kill must exit 0 before anything waits; then the wait must
+ *  exit 0 with the container's exit code, and the container must report it is not running. */
+export function stopGateway(run, container, signal) {
+  const kill = run(["kill", "-s", signal, container]);
+  if (kill.status !== 0) return { ok: false, code: null, why: `docker kill exited ${kill.status}` };
+  const wait = run(["wait", container], { timeout: 30000 });
+  const code = String(wait.stdout ?? "").trim();
+  if (wait.status !== 0 || !/^[0-9]+$/.test(code)) return { ok: false, code: null, why: `docker wait exited ${wait.status}` };
+  const running = String(run(["inspect", "--format", "{{.State.Running}}", container]).stdout ?? "").trim();
+  if (running !== "false") return { ok: false, code, why: `the container is not reported stopped (${running || "no answer"})` };
+  return { ok: true, code, why: "" };
+}
+/** Whether a gateway restart happened, from what the probe recorded: a checked stop (stopGateway,
+ *  or the record of the earlier checked stop), the start succeeded, the container has a new start
+ *  time (both known), and the gateway said it was up again. */
+export function restartEvidence({ stop, start, startedBefore, startedAfter, up }) {
   const why = [];
-  if (kill !== null && kill !== 0) why.push(`docker kill exited ${kill}`);
+  if (!stop?.ok) why.push(`no checked stop: ${stop?.why ?? "none on record"}`);
   if (start !== 0) why.push(`docker start exited ${start}`);
   if (!startedBefore || !startedAfter || startedAfter === startedBefore) why.push("the container has no new start time (both start times needed)");
   if (!up) why.push("the gateway was not seen up again");

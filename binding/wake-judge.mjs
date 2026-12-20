@@ -332,6 +332,17 @@ export const judgeSetIssued = judge(setIssued);
 export const judgeAnswer = judge(answerFor);
 export const judgeNotAllowed = judge(notAllowed);
 export const judgeHeld = judge(held);
+/** For an observation: the label of the first `wants` entry ([label, want]) whose expectation G2's
+ *  rule shows for the answer to `request`; otherwise "not measured" with the reasons. */
+export const classifyAnswer = judge(async ({ logs, http, request, gatewayDid, wants }) => {
+  const why = [];
+  for (const [label, want] of wants) {
+    const v = (await exchange({ logs, http, request, want, gatewayDid })).v;
+    if (v.status === "pass") return label;
+    why.push(`${label}: ${v.lines.join("; ")}`);
+  }
+  return `not measured (${why.join(" | ").slice(0, 300)})`;
+});
 
 /**
  * A case's statements, settled. `announced`: the names the case gave before it began;

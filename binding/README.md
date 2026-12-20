@@ -1024,8 +1024,25 @@ With `-f store.yml`, the handle registry is durable:
   `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/secrets:/out" rltp-test-gateway:a29632a store-keygen /out/gateway-store.key`.
 - The identity stays the same.
 
-The probe reads both settings from the gateway's environment. It runs
-`restart.nostore` without a store and `restart.store` with one.
+Before the first start with `store.yml`, create `test-gateway/state/` as
+the user the gateway runs as (`mkdir -p test-gateway/state`). Docker would
+otherwise create the directory as root, and the gateway could not write
+to it.
+
+The probe reads both settings from the gateway's environment; an
+environment that cannot be read is unknown, not a gateway without a
+store. The TTL counts only as a decimal integer. The restart cases stop
+the gateway, and `restart.rollback` rewinds its whole registry. They run
+only when selected by name (`CASES=restart…`), on this disposable local
+gateway, and never in an unfiltered run. They are:
+
+- `restart.nostore`, without a store;
+- `restart.store` and `restart.rollback`, with one.
+
+Every stop goes through one checked operation (`stopGateway`): the kill
+must succeed before anything waits, the wait must end with an exit code,
+and the container must report that it is stopped. Without that, nothing
+is written or started, and the observation is not measured.
 
 Whether the gateway holds a handle is read by an **existence probe**: the
 controller provisions the handle with the list it should hold. A held
@@ -1095,11 +1112,20 @@ Neither profile lets MG notice a lost handle.
 | durable | crash (SIGKILL), 2 s after the provision | held (judged) |
 | durable | crash right after the provision | observed: lost (`taskFailed`). The snapshot is written at most once a second (`GATEWAY_SNAPSHOT_FLUSH_MS`) |
 
-**B3b, counter-flows (`restart.store`, `life.flows`, `life.d3`, observed).**
+The judged statements of B3 show that the handle **exists** after the
+restart, nothing more. The existence probe is itself a provision, so it
+could restore an allowlist that had been lost. Whether an allowlist
+survived is read only in `restart.rollback`, by a wake and before any
+write.
+
+**B3b, counter-flows (`restart.rollback`, `life.flows`, `life.d3`, observed).**
+Each answer named in an observation is read by G2's rule
+(`classifyAnswer`); an answer that is none of the expected ones is "not
+measured".
 
 - **An older snapshot put back:** the gateway loads it without complaint.
   A handle's newer allowlist is gone: C's wake, allowed only in the newer
-  state, is answered `permissionDenied`. A handle registered after the
+  state and sent before any write, is answered `permissionDenied`. A handle registered after the
   snapshot is unknown (`taskFailed`). The store has no protection against
   rollback.
 - **A handle the gateway never issued:** MG accepts it in `wake/set`; the

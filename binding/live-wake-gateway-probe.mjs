@@ -25,7 +25,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import * as k from "./wake-kit.mjs";
-import { judgeEffect, judgeSetIssued, judgeAnswer, judgeNotAllowed, judgeQueueId, judgeHeld, settle, summary } from "./wake-judge.mjs";
+import { judgeEffect, judgeSetIssued, judgeAnswer, judgeNotAllowed, judgeQueueId, judgeHeld, classifyAnswer, settle, summary } from "./wake-judge.mjs";
 import { depositAddressing } from "../lib/dist/adapters/vti-mediator.js";
 import { pack as tspPack, packRouted } from "@openvtc/vti-tsp-js";
 
@@ -63,6 +63,9 @@ const judged = [], observed = { n: 0 }, notRun = [];
  *  stops early (open); its records are printed either way. */
 async function kase(id, title, announced, fn) {
   if (selected && !selected.some((p) => id.startsWith(p))) { notRun.push(id); return; }
+  // restarts and the rollback stop and rewind the gateway: only on an explicit selection
+  // (CASES=restart…) of a disposable gateway, never in an unfiltered run
+  if (id.startsWith("restart.") && !selected?.some((p) => p.startsWith("restart") && id.startsWith(p))) { notRun.push(`${id} (select it explicitly)`); return; }
   const c = { parties: {}, statements: [], notes: [], since: new Date().toISOString() };
   // a party's record is never replaced: a second party under a taken name gets the next free one
   const free = (name) => { let n = name; for (let i = 2; c.parties[n]; i++) n = `${name}${i}`; return n; };
@@ -328,6 +331,8 @@ try { gwEnv = JSON.parse(gwInspect.stdout); } catch { /* reported below */ }
 const GWSET = k.gatewaySettings(gwEnv);
 say(`gateway store: ${GWSET.store ?? "none (in memory)"}; unprovisioned TTL ${GWSET.ttl ?? "unknown"} s`);
 const dk = (...args) => spawnSync(docker[0], [...docker.slice(1), ...args], { encoding: "utf8" });
+/** docker commands for stopGateway: arguments and spawn options (a bounded wait). */
+const run = (args, opts = {}) => spawnSync(docker[0], [...docker.slice(1), ...args], { encoding: "utf8", ...opts });
 /** C, a controller over HTTP, with its own handles: register, provision, and the existence probe
  *  (a provision with the list the handle should hold: unchanged it spends nothing and is answered
  *  with the handle; a handle the gateway does not hold is answered taskFailed). */
@@ -345,21 +350,22 @@ function controller(c, name = "C") {
 /** Stop the gateway with `signal` and start it again; when it is up, what it loaded. */
 /** Stop the gateway with `signal` (or not, when it is already stopped) and start it again. Returns
  *  the restart as a recorded fact (restartEvidence) and the time of the stop. */
-async function restartGateway(c, signal, { stopped = false } = {}) {
+async function restartGateway(c, signal, { stop: earlier, startedBefore: before } = {}) {
   const startedAt = () => dk("inspect", "--format", "{{.State.StartedAt}}", GW.container).stdout.trim() || undefined;
-  const startedBefore = startedAt();
+  const startedBefore = before ?? startedAt();
   const at = Date.now();
-  const kill = stopped ? null : dk("kill", "-s", signal, GW.container).status;
-  if (kill !== null && kill !== 0) { // not stopped: no blocking wait, no start, no restart shown
-    const fact = { name: `a restart (${signal})`, ...k.restartEvidence({ kill, start: null, startedBefore, startedAfter: startedBefore, up: false }) };
+  // the one checked stop, or the record of the checked stop made before (the rollback)
+  const stop = earlier ?? k.stopGateway(run, GW.container, signal);
+  if (!stop.ok) { // not shown stopped: nothing started, no restart shown
+    const fact = { name: `a restart (${signal})`, ...k.restartEvidence({ stop, start: null, startedBefore, startedAfter: startedBefore, up: false }) };
     c.note(`gateway not stopped by ${signal}: ${fact.why}`);
     return { fact, at };
   }
-  const code = dk("wait", GW.container).stdout.trim();
+  const code = stop.code;
   const start = dk("start", GW.container).status;
   const up = await k.waitFor(async () => { const r = await k.readLog(GW.container, new Date(at).toISOString(), docker); return r.ok && r.lines.some((l) => l.text.includes("vti-push-gateway up")); }, WAIT, "the gateway up again");
   const ev = k.logEvents(await k.readLog(GW.container, new Date(at).toISOString(), docker), at);
-  const fact = { name: `a restart (${signal})`, ...k.restartEvidence({ kill, start, startedBefore, startedAfter: startedAt(), up: up.seen }) };
+  const fact = { name: `a restart (${signal})`, ...k.restartEvidence({ stop, start, startedBefore, startedAfter: startedAt(), up: up.seen }) };
   c.note(`gateway stopped by ${signal} (exit ${code || "unknown"}), started: ${up.seen ? "up" : up.note}; restart shown: ${fact.ok || fact.why}; ${ev.ok ? (ev.loads.length ? `loaded ${ev.loads.map((l) => l.handles).join(", ")} handles from its snapshot` : "no snapshot loaded") : `log not readable: ${ev.why}`}`);
   await sleep(QUIET); // its mediator listener logs in after "up"; the ring waits in its queue meanwhile
   return { fact, at };
@@ -405,6 +411,9 @@ await kase("life.sweep", `three handles registered together: never provisioned, 
   await probe(c, ctl, B1_S[3], hp, [MG.did], true, { before: [pp], facts: [sweep, later] });
 });
 
+const UNKNOWN = { error: "taskFailed", message: "unknown handle" };
+/** An observation's outcome by G2's rule (classifyAnswer), or "not measured". */
+const classify = (ctl, doc, wants) => classifyAnswer({ logs: { [ctl.C.name]: ctl.C.log }, http: ctl.C.name, request: doc, gatewayDid: GW.did, wants });
 const B3_NO = GONE("B3 a provisioned handle after a clean restart without a store");
 const B3_ST = [HOLDS("B3 a provisioned handle after a clean restart (SIGINT) with the store"), HOLDS("B3 a provisioned handle written 2 s before a crash (SIGKILL), with the store")];
 if (!GWSET.readable) await kase("restart.unknown", "the gateway's store mode could not be read: no restart", [B3_NO], async () => { throw new Error(`the gateway's environment is not readable: ${gwInspect.stderr?.trim().slice(0, 100)}`); });
@@ -419,7 +428,7 @@ else if (!GWSET.store) await kase("restart.nostore", "a handle set at MG; the ga
   c.note(`MG's wake record for B after the restart: ${rec.state}${rec.record ? `, the same handle ${rec.record.handle === h}` : ""}`);
   await ringAndNext(c, B, () => askCounted(c, B, 'gateway_wake_total{outcome="unknown_handle"}', "the gateway counting a wake for a handle it does not hold"), "the gateway counting the ring as unknown handle (taskFailed)");
 });
-else await kase("restart.store", "the gateway with its store: clean restart, crash, crash right after a write, and an older snapshot put back", B3_ST, async (c) => {
+else await kase("restart.store", "the gateway with its store: clean restart, crash, crash right after a write", B3_ST, async (c) => {
   const ctl = controller(c);
   const h = await ctl.register();
   const p = await ctl.provision(h, [MG.did]);
@@ -435,20 +444,27 @@ else await kase("restart.store", "the gateway with its store: clean restart, cra
   await ctl.provision(hq, [MG.did]);
   await restartGateway(c, "SIGKILL"); // at once: observed
   const q = await ctl.provision(hq, [MG.did]);
-  c.note(`a handle provisioned just before a crash: the probe was answered ${JSON.parse(c.parties.C.log.filter((e) => e.kind === "http-in").at(-1)?.body ?? "null")?.payload?.code ?? "as held"} (request ${q.id})`);
-  // an older snapshot put back (B3b): h allows MG in it; then h allows C and h2 is registered
+  c.note(`a handle provisioned just before a crash, by G2's rule: ${await classify(ctl, q, [["held", "success"], ["not held (unknown handle)", UNKNOWN]])}`);
+});
+
+if (GWSET.readable && GWSET.store) await kase("restart.rollback", "an older snapshot put back (B3b): the allowlist read by a wake before any write, then one checked stop, the old file, a start", [], async (c) => {
+  const ctl = controller(c);
+  const h = await ctl.register();
+  await ctl.provision(h, [MG.did]);
+  await sleep(2000); // flushed at most once a second
   const file = `${new URL("./test-gateway/state/", import.meta.url).pathname}gateway-store.json`;
   const old = readFileSync(file);
   await ctl.provision(h, [ctl.C.id.did]);
   const h2 = await ctl.register();
-  dk("kill", "-s", "SIGINT", GW.container);
-  dk("wait", GW.container);
+  const startedBefore = dk("inspect", "--format", "{{.State.StartedAt}}", GW.container).stdout.trim() || undefined;
+  const stop = k.stopGateway(run, GW.container, "SIGINT");
+  if (!stop.ok) { c.note(`the older snapshot: not measured, the gateway was not shown stopped (${stop.why}); nothing written, nothing started`); return; }
   writeFileSync(file, old, { mode: 0o600 });
-  await restartGateway(c, "SIGINT", { stopped: true }); // the start brings the old state
-  await ctl.wake(h);
-  c.note(`after the older snapshot: C's wake for h (allowed in the newer state only) was answered ${JSON.parse(c.parties.C.log.filter((e) => e.kind === "http-in").at(-1)?.body ?? "null")?.payload?.code ?? "delivered"}`);
-  await ctl.provision(h2, []);
-  c.note(`the handle registered after the snapshot: the probe was answered ${JSON.parse(c.parties.C.log.filter((e) => e.kind === "http-in").at(-1)?.body ?? "null")?.payload?.code ?? "as held"}`);
+  const r = await restartGateway(c, "SIGINT", { stop, startedBefore });
+  if (!r.fact.ok) { c.note(`the older snapshot: not measured, the restart was not shown (${r.fact.why})`); return; }
+  // the policy read without writing: C's wake is allowed only by the newer allowlist
+  c.note(`C's wake for h after the older snapshot, by G2's rule: ${await classify(ctl, await ctl.wake(h), [["refused permissionDenied (the older allowlist)", { error: "permissionDenied" }], ["delivered (the newer allowlist)", "success"]])}`);
+  c.note(`the handle registered after the snapshot, by G2's rule: ${await classify(ctl, await ctl.provision(h2, []), [["held", "success"], ["not held (unknown handle)", UNKNOWN]])}`);
 });
 
 await kase("life.flows", "counter-flows to E4/E5: an unknown handle set at MG; the allowlist restored without a new set; a late set after the clear", [], async (c) => {
