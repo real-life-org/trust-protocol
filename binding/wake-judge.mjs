@@ -308,9 +308,9 @@ async function notAllowed({ logs, http, provision, request, gatewayDid }) {
  *  before the probe, and every recorded fact (a sweep, a restart, a time) is shown. Then the probe's
  *  answer by G2's rule: held, or taskFailed with the message "unknown handle". Any missing
  *  precondition leaves it open. */
-async function held({ logs, http, probe, holds, before = [], facts = [], gatewayDid }) {
+async function held({ logs, http, probe, holds, want, before = [], facts = [], gatewayDid }) {
   const opens = [];
-  const p = await exchange({ logs, http, request: probe, want: holds ? "success" : { error: "taskFailed", message: "unknown handle" }, gatewayDid });
+  const p = await exchange({ logs, http, request: probe, want: want ?? (holds ? "success" : { error: "taskFailed", message: "unknown handle" }), gatewayDid });
   for (const doc of before) {
     const r = await exchange({ logs, http, request: doc, want: "success", gatewayDid });
     if (r.v.status !== "pass") opens.push(`precondition ${show(doc.type?.split("/spec/")[1])} ${show(doc.id)}: ${r.v.lines.join("; ")}`);

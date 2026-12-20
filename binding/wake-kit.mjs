@@ -403,6 +403,22 @@ export function restartEvidence({ stop, start, startedBefore, startedAfter, up }
   if (!up) why.push("the gateway was not seen up again");
   return { ok: why.length === 0, why: why.join("; ") };
 }
+/** Whether the host file the probe would write is the gateway's store: a mount (docker inspect
+ *  .Mounts) of exactly `hostDir` at the store's directory. Unreadable mounts or no store: no. */
+export function storeMapping(mounts, storePath, hostDir) {
+  if (!Array.isArray(mounts) || typeof storePath !== "string") return { ok: false, why: "no store or its mounts not readable" };
+  const i = storePath.lastIndexOf("/"), dir = storePath.slice(0, i), name = storePath.slice(i + 1);
+  const m = mounts.find((x) => x.Destination === dir);
+  if (!m || m.Source !== hostDir) return { ok: false, why: `the store's directory ${dir} is not mounted from ${hostDir}${m ? ` (from ${m.Source})` : ""}` };
+  return { ok: true, hostFile: `${hostDir}/${name}`, why: "" };
+}
+/** The allowed Web Push hosts the gateway was started with (its default: @default); null when its
+ *  environment could not be read. */
+export function webpushHosts(env) {
+  if (!Array.isArray(env)) return null;
+  const v = env.find((e) => e.startsWith("GATEWAY_WEBPUSH_ALLOWED_HOSTS="))?.slice(30);
+  return (v ?? "@default").split(",").map((h) => h.trim()).filter(Boolean);
+}
 /** The first sweep that can concern registrations made by `registeredAt` (ms): one that dropped
  *  handles at or after `registeredAt + ttl` seconds. Earlier drops (another run's handles) are not
  *  it; an unknown TTL or an unreadable log is no sweep. */

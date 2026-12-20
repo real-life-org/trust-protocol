@@ -23,7 +23,7 @@
 // 127.0.0.1:7039 (MG) for the parties at MG, to 127.0.0.1:8300 (the gateway's POST /trust-tasks)
 // for the controller C, which also logs in at MG as C@MG.
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, realpathSync } from "node:fs";
 import * as k from "./wake-kit.mjs";
 import { judgeEffect, judgeSetIssued, judgeAnswer, judgeNotAllowed, judgeQueueId, judgeHeld, classifyAnswer, settle, summary } from "./wake-judge.mjs";
 import { depositAddressing } from "../lib/dist/adapters/vti-mediator.js";
@@ -447,24 +447,44 @@ else await kase("restart.store", "the gateway with its store: clean restart, cra
   c.note(`a handle provisioned just before a crash, by G2's rule: ${await classify(ctl, q, [["held", "success"], ["not held (unknown handle)", UNKNOWN]])}`);
 });
 
-if (GWSET.readable && GWSET.store) await kase("restart.rollback", "an older snapshot put back (B3b): the allowlist read by a wake before any write, then one checked stop, the old file, a start", [], async (c) => {
+if (GWSET.readable && GWSET.store) await kase("restart.rollback", "an older snapshot put back (B3b), on a disposable gateway: the store's host file shown, one checked stop, the old file, a start, the allowlist read by a wake; then the newer snapshot put back the same way", [], async (c) => {
+  // the file written must be the store the container uses: a mount of exactly this directory
+  let mounts = null;
+  try { mounts = JSON.parse(dk("inspect", "--format", "{{json .Mounts}}", GW.container).stdout); } catch { /* unreadable */ }
+  const map = k.storeMapping(mounts, GWSET.store, realpathSync(new URL("./test-gateway/state/", import.meta.url).pathname));
+  if (!map.ok) { c.note(`the older snapshot: not measured, the host file is not shown to be the gateway's store (${map.why}); nothing written`); return; }
+  const file = map.hostFile;
   const ctl = controller(c);
   const h = await ctl.register();
   await ctl.provision(h, [MG.did]);
   await sleep(2000); // flushed at most once a second
-  const file = `${new URL("./test-gateway/state/", import.meta.url).pathname}gateway-store.json`;
   const old = readFileSync(file);
   await ctl.provision(h, [ctl.C.id.did]);
   const h2 = await ctl.register();
-  const startedBefore = dk("inspect", "--format", "{{.State.StartedAt}}", GW.container).stdout.trim() || undefined;
-  const stop = k.stopGateway(run, GW.container, "SIGINT");
-  if (!stop.ok) { c.note(`the older snapshot: not measured, the gateway was not shown stopped (${stop.why}); nothing written, nothing started`); return; }
-  writeFileSync(file, old, { mode: 0o600 });
-  const r = await restartGateway(c, "SIGINT", { stop, startedBefore });
-  if (!r.fact.ok) { c.note(`the older snapshot: not measured, the restart was not shown (${r.fact.why})`); return; }
+  const startedAt = () => dk("inspect", "--format", "{{.State.StartedAt}}", GW.container).stdout.trim() || undefined;
+  /** One checked stop; then the store as it is (the newer registry, complete after the clean
+   *  stop) is kept, `bytes` written, the gateway started: the kept bytes, or why nothing was written. */
+  const swap = async (bytes, label) => {
+    const startedBefore = startedAt();
+    const stop = k.stopGateway(run, GW.container, "SIGINT");
+    if (!stop.ok) return { ok: false, why: `${label}: the gateway was not shown stopped (${stop.why}); nothing written, nothing started` };
+    const kept = readFileSync(file);
+    writeFileSync(file, bytes, { mode: 0o600 });
+    const r = await restartGateway(c, "SIGINT", { stop, startedBefore });
+    return r.fact.ok ? { ok: true, kept } : { ok: false, kept, why: `${label}: the restart was not shown (${r.fact.why})` };
+  };
+  const back = await swap(old, "the older snapshot");
+  if (!back.ok) {
+    c.note(`${back.why}; not measured`);
+    if (back.kept) c.note(`WARNING: the older snapshot was written; this gateway may hold the older registry: take it down (docker compose down -v)`);
+    return;
+  }
+  const kept = back.kept;
   // the policy read without writing: C's wake is allowed only by the newer allowlist
   c.note(`C's wake for h after the older snapshot, by G2's rule: ${await classify(ctl, await ctl.wake(h), [["refused permissionDenied (the older allowlist)", { error: "permissionDenied" }], ["delivered (the newer allowlist)", "success"]])}`);
   c.note(`the handle registered after the snapshot, by G2's rule: ${await classify(ctl, await ctl.provision(h2, []), [["held", "success"], ["not held (unknown handle)", UNKNOWN]])}`);
+  const restored = await swap(kept, "putting the newer snapshot back");
+  c.note(restored.ok ? "the newer snapshot is put back: checked stop, written, restart shown" : `WARNING: the newer snapshot could NOT be put back (${restored.why}); this gateway now holds the older registry: take it down (docker compose down -v)`);
 });
 
 await kase("life.flows", "counter-flows to E4/E5: an unknown handle set at MG; the allowlist restored without a new set; a late set after the clear", [], async (c) => {

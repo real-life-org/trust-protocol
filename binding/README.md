@@ -1039,6 +1039,16 @@ gateway, and never in an unfiltered run. They are:
 - `restart.nostore`, without a store;
 - `restart.store` and `restart.rollback`, with one.
 
+`restart.rollback` changes the whole registry, not only its own entries.
+Run it only on this disposable gateway, and afterwards
+`docker compose down -v`. Before it writes, it checks that the host file
+is the gateway's store: `docker inspect` must show the store's directory
+mounted from `test-gateway/state/`; otherwise nothing is written. Each
+replacement keeps the store as it was after a checked stop, writes, and
+starts. After the measurement the newer registry is put back the same
+way. If that fails, the probe says so in a warning that asks for
+`down -v`.
+
 Every stop goes through one checked operation (`stopGateway`): the kill
 must succeed before anything waits, the wait must end with an exit code,
 and the container must report that it is stopped. Without that, nothing
