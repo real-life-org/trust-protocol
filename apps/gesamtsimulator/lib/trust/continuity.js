@@ -1147,7 +1147,7 @@ export function continuityParts(bound, limit) {
         keepKeys: continuityKeys,
         tasks: { [CONTINUITY_PROBE_TYPE]: probeTask(bound, limit), [CONTINUITY_MAPPING_TYPE]: mappingTask(bound), [CONTINUITY_MAPPING_2_TYPE]: mapping2Task(bound) },
         duties: { continuity: continuityDuty(bound), [RECOGNITION_DUTY]: recognitionDuty(bound) },
-        acks: { [CONTINUITY_PROBE_TYPE]: probeAck, [CONTINUITY_MAPPING_TYPE]: mappingAck, [CONTINUITY_MAPPING_2_TYPE]: mapping2Ack },
+        acks: { [CONTINUITY_PROBE_TYPE]: probeAck, [CONTINUITY_MAPPING_TYPE]: mappingAck, [CONTINUITY_MAPPING_2_TYPE]: mapping2Ack(bound) },
         failures: { [CONTINUITY_PROBE_TYPE]: probeFailed, [CONTINUITY_MAPPING_TYPE]: mappingFailed, [CONTINUITY_MAPPING_2_TYPE]: mapping2Failed },
     };
 }
