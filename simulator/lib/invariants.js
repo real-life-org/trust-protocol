@@ -196,7 +196,7 @@ import { jcs } from './core.js';
 import { ackAlive, ackFactKey, uncheckedVersionOf } from './own/holder.js';
 import { OWN_LOG_VERSIONS } from './own-log/record.js';
 import { adoptedStands, triasOf } from './state.js';
-import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, tuplesOf as pairTuples } from './trust/recognition.js';
+import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, relationships, tuplesOf as pairTuples } from './trust/recognition.js';
 import { RECOGNITION_DUTY, nextHandOver, termsFor } from './trust/recognition-wire.js';
 import { ADMISSION_BOUND, candidatesOf, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js';
 import { recognitionOf } from './trust/recognition-holder.js';
@@ -653,6 +653,14 @@ function recognitionViolations(v, state) {
     for (const h of f.chainHeads)
         if (!Object.keys(f.chained).some((p) => pairTuples(p).includes(h)))
             say(`${h} is named a chain head and is the end of no chained pair`);
+    // and every chain has its head: the tuples the chained pairs join, chain by chain, name exactly one
+    for (const g of relationships(f.tuples, Object.keys(f.chained))) {
+        if (g.length < 2)
+            continue;
+        const named = g.filter((t) => f.chainHeads.includes(t));
+        if (named.length !== 1)
+            say(`the chain ${jcs(g)} names ${named.length} heads`);
+    }
     if (rec.register.old)
         say('the register is a start carried over that was not upgraded');
     // the names the register holds are those of a probe the tuple keeps: no probe kept, no names (they go with it

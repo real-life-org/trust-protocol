@@ -122,7 +122,7 @@ function withAnchors (rec: Readonly<RecognitionState>, found: Readonly<Record<st
  * (it adds what an `Applied` names and refuses a duty that stands).
  */
 export interface Projected { state: HolderState, events: EventDraft[], renames: IdentityRename[], opened: Duty[] }
-export function projected (state: Readonly<HolderState>, bound: bigint): Projected {
+export function projected (state: Readonly<HolderState>, bound: bigint, opts: { unites?: boolean } = {}): Projected {
   const rec = recognitionOf(state)
   if (rec === null) return { state: state as HolderState, events: [], renames: [], opened: [] }
   const f = rec.register.facts
@@ -143,6 +143,9 @@ export function projected (state: Readonly<HolderState>, bound: bigint): Project
       const owners = [...new Set(g.map((t) => tuplesByLabel(next).get(t)?.rel.id))]
       if (owners.some((id) => id === undefined)) throw new Error('recognition: the register holds a tuple no relationship holds')
       if (owners.length < 2) break
+      // a step that must not unite (an acknowledgement proves a pair, it joins no relationships) fails here,
+      // before anything is united, whoever's entries stand behind the two
+      if (opts.unites === false) throw new Error('recognition: a step that unites nothing found two relationships of one group')
       const [into, from] = owners.map((id) => next.relationships[id!]!).sort(earlier) as [Relationship, Relationship]
       // unite takes the active head of one of the two; where the rule's head is neither, the one that stays leads
       // for the moment and the head moves below
@@ -455,8 +458,7 @@ export function mapping2Ack (bound: bigint): AckHandler {
     const rec = recognitionOf(state)
     if (rec === null) return { state: state as HolderState }
     const out = writtenWithoutKeys(state, rec, { kind: 'delivered', doc: ref }, when, termsFor(state, rec.anchors))
-    const p = projected(out.state, bound)
-    if (p.renames.length) throw new Error('recognition: an acknowledgement united relationships')
+    const p = projected(out.state, bound, { unites: false })
     return { state: withDuty(p.state, when), events: p.events }
   }
 }

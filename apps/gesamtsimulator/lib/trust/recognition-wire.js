@@ -112,7 +112,7 @@ function withAnchors(rec, found) {
     }
     return anchors;
 }
-export function projected(state, bound) {
+export function projected(state, bound, opts = {}) {
     const rec = recognitionOf(state);
     if (rec === null)
         return { state: state, events: [], renames: [], opened: [] };
@@ -141,6 +141,10 @@ export function projected(state, bound) {
                 throw new Error('recognition: the register holds a tuple no relationship holds');
             if (owners.length < 2)
                 break;
+            // a step that must not unite (an acknowledgement proves a pair, it joins no relationships) fails here,
+            // before anything is united, whoever's entries stand behind the two
+            if (opts.unites === false)
+                throw new Error('recognition: a step that unites nothing found two relationships of one group');
             const [into, from] = owners.map((id) => next.relationships[id]).sort(earlier);
             // unite takes the active head of one of the two; where the rule's head is neither, the one that stays leads
             // for the moment and the head moves below
@@ -467,9 +471,7 @@ export function mapping2Ack(bound) {
         if (rec === null)
             return { state: state };
         const out = writtenWithoutKeys(state, rec, { kind: 'delivered', doc: ref }, when, termsFor(state, rec.anchors));
-        const p = projected(out.state, bound);
-        if (p.renames.length)
-            throw new Error('recognition: an acknowledgement united relationships');
+        const p = projected(out.state, bound, { unites: false });
         return { state: withDuty(p.state, when), events: p.events };
     };
 }
