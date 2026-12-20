@@ -274,6 +274,8 @@ const answer = (r) => (!r.ok ? `no measurement: the request failed (status ${r.s
  *  released. What depends on a release is measured only then. Without that answer the probe does not know
  *  whether the mediator released (the answer may be lost), and says "not confirmed", never "not released". */
 const did = (r, id) => r.ok && r.released.includes(id);
+/** what an answer to a release says of one id: named as released, named as failed (with the code), or neither */
+const forId = (r, id) => (!r.ok ? `no answer read (status ${r.status}: ${r.why})` : r.released.includes(id) ? "named as released" : r.failed.some((x) => x.id === id) ? `named as failed (${r.failed.find((x) => x.id === id).err})` : "named in neither list: not confirmed");
 const undone = (what, r) => `no measurement of ${what}: the release it rests on was not confirmed (${answer(r)})`;
 /** Asks over HTTP, nothing released, until a fetch holds every one of `docs`, within a window of WAIT_MS from
  *  the first request on (observe.mjs: seen, missing, late, undetermined; an answer that comes back after the
@@ -390,10 +392,10 @@ if (process.env.PHASE !== undefined || process.env.TOKEN === "1" || process.env.
           const out = afterBreak({ cut: r.cut === true, answered: answered(r, id) }, presence);
           if (r.cut) { broken++; tally[out] = (tally[out] ?? 0) + 1; } else answeredBefore++;
           let line = `set ${cut} ms: ${out}`;
-          if (name === "a /delete" && r.cut) line += `; the /delete of this id repeated: ${answer(await A.release([id]))}`;
+          if (name === "a /delete" && r.cut) line += `; the /delete repeated, this id: ${forId(await A.release([id]), id)}`;
           lines.push(line);
         }
-        note(10, `${name} with a break set after ${cuts.join(", ")} ms, each in an inbox of its own with the one document, the inbox fetched again 300 ms later: ${broken} request(s) were broken off (${Object.entries(tally).map(([k, n]) => `${n}× ${k.replace("broken off, ", "")}`).join("; ") || "none"}); ${answeredBefore} were answered before the break and are not counted; ${noTrial} gave no trial`);
+        note(10, `${name} with a break set after ${cuts.join(", ")} ms, each in an inbox of its own with the one document; where a trial ran, its inbox was fetched again 300 ms later: ${broken} request(s) were broken off (${Object.entries(tally).map(([k, n]) => `${n}× ${k.replace("broken off, ", "")}`).join("; ") || "none"}); ${answeredBefore} were answered before the break and are not counted; ${noTrial} gave no trial`);
         for (const l of lines) say(`    ${l}`);
       }
     } else {

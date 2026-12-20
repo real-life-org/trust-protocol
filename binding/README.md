@@ -317,13 +317,15 @@ devices that share a DID change places faster.
     request, 14 per kind and run, each in a fresh inbox that holds the one
     document, and fetches the inbox again 300 ms later. Only requests
     that ended by the probe's own break count; those answered before it
-    do not. Of 20 `/delete` requests broken off, the id was not in the
-    later fetch after 10, and a `/delete` of it repeated then named it as
-    failed (`not_found`, all 10); after the other 10 the id was in the
-    later fetch, and the repeated `/delete` released it (all 10). Of 11
-    `/fetch` requests under `Optimistic` broken off, the id was not in the
-    later fetch after 2, and the device had read no answer. Of 10 under
-    `DoNotDelete` broken off, the id was in the later fetch after all 10.
+    do not. Of 22 `/delete` requests broken off, the id was not in the
+    later fetch after 14, and a `/delete` repeated then named that id as
+    failed (`not_found`, all 14); after the other 8 the id was in the
+    later fetch, and the repeated `/delete` named it as released (all 8).
+    Of 10 `/fetch` requests under `Optimistic` broken off, the id was in
+    the later fetch after all 10; in an earlier set of three runs it was
+    missing after 2 of 11, and the device had read no complete answer.
+    Of 10 under `DoNotDelete` broken off, the id was in the later fetch
+    after all 10.
   - The mediator killed between a fetch and its release (`PHASE=leave`,
     `docker kill`, `docker compose start`, `PHASE=return`, one run each):
     with the mediator alone killed, both documents were there afterwards
@@ -339,8 +341,10 @@ devices that share a DID change places faster.
   is written (under `Optimistic` a device that ends in between has
   nothing to ask for again, unless another copy exists); a release may be
   repeated, the answer does not tell a repeated one from an unknown id,
-  and a release that got no answer was carried out in half of the trials
-  above, so the device repeats it and takes either answer;
+  and after 14 of the 22 releases broken off above the id was missing
+  from the trial's own inbox (read here as: the release was carried out,
+  which the probe does not observe directly), so a device that read no
+  complete answer repeats the release and takes either answer;
   and at a shared address a release by one session ends the document for
   the other, so which device may release is a rule the devices keep.
 
