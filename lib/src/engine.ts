@@ -1941,16 +1941,20 @@ class HolderEngine implements Engine {
         if (drafts.length) due(dueAt(when, p.backoff(1)))
         // 3 — acks still unsent (a restart between the receive commit and the
         // send, or no report yet): re-offered byte-identical on the retry
-        // policy, by effect digest; at the horizon marked sent by it
+        // policy, by effect digest; at the horizon marked sent by it. The
+        // cache is copied at the first assignment, and an assignment always
+        // changes its entry (sent turns true; attempt grows, a positive safe
+        // integer by the codec), so the copy is the change: held and future
+        // acks alone leave the cache untouched, at no cost in its size
         const release: Outbound[] = []
         let effects: HolderState['effects'] | null = null
         for (const d of Object.keys(cur.effects).sort()) {
           const a = cur.effects[d].ack
           if (!a || a.sent) continue
           const expiry = Math.min(a.at + p.horizonMs, Number.MAX_SAFE_INTEGER)
-          effects ??= { ...cur.effects }
           if (when >= expiry) {
             const { nextAttemptAt: _, held: _h, ...rest } = a
+            effects ??= { ...cur.effects }
             effects[d] = { ...cur.effects[d], ack: { ...rest, sent: true, sentBy: 'horizon' } }
             continue
           }
@@ -1960,11 +1964,12 @@ class HolderEngine implements Engine {
           if (a.nextAttemptAt !== undefined && a.nextAttemptAt > when) { due(a.nextAttemptAt); continue }
           const attempt = a.attempt + 1
           const nextAttemptAt = dueAt(when, p.backoff(attempt))
+          effects ??= { ...cur.effects }
           effects[d] = { ...cur.effects[d], ack: { ...a, attempt, nextAttemptAt } }
           release.push(ackOutbound(a, attempt))
           due(nextAttemptAt)
         }
-        if (effects && jcs(effects) !== jcs(cur.effects)) cur = { ...cur, effects }
+        if (effects) cur = { ...cur, effects }
         // the expiry work tick does (the timer contract, the header)
         const ex = expiryAfter(cur, when)
         if (ex !== undefined) due(ex)
