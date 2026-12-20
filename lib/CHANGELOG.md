@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Internal: the recognition register is tested against the published library (trust-protocol#271, step 4b-3c
+  c-3; `test/recognition-versions.test.mjs`, the dev dependency `rltp-0-51`: 0.51.0 as npm serves it). The nine
+  scenarios of the earlier rule end the same whether 0.51.0 or this library without the register runs either
+  side; a holder written by 0.51.0 is opened by this library over its store and begins while the other side stays
+  on 0.51.0, then the other follows, in both orders; a holder that keeps the register meets one of 0.51.0. The
+  scenarios take a library per person (`test/fixtures/gen-recognition-legacy.mjs`).
 - A holder of the earlier rule can begin to keep the recognition register on the state it has
   (trust-protocol#271, step 4b-3c c-2b; `trust/recognition-begin.ts`). The testing command `recognition.begin`
   no longer needs a fresh state: on any other it carries the state over and upgrades it in one commit. The
