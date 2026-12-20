@@ -60,6 +60,15 @@
 - Internal: settling an attempt of that test format (`src/rows-settle.ts`: an attempt landed when its row and its
   listing in the head stand under one token, is absent when neither does, and is a contradiction otherwise; a writer
   deletes only attempt rows whose outcome it knows and carries every other).
+- Experimental, test stocks only: `createRowsHolder`, `createRowsEngine` and `rowsStock` in `./testing` run a holder
+  or an engine on that test format in an `InMemoryRecordStore` the factory creates itself (opening with one `create`
+  and the lock, reopening, both write paths, settling an `unknown` by its attempt). A stock that is not of the format
+  is refused before any change; a stock found damaged later locks the engine (`InfraError('store-damaged')` for
+  every later call); a commit larger than a record store carries is `InfraError('store-capacity')`, before the
+  store is called. `createHolder` and `createEngine` take a `store` as before and now refuse a `records` member.
+- Internal: the engine's persistence prepares a commit with waits where it needs them (the rows format's digest and
+  its check of a fresh attempt); the one-value store is prepared as before, with no wait between `check` and the
+  commit.
 
 - A holder whose recognition register carries a chain of the earlier rule follows it (trust-protocol#271, step
   4b-3c c-1a; no act brings a chain into a register yet, the step that takes old stock over does). The verified

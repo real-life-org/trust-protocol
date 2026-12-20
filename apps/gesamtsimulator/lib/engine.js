@@ -295,7 +295,7 @@ import { CryptoUnavailableError, InfraError } from './results.js';
 import { randomEntropy } from './entropy.js';
 import { ED_PKCS8, X_PKCS8 } from './keys-seed.js';
 import { freezeDeep } from './util-freeze.js';
-import { oneValue } from './engine-persistence.js';
+import { WriteRefused, oneValue } from './engine-persistence.js';
 import { ACK_TYPE } from './ack.js';
 import { challengeAged } from './encounter.js';
 import { ackOutbound, handlerPrepared, isTaskRefusal, markDelivered, prepareReceive } from './receive.js';
@@ -523,13 +523,16 @@ class HolderEngine {
     #chain = Promise.resolve();
     /** a commit whose outcome is unknown, settled before the next operation */
     #unsettled = null;
+    /** the stock contradicts itself (a rows test stock, engine-rows.ts): set where the damage is found, also
+     *  where a caller swallows the error; every later operation rejects `store-damaged`. `oneValue` never sets it */
+    #damaged = null;
     /** close() was called: nothing more runs, nothing issued authorizes */
     #closed = false;
     /** a resume of this engine completed (and none threw since) */
     #resumed = false;
     /** the transport entries this engine issued (RLTP-DEL-6130) */
     #issued = new WeakSet();
-    constructor(ports, crypto, modules, opts = {}) {
+    constructor(persistence, ports, crypto, modules, opts = {}) {
         if (opts.check !== undefined && typeof opts.check !== 'function')
             throw new TypeError('check must be a function');
         this.#check = opts.check;
@@ -564,10 +567,10 @@ class HolderEngine {
                 now: now.bind(g),
             });
         }
-        this.#persistence = oneValue(ports.store);
         this.#ports = ports;
         this.#crypto = crypto;
         this.#entropy = ports.entropy ?? randomEntropy(crypto);
+        this.#persistence = persistence({ entropy: this.#entropy, subtle: crypto.subtle });
         const r = ports.retry ?? {};
         const horizonMs = r.horizonMs ?? ENGINE_DEFAULTS.horizonMs;
         const backoff = r.backoff ?? ENGINE_DEFAULTS.backoff;
@@ -790,7 +793,13 @@ class HolderEngine {
         // that forms it on access (ports.ts) parses nothing. Only the queue reads and writes the cache, one
         // operation at a time, so it is the same before and after the read
         const kept = this.#decoded;
-        const got = await this.#persistence.read(kept === null ? null : kept.version);
+        let got;
+        try {
+            got = await this.#persistence.read(kept === null ? null : kept.version);
+        }
+        catch (e) {
+            throw this.#noteDamage(e);
+        }
         if (got.hit)
             return { state: kept.state, version: got.version };
         const snap = got.snapshot;
@@ -805,12 +814,23 @@ class HolderEngine {
         await this.#persistence.open();
     }
     // ── the queue ────────────────────────────────────────────────────────
+    /** The error as it is; a `store-damaged` locks the engine first (#damaged). */
+    #noteDamage(e) {
+        if (e instanceof InfraError && e.code === 'store-damaged' && this.#damaged === null)
+            this.#damaged = e;
+        return e;
+    }
+    #lockedError() {
+        return new InfraError('store-damaged', 'the stock is damaged; this engine runs nothing more', { cause: this.#damaged });
+    }
     #enqueue(fn) {
         if (this.#closed)
             return Promise.reject(closedError());
         const p = this.#chain.then(async () => {
             if (this.#closed)
                 throw closedError();
+            if (this.#damaged !== null)
+                throw this.#lockedError();
             await this.#settle();
             return fn();
         });
@@ -822,7 +842,15 @@ class HolderEngine {
         if (!u)
             return;
         // a read that throws leaves the commit unsettled: the waiting call fails before it runs, the next one settles
-        const landed = await this.#persistence.settle(u, () => this.#read());
+        let landed;
+        try {
+            landed = await this.#persistence.settle(u, () => this.#read());
+        }
+        catch (e) {
+            throw this.#noteDamage(e);
+        }
+        // decided: taken out before anything else runs, then announced once (a listener's failure or a call it
+        // starts finds nothing unsettled)
         this.#unsettled = null;
         if (landed)
             this.#announce(u.commitSeq, u.events);
@@ -848,8 +876,19 @@ class HolderEngine {
      * outcome, a commit that never began has none.
      */
     async #write(version, next, encoded, pending, gate) {
-        // everything before the commit, synchronously; then the question and the call with nothing between them
-        const write = this.#persistence.prepareWrite(version, next, encoded);
+        // everything before the commit, everything that waits included; then the question and the call with nothing
+        // between them. `oneValue` prepares synchronously and is not awaited: an await there would put a turn of
+        // the microtask queue between `check` and the commit (engine-store-calls.test.mjs, "closed in a microtask
+        // queued by check"). `rows` prepares with waits (a digest, a read of the store), awaited here, before the
+        // question; whatever close() did meanwhile, the question below sees it
+        let write;
+        try {
+            const w = this.#persistence.prepareWrite(version, next, encoded);
+            write = w instanceof Promise ? await w : w;
+        }
+        catch (e) {
+            throw this.#noteDamage(e);
+        }
         if (gate)
             gate.open();
         let res;
@@ -857,6 +896,9 @@ class HolderEngine {
             res = await write.commit();
         }
         catch (e) {
+            // nothing of it stands: no outcome to settle
+            if (e instanceof WriteRefused)
+                throw this.#noteDamage(e.error);
             this.#unsettled = { proof: write.proof, ...pending };
             throw new InfraError('unknown-commit-outcome', undefined, { cause: e });
         }
@@ -2338,10 +2380,35 @@ function transportEntries(state, when, horizonMs) {
  * state at the current codec.
  */
 export async function createEngine(ports, modules, opts = {}) {
-    if (!ports?.store || !ports.keys)
+    // the port choice, once, before anything waits: exactly `store`. A record store is no port of a holder
+    // (the rows test format is reachable through testing.ts alone, over a store it creates itself)
+    if (ports === null || typeof ports !== 'object')
         throw new TypeError('createEngine needs a store and keys');
+    if ('records' in ports)
+        throw new TypeError('createEngine takes a store; a record store is no port of a holder');
+    const store = ports.store;
+    if (!store || !ports.keys)
+        throw new TypeError('createEngine needs a store and keys');
+    return openEngine(() => oneValue(store), ports, modules, opts);
+}
+/**
+ * Internal, in no entry point: an engine over a persistence of this library other than the store port (the
+ * rows test factories of testing.ts). The ports name neither `store` nor `records`.
+ */
+export async function createEngineOn(persistence, ports, modules, opts = {}) {
+    if (typeof persistence !== 'function')
+        throw new TypeError('createEngineOn needs a persistence');
+    if (ports === null || typeof ports !== 'object')
+        throw new TypeError('createEngineOn needs keys');
+    if ('store' in ports || 'records' in ports)
+        throw new TypeError('createEngineOn takes no store and no record store: its persistence is the one way');
+    if (!ports.keys)
+        throw new TypeError('createEngineOn needs keys');
+    return openEngine(persistence, ports, modules, opts);
+}
+async function openEngine(persistence, ports, modules, opts) {
     const crypto = await resolveCrypto(ports.crypto);
-    const engine = new HolderEngine(ports, crypto, modules, opts);
+    const engine = new HolderEngine(persistence, ports, crypto, modules, opts);
     await engine.load();
     return engine;
 }

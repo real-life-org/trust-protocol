@@ -17,6 +17,10 @@ export { InMemoryRecordStore } from './record-store-memory.js'
 export type { RecordFault, RecordDamage, RecordHold } from './record-store-memory.js'
 export { recordStoreContract } from './record-store-contract.js'
 export type { RecordStock, RecordStoreConnection, RecordStoreHarness } from './record-store-contract.js'
+// experimental, test stocks only: holders and engines over the rows test format in an InMemoryRecordStore the
+// factory creates itself (rows-testing.ts); createHolder and createEngine refuse a record store
+export { rowsStock, createRowsHolder, createRowsEngine } from './rows-testing.js'
+export type { RowsStock, RowsCall, RowsOpening } from './rows-testing.js'
 export { emptyState } from './state.js'
 export { stateBuilder, emptyTuple } from './state-builder.js'
 export type { StateBuilder, TupleSpec, RelationshipSpec } from './state-builder.js'

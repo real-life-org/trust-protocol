@@ -103,11 +103,12 @@
 // 'closed', mayHandOver answers false, and nothing issued before
 // authorizes anything; the next opening is a new createHolder over the
 // same store, resumed first.
-import { createEngine } from './engine.js'
+import { createEngine, createEngineOn } from './engine.js'
+import type { PersistenceOf } from './engine-persistence.js'
 import { freezeDeep } from './util-freeze.js'
 import { loginEntry, loginGateOf, loginsView, readLoginPorts } from './login/holder.js'
 import type { HolderLogin, LoginPorts, LoginView } from './login/holder.js'
-import type { CommitListener, EnginePorts, HolderModule, TransportEntry, TransportRefusal, TransportView } from './engine.js'
+import type { CommitListener, Engine, EngineOptions, EnginePorts, HolderModule, TransportEntry, TransportRefusal, TransportView } from './engine.js'
 import type { DeliveryReport } from './ports.js'
 import { DECIDE, collectDecisions, promptsModule } from './prompts.js'
 import type { ActResult, ReceiveResult, ReplayResult, ResumeResult } from './results.js'
@@ -454,6 +455,16 @@ export interface Holder {
  *  here and also feeds the default entropy; an app that injects one
  *  passes the same handle to seedKeys(seed, crypto). */
 export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}): Promise<Holder> {
+  return holderOver((m, o) => createEngine(ports, m, o), ports, opts)
+}
+
+/** Internal, in no entry point: a holder over a persistence of this library other than the store port (the
+ *  rows test factories of testing.ts). */
+export async function createHolderOn (persistence: PersistenceOf, ports: Omit<EnginePorts, 'store'>, opts: HolderOptions = {}): Promise<Holder> {
+  return holderOver((m, o) => createEngineOn(persistence, ports, m, o), ports, opts)
+}
+
+async function holderOver (engineOf: (modules: HolderModule[], o: EngineOptions) => Promise<Engine>, ports: Omit<EnginePorts, 'store'>, opts: HolderOptions): Promise<Holder> {
   const modules = [identityModule(), trustModule(), encounterModule(), membershipModule(), introductionModule(), messageModule(), ownModule(), sharedConnectModule(), ...(opts.modules ?? [])]
   const check = opts.invariants === true
     ? (before: Readonly<HolderState>, after: Readonly<HolderState>, op: CommitOp) => {
@@ -465,7 +476,7 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
   // entry get the same transport and the same clock
   const given: unknown = opts.login
   const lp = given === undefined ? undefined : readLoginPorts(given)
-  const engine = await createEngine(ports, [promptsModule(collectDecisions(modules)), ...modules], { ...(check ? { check } : {}), accessFrom: localAccess, ...(lp ? { gate: loginGateOf(lp) } : {}) })
+  const engine = await engineOf([promptsModule(collectDecisions(modules)), ...modules], { ...(check ? { check } : {}), accessFrom: localAccess, ...(lp ? { gate: loginGateOf(lp) } : {}) })
   // the crypto handle is the one the engine resolved and probed, not a second reading of the ports
   const login = lp === undefined ? undefined : loginEntry(engine, lp, engine.crypto.subtle)
   const read = async () => (await engine.snapshot()).state

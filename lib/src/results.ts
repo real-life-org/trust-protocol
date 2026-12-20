@@ -241,6 +241,12 @@ export type ReceiveResult =
 export type InfraErrorCode =
   | 'store-read'
   | 'store-commit'
+  /** experimental, rows test stocks only (testing.ts): a commit would be larger than a record store carries
+   *  (RECORD_LIMITS); refused before the store was called, nothing was written */
+  | 'store-capacity'
+  /** experimental, rows test stocks only (testing.ts): the stock contradicts itself; the engine is locked and
+   *  rejects every later call with this code */
+  | 'store-damaged'
   /** the commit may or may not have landed; re-read and consult the act journal */
   | 'unknown-commit-outcome'
   /** the store kept answering `conflict` past the retry bound (RetryPolicy.commitAttempts) */
