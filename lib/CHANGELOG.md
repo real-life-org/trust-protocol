@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Internal: a private test format of a holder state in a `RecordStore` (`src/rows-format.ts`: the canonical text in
+  chunks, a strict head, versioned loading against prepared stocks); nothing in the library uses it yet.
+
 - A holder whose recognition register carries a chain of the earlier rule follows it (trust-protocol#271, step
   4b-3c c-1a; no act brings a chain into a register yet, the step that takes old stock over does). The verified
   acknowledgement of the own mapping makes the relationships follow the register in its commit, as a mapping
