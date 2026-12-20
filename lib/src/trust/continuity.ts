@@ -793,6 +793,9 @@ function continuityDuty (bound: bigint): DutyHandler<ProbeIssue | MappingWork | 
           outbound: q.outbound, duties: [again(attempt + 1)],
         }
       }
+      // a mapping duty left from before the register ends here: with the register the mapping 0.1 is neither
+      // issued nor sent again, and what was prepared for it is dropped
+      if (recognitionOf(state) !== null) return { state: state as HolderState }
       const w = p as MappingWork | null
       const o = t.continuityOut
       if (w === null) return o.due || issuanceStands(t, recordOf(t) ?? false) ? { ok: false, code: 'no-own-channel' } : { state: state as HolderState }
@@ -868,6 +871,8 @@ const probeFailed: FailureHandler = (state, ref, when, { backoff }) => {
 
 /** The alignment delivered: its duty ends (6850). */
 const mappingAck: AckHandler = (state, ref) => {
+  // with the recognition register the acknowledgement of a mapping 0.1 completes its delivery and nothing else
+  if (recognitionOf(state) !== null) return { state: state as HolderState }
   const at = tupleByRkid(state, state.outbox[ref].recipient.rkid)
   if (!at || !at.tuple.continuityOut.sent.includes(ref)) return { state: state as HolderState }
   const t = at.tuple
@@ -880,6 +885,8 @@ const mappingAck: AckHandler = (state, ref) => {
 
 /** A failed mapping that still stands: the resend is due at once (6840). */
 const mappingFailed: FailureHandler = (state, ref, when, { backoff }) => {
+  // with the recognition register a failed mapping 0.1 is not sent again
+  if (recognitionOf(state) !== null) return { state: state as HolderState }
   const at = tupleByRkid(state, state.outbox[ref].recipient.rkid)
   if (!at || !liveHead(state, at.tuple.ownPairLabel)) return { state: state as HolderState }
   const t = at.tuple

@@ -767,6 +767,10 @@ function continuityDuty(bound) {
                     outbound: q.outbound, duties: [again(attempt + 1)],
                 };
             }
+            // a mapping duty left from before the register ends here: with the register the mapping 0.1 is neither
+            // issued nor sent again, and what was prepared for it is dropped
+            if (recognitionOf(state) !== null)
+                return { state: state };
             const w = p;
             const o = t.continuityOut;
             if (w === null)
@@ -849,6 +853,9 @@ const probeFailed = (state, ref, when, { backoff }) => {
 };
 /** The alignment delivered: its duty ends (6850). */
 const mappingAck = (state, ref) => {
+    // with the recognition register the acknowledgement of a mapping 0.1 completes its delivery and nothing else
+    if (recognitionOf(state) !== null)
+        return { state: state };
     const at = tupleByRkid(state, state.outbox[ref].recipient.rkid);
     if (!at || !at.tuple.continuityOut.sent.includes(ref))
         return { state: state };
@@ -862,6 +869,9 @@ const mappingAck = (state, ref) => {
 };
 /** A failed mapping that still stands: the resend is due at once (6840). */
 const mappingFailed = (state, ref, when, { backoff }) => {
+    // with the recognition register a failed mapping 0.1 is not sent again
+    if (recognitionOf(state) !== null)
+        return { state: state };
     const at = tupleByRkid(state, state.outbox[ref].recipient.rkid);
     if (!at || !liveHead(state, at.tuple.ownPairLabel))
         return { state: state };
