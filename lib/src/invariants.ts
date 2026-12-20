@@ -200,7 +200,7 @@ import { ackAlive, ackFactKey, uncheckedVersionOf } from './own/holder.js'
 import { OWN_LOG_VERSIONS } from './own-log/record.js'
 import { adoptedStands, triasOf } from './state.js'
 import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } from './state.js'
-import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, relationships, tuplesOf as pairTuples } from './trust/recognition.js'
+import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, relationships, reprobes, tuplesOf as pairTuples, withUpgrade } from './trust/recognition.js'
 import { RECOGNITION_DUTY, nextHandOver, termsFor } from './trust/recognition-wire.js'
 import { ADMISSION_BOUND, candidatesOf, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
 import { recognitionOf } from './trust/recognition-holder.js'
@@ -623,9 +623,26 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
     if (jcs(Object.keys(after.recognition.anchors).sort()) !== jcs(start.tuples)) say('the register began without the own anchor of every tuple, or with one of a tuple it does not hold')
     if (after.relationships !== before.relationships && jcs(after.relationships as never) !== jcs(before.relationships as never)) say('the start of the register wrote a relationship')
     if (after.contacts !== before.contacts && jcs(after.contacts as never) !== jcs(before.contacts as never)) say('the start of the register wrote a contact')
+    // the mapping over every chained pair whose two tuples have their keys is taken on (R12), and the probe goes
+    // out once more on exactly the heads the rule names for it, each from the sequence above the tuple's: a
+    // duty that named a lower one would be ended by the acknowledgement of a probe sent before
+    if (jcs(Object.keys(after.recognition.anchors).sort()) === jcs(start.tuples)) {
+      const up = withUpgrade(start)
+      for (const p of Object.keys(up.owed)) if (!Object.hasOwn(fa.owed, p)) say(`the register began without the mapping over ${p} taken on`)
+      const again = new Set(reprobes(up, termsFor(before, after.recognition.anchors).above))
+      for (const t of Object.values(before.relationships).flatMap((r) => r.tuples)) {
+        const id = `continuity:probe:${t.ownPairLabel}`
+        const d = Object.hasOwn(after.duties, id) ? after.duties[id]! : undefined
+        // (a duty of a version this library does not know stands as it was, whatever it says)
+        if (d !== undefined && !isKnownDuty(d)) { if (jcs(d as never) !== jcs(before.duties[id] as never)) say(`${id}: a duty of an unknown version was written by the start`); continue }
+        const from = (d as { from?: string } | undefined)?.from
+        const want = again.has(t.ownPairLabel) ? (big(t.probeOut.seq) + 1n).toString() : undefined
+        if (from !== want) say(`${id}: the probe goes out once more from ${from ?? 'nowhere'}, and the start names ${want ?? 'no such probe'}`)
+      }
+    }
     // the earlier rule's machine ends in this commit: no duty of its mapping stands, and none of its mappings is
     // still under way
-    if (Object.values(after.duties).some((d) => d.kind === 'continuity' && (d as { step?: string }).step === 'mapping')) say('the register began and a duty of the mapping 0.1 stands')
+    if (Object.values(after.duties).some((d) => isKnownDuty(d) && d.kind === 'continuity' && d.step === 'mapping')) say('the register began and a duty of the mapping 0.1 stands')
     for (const [d, it] of Object.entries(after.outbox)) if (it.type === CONTINUITY_MAPPING_TYPE && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed') say(`the register began and the mapping 0.1 ${d} is still under way`)
     return
   }
@@ -955,9 +972,9 @@ function probeTransition (v: Violation[], where: string, b: Readonly<Tuple['prob
   if (b.done && !a.done) v.push({ invariant: 'baseline', detail: `${where}: probe done is sticky` })
   const byAck = Object.values(b.inflight).some((e) => ack !== undefined && e.digests.includes(ack) && e.digests.every((x) => x === ack || e.acked.includes(x)))
   if (!b.done && a.done && !byAck) v.push({ invariant: 'baseline', detail: `${where}: probe done without the ack completing one (6830)` })
-  // an ack completes a probe on a tuple that is done after it (it was done before where the probe went out once
-  // more): the in-flight set is emptied
-  const completed = a.done && byAck
+  // the in-flight set is emptied where the tuple came to be done (said above where no ack completed one), and
+  // where an ack completes a probe on a tuple done before, whose probe went out once more
+  const completed = a.done && (!b.done || byAck)
   for (const [s, e] of Object.entries(a.inflight)) {
     const was = Object.hasOwn(b.inflight, s) ? b.inflight[s] : undefined
     if (!was) { if (big(s) <= big(b.seq)) v.push({ invariant: 'salts', detail: `${where}: probe ${s} issued again` }); continue }

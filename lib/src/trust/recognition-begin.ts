@@ -27,7 +27,9 @@
 //      sequence that fulfils it (`ContinuityDuty.from`, one above the
 //      tuple's), eight heads an hour. The tuple's probe state is not
 //      touched: what it sent stays in flight, what it completed stays
-//      completed
+//      completed. The hours order the starts; a probe sent before that
+//      fails makes the duty due at once
+//   A duty of a version this library does not know is left as it is.
 //   4. the duty that hands the mappings over
 // No relationship, contact or head moves by the start: the relationships
 // are the object they were, and the register groups the tuples as they
@@ -35,6 +37,7 @@
 
 import type { Applied, PrepareCtx } from '../engine.js'
 import type { ContinuityDuty, Dec, HolderState, Millis } from '../state.js'
+import { isKnownDuty } from '../codec.js'
 import { keptNames } from '../continuity-mapping.js'
 import { triasOf } from '../state.js'
 import { commit, plan } from './pair-register.js'
@@ -91,13 +94,15 @@ export function applyStart (state: Readonly<HolderState>, prep: StartPrep | null
   const out = commit(reg, { kind: 'upgraded' }, when, termsFor(state, prep.anchors), prep.issued)
   if (!out.ok) throw new Error('recognition: what the preparation issued is not what the start takes on')
   // 1, 2: the register; the duties of the earlier rule's mapping leave
-  const duties = Object.fromEntries(Object.entries(state.duties).filter(([, d]) => !(d.kind === 'continuity' && (d as ContinuityDuty).step === 'mapping')))
+  // (a duty of a version this library does not know is another library's: it stays as it is, here and below)
+  const duties = Object.fromEntries(Object.entries(state.duties).filter(([, d]) => !(isKnownDuty(d) && d.kind === 'continuity' && d.step === 'mapping')))
   // 3: the probe once more, in the order of the labels, eight an hour
   const held = tuplesOf(state)
   for (const [i, h] of [...out.reprobe].sort(cmp).entries()) {
     const at = held.find((x) => x.tuple.ownPairLabel === h)!
     const from: Dec = (BigInt(at.tuple.probeOut.seq) + 1n).toString()
     const id = `continuity:probe:${h}`
+    if (Object.hasOwn(duties, id) && !isKnownDuty(duties[id]!)) continue
     duties[id] = { kind: 'continuity', v: 1, id, relId: at.rel.id, tuple: h, step: 'probe', from, dueAt: when + Math.floor(i / REPROBES_AN_HOUR) * HOUR } satisfies ContinuityDuty
   }
   // 4
