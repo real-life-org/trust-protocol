@@ -289,12 +289,13 @@
 //     queue. The check is this engine's, as with handOver: one opening per
 //     store at a time is the app's to keep
 import { jcs, b64uOf } from './core.js';
-import { CODEC, decodeState, encodeKeeping } from './codec.js';
-import { emptyState, heldOf, toOpaque, triasOf } from './state.js';
+import { decodeState, encodeKeeping } from './codec.js';
+import { heldOf, triasOf } from './state.js';
 import { CryptoUnavailableError, InfraError } from './results.js';
 import { randomEntropy } from './entropy.js';
 import { ED_PKCS8, X_PKCS8 } from './keys-seed.js';
 import { freezeDeep } from './util-freeze.js';
+import { oneValue } from './engine-persistence.js';
 import { ACK_TYPE } from './ack.js';
 import { challengeAged } from './encounter.js';
 import { ackOutbound, handlerPrepared, isTaskRefusal, markDelivered, prepareReceive } from './receive.js';
@@ -486,7 +487,8 @@ const actResult = (r) => {
 // ── the engine ─────────────────────────────────────────────────────────
 class HolderEngine {
     registry;
-    #store;
+    /** how the state is read, opened, committed and settled (engine-persistence.ts) */
+    #persistence;
     #ports;
     /** the ports a preparation sees, rejections typed (InfraError) */
     #keys;
@@ -558,7 +560,7 @@ class HolderEngine {
                 now: now.bind(g),
             });
         }
-        this.#store = ports.store;
+        this.#persistence = oneValue(ports.store);
         this.#ports = ports;
         this.#crypto = crypto;
         this.#entropy = ports.entropy ?? randomEntropy(crypto);
@@ -762,51 +764,29 @@ class HolderEngine {
         });
     }
     // ── loading ──────────────────────────────────────────────────────────
-    async #readRaw() {
-        try {
-            return await this.#store.read();
-        }
-        catch (e) {
-            throw new InfraError('store-read', undefined, { cause: e });
-        }
-    }
     /** The state last decoded, under its version. A store never reuses a version token (ports.ts, no
      *  ABA), so the same token names the same content: the decoded, frozen state is taken again instead of
      *  decoding the stored JSON once more. Every view and every act reads the whole state, so without it
      *  the cost of each call grows with everything the holder keeps. */
     #decoded = null;
     async #read() {
-        const snap = await this.#readRaw();
         // the version first: under the token decoded last, the snapshot's state is not read at all, so a store
-        // that forms it on access (ports.ts) parses nothing
+        // that forms it on access (ports.ts) parses nothing. Only the queue reads and writes the cache, one
+        // operation at a time, so it is the same before and after the read
         const kept = this.#decoded;
-        if (kept !== null && snap.version !== null && kept.version === snap.version)
-            return { state: kept.state, version: snap.version };
+        const got = await this.#persistence.read(kept === null ? null : kept.version);
+        if (got.hit)
+            return { state: kept.state, version: got.version };
+        const snap = got.snapshot;
         if (snap.state === null)
             throw new Error('engine: the store holds no state');
         const state = freezeDeep(decodeState(snap.state));
-        this.#decoded = snap.version === null ? null : { version: snap.version, state };
-        return { state, version: snap.version };
+        this.#decoded = got.version === null ? null : { version: got.version, state };
+        return { state, version: got.version };
     }
     /** Initialise an empty store with the empty state, or check the stored one decodes. */
     async load() {
-        const snap = await this.#readRaw();
-        if (snap.state !== null) {
-            decodeState(snap.state);
-            return;
-        }
-        let cause;
-        try {
-            if ((await this.#store.commit(null, toOpaque(emptyState(CODEC)))).ok)
-                return;
-        }
-        catch (e) {
-            cause = e;
-        }
-        const again = await this.#readRaw(); // conflict or unknown outcome: someone (maybe we) wrote
-        if (again.state === null)
-            throw new InfraError('store-commit', 'could not initialise the store', { cause });
-        decodeState(again.state);
+        await this.#persistence.open();
     }
     // ── the queue ────────────────────────────────────────────────────────
     #enqueue(fn) {
@@ -825,12 +805,8 @@ class HolderEngine {
         const u = this.#unsettled;
         if (!u)
             return;
-        const { state } = await this.#read();
-        // the journal entry at that commitSeq with these very events: another
-        // opening's commit of the same act at the same commitSeq is not this one
-        const landed = jcs(state) === u.text ||
-            (u.actId !== undefined && Object.hasOwn(state.acts, u.actId) && state.acts[u.actId].commitSeq === u.commitSeq &&
-                jcs(state.acts[u.actId].events) === jcs(u.events));
+        // a read that throws leaves the commit unsettled: the waiting call fails before it runs, the next one settles
+        const landed = await this.#persistence.settle(u, () => this.#read());
         this.#unsettled = null;
         if (landed)
             this.#announce(u.commitSeq, u.events);
@@ -856,15 +832,16 @@ class HolderEngine {
      * outcome, a commit that never began has none.
      */
     async #write(version, next, encoded, pending, gate) {
-        const opaque = toOpaque(next);
+        // everything before the commit, synchronously; then the question and the call with nothing between them
+        const write = this.#persistence.prepareWrite(version, next, encoded);
         if (gate)
             gate.open();
         let res;
         try {
-            res = await this.#store.commit(version, opaque);
+            res = await write.commit();
         }
         catch (e) {
-            this.#unsettled = { text: encoded.text, ...pending };
+            this.#unsettled = { proof: write.proof, ...pending };
             throw new InfraError('unknown-commit-outcome', undefined, { cause: e });
         }
         // the state just written, under its new token: the next read takes it without decoding the store's copy.

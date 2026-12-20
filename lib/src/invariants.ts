@@ -195,7 +195,7 @@ import { ackAlive, ackFactKey, uncheckedVersionOf } from './own/holder.js'
 import { OWN_LOG_VERSIONS } from './own-log/record.js'
 import { adoptedStands, triasOf } from './state.js'
 import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } from './state.js'
-import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, tuplesOf as pairTuples } from './trust/recognition.js'
+import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, relationships, tuplesOf as pairTuples } from './trust/recognition.js'
 import { RECOGNITION_DUTY, nextHandOver, termsFor } from './trust/recognition-wire.js'
 import { ADMISSION_BOUND, candidatesOf, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
 import { recognitionOf } from './trust/recognition-holder.js'
@@ -504,8 +504,8 @@ export function stateViolations (state: Readonly<HolderState>): Violation[] {
  *   - the register names what a kept probe lists only for a tuple that
  *     keeps one
  *   - a document a pair has under way is in the outbox
- * and, until the steps that bring them: the register names no chain and is
- * no start carried over.
+ *   - the register is no start carried over that was not upgraded (a chain
+ *     carried over stands in one that was)
  *
  * What only two states show (a group that split, a union no mapping
  * explains, a record whose end was rewritten, an anchor that changed) is
@@ -565,8 +565,17 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
   for (const [p, r] of Object.entries(rec.register.pairs)) {
     if (r.out.flight !== null && !Object.hasOwn(state.outbox, r.out.flight)) say(`${p}: the document it has under way is not in the outbox`)
   }
-  if (Object.keys(f.chained).length || f.chainHeads.length) say('the register names chained pairs or chain heads: no step carries a chain over yet')
-  if (rec.register.old) say('the register is a start carried over: no step upgrades one yet')
+  // a chain carried over stands in a register that was upgraded; a start that was not is no state a holder keeps
+  // (the chained pairs group tuples like united ones, so the relationships must hold them together: checked
+  // above with the groups. A chain head is a tuple of a chained pair)
+  for (const h of f.chainHeads) if (!Object.keys(f.chained).some((p) => pairTuples(p).includes(h))) say(`${h} is named a chain head and is the end of no chained pair`)
+  // and every chain has its head: the tuples the chained pairs join, chain by chain, name exactly one
+  for (const g of relationships(f.tuples, Object.keys(f.chained))) {
+    if (g.length < 2) continue
+    const named = g.filter((t) => f.chainHeads.includes(t))
+    if (named.length !== 1) say(`the chain ${jcs(g)} names ${named.length} heads`)
+  }
+  if (rec.register.old) say('the register is a start carried over that was not upgraded')
   // the names the register holds are those of a probe the tuple keeps: no probe kept, no names (they go with it
   // in the same commit), and none on a tuple whose keys are gone. Whether they are the names of the bytes kept
   // only the keys say

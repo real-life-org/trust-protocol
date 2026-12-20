@@ -242,6 +242,11 @@ export async function loadRows (records: RecordStore, known: string | null, opti
       let raw: unknown
       try { raw = JSON.parse(text) } catch { return { kind: 'damaged', why: 'the joined text is no JSON' } }
       if (!isObj(raw)) return { kind: 'damaged', why: 'the stored state is no object' }
+      // the text itself, not only what it parses to: JSON.parse keeps the last of two members of one name and
+      // ignores white space, so a text that is not the canonical form of its content can hide a second reading
+      let canonical: string
+      try { canonical = jcs(raw) } catch { return { kind: 'damaged', why: 'the stored text has no canonical form' } }
+      if (canonical !== text) return { kind: 'damaged', why: 'the stored text is not the canonical form of its content' }
       if (raw.codec !== head.codec) return { kind: 'damaged', why: `the stored codec ${JSON.stringify(raw.codec)} differs from the head's ${head.codec}` }
       if (raw.commitSeq !== head.commitSeq) return { kind: 'damaged', why: `the stored commitSeq ${JSON.stringify(raw.commitSeq)} differs from the head's ${head.commitSeq}` }
       return { kind: 'loaded', version, head, text, chunks, raw }

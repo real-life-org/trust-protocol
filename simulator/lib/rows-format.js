@@ -254,6 +254,17 @@ export async function loadRows(records, known, options) {
             }
             if (!isObj(raw))
                 return { kind: 'damaged', why: 'the stored state is no object' };
+            // the text itself, not only what it parses to: JSON.parse keeps the last of two members of one name and
+            // ignores white space, so a text that is not the canonical form of its content can hide a second reading
+            let canonical;
+            try {
+                canonical = jcs(raw);
+            }
+            catch {
+                return { kind: 'damaged', why: 'the stored text has no canonical form' };
+            }
+            if (canonical !== text)
+                return { kind: 'damaged', why: 'the stored text is not the canonical form of its content' };
             if (raw.codec !== head.codec)
                 return { kind: 'damaged', why: `the stored codec ${JSON.stringify(raw.codec)} differs from the head's ${head.codec}` };
             if (raw.commitSeq !== head.commitSeq)
