@@ -46,15 +46,19 @@
   engine is opened (`src/rows-move.ts`). The old value is decoded and migrated, its canonical text staged in pages
   of one commit each, read back under the last stage's token and compared, then activated with the head, the lock
   and one attempt of the mover; until the activation the old value stays in force, and the activation's success
-  is the move's (writes on the stock after it are no fault). After a conflict or an unknown outcome the call
-  decides again from the head: it begins again on the new old value, and clears a move in progress only where it
-  knows from its own commits that the move is its own, never from an id read from the stock; a move found at the
-  start, or one it cannot tell from its own after an unknown outcome, is cleared only where the caller states
-  that no other mover is alive, and only before the call has seen the old value alone (a move begun later is a
-  living mover's). Of two movers at most one reports `moved`. The result is a value (`moved`, `already`,
-  `refused`, `busy` after a bounded number of fresh starts, `fault`); `refused` and `already` mean the call
-  changed nothing, and after a commit of it that was accepted or may have been, the same outcome is a `fault`.
-  `createRowsEngine` keeps refusing a `legacy` or `moving` stock.
+  is the move's (writes on the stock after it are no fault). A `moving` stock at entry is refused. After a conflict
+  or an unknown outcome the call decides again from the head: it begins again on the new old value, and discards
+  only rows of its own accepted stage chain, never by an id read from the stock. Of two movers at most one
+  reports `moved`. The result is a value (`moved`, `already`, `refused`, `busy` after a bounded number of fresh
+  starts, `fault`); `refused` and `already` mean the call changed nothing, and after a commit of it that was
+  accepted or may have been, the same outcome is a `fault`. `createRowsEngine` keeps refusing a `legacy` or
+  `moving` stock.
+- Experimental, test stocks only: `clearMove(stock, { expectedMovingVersion, predecessorEnded: true })` in
+  `./testing` clears a move whose mover has ended (`src/rows-clear.ts`): only the stock observed `moving` at
+  exactly that version, only if its old value decodes, page by page on the version each discard returned. It
+  stops at the first conflict, failure or unknown outcome and says whether anything may have changed, and a
+  successful final discard ends it. The statement about the mover is bound to the observed version: a token
+  cannot establish that a mover has ended.
 - Internal: the engine's persistence prepares a commit with waits where it needs them (the rows format's digest and
   its check of a fresh attempt); the one-value store is prepared as before, with no wait between `check` and the
   commit.

@@ -1,15 +1,24 @@
 // rows-move — the explicit move of a one-value stock into the rows TEST format (rows-format.ts). Private:
 // reachable only through `moveToRows` of `./testing` (rows-testing.ts), on a stock `rowsStock()` made. The
 // engine's `open` keeps refusing `legacy` and `moving`: the move is a separate call, made before an engine is
-// opened, never automatic.
+// opened, never automatic. A move left behind by a mover that has ended is cleared by a call of its own,
+// `clearMoveRows` (rows-clear.ts), bound to the version at which it was observed.
+//
+// Who may discard what. A token proves continuity from a read to a commit; it says nothing about the time between
+// a caller's decision and that read. So a statement about a mover ("it has ended") holds only for the stock the
+// caller observed, at the version it observed, and never for whatever a later read finds:
+//
+//   the mover (this module)   discards only rows of its own accepted stage chain, and only to retry after an
+//                             old-port write; it never clears a `moving` stock it did not stage, and refuses one
+//                             met at entry
+//   the cleaner (rows-clear)  discards only the move observed at `expectedMovingVersion`, continuing only on the
+//                             version its own partial discard returned; a successful final discard ends it
 //
 // One call of `moveRows`:
 //
-//   1. `readHead`. Only `legacy` starts a move. `records` of this format: nothing to do (`already`). `empty`,
-//      another format, damaged: `refused`, nothing written. `moving` found at the start is never this call's: it
-//      is cleared (step 6) only when the caller states that its mover has ended (`predecessorEnded`) and its old
-//      value decodes (checked before anything is cleared: a value that does not decode leaves nothing to move),
-//      else `refused` and nothing touched.
+//   1. `readHead`. Only `legacy` starts a move. `records` of this format: nothing to do (`already`). `moving`:
+//      a move in progress, never this call's at entry: `refused`, nothing touched. `empty`, another format,
+//      damaged: `refused`, nothing written.
 //   2. The old value is decoded through the codec chain (`decodeState`, migration included) and encoded
 //      canonically; the text is cut into chunks (`chunksOf`), the final head is built (`headOf`, listing one
 //      attempt of this call), and the progress text: canonical JSON of the format, the target revision, the
@@ -31,38 +40,56 @@
 //      store calls damaged.
 //   6. After every `conflict`, and after every `unknown` of `stage`, `discard` or `activate`, the call reads the
 //      head again and decides by its kind, never combining a fresh token with something checked before:
-//        legacy   nothing of any move is staged: begin again at step 2 with the old value now in force
-//        moving   cleared page by page (a versioned scan, a `discard` of that page's keys with the progress kept
-//                 non-empty, `null` with the last page), then decide again; but only where it is this call's
-//                 own (below), or it is the predecessor's move found before this call saw `legacy` and
-//                 `predecessorEnded` was stated. Any other move: `refused`, nothing touched (a move begun once
-//                 this call has seen `legacy` belongs to a mover that may be alive, statement or not). A move
-//                 this call cannot tell (below): `fault` (`unknown`), nothing touched.
-//        records  `moved` only where this call sent an `activate` whose outcome it does not know, and the head
-//                 lists this call's attempt with its row present, under one token (the text is not compared: a
-//                 writer may have written on since). Otherwise `already`. Nothing is ever discarded then.
+//        legacy   nothing of any move stands, this call's included: begin again at step 2 with the old value
+//                 now in force
+//        moving   by `MoveRights` (below): this call's own move is cleared page by page (a versioned scan, a
+//                 `discard` of that page's keys with the progress kept non-empty, `null` with the last page),
+//                 then the call decides again; a move that may be another's after an unknown outcome: `fault`
+//                 (`unknown`), nothing touched; any other move: `refused` (`moving`), nothing touched
+//        records  `moved` only where this call's `activate` ended `unknown` and no head of another kind was read
+//                 since (`MoveRights`, below), and the head lists this call's attempt with its row present, under
+//                 one token (the text is not compared: a writer may have written on since). Otherwise `already`.
+//                 Nothing is ever discarded then.
 //        empty    `refused`; damaged: `refused`
 //      `failed` of a commit or of a read: `fault`, nothing more is tried; before activation the old value is in
-//      force. A `moving` stock left behind is cleared by a later call with `predecessorEnded`.
+//      force. A `moving` stock left behind is cleared by `clearMoveRows` at the version observed.
 //
 // Whose move it is. Ownership never rests on an id read from the stock: two callers can draw the same marks, so a
-// move id, a writer mark or an attempt id in the progress or the head proves nothing (build rule 10). A call
-// knows a move is its own from its own memory alone:
+// move id, a writer mark or an attempt id in the progress or the head proves nothing (build rule 10). The call
+// holds it in `MoveRights`, changed only by the store's answers to this call and asked at one place (the decision
+// on a `moving` head):
 //
-//   none     it has seen `legacy` since its last commit that could have left rows, or a `discard` with `null`
-//            of its own ended `ok`: nothing of this call stands, so a `moving` stock is another mover's
-//   own      a `stage` of this call landed (`ok`), or any `stage` or non-final `discard` of this call went out on a
-//            `moving` token while it was `own`: the stock was this call's move then, and only its owner, or a
-//            caller under `predecessorEnded`, stages, discards or activates on it
-//   unsure   the outcome of this call's first `stage` (on a `legacy` token) or of its final `discard` is not
-//            known: a `moving` stock found next may be this call's or one another mover began on the same legacy
-//            token; no read can tell them apart, so the call stops (`fault`, `unknown`) and touches nothing
+//   own      may clear rows of this call's stage chain. Set only by a `stage` of this call that ended `ok` (the
+//            first on a legacy token it read, each further one on the token the previous returned); released at
+//            a head reading of `legacy` and by this call's final `discard` (`progress: null`) ending `ok` or
+//            `unknown`.
+//   unsure   an `unknown` first `stage` or an `unknown` final `discard`: a `moving` stock found next may be this
+//            call's or another mover's, and no read can tell; the call has no right over it. Cleared by a head
+//            reading of `legacy`.
 //
-// A conflict changes none of this: nothing of the commit was written. So of two movers on one stock only the one
-// whose first `stage` landed on the legacy token can activate: the other's first `stage` conflicts, it is `none`,
-// and it ends `refused` (a move in progress), `already` (the move activated) or `busy`. Never two `moved`.
-// `predecessorEnded` is the caller's statement that no other mover is alive; under it every `moving` stock is
-// cleared, whoever began it.
+//   activation  an `activate` of this call ended `unknown`. Decided by the head readings that follow: while they
+//            say `records`, it is this call's activation (nothing else ends a move whose mover lives) and is
+//            confirmed by its attempt and row under one token; the first head of another kind shows it did not
+//            land, and the memory is gone.
+//
+//   answer to this call                      own          unsure       activation
+//   head reading: legacy                     false        false        false
+//   head reading: moving, empty              -            -            false
+//   head reading: records                    -            -            -
+//   stage ok                                 true         -            -
+//   stage unknown, first page                -            true         -
+//   activate unknown                         -            -            true
+//   discard ok, the last (progress null)     false        -            -
+//   discard unknown, the last                false        true         -
+//   anything else (conflict, other pages)    -            -            -
+//
+// The decision on a `moving` head: own → clear one page; unsure → `fault` (`unknown`); otherwise `refused`
+// (`moving`). Among cooperating callers no one else ends a move while its mover lives: other movers refuse it,
+// and a cleaner acts only on a version observed after its mover ended. So of two movers on one stock only the one
+// whose first `stage` landed on a legacy token can activate; the other's first `stage` conflicts, it holds no
+// right over that move, and it ends `refused`, `already` or `busy` (or `fault` where it had changed the stock
+// before). Never two `moved`. A raw connection outside this discipline can stage on any `moving` stock: that is
+// not prevented by the port.
 //
 // `refused` and `already` say that this call changed nothing: the stock is exactly what it was. The call keeps
 // one flag, set by every commit of it that was accepted or may have been (`ok` or `unknown`; a conflict writes
@@ -72,7 +99,7 @@
 //
 // Bounds: MOVE_RESTARTS fresh starts at step 2 after the first; then `busy`, found on `legacy`, so nothing of
 // this call is staged and the old value is in force. MOVE_STEPS head readings in all; then `busy` too, which may
-// leave staged rows (a writer that moves the token before every discard): a later call clears them.
+// leave staged rows (a writer that moves the token before every discard): `clearMoveRows` clears them.
 //
 // The move id is the writer mark of this call (`writerMark`, entropy purpose `store.writer`), its one attempt
 // `<mark>.0`; both are labels for a reader of the stock, not proofs of ownership. The attempt id is unused on
@@ -101,8 +128,6 @@ export interface MoveOptions {
   readonly pageBytes?: number
   /** rows per scan page (read-back and clearing), 1 to 500 (the default); smaller for tests */
   readonly pageSize?: number
-  /** the caller states that no other mover is alive on the stock: a move found in progress is cleared */
-  readonly predecessorEnded?: boolean
 }
 
 export type MoveResult =
@@ -116,10 +141,10 @@ export type MoveResult =
   /** a stock this call does not move; this call changed nothing (no commit of it was accepted, or may have been):
    *  the stock is exactly what it was */
   | { readonly kind: 'refused', readonly reason: 'empty' | 'format' | 'damaged' | 'undecodable' | 'moving' | 'capacity', readonly why: string }
-  /** the bound was met; `staged`: rows of a move may be left (a later call with `predecessorEnded` clears them) */
+  /** the bound was met; `staged`: rows of a move may be left (`clearMoveRows` clears them) */
   | { readonly kind: 'busy', readonly restarts: number, readonly staged: boolean }
   /** the call stopped; before activation the old value is in force. `unknown`: whether the move in progress is
-   *  this call's cannot be told (a later call with `predecessorEnded` clears it). A reason of `refused` or
+   *  this call's cannot be told (`clearMoveRows` clears it once its mover has ended). A reason of `refused` or
    *  `already` (`empty`, `format`, `undecodable`, `moving`, `already` …): what would have been that result, after
    *  this call had changed the stock (`changed`: it staged or discarded rows) */
   | { readonly kind: 'fault', readonly reason: 'failed' | 'damaged' | 'readback' | 'postcondition' | 'exists' | 'capacity' | 'unknown' | 'empty' | 'format' | 'undecodable' | 'moving' | 'already', readonly why: string, readonly changed?: true, readonly cause?: unknown }
@@ -172,6 +197,54 @@ class Stop extends Error {
 /** How a commit ended: landed, not written (conflict), or not known (unknown). */
 type Sent = { readonly end: 'ok', readonly version: string } | { readonly end: 'conflict' } | { readonly end: 'unknown' }
 
+/** The decision on a `moving` head (see the header). */
+export type MovingDecision = 'own' | 'unsure' | 'other'
+
+/**
+ * What a call may clear (the table in the header): one right and one doubt, changed only by the store's answers
+ * to this call. Internal; exported for its own test.
+ */
+export class MoveRights {
+  #own = false
+  #unsure = false
+  #activation = false
+
+  /** a head reading of the main loop */
+  headRead (kind: RecordHead['kind']): void {
+    if (kind === 'legacy') { this.#own = false; this.#unsure = false }
+    // only an activation turns `moving` into `records`, and nothing turns it back: a head of any other kind after
+    // this call's unknown activation shows that it did not land
+    if (kind !== 'records') this.#activation = false
+  }
+
+  /** this call's `activate` ended `unknown` */
+  activationUnknown (): void { this.#activation = true }
+
+  /** whether a `records` head may be this call's own activation: one ended `unknown`, and every head read since
+   *  was `records` (while its mover lives, no one else ends this call's move) */
+  activationPending (): boolean { return this.#activation }
+
+  /** a `stage` of this call ended; `first`: its first page, on a legacy token */
+  staged (end: Sent['end'], first: boolean): void {
+    if (end === 'ok') this.#own = true
+    else if (end === 'unknown' && first) this.#unsure = true
+  }
+
+  /** a `discard` of this call ended; `last`: with `progress: null` */
+  discarded (end: Sent['end'], last: boolean): void {
+    if (!last || end === 'conflict') return
+    this.#own = false
+    if (end === 'unknown') this.#unsure = true
+  }
+
+  /** the decision on a `moving` head */
+  decide (): MovingDecision {
+    if (this.#own) return 'own'
+    if (this.#unsure) return 'unsure'
+    return 'other'
+  }
+}
+
 /**
  * Move the one-value stock behind `records` into the rows test format (see the header). Never throws for
  * anything the stock can cause.
@@ -183,7 +256,6 @@ export async function moveRows (records: RecordStore, options: MoveOptions): Pro
   const subtle = options.subtle
   const budget = options.pageBytes ?? RECORD_LIMITS.commitBytes
   const pageSize = options.pageSize ?? RECORD_LIMITS.scanLimit
-  const predecessorEnded = options.predecessorEnded === true
   if (!Number.isSafeInteger(budget) || budget < 1 || budget > RECORD_LIMITS.commitBytes) throw new TypeError(`rows-move: pageBytes is from 1 to ${RECORD_LIMITS.commitBytes}`)
   if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > RECORD_LIMITS.scanLimit) throw new TypeError(`rows-move: pageSize is from 1 to ${RECORD_LIMITS.scanLimit}`)
   const move = writerMark(entropy)
@@ -196,13 +268,8 @@ export async function moveRows (records: RecordStore, options: MoveOptions): Pro
   let starts = 0, stages = 0
   /** a read-back that did not match: cleared first, then reported */
   let readback: string | null = null
-  /** whether a `moving` stock is this call's own, from this call's memory only (see the header) */
-  let held: 'none' | 'own' | 'unsure' = 'none'
-  /** an `activate` of this call whose outcome is not known */
-  let activationSent = false
-  /** whether this call has seen `legacy`: from then on a move it did not stage is a living mover's, and
-   *  `predecessorEnded` (a statement about the move found at the start) no longer clears it */
-  let legacySeen = false
+  /** what this call may clear (see the header): the only state that decides it */
+  const rights = new MoveRights()
 
   const restarts = (): number => Math.max(0, starts - 1)
 
@@ -227,7 +294,7 @@ export async function moveRows (records: RecordStore, options: MoveOptions): Pro
       const why = `a records stock this format does not read (${parsed.kind}): ${parsed.why}`
       return done({ kind: 'refused', reason: 'format', why })
     }
-    if (activationSent) {
+    if (rights.activationPending()) {
       // this call's attempt, listing and row under one token (rows-settle.ts, both directions); the text is not
       // compared, a writer may have written on since the activation
       const key = attemptKey(attempt)
@@ -247,30 +314,19 @@ export async function moveRows (records: RecordStore, options: MoveOptions): Pro
 
   /** `moving`: one page of the clearing, or a refusal */
   const clear = async (top: Extract<RecordHead, { kind: 'moving' }>): Promise<Step> => {
-    if (held !== 'own') {
-      // the predecessor's move, found before this call saw `legacy`, is cleared under the statement; any other
-      // move that is not this call's belongs to a mover that may be alive
-      const predecessor = predecessorEnded && !legacySeen
-      if (!predecessor && held === 'none') {
-        return done({ kind: 'refused', reason: 'moving', why: 'a move is in progress that is not this call\'s, and no statement says its mover has ended' })
-      }
-      if (!predecessor) {
-        return done({ kind: 'fault', reason: 'unknown', why: 'a move is in progress and an unknown outcome leaves it open whether it is this call\'s; a call with predecessorEnded clears it' })
-      }
-      // validated before anything is cleared: an old value that does not decode leaves nothing to move, and
-      // another's leftovers are not cleared for nothing
-      try { decodeState(top.state) } catch (e) {
-        if (e instanceof StateCodecError) return done({ kind: 'refused', reason: 'undecodable', why: `the old value does not decode (${e.code}): ${e.message}` })
-        throw e
-      }
+    const decision = rights.decide()
+    if (decision === 'other') {
+      return done({ kind: 'refused', reason: 'moving', why: 'a move is in progress that this call did not stage; once its mover has ended, clearMoveRows clears it at the version observed' })
+    }
+    if (decision === 'unsure') {
+      return done({ kind: 'fault', reason: 'unknown', why: 'a move is in progress and an unknown outcome leaves it open whose it is; once its mover has ended, clearMoveRows clears it at the version observed' })
     }
     const page = await records.scan({ from: '-', limit: pageSize }, top.version)
     if (!page.ok) return AGAIN
     const del = page.rows.map((r) => r.key)
     const last = !page.more
     const sent = await commit(top.version, last ? { kind: 'discard', progress: null, del } : { kind: 'discard', progress: clearProgress(move), del })
-    if (sent.end === 'ok') held = last ? 'none' : 'own'
-    else if (sent.end === 'unknown') held = last ? 'unsure' : 'own'
+    rights.discarded(sent.end, last)
     return AGAIN
   }
 
@@ -295,9 +351,8 @@ export async function moveRows (records: RecordStore, options: MoveOptions): Pro
       staged += page.length
       const first = staged === page.length
       const sent = await commit(version, { kind: 'stage', progress: stageProgress(move, chunks.length, digest, staged), put: page })
-      if (sent.end === 'unknown') held = first ? 'unsure' : 'own'
+      rights.staged(sent.end, first)
       if (sent.end !== 'ok') return AGAIN
-      held = 'own'
       version = sent.version
       stages++
     }
@@ -317,7 +372,7 @@ export async function moveRows (records: RecordStore, options: MoveOptions): Pro
 
     // 5. activate, the chunks not written again; its `ok` is the success point
     const act = await commit(version, { kind: 'activate', head, lock: ROWS_LOCK, add: [{ key: attemptKey(attempt), value: '' }] })
-    if (act.end === 'unknown') { activationSent = true; return AGAIN }
+    if (act.end === 'unknown') { rights.activationUnknown(); return AGAIN }
     if (act.end === 'conflict') return AGAIN
     return done(await confirmed(act.version, chunks.length, text))
   }
@@ -351,6 +406,7 @@ export async function moveRows (records: RecordStore, options: MoveOptions): Pro
     try {
       for (let step = 0; step < MOVE_STEPS; step++) {
         const top = await records.readHead()
+        rights.headRead(top.kind)
         let next: Step
         if (top.kind === 'empty') {
           next = done({ kind: 'refused', reason: 'empty', why: 'an empty stock has nothing to move' })
@@ -360,9 +416,6 @@ export async function moveRows (records: RecordStore, options: MoveOptions): Pro
           next = await clear(top)
         } else {
           // legacy: nothing of any move stands, this call's included
-          held = 'none'
-          legacySeen = true
-          activationSent = false
           if (readback !== null) return { kind: 'fault', reason: 'readback', why: `the rows read back differ from the chunks staged: ${readback}` }
           if (starts > MOVE_RESTARTS) return { kind: 'busy', restarts: restarts(), staged: false }
           starts++

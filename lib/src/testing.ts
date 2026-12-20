@@ -18,11 +18,13 @@ export type { RecordFault, RecordDamage, RecordHold } from './record-store-memor
 export { recordStoreContract } from './record-store-contract.js'
 export type { RecordStock, RecordStoreConnection, RecordStoreHarness } from './record-store-contract.js'
 // experimental, test stocks only: holders and engines over the rows test format in an InMemoryRecordStore the
-// factory creates itself (rows-testing.ts), and the explicit move of such a stock's one value into that format;
+// factory creates itself (rows-testing.ts), the explicit move of such a stock's one value into that format, and
+// the clearing of a move whose mover has ended, at an observed version;
 // createHolder and createEngine refuse a record store
-export { rowsStock, createRowsHolder, createRowsEngine, moveToRows } from './rows-testing.js'
+export { rowsStock, createRowsHolder, createRowsEngine, moveToRows, clearMove } from './rows-testing.js'
 export type { RowsStock, RowsCall, RowsOpening } from './rows-testing.js'
 export type { MoveOptions, MoveResult } from './rows-move.js'
+export type { ClearOptions, ClearResult } from './rows-clear.js'
 export { emptyState } from './state.js'
 export { stateBuilder, emptyTuple } from './state-builder.js'
 export type { StateBuilder, TupleSpec, RelationshipSpec } from './state-builder.js'

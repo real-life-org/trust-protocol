@@ -794,6 +794,7 @@
   "OPEN_PROMPT",
   "RECOGNITION_BEGIN",
   "SCHEMAS",
+  "clearMove",
   "commitViolations",
   "continuityTestModule",
   "createRowsEngine",

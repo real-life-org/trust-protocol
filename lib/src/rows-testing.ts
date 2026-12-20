@@ -13,7 +13,8 @@
 //
 // `moveToRows` moves a one-value stock (written through `connect().oldPort()`) of such a handle into the format
 // (rows-move.ts): an explicit call, made before an engine is opened; the factories keep refusing a `legacy` or
-// `moving` stock.
+// `moving` stock. `clearMove` clears a move whose mover has ended, at the version the caller observed
+// (rows-clear.ts).
 import { decodeState, encodeKeeping } from './codec.js'
 import { InMemoryRecordStore } from './record-store-memory.js'
 import { recordCommitRequest } from './record-store.js'
@@ -23,6 +24,8 @@ import { rows } from './engine-rows.js'
 import type { RowsOptions } from './engine-rows.js'
 import { moveRows } from './rows-move.js'
 import type { MoveOptions, MoveResult } from './rows-move.js'
+import { clearMoveRows } from './rows-clear.js'
+import type { ClearOptions, ClearResult } from './rows-clear.js'
 import { createEngineOn } from './engine.js'
 import type { Engine, EngineOptions, EnginePorts, HolderModule } from './engine.js'
 import { createHolderOn } from './holder-api.js'
@@ -148,12 +151,24 @@ export async function createRowsHolder (ports: Omit<EnginePorts, 'store'>, opts?
 /**
  * EXPERIMENTAL, test stocks only: move the one-value stock of a stock `rowsStock()` made into the rows test
  * format (rows-move.ts), on a connection of its own. A result value for everything the stock can cause; the old
- * value stays in force until the activation. `predecessorEnded`: the caller states that no other mover is alive,
- * so a move found in progress is cleared and begun again.
+ * value stays in force until the activation. A `moving` stock at entry is refused: `clearMove` clears it once its
+ * mover has ended.
  */
 export async function moveToRows (stock: RowsStock, options: MoveOptions): Promise<MoveResult> {
   const own = STOCKS.get(stock)
   if (own === undefined) throw new TypeError('rows: a stock is one rowsStock() made')
   const conn = own.root.connect()
   try { return await moveRows(conn, options) } finally { conn.close() }
+}
+
+/**
+ * EXPERIMENTAL, test stocks only: clear the move of a stock `rowsStock()` made that the caller observed as
+ * `moving` at `expectedMovingVersion` (`stock.connect().readHead()`) after its mover ended, and nothing else
+ * (rows-clear.ts). `predecessorEnded: true` is the caller's acknowledgement; the token cannot establish it.
+ */
+export async function clearMove (stock: RowsStock, options: ClearOptions): Promise<ClearResult> {
+  const own = STOCKS.get(stock)
+  if (own === undefined) throw new TypeError('rows: a stock is one rowsStock() made')
+  const conn = own.root.connect()
+  try { return await clearMoveRows(conn, options) } finally { conn.close() }
 }
