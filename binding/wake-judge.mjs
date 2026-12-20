@@ -174,6 +174,10 @@ async function outcome({ log: live, logs: all, request, want, mediatorDid }) {
   return verdict(fails, opens, [...lines, `answered ${(arrived ? arrived.t - out[0].t : NaN).toFixed(0)} ms after the write`]);
 }
 
+/** One rule for every judgement that rests on preconditions: a missing precondition comes first
+ *  and leaves the statement open; it fails only when every precondition is shown and the
+ *  observation contradicts it. */
+const preconditioned = (opens, v) => (opens.length ? { status: "open", lines: [...opens, ...v.lines] } : v);
 /** The one HTTP exchange for document `doc` posted by party `http`, read from the bodies as
  *  written: exactly one request body is `doc` (by its JCS key), the first answer after it is
  *  threaded to it, and it is the only answer threaded to `doc` in the whole case. Every reason it
@@ -251,7 +255,7 @@ async function effect({ logs: all, http, didcomm, gatewayDid, mediatorOrigin, re
     else opens.push(`the wake before the provision: ${b.v.lines.join("; ")}`);
   }
   if (a.v.status !== "pass") opens.push(`the wake after the provision: ${a.v.lines.join("; ")}`);
-  return verdict(fails, opens, lines);
+  return preconditioned(opens, verdict(fails, [], lines));
 }
 
 /** judgeOutcome for a wake/set expected `wakeCapable: true`, and the set names the handle the
@@ -262,8 +266,7 @@ async function setIssued({ log, logs, http, register, set, gatewayDid, mediatorD
   const iss = await issued(logs, http, register, gatewayDid, opens);
   const wh = set.payload?.wakeHandle;
   if (iss && (wh?.handle !== iss.handle || wh?.gateway !== gatewayDid)) opens.push("the set names another handle or gateway than the one issued");
-  if (v.status === "fail" || !opens.length) return { ...v, lines: [...v.lines, ...opens] };
-  return { status: "open", lines: [...opens, ...v.lines] };
+  return preconditioned(opens, v);
 }
 
 /** G2: the gateway's one answer to `request`, posted directly by party `http` (read from the bytes:
@@ -297,8 +300,24 @@ async function notAllowed({ logs, http, provision, request, gatewayDid }) {
   if (provision.payload?.handle !== request.payload?.handle) opens.push("the provision is for another handle");
   if (!Array.isArray(triggers) || triggers.length !== 1 || triggers[0] !== provision.issuer || provision.issuer === request.issuer) opens.push("the provision does not allow its controller alone");
   const v = w.v;
-  if (v.status === "fail" || !opens.length) return { ...v, lines: [...opens, ...v.lines] };
-  return { status: "open", lines: [...opens, ...v.lines] };
+  return preconditioned(opens, v);
+}
+
+/** A statement about the gateway's holding of a handle, judged on its preconditions: every
+ *  document in `before` (the registration and provisions it rests on) passes G2 and was posted
+ *  before the probe, and every recorded fact (a sweep, a restart, a time) is shown. Then the probe's
+ *  answer by G2's rule: held, or taskFailed with the message "unknown handle". Any missing
+ *  precondition leaves it open. */
+async function held({ logs, http, probe, holds, before = [], facts = [], gatewayDid }) {
+  const opens = [];
+  const p = await exchange({ logs, http, request: probe, want: holds ? "success" : { error: "taskFailed", message: "unknown handle" }, gatewayDid });
+  for (const doc of before) {
+    const r = await exchange({ logs, http, request: doc, want: "success", gatewayDid });
+    if (r.v.status !== "pass") opens.push(`precondition ${show(doc.type?.split("/spec/")[1])} ${show(doc.id)}: ${r.v.lines.join("; ")}`);
+    else if (p.seq && r.seq > p.seq) opens.push(`precondition ${show(doc.id)} was posted after the probe`);
+  }
+  for (const f of facts) if (!f.ok) opens.push(`precondition ${f.name}: ${f.why}`);
+  return preconditioned(opens, p.v);
 }
 
 /** Every judge works on a deep copy of its input, taken when it is called, before it first waits
@@ -312,6 +331,18 @@ export const judgeEffect = judge(effect);
 export const judgeSetIssued = judge(setIssued);
 export const judgeAnswer = judge(answerFor);
 export const judgeNotAllowed = judge(notAllowed);
+export const judgeHeld = judge(held);
+/** For an observation: the label of the first `wants` entry ([label, want]) whose expectation G2's
+ *  rule shows for the answer to `request`; otherwise "not measured" with the reasons. */
+export const classifyAnswer = judge(async ({ logs, http, request, gatewayDid, wants }) => {
+  const why = [];
+  for (const [label, want] of wants) {
+    const v = (await exchange({ logs, http, request, want, gatewayDid })).v;
+    if (v.status === "pass") return label;
+    why.push(`${label}: ${v.lines.join("; ")}`);
+  }
+  return `not measured (${why.join(" | ").slice(0, 300)})`;
+});
 
 /**
  * A case's statements, settled. `announced`: the names the case gave before it began;
