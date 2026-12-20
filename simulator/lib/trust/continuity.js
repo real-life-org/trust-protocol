@@ -729,7 +729,11 @@ function continuityDuty(bound) {
         v: 1,
         prepare: (ctx, duty) => {
             const d = duty;
-            return d.step === 'probe' ? prepareProbe(ctx, d.tuple) : prepareMappingWork(ctx, d.tuple);
+            if (d.step === 'probe')
+                return prepareProbe(ctx, d.tuple);
+            // with the recognition register nothing is prepared for a mapping 0.1: no key is asked for one and no
+            // entropy drawn, so a port that fails for it cannot fail the resume
+            return recognitionOf(ctx.snapshot) !== null ? Promise.resolve(null) : prepareMappingWork(ctx, d.tuple);
         },
         apply(state, duty, ctx, when) {
             const d = duty;
@@ -767,8 +771,7 @@ function continuityDuty(bound) {
                     outbound: q.outbound, duties: [again(attempt + 1)],
                 };
             }
-            // a mapping duty left from before the register ends here: with the register the mapping 0.1 is neither
-            // issued nor sent again, and what was prepared for it is dropped
+            // a mapping duty left from before the register ends here: the mapping 0.1 is neither issued nor sent again
             if (recognitionOf(state) !== null)
                 return { state: state };
             const w = p;
