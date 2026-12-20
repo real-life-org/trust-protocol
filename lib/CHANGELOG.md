@@ -77,6 +77,9 @@
 - Internal: the engine's persistence prepares a commit with waits where it needs them (the rows format's digest and
   its check of a fresh attempt); the one-value store is prepared as before, with no wait between `check` and the
   commit.
+- Internal: `resume` copies the effect cache only where it re-offers an acknowledgement or ends one at the horizon,
+  and no longer canonicalises the whole cache twice to learn whether it changed; held and not yet due
+  acknowledgements cost nothing in the size of the stock.
 
 - A holder whose recognition register carries a chain of the earlier rule follows it (trust-protocol#271, step
   4b-3c c-1a; no act brings a chain into a register yet, the step that takes old stock over does). The verified
