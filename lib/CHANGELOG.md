@@ -50,9 +50,11 @@
   decides again from the head: it begins again on the new old value, and clears a move in progress only where it
   knows from its own commits that the move is its own, never from an id read from the stock; a move found at the
   start, or one it cannot tell from its own after an unknown outcome, is cleared only where the caller states
-  that no other mover is alive. Of two movers at most one reports `moved`. The result is a value (`moved`,
-  `already`, `refused`, `busy` after a bounded number of fresh starts, `fault`). `createRowsEngine` keeps refusing
-  a `legacy` or `moving` stock.
+  that no other mover is alive, and only before the call has seen the old value alone (a move begun later is a
+  living mover's). Of two movers at most one reports `moved`. The result is a value (`moved`, `already`,
+  `refused`, `busy` after a bounded number of fresh starts, `fault`); `refused` and `already` mean the call
+  changed nothing, and after a commit of it that was accepted or may have been, the same outcome is a `fault`.
+  `createRowsEngine` keeps refusing a `legacy` or `moving` stock.
 - Internal: the engine's persistence prepares a commit with waits where it needs them (the rows format's digest and
   its check of a fresh attempt); the one-value store is prepared as before, with no wait between `check` and the
   commit.

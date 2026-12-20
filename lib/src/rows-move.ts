@@ -7,8 +7,9 @@
 //
 //   1. `readHead`. Only `legacy` starts a move. `records` of this format: nothing to do (`already`). `empty`,
 //      another format, damaged: `refused`, nothing written. `moving` found at the start is never this call's: it
-//      is cleared (step 6) only when the caller states that no other mover is alive (`predecessorEnded`), else
-//      `refused` and nothing touched.
+//      is cleared (step 6) only when the caller states that its mover has ended (`predecessorEnded`) and its old
+//      value decodes (checked before anything is cleared: a value that does not decode leaves nothing to move),
+//      else `refused` and nothing touched.
 //   2. The old value is decoded through the codec chain (`decodeState`, migration included) and encoded
 //      canonically; the text is cut into chunks (`chunksOf`), the final head is built (`headOf`, listing one
 //      attempt of this call), and the progress text: canonical JSON of the format, the target revision, the
@@ -33,12 +34,14 @@
 //        legacy   nothing of any move is staged: begin again at step 2 with the old value now in force
 //        moving   cleared page by page (a versioned scan, a `discard` of that page's keys with the progress kept
 //                 non-empty, `null` with the last page), then decide again; but only where it is this call's
-//                 own (below) or `predecessorEnded` was stated. Another mover's move: `refused`, nothing
-//                 touched. A move this call cannot tell (below): `fault` (`unknown`), nothing touched.
+//                 own (below), or it is the predecessor's move found before this call saw `legacy` and
+//                 `predecessorEnded` was stated. Any other move: `refused`, nothing touched (a move begun once
+//                 this call has seen `legacy` belongs to a mover that may be alive, statement or not). A move
+//                 this call cannot tell (below): `fault` (`unknown`), nothing touched.
 //        records  `moved` only where this call sent an `activate` whose outcome it does not know, and the head
 //                 lists this call's attempt with its row present, under one token (the text is not compared: a
 //                 writer may have written on since). Otherwise `already`. Nothing is ever discarded then.
-//        empty    `fault`; damaged: `fault` (or `refused` while this call has started no commit)
+//        empty    `refused`; damaged: `refused`
 //      `failed` of a commit or of a read: `fault`, nothing more is tried; before activation the old value is in
 //      force. A `moving` stock left behind is cleared by a later call with `predecessorEnded`.
 //
@@ -60,6 +63,12 @@
 // and it ends `refused` (a move in progress), `already` (the move activated) or `busy`. Never two `moved`.
 // `predecessorEnded` is the caller's statement that no other mover is alive; under it every `moving` stock is
 // cleared, whoever began it.
+//
+// `refused` and `already` say that this call changed nothing: the stock is exactly what it was. The call keeps
+// one flag, set by every commit of it that was accepted or may have been (`ok` or `unknown`; a conflict writes
+// nothing), and every result leaves through one function (`finish`): once the flag is set, a `refused` or an
+// `already` becomes a `fault` with the same reason and `changed: true`. So after a call's first accepted commit
+// its result is `moved`, `busy` or `fault`, on every path.
 //
 // Bounds: MOVE_RESTARTS fresh starts at step 2 after the first; then `busy`, found on `legacy`, so nothing of
 // this call is staged and the old value is in force. MOVE_STEPS head readings in all; then `busy` too, which may
@@ -101,15 +110,19 @@ export type MoveResult =
    *  staged; `attempt`, an `unknown` activation recognised by this call's attempt and its row under one token;
    *  `moved-on`, the stock was no longer at the activation's token, or could not be read, when it was checked */
   | { readonly kind: 'moved', readonly version: string, readonly chunks: number, readonly stages: number, readonly restarts: number, readonly check: 'text' | 'attempt' | 'moved-on' }
-  /** the stock is `records` of the test format, and not by an activation of this call that it knows of */
+  /** the stock is `records` of the test format, and not by an activation of this call that it knows of; this
+   *  call changed nothing (no commit of it was accepted, or may have been) */
   | { readonly kind: 'already', readonly version: string }
-  /** a stock this call does not move; it changed nothing of it (a commit that conflicted writes nothing) */
+  /** a stock this call does not move; this call changed nothing (no commit of it was accepted, or may have been):
+   *  the stock is exactly what it was */
   | { readonly kind: 'refused', readonly reason: 'empty' | 'format' | 'damaged' | 'undecodable' | 'moving' | 'capacity', readonly why: string }
   /** the bound was met; `staged`: rows of a move may be left (a later call with `predecessorEnded` clears them) */
   | { readonly kind: 'busy', readonly restarts: number, readonly staged: boolean }
-  /** the call stopped after writing; before activation the old value is in force. `unknown`: whether the move in
-   *  progress is this call's cannot be told (a later call with `predecessorEnded` clears it) */
-  | { readonly kind: 'fault', readonly reason: 'failed' | 'damaged' | 'readback' | 'gone' | 'format' | 'postcondition' | 'exists' | 'capacity' | 'unknown', readonly why: string, readonly cause?: unknown }
+  /** the call stopped; before activation the old value is in force. `unknown`: whether the move in progress is
+   *  this call's cannot be told (a later call with `predecessorEnded` clears it). A reason of `refused` or
+   *  `already` (`empty`, `format`, `undecodable`, `moving`, `already` …): what would have been that result, after
+   *  this call had changed the stock (`changed`: it staged or discarded rows) */
+  | { readonly kind: 'fault', readonly reason: 'failed' | 'damaged' | 'readback' | 'postcondition' | 'exists' | 'capacity' | 'unknown' | 'empty' | 'format' | 'undecodable' | 'moving' | 'already', readonly why: string, readonly changed?: true, readonly cause?: unknown }
 
 /** The progress of a staged move: format, target revision, move id, number of chunks, digest, chunks staged. */
 export const stageProgress = (move: string, chunks: number, digest: string, staged: number): string =>
@@ -177,8 +190,9 @@ export async function moveRows (records: RecordStore, options: MoveOptions): Pro
   const attempt = attemptId(move, 0)
   const loadOptions = subtle === undefined ? { pageSize } : { pageSize, subtle }
 
-  /** whether this call has started a commit: from then on a refusal is a fault */
-  let wrote = false
+  /** whether a commit of this call was accepted, or may have been (`ok` or `unknown`): from then on the stock is
+   *  not what the call found, and no result says it is (`finish`, the one place) */
+  let changed = false
   let starts = 0, stages = 0
   /** a read-back that did not match: cleared first, then reported */
   let readback: string | null = null
@@ -186,20 +200,22 @@ export async function moveRows (records: RecordStore, options: MoveOptions): Pro
   let held: 'none' | 'own' | 'unsure' = 'none'
   /** an `activate` of this call whose outcome is not known */
   let activationSent = false
+  /** whether this call has seen `legacy`: from then on a move it did not stage is a living mover's, and
+   *  `predecessorEnded` (a statement about the move found at the start) no longer clears it */
+  let legacySeen = false
 
   const restarts = (): number => Math.max(0, starts - 1)
 
   /** one commit; nothing but its end is decided here */
   const commit = async (expected: string, change: RecordChange): Promise<Sent> => {
     recordCommitRequest(expected, change) // a malformed or oversized request is this module's fault: thrown before the store
-    wrote = true
     try {
       const res = await records.commit(expected, change)
-      if (res.ok) return { end: 'ok', version: res.version }
+      if (res.ok) { changed = true; return { end: 'ok', version: res.version } }
       if (res.reason === 'conflict') return { end: 'conflict' }
       throw new Stop({ kind: 'fault', reason: 'exists', why: `a ${change.kind} met the row ${res.key}` })
     } catch (e) {
-      if (e instanceof RecordStoreError && e.code === 'unknown') return { end: 'unknown' }
+      if (e instanceof RecordStoreError && e.code === 'unknown') { changed = true; return { end: 'unknown' } }
       throw e
     }
   }
@@ -209,7 +225,7 @@ export async function moveRows (records: RecordStore, options: MoveOptions): Pro
     const parsed = parseHead(top.head)
     if (!parsed.ok) {
       const why = `a records stock this format does not read (${parsed.kind}): ${parsed.why}`
-      return done(wrote ? { kind: 'fault', reason: 'format', why } : { kind: 'refused', reason: 'format', why })
+      return done({ kind: 'refused', reason: 'format', why })
     }
     if (activationSent) {
       // this call's attempt, listing and row under one token (rows-settle.ts, both directions); the text is not
@@ -225,17 +241,28 @@ export async function moveRows (records: RecordStore, options: MoveOptions): Pro
     }
     const got = await loadRows(records, null, loadOptions)
     if (got.kind === 'loaded' || got.kind === 'busy') return done({ kind: 'already', version: got.kind === 'loaded' ? got.version : top.version })
-    if (got.kind === 'damaged') return done(wrote ? { kind: 'fault', reason: 'damaged', why: got.why } : { kind: 'refused', reason: 'damaged', why: got.why })
+    if (got.kind === 'damaged') return done({ kind: 'refused', reason: 'damaged', why: got.why })
     return AGAIN // the head changed under the load: decide again
   }
 
   /** `moving`: one page of the clearing, or a refusal */
   const clear = async (top: Extract<RecordHead, { kind: 'moving' }>): Promise<Step> => {
-    if (!predecessorEnded && held === 'none') {
-      return done({ kind: 'refused', reason: 'moving', why: 'a move is in progress that is not this call\'s, and no statement says its mover has ended' })
-    }
-    if (!predecessorEnded && held === 'unsure') {
-      return done({ kind: 'fault', reason: 'unknown', why: 'a move is in progress and an unknown outcome leaves it open whether it is this call\'s; a call with predecessorEnded clears it' })
+    if (held !== 'own') {
+      // the predecessor's move, found before this call saw `legacy`, is cleared under the statement; any other
+      // move that is not this call's belongs to a mover that may be alive
+      const predecessor = predecessorEnded && !legacySeen
+      if (!predecessor && held === 'none') {
+        return done({ kind: 'refused', reason: 'moving', why: 'a move is in progress that is not this call\'s, and no statement says its mover has ended' })
+      }
+      if (!predecessor) {
+        return done({ kind: 'fault', reason: 'unknown', why: 'a move is in progress and an unknown outcome leaves it open whether it is this call\'s; a call with predecessorEnded clears it' })
+      }
+      // validated before anything is cleared: an old value that does not decode leaves nothing to move, and
+      // another's leftovers are not cleared for nothing
+      try { decodeState(top.state) } catch (e) {
+        if (e instanceof StateCodecError) return done({ kind: 'refused', reason: 'undecodable', why: `the old value does not decode (${e.code}): ${e.message}` })
+        throw e
+      }
     }
     const page = await records.scan({ from: '-', limit: pageSize }, top.version)
     if (!page.ok) return AGAIN
@@ -260,7 +287,7 @@ export async function moveRows (records: RecordStore, options: MoveOptions): Pro
     const digest = await digestOf(text, subtle)
     const head = await headOf(text, state.codec, state.commitSeq, [attempt], subtle)
     const pages = stagePages(chunks, (staged) => stageProgress(move, chunks.length, digest, staged), budget)
-    if (pages === null) return done(wrote ? { kind: 'fault', reason: 'capacity', why: 'one chunk with its progress does not fit a commit' } : { kind: 'refused', reason: 'capacity', why: 'one chunk with its progress does not fit a commit' })
+    if (pages === null) return done({ kind: 'refused', reason: 'capacity', why: 'one chunk with its progress does not fit a commit' })
 
     // 3. stage: the first page on the legacy token, each further one on the token the previous returned
     let version = top.version, staged = 0
@@ -311,37 +338,51 @@ export async function moveRows (records: RecordStore, options: MoveOptions): Pro
     return result('moved-on') // a later token, a load that kept meeting writers, a stock no longer of the format
   }
 
-  try {
-    for (let step = 0; step < MOVE_STEPS; step++) {
-      const top = await records.readHead()
-      let next: Step
-      if (top.kind === 'empty') {
-        next = done(wrote ? { kind: 'fault', reason: 'gone', why: 'the stock became empty during the move' } : { kind: 'refused', reason: 'empty', why: 'an empty stock has nothing to move' })
-      } else if (top.kind === 'records') {
-        next = await finished(top)
-      } else if (top.kind === 'moving') {
-        next = await clear(top)
-      } else {
-        // legacy: nothing of any move stands, this call's included
-        held = 'none'
-        activationSent = false
-        if (readback !== null) return { kind: 'fault', reason: 'readback', why: `the rows read back differ from the chunks staged: ${readback}` }
-        if (starts > MOVE_RESTARTS) return { kind: 'busy', restarts: restarts(), staged: false }
-        starts++
-        next = await start(top)
-      }
-      if (next.kind === 'done') return next.result
-    }
-    const last = await records.readHead()
-    return { kind: 'busy', restarts: restarts(), staged: last.kind === 'moving' }
-  } catch (e) {
-    if (e instanceof Stop) return e.result
-    if (e instanceof RecordStoreError) {
-      if (e.code === 'damaged') return wrote ? { kind: 'fault', reason: 'damaged', why: e.message, cause: e } : { kind: 'refused', reason: 'damaged', why: e.message }
-      return { kind: 'fault', reason: 'failed', why: e.message, cause: e }
-    }
-    throw e
+  /** the one place a result leaves the call: `refused` and `already` say the stock is exactly what the call found,
+   *  so once a commit of this call was accepted, or may have been, they become a `fault` with the same reason */
+  const finish = (result: MoveResult): MoveResult => {
+    if (!changed || (result.kind !== 'refused' && result.kind !== 'already')) return result
+    const reason = result.kind === 'already' ? 'already' : result.reason
+    const why = result.kind === 'already' ? `the stock was activated by another (${result.version})` : result.why
+    return { kind: 'fault', reason, why: `${why}; this call had changed the stock before (rows staged or discarded)`, changed: true }
   }
+
+  const run = async (): Promise<MoveResult> => {
+    try {
+      for (let step = 0; step < MOVE_STEPS; step++) {
+        const top = await records.readHead()
+        let next: Step
+        if (top.kind === 'empty') {
+          next = done({ kind: 'refused', reason: 'empty', why: 'an empty stock has nothing to move' })
+        } else if (top.kind === 'records') {
+          next = await finished(top)
+        } else if (top.kind === 'moving') {
+          next = await clear(top)
+        } else {
+          // legacy: nothing of any move stands, this call's included
+          held = 'none'
+          legacySeen = true
+          activationSent = false
+          if (readback !== null) return { kind: 'fault', reason: 'readback', why: `the rows read back differ from the chunks staged: ${readback}` }
+          if (starts > MOVE_RESTARTS) return { kind: 'busy', restarts: restarts(), staged: false }
+          starts++
+          next = await start(top)
+        }
+        if (next.kind === 'done') return next.result
+      }
+      const last = await records.readHead()
+      return { kind: 'busy', restarts: restarts(), staged: last.kind === 'moving' }
+    } catch (e) {
+      if (e instanceof Stop) return e.result
+      if (e instanceof RecordStoreError) {
+        if (e.code === 'damaged') return { kind: 'refused', reason: 'damaged', why: e.message }
+        return { kind: 'fault', reason: 'failed', why: e.message, cause: e }
+      }
+      throw e
+    }
+  }
+
+  return finish(await run())
 }
 
 /** What the rows read back say against the chunks to be staged; null when they hold. */
