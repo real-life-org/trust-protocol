@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The engine parses the state once per commit instead of twice (internal): the tree its encoding parsed and
+  validated becomes the decoded state of the new version, instead of parsing the stored text again.
+
 - The pair register no longer has the event `unaccepted` (trust-protocol#271, step 4b-3b-3). No holder called it. A
   duty to send a mapping that arose from a hit alone does not end at the end of acceptance of the act that
   introduced a tuple: it ends with the pair's term, and a sign of life, a new hit or a verified mapping take it up

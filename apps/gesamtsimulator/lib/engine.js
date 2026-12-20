@@ -289,7 +289,7 @@
 //     queue. The check is this engine's, as with handOver: one opening per
 //     store at a time is the app's to keep
 import { jcs, b64uOf } from './core.js';
-import { CODEC, decodeEncoded, decodeState, encodeState } from './codec.js';
+import { CODEC, decodeState, encodeKeeping } from './codec.js';
 import { emptyState, heldOf, toOpaque, triasOf } from './state.js';
 import { CryptoUnavailableError, InfraError } from './results.js';
 import { randomEntropy } from './entropy.js';
@@ -855,7 +855,7 @@ class HolderEngine {
      * question stands outside the catch: a commit that throws has an unknown
      * outcome, a commit that never began has none.
      */
-    async #write(version, next, unsettled, gate) {
+    async #write(version, next, encoded, pending, gate) {
         const opaque = toOpaque(next);
         if (gate)
             gate.open();
@@ -864,14 +864,18 @@ class HolderEngine {
             res = await this.#store.commit(version, opaque);
         }
         catch (e) {
-            this.#unsettled = unsettled;
+            this.#unsettled = { text: encoded.text, ...pending };
             throw new InfraError('unknown-commit-outcome', undefined, { cause: e });
         }
         // the state just written, under its new token: the next read takes it without decoding the store's copy.
-        // `text` is encodeState(next), so this is the state decodeState would return for it
+        // `encoded` is encodeKeeping(next): its tree is the one parsed from the canonical text and validated, so it
+        // is the state decodeState would return for it, with nothing of `next` in it. Not freezeDeep(next):
+        // freezeDeep skips an object that is already frozen together with everything below it (an act may hand
+        // over a shallowly frozen part), and the act's objects can hold their keys in another order and be shared
+        // with what the act returns
         if (res.ok) {
             try {
-                this.#decoded = { version: res.version, state: freezeDeep(decodeEncoded(unsettled.text)) };
+                this.#decoded = { version: res.version, state: freezeDeep(encoded.decoded()) };
             }
             catch {
                 this.#decoded = null;
@@ -965,10 +969,10 @@ class HolderEngine {
                 checkLatch(state, r.latch, at);
                 const seq = inc(state.commitSeq);
                 const next = { ...r.latch, commitSeq: seq, lastWhen: at };
-                const text = encodeState(next);
+                const encoded = encodeKeeping(next);
                 if (this.#check)
                     this.#check(state, next, op.kind === 'act' ? { ...op, events: [] } : op);
-                const res = await this.#write(version, next, { text, commitSeq: seq, events: [] }, gate);
+                const res = await this.#write(version, next, encoded, { commitSeq: seq, events: [] }, gate);
                 if (!res.ok)
                     continue;
                 this.#announce(seq, []);
@@ -1018,7 +1022,7 @@ class HolderEngine {
                 : r.state.acts;
             const effects = r.renames?.length ? renameAcks(r.state.effects, r.renames) : r.state.effects;
             const next = { ...r.state, effects, commitSeq: seq, lastWhen: at, outbox, duties, acts };
-            const text = encodeState(next); // validates; an invalid next state is a programming error
+            const encoded = encodeKeeping(next); // validates; an invalid next state is a programming error
             // the timer for the documents this commit issues: each one's first
             // retry or its send deadline, whichever comes first, beside the duty
             // work the module's state opened
@@ -1040,7 +1044,7 @@ class HolderEngine {
                     : op.kind === 'resume' ? { kind: 'resume', fulfilled: d.fulfilled ?? [] }
                         : op.kind === 'act' ? { ...op, events, ...(r.detail !== undefined ? { detail: r.detail } : {}) } : op);
             }
-            const res = await this.#write(version, next, { text, commitSeq: seq, events, ...(def.human ? { actId } : {}) }, gate);
+            const res = await this.#write(version, next, encoded, { commitSeq: seq, events, ...(def.human ? { actId } : {}) }, gate);
             if (!res.ok)
                 continue;
             // the commit landed, in this branch and no other: a gated act starts its POST here, before anything is

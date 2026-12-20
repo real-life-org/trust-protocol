@@ -1013,21 +1013,34 @@ export function decodeState(raw) {
     return s;
 }
 /**
- * The state `decodeState` returns for a state stored from `text`, the output of
+ * The state `decodeState` returns for `tree`, parsed from the output of
  * `encodeState`: canonical JSON of a state that passed the current codec's
  * validation, so canonicalizing and validating it again changes nothing; only
- * the refusal of earlier type URIs is run. Throws as decodeState does.
+ * the refusal of earlier type URIs is run. Throws as decodeState does. The one
+ * rule behind decodeEncoded and encodeKeeping.
  */
+function admitEncoded(tree) {
+    refuseEarlierTypeUris(tree, '$');
+    return tree;
+}
+/** The state `decodeState` returns for a state stored from `text`, the output of `encodeState`. */
 export function decodeEncoded(text) {
-    const s = JSON.parse(text);
-    refuseEarlierTypeUris(s, '$');
-    return s;
+    return admitEncoded(JSON.parse(text));
+}
+/**
+ * encodeState, keeping the tree it validated (internal: the engine's commit path). The tree is parsed from
+ * the canonical text, so it shares no object with `state` and holds its keys in canonical order; the
+ * validator only reads it.
+ */
+export function encodeKeeping(state) {
+    const text = canonical(state);
+    const tree = JSON.parse(text);
+    validatorOf(LIBRARY_CHAIN, CODEC)(tree);
+    return { text, decoded: () => admitEncoded(tree) };
 }
 /** Serialize a state for storage: canonical JSON, validated first. */
 export function encodeState(state) {
-    const text = canonical(state);
-    validatorOf(LIBRARY_CHAIN, CODEC)(JSON.parse(text));
-    return text;
+    return encodeKeeping(state).text;
 }
 /** Deterministic equality of two states (their JCS forms). */
 export const sameState = (a, b) => jcs(a) === jcs(b);
