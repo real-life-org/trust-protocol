@@ -281,7 +281,7 @@ import { ADMISSION_BOUND, activeTuple, candidatesOf, entryOf, liveRel, tupleByLa
 import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared } from './star.js';
 import { unite } from './unite.js';
 import { begun, recognitionOf } from './recognition-holder.js';
-import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withForgotten, withLife, withReleased, withOpened, written } from './recognition-wire.js';
+import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withAlive, withForgotten, withLife, withReleased, lifeMark, withOpened, written } from './recognition-wire.js';
 import { plan } from './pair-register.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
 /** The registered task types of 6a (Delivery §4.4, 6810). */
@@ -880,6 +880,25 @@ function probeTask(bound, limit) {
         proof: 'absent',
         // stage 7: the closed chunk schema, exactly 256 entries (6670)
         decode: (payload) => (probeChunkOk(payload) ? payload : refuse('malformed', 'RLTP-TRU-6670')),
+        // the proof alone, for a chunk refused because its tuple no longer leads: the MAC of 6670 under the probe key
+        // of the arrival tuple, of a probe above everything that tuple completed, closed or took as a sign of life
+        async evidence(ctx, doc, arrival) {
+            if (doc.ceremony?.enactment !== undefined)
+                return null;
+            const at = tupleByRkid(ctx.snapshot, arrival.rkid);
+            if (!at)
+                return null;
+            const t = at.tuple, probe = BigInt(doc.payload.body.probe);
+            if (probe <= BigInt(t.probeIn.hwm) || probe <= BigInt(t.probeIn.lowerBound))
+                return null;
+            const shared = await pairShared(ctx, t);
+            if (!shared)
+                return null;
+            const S = ctx.crypto.subtle;
+            const own = (await ctx.keys.anchorOf(t.ownPairLabel)).anchor;
+            const k = await probeKeyOf(shared, t.counterpartAnchor, own, S);
+            return (await probeChunkMacOk(k, doc.payload, S)) ? { probe: doc.payload.body.probe } : null;
+        },
         async prepare(ctx, doc, arrival) {
             if (doc.ceremony?.enactment !== undefined)
                 return refuse('validation-failed');
@@ -1138,7 +1157,12 @@ export function continuityParts(bound, limit) {
         // a holder with the register: a tuple whose address key the tick let go is gone for the register too
         released: withReleased,
         // a holder with the register: every document taken on a tuple is a sign of life of its counterpart
-        accepted: (state, doc, arrival) => withLife(state, arrival.rkid, doc.issuedAt, arrival.when),
+        // (a type without a mark of its own counts where its handler took something new: one that takes the same
+        // document again and changes nothing is no sign of life a second time)
+        accepted: (state, doc, arrival, took) => { const mark = lifeMark(doc); return mark === undefined && !took ? state : withLife(state, arrival.rkid, mark, arrival.when); },
+        heedsAlive: (state) => recognitionOf(state) !== null,
+        // and a document refused because its tuple no longer leads, which its handler proved the counterpart's
+        alive: withAlive,
         // the kept probes, then (a holder with the register) the hand-overs whose document the outbox let go, and the
         // duty where a mapping is to be handed over and none stands (a state the version before wrote)
         retain: (state, when) => withDuty(withFlightsEnded(retainKept(state, when), when), when),

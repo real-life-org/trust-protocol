@@ -233,6 +233,9 @@ export type ReceiveResult =
     /** the rule the document failed, where its task handler names one
      *  (TaskRefusal.ref), e.g. RLTP-TRU-6118 */
     ref?: string
+    /** as on ActResult, where the refusal committed something that set a time (a refused document that was
+     *  a sign of life, Trust 6a) */
+    nextDueAt?: number
   }
 
 export type InfraErrorCode =

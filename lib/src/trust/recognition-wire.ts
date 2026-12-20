@@ -58,7 +58,9 @@ import { candidatesOf, entryOf } from './state.js'
 import type { Json } from '../core.js'
 import type { AckHandler, Applied, DutyHandler, EventDraft, FailureHandler, IdentityRename, OutboundDraft, PrepareCtx, TaskHandler } from '../engine.js'
 import { tupleByRkid } from '../receive.js'
-import type { TaskRefusal } from '../receive.js'
+import { ACK_TYPE } from '../ack.js'
+import { MESSAGE_TYPE } from '../message.js'
+import type { Alive, TaskRefusal } from '../receive.js'
 import type { Duty, HolderState, Millis, RecognitionState, Relationship, Tuple } from '../state.js'
 import { TASK_NAMESPACE } from '../task-uri.js'
 import { checkMapping, hitEntry, issueMapping, keptNames, mapping2FormOk } from '../continuity-mapping.js'
@@ -505,14 +507,53 @@ export function withFlightsEnded (state: Readonly<HolderState>, when: Millis): H
  * verified or acknowledged in this commit has already ended or brought back its pair. Nothing unites by it and
  * no head moves; where the register stays as it is the state is the one given.
  */
-export function withLife (state: Readonly<HolderState>, rkid: string, issuedAt: string, when: Millis): HolderState {
+export function withLife (state: Readonly<HolderState>, rkid: string, issued: number | undefined, when: Millis): HolderState {
   const rec = recognitionOf(state)
   if (rec === null) return state as HolderState
   const at = tupleByRkid(state, rkid)
   if (!at) return state as HolderState
   // (a time the register cannot read is an event that does not apply)
-  const out = writtenWithoutKeys(state, rec, { kind: 'life', on: at.tuple.ownPairLabel, issued: Date.parse(issuedAt) }, when, termsFor(state, rec.anchors))
+  const event: RegisterEvent = issued === undefined ? { kind: 'life', on: at.tuple.ownPairLabel } : { kind: 'life', on: at.tuple.ownPairLabel, issued }
+  const out = writtenWithoutKeys(state, rec, event, when, termsFor(state, rec.anchors))
   return jcs(out.register as unknown as Json) === jcs(rec.register as unknown as Json) ? state as HolderState : out.state
+}
+
+/**
+ * What a document says of its own freshness that its proof covers, for the sign of life it is once taken: the
+ * time a message was sent (its MAC covers the body, `sentAt` in it), the time an acknowledgement was issued (its
+ * proof covers the whole document). Not `issuedAt` of any other document: the MAC of a body does not cover it.
+ * Every other type is fresh by what its own handler keeps (a sequence, a revision, a salt): taken a second time
+ * it is refused there and never comes here, so it has no mark and is bounded by the gap alone.
+ */
+export function lifeMark (doc: Readonly<{ type: string, issuedAt: string, payload: unknown }>): number | undefined {
+  if (doc.type === MESSAGE_TYPE) return Date.parse((doc.payload as { body?: { sentAt?: string } }).body?.sentAt ?? '')
+  if (doc.type === ACK_TYPE) return Date.parse(doc.issuedAt)
+  return undefined
+}
+
+/**
+ * A document refused because its arrival tuple no longer leads (6240), which its handler proved the
+ * counterpart's under that tuple's keys: a sign of life all the same. Two sides can lead different tuples of one
+ * relationship for a while (one verified the other's mapping, the other did not), and then each refuses what the
+ * other sends; were a refused document nothing, neither would ever hand its resting mapping over again.
+ *
+ * Fresh by what the proof covers: a message by the time it was sent, against the pair's `sign` like any sign of
+ * life. A probe by its sequence, against the tuple: one that wakes a pair closes every sequence up to its own
+ * on that tuple (`probeIn.lowerBound`), so a second chunk of it, or the same chunk again, is none, also after a
+ * restart; were the tuple to lead again, the counterpart's next attempt is a higher sequence (6830).
+ * The document stays refused: no acknowledgement, no cache entry, nothing of its content is taken.
+ */
+export function withAlive (state: Readonly<HolderState>, alive: Readonly<Alive>, when: Millis): HolderState {
+  if (recognitionOf(state) === null) return state as HolderState
+  const at = tupleByRkid(state, alive.rkid)
+  if (!at) return state as HolderState
+  if (alive.probe === undefined) return alive.issued === undefined ? state as HolderState : withLife(state, alive.rkid, alive.issued, when)
+  const t = at.tuple
+  if (BigInt(alive.probe) <= BigInt(t.probeIn.hwm) || BigInt(alive.probe) <= BigInt(t.probeIn.lowerBound)) return state as HolderState
+  const woken = withLife(state, alive.rkid, undefined, when)
+  if (woken === state) return state as HolderState
+  const rel = tupleByRkid(woken, alive.rkid)!.rel
+  return { ...woken, relationships: { ...woken.relationships, [rel.id]: { ...rel, tuples: rel.tuples.map((x) => (x.ownPairLabel === t.ownPairLabel ? { ...x, probeIn: { ...x.probeIn, lowerBound: alive.probe! } } : x)) } } }
 }
 
 /** The task continuity-mapping/0.2 of a holder with the register (see the header). */
