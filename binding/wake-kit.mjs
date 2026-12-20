@@ -378,6 +378,23 @@ export function logEvents(read, since) {
     loads: after.filter((l) => l.text.includes("gateway store loaded from snapshot")).map((l) => ({ at: l.at, handles: num(l.text, "handles") })),
   };
 }
+/** Whether a gateway restart happened, from what the probe recorded: the stop (`kill`, its exit
+ *  status, or null when the container was already stopped) and the start succeeded, the container
+ *  has a new start time, and the gateway said it was up again. */
+export function restartEvidence({ kill, start, startedBefore, startedAfter, up }) {
+  const why = [];
+  if (kill !== null && kill !== 0) why.push(`docker kill exited ${kill}`);
+  if (start !== 0) why.push(`docker start exited ${start}`);
+  if (!startedAfter || startedAfter === startedBefore) why.push("the container has no new start time");
+  if (!up) why.push("the gateway was not seen up again");
+  return { ok: why.length === 0, why: why.join("; ") };
+}
+/** Whether the gateway's log shows a sweep that dropped handles between `from` and `to` (ms). */
+export function sweepEvidence(ev, from, to) {
+  if (!ev.ok) return { ok: false, why: `the gateway's log could not be read: ${ev.why}` };
+  const s = ev.sweeps.filter((x) => x.at >= from && x.at <= to && x.dropped > 0);
+  return s.length ? { ok: true, why: "" } : { ok: false, why: "no sweep that dropped handles in the window" };
+}
 /** An account's wake record from HEXISTS (a number, or a failed reading) and HGET of WAKE_HANDLES. */
 export function wakeRecordOf(exists, text) {
   if (typeof exists !== "number") return { state: "failed", why: exists?.failed };

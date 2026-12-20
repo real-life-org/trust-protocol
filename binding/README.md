@@ -1049,10 +1049,27 @@ emptied handle are gone (`taskFailed`), and the provisioned one is held.
 One more sweep period (61 s) later it is still held. This agrees with the
 source: the sweeper removes only handles whose list is empty, measured
 from registration (`store.rs` `sweep_unprovisioned`). **A provisioned
-handle does not disappear.** There is no deletion operation and no expiry
-for it; only emptying its list lets the next sweep remove it, once it is
-older than the TTL. The run shows this for two sweep periods; the rest
-comes from the source.
+handle does not disappear on its own.** There is no public deletion
+operation, and no automatic expiry while its list is not empty. Two
+things remove it:
+
+- emptying its list, after which the next sweep removes it once it is
+  older than the TTL;
+- a push service answering that the token is permanently unregistered:
+  the gateway then drops the handle (`api.rs`, `PermanentlyUnregistered`).
+  The echo sender never answers that.
+
+The run shows this for two sweep periods; the rest comes from the source.
+
+Each judged statement rests on preconditions that are themselves judged
+(`judgeHeld`). The registration and the provisions before the probe must
+pass G2's rule, and the recorded facts must be shown: a sweep that
+dropped handles after the preparations, a restart (docker's stop and
+start succeeded, the container has a new start time, the gateway said it
+was up), and the times waited. If one is missing, the statement is open.
+A handle not held is read as `taskFailed` with the message "unknown
+handle"; a rate limit also gives `taskFailed`, so the code alone is not
+enough.
 
 MG accepts a `wake/set` naming the swept handle: the record is present.
 On the next request MG rings it, and the gateway counts the wake as an

@@ -301,6 +301,24 @@ async function notAllowed({ logs, http, provision, request, gatewayDid }) {
   return { status: "open", lines: [...opens, ...v.lines] };
 }
 
+/** A statement about the gateway's holding of a handle, judged on its preconditions: every
+ *  document in `before` (the registration and provisions it rests on) passes G2 and was posted
+ *  before the probe, and every recorded fact (a sweep, a restart, a time) is shown. Then the probe's
+ *  answer by G2's rule: held, or taskFailed with the message "unknown handle". Any missing
+ *  precondition leaves it open. */
+async function held({ logs, http, probe, holds, before = [], facts = [], gatewayDid }) {
+  const opens = [];
+  const p = await exchange({ logs, http, request: probe, want: holds ? "success" : { error: "taskFailed", message: "unknown handle" }, gatewayDid });
+  for (const doc of before) {
+    const r = await exchange({ logs, http, request: doc, want: "success", gatewayDid });
+    if (r.v.status !== "pass") opens.push(`precondition ${show(doc.type?.split("/spec/")[1])} ${show(doc.id)}: ${r.v.lines.join("; ")}`);
+    else if (p.seq && r.seq > p.seq) opens.push(`precondition ${show(doc.id)} was posted after the probe`);
+  }
+  for (const f of facts) if (!f.ok) opens.push(`precondition ${f.name}: ${f.why}`);
+  if (p.v.status === "fail" || !opens.length) return { ...p.v, lines: [...opens, ...p.v.lines] };
+  return { status: "open", lines: [...opens, ...p.v.lines] };
+}
+
 /** Every judge works on a deep copy of its input, taken when it is called, before it first waits
  *  (rule 6): a record or document changed meanwhile changes nothing in the verdict. This is the
  *  one place the copy is made. */
@@ -312,6 +330,7 @@ export const judgeEffect = judge(effect);
 export const judgeSetIssued = judge(setIssued);
 export const judgeAnswer = judge(answerFor);
 export const judgeNotAllowed = judge(notAllowed);
+export const judgeHeld = judge(held);
 
 /**
  * A case's statements, settled. `announced`: the names the case gave before it began;
