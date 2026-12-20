@@ -27,10 +27,14 @@
   state before gives (tuples, kept candidate lists, chained pairs and their heads, tuples gone, which kept
   probes are named, an own anchor for every tuple), writes no relationship or contact, and leaves no mapping
   0.1 under way and no duty of it standing.
-- A duty this library does not know (a known kind in another version, or another kind) is another library's and
-  stays the record it was: the start, the acknowledgement and the failure of a probe, the projection of the
-  relationships and the register's own duty neither read, rewrite nor remove one that stands under their id,
-  and the rules of the commit refuse a commit that rewrites one.
+- A duty of a kind this library knows in a version it does not is another library's and stays the record it
+  was: the acknowledgement and the failure of a probe, the projection of the relationships and the register's own
+  duty neither read, rewrite nor remove one that stands under their id. The start leaves such a duty in the place
+  of a mapping duty as it is; where one stands under an id the start needs (the probe duty of a head that is to
+  probe once more, the duty that hands the mappings over) the start fails and commits nothing, so the earlier
+  rule is not ended where what replaces it could not run. The rules of the commit refuse a start that rewrites
+  a duty the codec does not know.
+- The time an act names to come back (`nextDueAt`) counts the retention of the documents it closed.
 - A holder that keeps the recognition register no longer runs what the earlier rule left behind
   (trust-protocol#271, step 4b-3c c-2a). A `continuity-mapping/0.1` it completed before and that is delivered
   again is refused as a fresh one is (`unknown-type`, stage 6): nothing is released from the cache for it and no

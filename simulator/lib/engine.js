@@ -1034,7 +1034,8 @@ class HolderEngine {
             }
             // resume computes its own timer; every other operation names the duty
             // work it opened or unblocked, the app's cue to call resume
-            const wake = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, r.state, newDuties, at));
+            // (on the state with the documents closed: each has its retention deadline from this commit on)
+            const wake = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, Object.keys(closed).length ? { ...r.state, outbox: { ...r.state.outbox, ...closed } } : r.state, newDuties, at));
             const extra = { ...(wake !== undefined ? { nextDueAt: wake } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) };
             if (!def.human && r.state === state && !r.renames?.length && at === state.lastWhen && !drafts.length && !eventDrafts.length && !newDuties.length && !emit.length) {
                 return { ok: true, outbound: [...release], events: [], ...extra };

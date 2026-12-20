@@ -646,6 +646,9 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
       const may = withHits(up, termsFor(before, after.recognition.anchors).above).owed
       for (const p of Object.keys(fa.owed)) if (!Object.hasOwn(may, p)) say(`the register began with the mapping over ${p} taken on, which is no chained pair and no hit`)
     }
+    // the start writes no duty but its own: one the codec does not know (another version of a known kind, a
+    // module's kind) stands after it as it was. A rule of this commit alone: a module's handler rewrites its own
+    for (const d of Object.values(before.duties)) if (!isKnownDuty(d) && Object.hasOwn(after.duties, d.id) && jcs(after.duties[d.id] as never) !== jcs(d as never)) say(`${d.id}: a duty the start does not know was rewritten by it`)
     // the earlier rule's machine ends in this commit: no duty of its mapping stands, and none of its mappings is
     // still under way
     if (Object.values(after.duties).some((d) => isKnownDuty(d) && d.kind === 'continuity' && d.step === 'mapping')) say('the register began and a duty of the mapping 0.1 stands')
@@ -1270,9 +1273,6 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     else if (!(before.recognition === undefined && after.recognition !== undefined)) v.push({ invariant: 'duties', detail: `${d.id}: a probe goes out once more without the start of the register` })
   }
   for (const d of Object.values(before.duties)) {
-    // a duty this library does not know (a known kind in another version, or another kind but the register's
-    // own) is another library's: while it stands it is the record it was
-    if (!isKnownDuty(d) && !(d.kind === RECOGNITION_DUTY && d.v === 1)) { if (Object.hasOwn(after.duties, d.id) && jcs(after.duties[d.id] as never) !== jcs(d as never)) v.push({ invariant: 'duties', detail: `${d.id}: a duty this library does not know was rewritten` }); continue }
     if (!isKnownDuty(d)) continue
     const from = (d as { from?: string }).from
     if (d.kind === 'continuity' && from !== undefined && Object.hasOwn(after.duties, d.id) && (after.duties[d.id] as { from?: string }).from === undefined) v.push({ invariant: 'duties', detail: `${d.id}: the probe that goes out once more lost its first sequence` })

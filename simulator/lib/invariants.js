@@ -755,6 +755,11 @@ function recognitionTransition(v, before, after) {
                 if (!Object.hasOwn(may, p))
                     say(`the register began with the mapping over ${p} taken on, which is no chained pair and no hit`);
         }
+        // the start writes no duty but its own: one the codec does not know (another version of a known kind, a
+        // module's kind) stands after it as it was. A rule of this commit alone: a module's handler rewrites its own
+        for (const d of Object.values(before.duties))
+            if (!isKnownDuty(d) && Object.hasOwn(after.duties, d.id) && jcs(after.duties[d.id]) !== jcs(d))
+                say(`${d.id}: a duty the start does not know was rewritten by it`);
         // the earlier rule's machine ends in this commit: no duty of its mapping stands, and none of its mappings is
         // still under way
         if (Object.values(after.duties).some((d) => isKnownDuty(d) && d.kind === 'continuity' && d.step === 'mapping'))
@@ -1555,13 +1560,6 @@ export function transitionViolations(before, after, op) {
             v.push({ invariant: 'duties', detail: `${d.id}: a probe goes out once more without the start of the register` });
     }
     for (const d of Object.values(before.duties)) {
-        // a duty this library does not know (a known kind in another version, or another kind but the register's
-        // own) is another library's: while it stands it is the record it was
-        if (!isKnownDuty(d) && !(d.kind === RECOGNITION_DUTY && d.v === 1)) {
-            if (Object.hasOwn(after.duties, d.id) && jcs(after.duties[d.id]) !== jcs(d))
-                v.push({ invariant: 'duties', detail: `${d.id}: a duty this library does not know was rewritten` });
-            continue;
-        }
         if (!isKnownDuty(d))
             continue;
         const from = d.from;

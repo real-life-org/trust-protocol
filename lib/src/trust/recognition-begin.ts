@@ -29,7 +29,11 @@
 //      touched: what it sent stays in flight, what it completed stays
 //      completed. The hours order the starts; a probe sent before that
 //      fails makes the duty due at once
-//   A duty of a version this library does not know is left as it is.
+//   A duty of a version this library does not know is left as it is; where
+//   one stands under an id the start needs (the probe duty of a head that is
+//   to probe once more, the duty that hands the mappings over), the start
+//   fails and nothing is committed: the earlier rule's machine is not ended
+//   where what replaces it could not run.
 //   4. the duty that hands the mappings over
 // No relationship, contact or head moves by the start: the relationships
 // are the object they were, and the register groups the tuples as they
@@ -44,7 +48,7 @@ import { commit, plan } from './pair-register.js'
 import type { Issued } from './pair-register.js'
 import { begun, recognitionOf, withRecognition } from './recognition-holder.js'
 import { carriedRegister, keptToName } from './recognition-start.js'
-import { issuedFor, termsFor, withDuty } from './recognition-wire.js'
+import { RECOGNITION_DUTY, issuedFor, nextHandOver, termsFor, withDuty } from './recognition-wire.js'
 import { pairShared } from './star.js'
 
 /** The task type of the earlier rule's mapping (trust/continuity.ts registers it). */
@@ -102,11 +106,14 @@ export function applyStart (state: Readonly<HolderState>, prep: StartPrep | null
     const at = held.find((x) => x.tuple.ownPairLabel === h)!
     const from: Dec = (BigInt(at.tuple.probeOut.seq) + 1n).toString()
     const id = `continuity:probe:${h}`
-    if (Object.hasOwn(duties, id) && !isKnownDuty(duties[id]!)) continue
+    if (Object.hasOwn(duties, id) && !isKnownDuty(duties[id]!)) throw new Error(`recognition: the start cannot begin, a duty of a version this library does not know stands where the probe of ${h} is to go out once more (${id})`)
     duties[id] = { kind: 'continuity', v: 1, id, relId: at.rel.id, tuple: h, step: 'probe', from, dueAt: when + Math.floor(i / REPROBES_AN_HOUR) * HOUR } satisfies ContinuityDuty
   }
   // 4
   const next = withDuty(withRecognition({ ...state, duties }, { register: out.register, anchors: prep.anchors }), when)
+  // the earlier rule's machine is not ended where what replaces it could not run: the register has a mapping to
+  // hand over, and under the id of the duty that does it stands one this library does not know
+  if (nextHandOver(next, when) !== null && !(next.duties[RECOGNITION_DUTY]?.kind === RECOGNITION_DUTY && next.duties[RECOGNITION_DUTY].v === 1)) throw new Error('recognition: the start cannot begin, a duty this library does not know stands where the duty that hands the mappings over is to stand')
   // (nothing moves by the start: the relationships and contacts are the objects they were, and the register a
   // state starts with groups the tuples as its relationships hold them, each chain under its active head; the
   // rules of the commit hold both, invariants.ts)
