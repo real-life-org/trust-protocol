@@ -56,9 +56,13 @@
 //   results, events   ActResult, ReceiveResult, InfraError, HolderEvent
 //   entropy           the Entropy port by closed purpose
 //   store-contract    storeContract — the test suite a Store adapter passes
+//   record-store      experimental: RecordStore, the port of rows under keys
+//                     behind one head, with RecordStoreError, RECORD_LIMITS
+//                     and the checks of a request
 //
 // Other entry points:
 //   ./testing         InMemoryStore, memoryLog, scriptedEntropy, storeContract,
+//                     InMemoryRecordStore and recordStoreContract (experimental),
 //                     emptyState, stateBuilder, freezeDeep, sampleState,
 //                     openPromptModule, the invariants, forgeMapping, SCHEMAS
 //                     and the generated wire types
@@ -125,6 +129,12 @@ export type { DeviceKeyResult } from './identity-state.js'
 export type { ContactView, RelationshipView, ClassView, SealedClassView, ClassesView, ContactProfileView, GroupView, PendingJoinView, ProfileView, PromptView, InboxMessageView, DeliveryItemView, DeliveryStatusView } from './views.js'
 export type { EnginePorts, CommitListener, CryptoHandle, TransportEntry, TransportView, TransportRefusal, AnswerableEntry } from './engine.js'
 export type { ContractHarness } from './store-contract.js'
+// experimental: the record store, the port the engine will write through (record-store.ts)
+export { RecordStoreError, RECORD_LIMITS, recordCommitRequest, recordGetRequest, recordScanRequest, recordKindFits, recordTextBytes } from './record-store.js'
+export type {
+  RecordStore, RecordKey, RecordRow, RecordHead, RecordChange, RecordScanRange, RecordGetResult, RecordScanResult, RecordCommitResult,
+  RecordStoreErrorCode, RecordCommitRequest,
+} from './record-store.js'
 
 // the group log (Access 3.1, 3.3–3.5), stage 1
 export * as access from './access/index.js'

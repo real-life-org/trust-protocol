@@ -10,6 +10,9 @@ export { memoryLog } from './log-memory.js';
 export { scriptedEntropy } from './entropy.js';
 export { storeContract } from './store-contract.js';
 export { loginStoreContract } from './login/store-contract.js';
+// experimental: the record store's reference in memory and its suite
+export { InMemoryRecordStore } from './record-store-memory.js';
+export { recordStoreContract } from './record-store-contract.js';
 export { emptyState } from './state.js';
 export { stateBuilder, emptyTuple } from './state-builder.js';
 export { freezeDeep } from './util-freeze.js';

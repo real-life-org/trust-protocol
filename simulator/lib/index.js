@@ -58,9 +58,13 @@
 //   results, events   ActResult, ReceiveResult, InfraError, HolderEvent
 //   entropy           the Entropy port by closed purpose
 //   store-contract    storeContract — the test suite a Store adapter passes
+//   record-store      experimental: RecordStore, the port of rows under keys
+//                     behind one head, with RecordStoreError, RECORD_LIMITS
+//                     and the checks of a request
 //
 // Other entry points:
 //   ./testing         InMemoryStore, memoryLog, scriptedEntropy, storeContract,
+//                     InMemoryRecordStore and recordStoreContract (experimental),
 //                     emptyState, stateBuilder, freezeDeep, sampleState,
 //                     openPromptModule, the invariants, forgeMapping, SCHEMAS
 //                     and the generated wire types
@@ -107,5 +111,7 @@ export { seedKeys, CONTENT_KEY_STAGE1_PREFIX, SERVICE_IDENTITY_STAGE1_PREFIX } f
 export { createHolder } from './holder-api.js';
 // experimental (the own devices' stock, own/holder.ts): its limits and the types of takeOwn's detail and of ownSent
 export { ACK_LIMITS, OWN_LIMITS } from './own/holder.js';
+// experimental: the record store, the port the engine will write through (record-store.ts)
+export { RecordStoreError, RECORD_LIMITS, recordCommitRequest, recordGetRequest, recordScanRequest, recordKindFits, recordTextBytes } from './record-store.js';
 // the group log (Access 3.1, 3.3–3.5), stage 1
 export * as access from './access/index.js';
