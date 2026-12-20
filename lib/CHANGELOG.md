@@ -8,7 +8,8 @@
   (`recordCommitRequest`, `recordGetRequest`, `recordScanRequest`, `recordKindFits`) and `recordTextBytes` in the
   root; in `./testing` the reference `InMemoryRecordStore` (connections on one stock, the old port on the same
   stock, fault plans, barriers, damage) and the suite `recordStoreContract` for adapter authors, which reports a
-  case it cannot drive as skipped.
+  case it cannot drive as skipped. 24 deliberately wrong adapters in the tests each fail the suite at the
+  comparison that holds the promise they break.
 
 - The pair register no longer has the event `unaccepted` (trust-protocol#271, step 4b-3b-3). No holder called it. A
   duty to send a mapping that arose from a hit alone does not end at the end of acceptance of the act that
