@@ -7,6 +7,9 @@
 - Internal: the write request of that test format (`src/rows-write.ts`: one `write` with the changed chunks, an attempt
   row and the head listing it, capacity refused before any adapter call); a new entropy purpose `store.writer` for the
   writer mark of an opening. Nothing in the library calls it yet.
+- Internal: settling an attempt of that test format (`src/rows-settle.ts`: an attempt landed when its row and its
+  listing in the head stand under one token, is absent when neither does, and is a contradiction otherwise; a writer
+  deletes only attempt rows whose outcome it knows and carries every other).
 
 - A tuple no longer carries the list of its candidates (trust-protocol#271). The candidates of a tuple are the tuples
   that led the holder's relationships when it was opened; kept as a list in every tuple, and again in the
