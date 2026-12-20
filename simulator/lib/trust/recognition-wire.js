@@ -112,17 +112,10 @@ function withAnchors(rec, found) {
     }
     return anchors;
 }
-/**
- * The holder's relationships as its register groups the tuples and names
- * the heads (see the header). Pure; the state given holds the register and
- * every anchor the rank needs. What the unions and head moves announce and
- * owe is collected; the duties they open are in the state returned as
- * well, each later step seeing those of the one before.
- */
-export function projected(state, bound) {
+export function projected(state, bound, opts = {}) {
     const rec = recognitionOf(state);
     if (rec === null)
-        return { state: state };
+        return { state: state, events: [], renames: [], opened: [] };
     const f = rec.register.facts;
     const leaders = heads(f, termsFor(state, rec.anchors).above);
     let next = state;
@@ -148,6 +141,10 @@ export function projected(state, bound) {
                 throw new Error('recognition: the register holds a tuple no relationship holds');
             if (owners.length < 2)
                 break;
+            // a step that must not unite (an acknowledgement proves a pair, it joins no relationships) fails here,
+            // before anything is united, whoever's entries stand behind the two
+            if (opts.unites === false)
+                throw new Error('recognition: a step that unites nothing found two relationships of one group');
             const [into, from] = owners.map((id) => next.relationships[id]).sort(earlier);
             // unite takes the active head of one of the two; where the rule's head is neither, the one that stays leads
             // for the moment and the head moves below
@@ -162,7 +159,7 @@ export function projected(state, bound) {
                 take({ state: next, events: [], duties: [probeDutyOf(head, rel.id)], renames: [] });
         }
     }
-    return { state: next, events, renames, duties: [...opened].filter((id) => Object.hasOwn(next.duties, id)).map((id) => next.duties[id]) };
+    return { state: next, events, renames, opened: [...opened].filter((id) => Object.hasOwn(next.duties, id)).map((id) => next.duties[id]) };
 }
 /**
  * The mappings the register asks for (`plan`), issued with the keys (6840, 6880): an answer names its tuple in
@@ -233,7 +230,7 @@ export function written(state, p, when, bound) {
     if (p.event.kind === 'mapping' && !out.ack)
         return null;
     const p2 = projected(withRecognition(state, { register: out.register, anchors }), bound);
-    return { ...p2, state: withDuty(p2.state, when) };
+    return { state: withDuty(p2.state, when), events: p2.events, renames: p2.renames };
 }
 /**
  * An event of the register at a place without keys (a tuple opened, a kept probe let go): every mapping it asks
@@ -455,23 +452,29 @@ export function recognitionDuty(bound) {
             // out of the state it gets back, and the successor stands in `duties`
             const { [RECOGNITION_DUTY]: _, ...others } = next.state.duties;
             const rest = dutyFor({ ...next.state, duties: others }, when, false);
-            return { ...next, state: { ...next.state, duties: others }, outbound, duties: [...(next.duties ?? []).filter((d) => d.id !== RECOGNITION_DUTY), ...(rest ? [rest] : [])] };
+            return { state: { ...next.state, duties: others }, events: next.events, renames: next.renames, outbound, duties: rest ? [rest] : [] };
         },
     };
 }
 // ── acknowledgement, failure, the end of a hand-over ───────────────────
-/** The own mapping was acknowledged (a verified delivery-ack of its document): `delivered`. The pair is proven
- *  from this side and a kept probe may hit now (R10): a step without keys, so that reading is owed. Nothing
- *  unites by it and no head moves: a head is an end of a pair with both tuples in its relationship, and in a
- *  relationship the register put together every tuple is an end of a united pair already (R13). That changes
- *  with the step that carries a chain over, which projects here. A second acknowledgement of the same document
- *  changes nothing. */
-export const mapping2Ack = (state, ref, when) => {
-    const rec = recognitionOf(state);
-    if (rec === null)
-        return { state: state };
-    return { state: writtenWithoutKeys(state, rec, { kind: 'delivered', doc: ref }, when, termsFor(state, rec.anchors)).state };
-};
+/**
+ * The own mapping was acknowledged (a verified delivery-ack of its document): `delivered`. The pair is proven
+ * from this side. Its two tuples are ends of a pair now, and where the relationship was led by the head of a
+ * chain carried over, the end of the higher rank leads from this commit on (R13): the relationships follow the
+ * register here as after a mapping verified (`projected`), with what a head that moves owes. An acknowledgement
+ * unites nothing; were the projection to unite, the commit fails. A kept probe may hit now (R10): a step
+ * without keys, so that reading is owed. A second acknowledgement of the same document changes nothing.
+ */
+export function mapping2Ack(bound) {
+    return (state, ref, when) => {
+        const rec = recognitionOf(state);
+        if (rec === null)
+            return { state: state };
+        const out = writtenWithoutKeys(state, rec, { kind: 'delivered', doc: ref }, when, termsFor(state, rec.anchors));
+        const p = projected(out.state, bound, { unites: false });
+        return { state: withDuty(p.state, when), events: p.events };
+    };
+}
 /** Delivery gave the own mapping's document up (a failed report, the horizon): `failed`. The pair is free for
  *  another hand-over, one gap after this one. */
 export const mapping2Failed = (state, ref, when) => {
