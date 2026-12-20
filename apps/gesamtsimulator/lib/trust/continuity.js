@@ -280,7 +280,8 @@ import { withOpening } from './openings.js';
 import { ADMISSION_BOUND, activeTuple, candidatesOf, entryOf, liveRel, tupleByLabel } from './state.js';
 import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared } from './star.js';
 import { unite } from './unite.js';
-import { begun, recognitionOf } from './recognition-holder.js';
+import { recognitionOf } from './recognition-holder.js';
+import { applyStart, prepareStart } from './recognition-begin.js';
 import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withAlive, withForgotten, withLife, withReleased, lifeMark, withOpened, written } from './recognition-wire.js';
 import { plan } from './pair-register.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
@@ -332,8 +333,14 @@ function withTuple(state, label, fn) {
     const tuples = at.rel.tuples.map((t) => (t.ownPairLabel === label ? fn(t) : t));
     return { ...state, relationships: { ...state.relationships, [at.rel.id]: { ...at.rel, tuples } } };
 }
-/** A probe is owed until one completed (6830). */
-const probeOwed = (_state, t) => !t.probeOut.done;
+/** The first sequence that fulfils the tuple's probe duty where its probe goes out once more
+ *  (`ContinuityDuty.from`), or null: no such duty stands. */
+const probeFrom = (state, label) => {
+    const d = Object.hasOwn(state.duties, probeDutyId(label)) ? state.duties[probeDutyId(label)] : undefined;
+    return d?.from === undefined ? null : BigInt(d.from);
+};
+/** A probe is owed until one completed (6830), and once more where its duty says so. */
+const probeOwed = (state, t) => !t.probeOut.done || probeFrom(state, t.ownPairLabel) !== null;
 /** The fresh tuple's continuity flow is still open: no answered
  *  issuance, and something chosen, reported, owed or not yet probed. */
 const flowOpen = (t) => !t.continuityOut.aligned && (t.continuityOut.chosen !== null || t.continuityIn.recordPrior !== null || t.continuityOut.reported !== null ||
@@ -837,7 +844,9 @@ const probeAck = (state, ref) => {
         return { state: state };
     const [seq, f] = hit;
     const acked = f.acked.includes(ref) ? f.acked : [...f.acked, ref];
-    const done = f.digests.every((x) => acked.includes(x));
+    // a probe sent before the one that goes out once more completes nothing: its acknowledgement is recorded
+    const from = probeFrom(state, at.tuple.ownPairLabel);
+    const done = f.digests.every((x) => acked.includes(x)) && (from === null || BigInt(seq) >= from);
     const next = withTuple(state, at.tuple.ownPairLabel, (t) => ({
         ...t, probeOut: done ? { ...t.probeOut, inflight: {}, done: true } : { ...t.probeOut, inflight: { ...t.probeOut.inflight, [seq]: { ...f, acked } } },
     }));
@@ -1209,16 +1218,12 @@ export const continuityTestModule = Object.freeze({
             },
             apply: (state, prepared, input, when) => openTuple(state, input, prepared.value, when),
         },
-        // the holder begins to keep the recognition register (trust/recognition-holder.ts `begun`): only on a fresh
-        // state; a state that keeps one already is left as it is
+        // the holder begins to keep the recognition register (trust/recognition-begin.ts): the empty one on a fresh
+        // state, the one its state of the earlier rule starts with otherwise; a state that keeps one is left as it is
         [RECOGNITION_BEGIN]: {
             human: false,
-            apply: (state) => {
-                const next = begun(state);
-                if (next === null)
-                    throw new Error(`${RECOGNITION_BEGIN}: the state holds no register and is not a fresh one (a relationship, a contact, an outbox item, an effect or a duty)`);
-                return { state: next };
-            },
+            prepare: (ctx) => prepareStart(ctx),
+            apply: (state, prepared, _input, when) => applyStart(state, prepared.value, when),
         },
     }),
 });

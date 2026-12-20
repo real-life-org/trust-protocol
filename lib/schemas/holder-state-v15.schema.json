@@ -720,7 +720,7 @@
       "additionalProperties": false
     },
     "recognition": {
-      "description": "the recognition register (codec 12, trust/recognition-holder.ts): only the testing command recognition.begin writes the field, on a fresh state, so no holder an app runs carries it; a holder whose state carries it opens the state and keeps the register",
+      "description": "the recognition register (codec 12, trust/recognition-holder.ts): only the testing command recognition.begin writes the field (trust/recognition-begin.ts), so no holder an app runs carries it; a holder whose state carries it opens the state and keeps the register",
       "$ref": "#/$defs/RecognitionState"
     },
     "openings": {
@@ -2465,6 +2465,9 @@
         },
         "lastAt": {
           "$ref": "#/$defs/Millis"
+        },
+        "from": {
+          "$ref": "#/$defs/Dec"
         }
       },
       "required": [

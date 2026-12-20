@@ -364,6 +364,11 @@ export interface Applied {
   events?: EventDraft[]
   duties?: Duty[]
   renames?: IdentityRename[]
+  /** documents of this holder the transition ends: the engine fails each in this commit
+   *  (`failed(task-expired)`), keeps its envelope and its history, takes its retry away and says so
+   *  (`delivery.status`); no failure handler runs. Each is in the outbox and not terminal. Which
+   *  transition may end what is a rule of the commit (invariants.ts, the outbox). */
+  close?: string[]
   /** passed through to the caller: what became of each thing handed in */
   detail?: unknown
 }
@@ -1458,6 +1463,15 @@ class HolderEngine implements Engine {
       const newDuties = r.duties ?? []
       const emit = r.emit ?? []
       const release = r.release ?? []
+      // the documents the transition ends (Applied.close)
+      const closed: Record<string, OutboxItem> = {}
+      for (const d of (r as Applied).close ?? []) {
+        const it = Object.hasOwn(r.state.outbox, d) ? r.state.outbox[d] : undefined
+        if (it === undefined || Object.hasOwn(closed, d) || triasOf(it) === 'delivered' || triasOf(it) === 'failed') throw new Error(`engine: ${d} cannot be closed (not in the outbox, terminal, or named twice)`)
+        const { nextAttemptAt: _, ...rest } = it
+        closed[d] = { ...rest, history: [...it.history, { status: 'failed', at, reason: 'task-expired' }] }
+        eventDrafts.push({ type: 'delivery.status', digest: d, threadId: it.threadId, status: 'failed' })
+      }
       // resume computes its own timer; every other operation names the duty
       // work it opened or unblocked, the app's cue to call resume
       const wake = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, r.state, newDuties, at))
@@ -1469,7 +1483,7 @@ class HolderEngine implements Engine {
       const events: HolderEvent[] = eventDrafts.map((e, i) => ({ ...e, eventId: `${seq}.${i}`, commitSeq: seq, ...(def.human ? { actId } : {}) }) as HolderEvent)
       freezeDeep(events)
       const outbound: Outbound[] = drafts.map((o) => ({ digest: o.digest, envelope: o.envelope, type: o.type, threadId: o.threadId, recipient: o.recipient, attempt: 1 }))
-      const outbox: Record<string, OutboxItem> = { ...r.state.outbox }
+      const outbox: Record<string, OutboxItem> = { ...r.state.outbox, ...closed }
       for (const [i, o] of outbound.entries()) {
         if (Object.hasOwn(outbox, o.digest)) throw new Error(`engine: outbound ${o.digest} is already in the outbox`)
         const life = drafts[i].expiresAt

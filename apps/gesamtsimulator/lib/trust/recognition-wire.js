@@ -157,7 +157,9 @@ export function projected(state, bound, opts = {}) {
             take(lead(next, rel.id, head));
             // the probe of a tuple that leads now and never completed one: its duty ended when it was deactivated
             const t = tuplesByLabel(next).get(head).tuple;
-            if (!t.probeOut.done)
+            // (a duty that sends the probe once more stands as it is)
+            const standing = next.duties[probeDutyOf(head, rel.id).id];
+            if (!t.probeOut.done && standing?.from === undefined)
                 take({ state: next, events: [], duties: [probeDutyOf(head, rel.id)], renames: [] });
         }
     }
