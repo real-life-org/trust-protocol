@@ -75,3 +75,8 @@ test("judgeHeld: the probe is judged only on its preconditions: each provision b
   assert.equal((await held({ facts: [{ name: "a sweep", ok: false, why: "none seen" }] })).status, "open", "no sweep shown");
   assert.equal((await held({ probeAnswer: (d) => err(d, "taskFailed", "task failed: rate limit exceeded; retry later") })).status, "fail", "taskFailed for another reason");
 });
+
+test("judgeHeld: a missing precondition comes first: no restart shown and a contradicting probe is open, not fail", async () => {
+  const v = await held({ facts: [{ name: "a restart (SIGINT)", ok: false, why: "docker kill exited 1" }], probeAnswer: (d) => ans(d, { handle: "h", policy: { allowedTriggers: [] } }) });
+  assert.equal(v.status, "open", v.lines.join(" | "));
+});
