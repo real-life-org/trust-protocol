@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- `RelationshipView.bindings` (`CarrierBindingView`): every carrier binding a relationship is reached on
+  (trust-protocol#271, step 4c). Beside the relationship's own nonce (`sends: true`, as `carrierNonce` and
+  `counterpartDeliveryHints` show it) the view lists the nonce a relationship united or chained into it was
+  opened with, under that relationship's id (`domain`), with the own key-agreement ids of the tuples opened
+  under it and the hints of the counterpart's card of that enactment, as long as one of those keys is held.
+  The domain is read from the enactment that opened the tuple (encounter record or shared-connect enactment),
+  never from the label alone. An app that runs one adapter instance per binding keeps fetching what the
+  counterpart deposited at a binding the relationship no longer sends on; until now a chained relationship
+  showed no nonce and the app closed its instance. A view only: no state changes, `carrierNonce` and
+  `counterpartDeliveryHints` are as before.
+- A message is taken on any tuple of a live relationship whose key is held, not only on the tuple that leads
+  it (trust-protocol#271, step 4c). The two sides of a relationship can lead different tuples for a while (one
+  chained or united, the other not yet); what one of them sent to the tuple it led was refused on the other side
+  (RLTP-TRU-6240) and failed at the sender's horizon. Everything else of the reception stands: the key of the
+  tuple is live, the tuple is the relationship's, the issuer its counterpart, the MAC that of the arrival tuple.
+  The message is booked at the tuple it arrived on; the bounds (rate, inbox), the block and the one effect per
+  `mid` are the relationship's: the same message on another tuple of the relationship is taken with no second
+  effect, another body under its `mid` is refused there too. A type that was refused on a tuple that
+  does not lead is refused there as before. For a holder with and without the recognition register. A message
+  that is not taken on such a tuple (a full inbox, the rate, another body under a known `mid`), whose MAC holds
+  and whose `sentAt` is inside the window a message is taken in, is a sign of life for the register, as the
+  refused message was before. The event `message.received` names the contact
+  the inbox shows the message under.
+- `TaskHandler.anyTuple`: a handler under the tuple binding may take its type on any tuple of a live
+  relationship (true or absent; not beside `pinned`).
+- Two relationships that become one count their message and invite rates together (`unite`): the one that
+  stays counts what the one taken in counted.
 - Internal, nothing uses it yet: a holder state is cut into logical rows and joined back without loss
   (`rows-cut.ts`, in no entry point; `test/rows-cut.test.mjs`).
 
