@@ -29,6 +29,9 @@
   relationship (true or absent; not beside `pinned`).
 - Two relationships that become one count their message and invite rates together (`unite`): the one that
   stays counts what the one taken in counted.
+- Internal, nothing uses it yet: a holder state is cut into logical rows and joined back without loss
+  (`rows-cut.ts`, in no entry point; `test/rows-cut.test.mjs`).
+
 - The field `recognition` of the holder's state at codec 16 (unreleased) is required and carries its phase
   (trust-protocol#271, step 4c): `{ phase: 'off' }`, the holder runs the earlier rule (what an absent field meant);
   `{ phase: 'pending' }`, the start of the register is pending; `{ phase: 'active', register, anchors }`, the holder
