@@ -183,7 +183,7 @@
     "node": ">=20"
   },
   "devDependencies": {
-    "rltp-0-50": "npm:@real-life/trust-protocol@0.50.0",
+    "rltp-0-50": "npm:@real-life/trust-protocol@0.51.0",
     "rltp-0-51": "npm:@real-life/trust-protocol@0.51.0",
     "typescript": "~5.8.2"
   }
