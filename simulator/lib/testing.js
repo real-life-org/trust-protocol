@@ -22,7 +22,7 @@ export { emptyState } from './state.js';
 export { stateBuilder, emptyTuple } from './state-builder.js';
 export { freezeDeep } from './util-freeze.js';
 export { sampleState, openPromptModule, OPEN_PROMPT } from './fixtures.js';
-export { continuityTestModule, NEW_TUPLE, RECOGNITION_BEGIN } from './trust/continuity.js';
+export { continuityTestModule, NEW_TUPLE, RECOGNITION_BEGIN, RECOGNITION_PEND } from './trust/continuity.js';
 export { stateViolations, transitionViolations, commitViolations } from './invariants.js';
 export { forgeMapping } from './forge.js';
 // the live schema bundle (deep-frozen) and the wire-artifact types generated

@@ -409,7 +409,7 @@ function openingsTransition (v: Violation[], before: Readonly<HolderState>, afte
     if (jcs(named) !== jcs(heads)) say(`${t.ownPairLabel}: opened with the candidates ${jcs(named)}, the tuples that led before were ${jcs(heads)}`)
     // a holder of the earlier rule writes the same set as its prior candidates; one with the register writes none
     const prior = t.priorCandidates.map((pc) => pc.ownPairLabel).sort(cmp)
-    if (jcs(prior) !== jcs(phaseOf(after) !== 'active' ? heads : [])) say(`${t.ownPairLabel}: opened with the prior candidates ${jcs(prior)}`)
+    if (jcs(prior) !== jcs(phaseOf(after) === 'off' ? heads : [])) say(`${t.ownPairLabel}: opened with the prior candidates ${jcs(prior)}`)
   }
 }
 
@@ -600,6 +600,9 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
 const PHASE_RANK: Readonly<Record<ReturnType<typeof phaseOf>, number>> = { off: 0, pending: 1, active: 2 }
 /** The commit that begins the register: the phase is not `active` before it and is `active` after it. */
 const begins = (before: Readonly<HolderState>, after: Readonly<HolderState>): boolean => phaseOf(before) !== 'active' && phaseOf(after) === 'active'
+/** The commit that ends the earlier rule: the phase is `off` before it and is not after it (the start is pending,
+ *  or the register begins at once). */
+const ends = (before: Readonly<HolderState>, after: Readonly<HolderState>): boolean => phaseOf(before) === 'off' && phaseOf(after) !== 'off'
 
 /** The pair labels of the relationships that hold tuples before and are gone, or hold none, after. */
 function departedLabels (before: Readonly<HolderState>, after: Readonly<HolderState>): string[] {
@@ -622,6 +625,14 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
   // state is `active` to another phase
   const pb = phaseOf(before), pa = phaseOf(after)
   if (PHASE_RANK[pa] < PHASE_RANK[pb]) { say(pb === 'active' ? 'the register left the state' : `the phase went back from ${pb} to ${pa}`); return }
+  // the earlier rule ends and the start is pending: nothing of the relationships or contacts is written by it, and
+  // nothing of the earlier rule's mapping is left to run (no duty of one, no document of one under way)
+  if (pb === 'off' && pa === 'pending') {
+    if (after.relationships !== before.relationships && jcs(after.relationships as never) !== jcs(before.relationships as never)) say('the end of the earlier rule wrote a relationship')
+    if (after.contacts !== before.contacts && jcs(after.contacts as never) !== jcs(before.contacts as never)) say('the end of the earlier rule wrote a contact')
+    if (Object.values(after.duties).some((d) => isKnownDuty(d) && d.kind === 'continuity' && d.step === 'mapping')) say('the earlier rule ended and a duty of its mapping stands')
+    if (Object.values(after.outbox).some((it) => it.type === CONTINUITY_MAPPING_TYPE && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed')) say('the earlier rule ended and a document of its mapping is under way')
+  }
   const rb = storedRecognitionOf(before), ra = storedRecognitionOf(after)
   if (ra === null) return
   // where the register has a mapping to hand over, now or later, the duty that does it stands. A rule of the
@@ -908,8 +919,8 @@ export function dutyDrops (before: Readonly<HolderState>, after: Readonly<Holder
   if (d.kind === 'merge') return false
   if (relGone) return true                                                      // (b) departed, moved
   if (d.kind === 'continuity') {
-    // (g) the duty of a mapping 0.1, in the commit that begins the recognition register
-    if ((d as { step: string }).step === 'mapping' && begins(before, after)) return true
+    // (g) the duty of a mapping 0.1, in the commit that ends the earlier rule
+    if ((d as { step: string }).step === 'mapping' && ends(before, after)) return true
     // (e) on receive, by the end of its own step only
     if (op.kind !== 'receive') return false
     const label = (d as { tuple: string }).tuple
@@ -1248,7 +1259,7 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     if (op.kind === 'act' && triasOf(was) !== 'failed' && triasOf(it) === 'failed') {
       const last = it.history[it.history.length - 1] as { status: string, reason?: string }
       const kept = jcs(it.envelope as never) === jcs(was.envelope as never) && it.history.length === was.history.length + 1 && jcs(it.history.slice(0, -1) as never) === jcs(was.history as never)
-      const start = begins(before, after) && it.type === CONTINUITY_MAPPING_TYPE
+      const start = ends(before, after) && it.type === CONTINUITY_MAPPING_TYPE
       // or where a relationship departs at a holder with the register: a mapping 0.2 of a pair with an end that left
       const left = op.command === 'trust.depart' && storedRecognitionOf(before) !== null && it.type === CONTINUITY_MAPPING_2_TYPE && departed(storedRecognitionOf(before)!.register, departedLabels(before, after)).docs.includes(digest)
       if (!((start || left) && last.reason === 'task-expired' && kept && it.nextAttemptAt === undefined)) v.push({ invariant: 'outbox', detail: `${digest}: failed by the act ${op.command} without a rule` })

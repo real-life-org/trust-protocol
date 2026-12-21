@@ -1123,7 +1123,7 @@ the state as opaque JSON and gives it back; the library decodes it
   fulfils it (`trust/recognition-begin.ts`); and the field `recognition`
   required, carrying its phase (`phaseOf`, `trust/recognition-holder.ts`):
   `off`, the holder runs the earlier rule; `pending`, the start is pending
-  (no act writes it yet, and a holder treats it as `off`); `active`, with
+  (the earlier rule has ended; only the testing command `recognition.pend` writes it); `active`, with
   the register and the own anchors. Codec 15 is read through a migration
   that sets the version and writes `off` for a state without the register
   and `active` for one with it.

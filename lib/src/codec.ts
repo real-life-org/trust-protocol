@@ -14,7 +14,7 @@
 // Codec 16 is codec 15 plus the optional `from` of a continuity duty (the probe that goes out once more,
 // trust/recognition-begin.ts), and `recognition` made a required field with a phase (trust/recognition-holder.ts):
 // `off`, the holder runs the earlier rule (what an absent field meant up to codec 15); `pending`, the start is
-// pending (no act writes it yet); `active` with the register and the anchors (what a present field meant).
+// pending (the earlier rule has ended); `active` with the register and the anchors (what a present field meant).
 // MIGRATIONS[15] sets the version and the phase: `off` for a state without the field, `active` for one with it. Its
 // fixtures are lib/test/fixtures/state-v16*.json (test/fixtures/gen-state-v16.mjs); those of codec 15 are kept as
 // written and decode through the migration.

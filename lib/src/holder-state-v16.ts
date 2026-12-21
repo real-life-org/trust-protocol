@@ -154,7 +154,7 @@ export type HolderStateV16 = {
     acks: Record<string, OwnAckV16>
     legacy: string[]
   }
-  /** the phase of recognition and, where it is active, the register (codec 16, trust/recognition-holder.ts): off, the holder runs the earlier rule; pending, the start is pending (no act writes it yet, and the holder behaves as off); active, the holder keeps the register. Only the testing command recognition.begin makes a state active (trust/recognition-begin.ts), so no holder an app runs is */
+  /** the phase of recognition and, where it is active, the register (codec 16, trust/recognition-holder.ts): off, the holder runs the earlier rule; pending, the earlier rule has ended and the start is pending; active, the holder keeps the register. Only the testing command recognition.begin makes a state active (trust/recognition-begin.ts), so no holder an app runs is */
   recognition: (RecognitionOffV16) | (RecognitionPendingV16) | (RecognitionActiveV16)
   openings: {
     count: number
@@ -1201,7 +1201,7 @@ export type RecognitionOffV16 = {
   phase: "off"
 }
 
-/** the start of the register is pending (codec 16); no act writes it yet */
+/** the earlier rule has ended and the start of the register is pending (codec 16) */
 export type RecognitionPendingV16 = {
   phase: "pending"
 }

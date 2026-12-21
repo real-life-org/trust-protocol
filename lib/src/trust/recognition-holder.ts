@@ -55,11 +55,28 @@ import { noRegister } from './pair-register.js'
 export const RECOGNITION_RETENTION: Millis = 90 * 86_400_000
 export const RECOGNITION_GAP: Millis = 86_400_000
 
-/** The phase of recognition in the state (codec 16): `off` (the earlier rule), `pending` (the start is pending; no
- *  act writes it yet, and a holder treats it as `off`), or `active` (the holder keeps the register). */
+/** The phase of recognition in the state (codec 16): `off` (the earlier rule), `pending` (the earlier rule has
+ *  ended and the start is pending), or `active` (the holder keeps the register).
+ *
+ *  While the start is pending the holder waits for it and loses nothing the start reads:
+ *    - no mapping is taken, 0.1 or 0.2, fresh or known (an unknown type; an acknowledgement earned before stays
+ *      to be fetched), none is issued, and the documents of a mapping 0.1 that were under way ended with the
+ *      earlier rule (trust/recognition-begin.ts `applyPending`);
+ *    - a probe that completes is kept with its sequence and acknowledged, and nothing follows from it: the
+ *      start reads it;
+ *    - a tuple is opened as a holder with the register opens it (no prior candidates; its probe names the
+ *      candidates the openings give), since the earlier rule's flow will not run on it;
+ *    - the tick lets no address key of a held tuple go and no kept probe: the start reads the probes with the
+ *      keys, and issues a mapping with both ends of a pair;
+ *    - a sign of life is none yet, and everything else (messages, encounters, a contact removed, transport) is
+ *      as it was. */
 export function phaseOf (state: Readonly<HolderState>): Recognition['phase'] {
   return state.recognition.phase
 }
+
+/** The earlier rule's machine runs on this state (the mapping 0.1, its choice, report and alignment): only while
+ *  the phase is `off`. */
+export const earlierRule = (state: Readonly<HolderState>): boolean => phaseOf(state) === 'off'
 
 /** The register as the state stores it, with the own anchors of its tuples, where the phase is `active`, or null:
  *  without the phase and without the openings laid over. For the rules that compare what two states store. */

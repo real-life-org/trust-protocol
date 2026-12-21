@@ -86,7 +86,7 @@ export interface HolderState {
   /** the stock of the person's own devices' records (own/holder.ts; experimental) */
   own: OwnState
   /** the recognition register and its phase (codec 16, trust/recognition-holder.ts): `off`, the holder runs the
-   *  earlier rule; `pending`, the start is pending (no act writes it yet, and it behaves as `off`); `active`, the
+   *  earlier rule; `pending`, the earlier rule has ended and the start is pending (`phaseOf` says what a holder does meanwhile); `active`, the
    *  holder keeps the register. Only the testing command `recognition.begin` makes a state `active`
    *  (trust/recognition-begin.ts), so no holder an app runs is (trust-protocol#271) */
   recognition: Recognition

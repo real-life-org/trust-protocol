@@ -15,11 +15,22 @@
 - The field `recognition` of the holder's state at codec 16 (unreleased) is required and carries its phase
   (trust-protocol#271, step 4c): `{ phase: 'off' }`, the holder runs the earlier rule (what an absent field meant);
   `{ phase: 'pending' }`, the start of the register is pending; `{ phase: 'active', register, anchors }`, the holder
-  keeps the register (what a present field meant). No act writes `pending` yet, and a holder treats it as `off`.
+  keeps the register (what a present field meant). A holder of an app is `off` or, by the testing command
+  `recognition.begin`, `active`: for it nothing behaves differently.
   `MIGRATIONS[15]` writes `off` for a codec-15 state without the register and `active`, with the same register and
   anchors, for one with it; a fresh state is `off`. `phaseOf` (`trust/recognition-holder.ts`) reads the phase;
   `recognitionOf` reads the register where the phase is `active`. The rules of the commit add that the phase never
-  goes back (off, pending, active). Nothing behaves differently.
+  goes back (off, pending, active).
+- The phase `pending` (testing command `recognition.pend`, `applyPending` in `trust/recognition-begin.ts`): the
+  earlier rule has ended and the start is pending. Entering it is the part of the start that needs no key: the
+  duties of a mapping 0.1 leave and the documents of one that are under way end (`failed(task-expired)`, as at the
+  start). While it lasts the holder loses nothing the start reads: no address key of a held tuple and no kept
+  probe is let go by a tick; a probe that completes is kept and acknowledged and nothing follows from it; a
+  tuple is opened without prior candidates and its probe names the candidates of the openings; no mapping is
+  taken, 0.1 or 0.2, fresh or known (an unknown type; an acknowledgement earned before is still handed over), and
+  none is issued. Messages, encounters, a relationship that departs and transport are as they were. The start
+  (`recognition.begin`) then runs on the state as it stands. The rules of the commit hold the entry: no
+  relationship or contact is written by it, no duty of a mapping 0.1 and no document of one stays.
 - A holder that keeps the recognition register lets a relationship depart (trust-protocol#271; R15). `trust.depart`
   is no longer refused there, and the error `recognition-held` is gone from `ActError`. In the commit of the
   departure the relationships the act selects leave with their tuples (a contact, an alias, or one relationship
