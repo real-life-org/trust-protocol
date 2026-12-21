@@ -22,12 +22,13 @@
 // over RECORD_LIMITS or over ATTEMPTS_MAX attempts is `store-capacity`, before the store is called.
 import { CODEC, decodeState, encodeKeeping } from './codec.js';
 import { emptyState } from './state.js';
+import { freezeDeep } from './util-freeze.js';
 import { InfraError } from './results.js';
 import { RecordStoreError, recordCommitRequest } from './record-store.js';
 import { ROWS_LOCK, chunkKey, chunksOf, headOf, loadRows, parseHead } from './rows-format.js';
 import { attemptFree, attemptId, attemptKey, baseOf, prepareRowsWrite, writerMark } from './rows-write.js';
 import { RowsDamaged, attemptUnused, settleRows, settledOwn } from './rows-settle.js';
-import { WriteRefused } from './engine-persistence.js';
+import { WriteRefused, Whole } from './engine-persistence.js';
 const damaged = (why, cause) => new InfraError('store-damaged', `rows: ${why}`, cause === undefined ? undefined : { cause });
 const unreadable = (why, cause) => new InfraError('store-read', `rows: ${why}`, cause === undefined ? undefined : { cause });
 const isDamage = (e) => e instanceof RowsDamaged || (e instanceof RecordStoreError && e.code === 'damaged');
@@ -77,12 +78,13 @@ class Rows {
             return { hit: true, version: got.version };
         if (got.kind !== 'loaded')
             throw damaged(got.kind === 'empty' ? 'the stock is empty after it was opened' : `the stock is no longer of the test format (${got.reason}: ${got.why})`);
-        // the base is kept before the engine decodes: a stock whose state does not decode makes every read throw,
-        // and a write needs a read that decoded under the same token, so no write is ever made on such a base
+        // the base is kept before the engine admits the state: a stock whose state does not decode makes every read
+        // throw, and a write needs a read that decoded under the same token, so no write is ever made on such a base
         this.#base = baseOf(got);
         if (known !== null && got.version === known)
             return { hit: true, version: got.version };
-        return { hit: false, version: got.version, snapshot: { state: got.raw, version: got.version } };
+        const raw = got.raw;
+        return { hit: false, version: got.version, admitted: () => freezeDeep(decodeState(raw)) };
     }
     async open() {
         this.#writer = writerMark(this.#entropy);
@@ -136,7 +138,10 @@ class Rows {
             for (const id of got.head.attempts)
                 this.#orphaned.add(id);
     }
-    async prepareWrite(version, next, encoded) {
+    /** the whole next state encoded: this format writes its canonical text in chunks */
+    admit(_before, next) { return new Whole(next); }
+    async prepareWrite(version, candidate) {
+        const { next, encoded } = candidate;
         const base = this.#base;
         if (base === null || version !== base.version)
             throw new Error('rows: a write on a token this opening did not read');
@@ -172,7 +177,7 @@ class Rows {
             throw damaged(`the fresh attempt ${id} is in use on the stock`);
         const call = prepared.call;
         return {
-            proof: { text: encoded.text, rows: prepared.proof },
+            proof: { kind: 'rows', rows: prepared.proof },
             commit: async () => {
                 let res;
                 // the adapter's commit begins here, in the first step of this function: nothing before it
@@ -204,9 +209,9 @@ class Rows {
         };
     }
     async settle(u) {
-        const proof = u.proof.rows;
-        if (proof === undefined)
+        if (u.proof.kind !== 'rows')
             throw new Error('rows: an unsettled commit without its attempt');
+        const proof = u.proof.rows;
         let end;
         try {
             end = await settleRows(this.#records, proof);
