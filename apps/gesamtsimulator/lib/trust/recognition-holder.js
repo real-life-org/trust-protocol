@@ -23,8 +23,10 @@
 //   - it takes the continuity mapping 0.2, unites the relationships its
 //     register groups and lets the tuple the rule names lead
 //     (trust/recognition-wire.ts)
-//   - a departure is refused (trust/entries.ts): no tuple leaves the
-//     register yet
+//   - a departure (trust/entries.ts) takes the tuples of the relationships
+//     that leave out of the register in its commit, with everything that
+//     names one of them, and ends the mappings of their pairs that are
+//     still under way (R15; pair-register.ts `departed`)
 //   - the tick keeps the address key of a tuple that no longer leads for
 //     as long as recognition needs it (trust/recognition-keys.ts), and
 //     the tuple whose key it lets go is gone for the register in the same

@@ -62,11 +62,12 @@ import { ACK_TYPE } from '../ack.js'
 import { MESSAGE_TYPE } from '../message.js'
 import type { Alive, TaskRefusal } from '../receive.js'
 import type { Duty, HolderState, Millis, RecognitionState, Relationship, Tuple } from '../state.js'
+import { triasOf } from '../state.js'
 import { isKnownDuty } from '../codec.js'
 import { TASK_NAMESPACE } from '../task-uri.js'
 import { checkMapping, hitEntry, issueMapping, keptNames, mapping2FormOk } from '../continuity-mapping.js'
 import type { CheckTuple, Mapping2 } from '../continuity-mapping.js'
-import { checkInputOf, commit, due, plan } from './pair-register.js'
+import { checkInputOf, commit, departed, due, plan } from './pair-register.js'
 import type { Issued, Register, RegisterEvent, Terms, Want } from './pair-register.js'
 import { candidatesIn, groups, heads, namedBy, outstanding } from './recognition.js'
 import { RECOGNITION_GAP, RECOGNITION_RETENTION, recognitionOf, withRecognition } from './recognition-holder.js'
@@ -268,6 +269,37 @@ export function withOpened (state: Readonly<HolderState>, before: Readonly<Holde
   const ruled = heads(rec.register.facts, termsFor(before, rec.anchors).above)
   if (!tuple || JSON.stringify(candidatesOf(state, tuple)) !== JSON.stringify(ruled)) throw new Error(`recognition: the tuple ${label} was opened with other candidates than the heads the register has`)
   return readOwed(out.state)
+}
+
+/** R15: the state's register without the tuples `left`, the tuples of whole relationships that leave the holder
+ *  (pair-register.ts `departed`), and their own anchors; `docs`: the documents the pairs that go had handed over.
+ *  The state as it is where it keeps no register or holds none of them. Only the register is written here: the
+ *  relationships, the duties and the outbox are the caller's (the departure itself, trust/entries.ts). */
+export function withDeparted (state: Readonly<HolderState>, left: readonly string[]): { state: HolderState, docs: string[] } {
+  const rec = recognitionOf(state)
+  if (rec === null) return { state: state as HolderState, docs: [] }
+  const out = departed(rec.register, left)
+  if (out.register === rec.register) return { state: state as HolderState, docs: [] }
+  const anchors = Object.fromEntries(Object.entries(rec.anchors).filter(([t]) => !left.includes(t)))
+  return { state: withRecognition(state, { register: out.register, anchors }), docs: out.docs }
+}
+
+/** The departure of the relationships that held the tuples `left`, at a holder that keeps the register: the state
+ *  with them gone from it (`withDeparted`), and the documents to end (`close`): of what the pairs that go had
+ *  handed over (their mappings 0.2), those the outbox still has under way. A document the transport already took
+ *  may still arrive; nothing here waits for it. The duty of the register is not touched: it runs at the time it
+ *  had, finds what is left to hand over, and ends where nothing is. The state as it is, and nothing to end, where
+ *  it keeps no register. */
+export function departedFrom (state: Readonly<HolderState>, left: readonly string[]): { state: HolderState, close: string[] } {
+  const out = withDeparted(state, left)
+  if (out.state === state) return { state: state as HolderState, close: [] }
+  const close = out.docs.filter((d) => {
+    const it = Object.hasOwn(state.outbox, d) ? state.outbox[d] : undefined
+    // (a record names its mappings 0.2; the codec does not hold that against the outbox, so a stored state could
+    // name another document: only a mapping 0.2 is ended here)
+    return it !== undefined && it.type === CONTINUITY_MAPPING_2_TYPE && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed'
+  })
+  return { state: out.state, close }
 }
 
 /** A kept probe was let go (retainKept): the register forgets what it named, in the same state. */
