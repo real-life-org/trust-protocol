@@ -177,7 +177,6 @@ For a change under `lib/`, `simulator/` or `apps/gesamtsimulator/`:
 
 ```sh
 cd lib && npm ci && npm run build && npm test && cd ..
-node scripts/build-simulator-lib.mjs --check
 npm run check:generators:lib
 node scripts/check-code-samples.mjs
 diff -r simulator/lib apps/gesamtsimulator/lib
@@ -188,17 +187,30 @@ cd simulator && npm test && for t in rltp-crypto-test clock-test introduce-test 
 In `simulator/`, `npm test` covers only `simulator/test/*.test.mjs`; the
 eight standalone `*-test.mjs` scripts in the loop are the rest of its suite.
 
-When the library changes, refreeze both copies and commit them in the same
-change. `scripts/build-simulator-lib.mjs` writes `simulator/lib/` only; the
-workbench copy is replaced wholesale so that modules removed from the
-library do not survive as orphans:
+The library's test script runs every `lib/test/*.test.mjs`: a new test file
+needs no entry anywhere. A test file must not depend on another having run.
+
+The frozen copies of the library (`simulator/lib/` and
+`apps/gesamtsimulator/lib/`) are refreshed when a library version is
+released, not in every change: leave them alone in a change under `lib/`.
+Between releases they may lie behind `lib/src`, and the simulator suites
+test the library as last frozen. The change that raises the version in
+`lib/package.json` refreezes both and commits them. `scripts/build-simulator-lib.mjs`
+writes `simulator/lib/` only; the workbench copy is replaced wholesale so
+that modules removed from the library do not survive as orphans:
 
 ```sh
 node scripts/build-simulator-lib.mjs
 rm -rf apps/gesamtsimulator/lib && cp -r simulator/lib apps/gesamtsimulator/lib
+node scripts/build-simulator-lib.mjs --check
 ```
 
-CI (`.github/workflows/validate.yml`) runs the check steps above.
+A change that needs the simulators to run on new library code before a
+release refreezes them in that change and says so.
+
+CI (`.github/workflows/validate.yml`) runs the check steps above, and the
+freshness of the freeze for a pull request that changes the library's
+version; `.github/workflows/release.yml` checks it again at the tag.
 
 ## How the specification changes
 
