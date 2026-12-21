@@ -29,6 +29,9 @@
   relationship (true or absent; not beside `pinned`).
 - Two relationships that become one count their message and invite rates together (`unite`): the one that
   stays counts what the one taken in counted.
+- Internal, nothing uses it yet: a holder state is cut into logical rows and joined back without loss
+  (`rows-cut.ts`, in no entry point; `test/rows-cut.test.mjs`).
+
 - A next state that names a document type in the form before Delivery 0.84 is refused before it is written
   (`codec-type-uri`, from `encodeState` and from the engine's commit path, at the path `decodeState` names). Until
   now such a state was committed and refused on every later read, so the holder could no longer open its own
