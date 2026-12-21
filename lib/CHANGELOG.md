@@ -29,6 +29,9 @@
   relationship (true or absent; not beside `pinned`).
 - Two relationships that become one count their message and invite rates together (`unite`): the one that
   stays counts what the one taken in counted.
+- Internal, nothing uses it yet: a holder state is cut into logical rows and joined back without loss
+  (`rows-cut.ts`, in no entry point; `test/rows-cut.test.mjs`).
+
 - A holder that keeps the recognition register lets a relationship depart (trust-protocol#271; R15). `trust.depart`
   is no longer refused there, and the error `recognition-held` is gone from `ActError`. In the commit of the
   departure the relationships the act selects leave with their tuples (a contact, an alias, or one relationship

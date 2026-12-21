@@ -62,15 +62,27 @@ const rangeOf = (revision) => ({ from: `s/${revision}/c/`, to: `s/${revision}/c0
  * canonical text never holds one, and there is no cut rule for it.
  */
 export function chunksOf(text) {
+    return cutByBytes(text, CHUNK_BYTES);
+}
+/**
+ * The cut rule for any limit: greedy by whole code points, each piece as many
+ * code points as fit in `limit` bytes of UTF-8 ([] for ''). The one place the
+ * rule is written: the chunks of the test format (`chunksOf`) and the
+ * fragments of an oversized row (rows-cut.ts `fragmentsOf`) both call it.
+ * Text that is not well-formed is a TypeError.
+ */
+export function cutByBytes(text, limit) {
     if (typeof text !== 'string' || !text.isWellFormed())
         throw new TypeError('rows: chunks are cut from well-formed text');
+    if (!Number.isSafeInteger(limit) || limit < 4)
+        throw new RangeError('rows: a cut limit holds at least one code point (4 bytes)');
     const out = [];
     let start = 0, bytes = 0;
     for (let i = 0; i < text.length;) {
         const c = text.charCodeAt(i);
         const units = c >= 0xd800 && c <= 0xdbff ? 2 : 1;
         const size = c < 0x80 ? 1 : c < 0x800 ? 2 : units === 2 ? 4 : 3;
-        if (bytes + size > CHUNK_BYTES) {
+        if (bytes + size > limit) {
             out.push(text.slice(start, i));
             start = i;
             bytes = 0;
