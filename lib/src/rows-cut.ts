@@ -266,9 +266,19 @@ function membersOf (o: unknown, at: readonly string[]): Array<[string, unknown]>
  * descriptors (never by a getter, never enumerated twice), every primitive is judged, and what comes back shares
  * nothing with the caller. A read that fails is `unreadable`; what is no JSON (an accessor, a hole, a symbol key,
  * `undefined`, a function, a BigInt, a number that is not finite, text that is not well-formed, a container of
- * another prototype, a cycle) is `not-json`. Everything after works on the copy alone.
+ * another prototype, a list with a member beside its elements, a cycle, a nesting deeper than the stack carries)
+ * is `not-json`. Everything after works on the copy alone.
  */
-function owned (v: unknown, at: readonly string[], above: Set<object> = new Set()): unknown {
+function owned (v: unknown, at: readonly string[]): unknown {
+  // every read of the caller's value inside is guarded and ends as a CutError, so anything else that comes out
+  // is the walk's own end: a value nested deeper than the stack carries
+  try { return ownedIn(v, at, new Set()) } catch (e) {
+    if (e instanceof CutError) throw e
+    throw new CutError('not-json', show(at), 'nested too deep')
+  }
+}
+
+function ownedIn (v: unknown, at: readonly string[], above: Set<object>): unknown {
   if (v === null || typeof v === 'boolean') return v
   if (typeof v === 'string') { if (!wellFormed(v)) throw new CutError('not-json', show(at), 'text that is not well-formed Unicode'); return v }
   if (typeof v === 'number') { if (!Number.isFinite(v)) throw new CutError('not-json', show(at), 'a number that is not finite'); return v }
@@ -283,6 +293,10 @@ function owned (v: unknown, at: readonly string[], above: Set<object> = new Set(
   if (array) {
     const length = read(where, 'the length', () => Object.getOwnPropertyDescriptor(v, 'length'))?.value as unknown
     if (!Number.isSafeInteger(length) || (length as number) < 0) throw new CutError('unreadable', where, 'a list without a length')
+    // a list holds its elements and its length and nothing else: a further own member (a name, a symbol) has
+    // no place in JSON and would vanish in the text
+    const keys = read(where, 'the members', () => Reflect.ownKeys(v))
+    if (keys.length !== (length as number) + 1) throw new CutError('not-json', where, 'a list with a member that is no element (or with a hole)')
     const list: unknown[] = []
     for (let i = 0; i < (length as number); i++) {
       const here = [...at, String(i)]
@@ -290,11 +304,11 @@ function owned (v: unknown, at: readonly string[], above: Set<object> = new Set(
       if (d === undefined) throw new CutError('not-json', show(here), 'a hole')
       if (!Object.hasOwn(d, 'value')) throw new CutError('not-json', show(here), 'an accessor')
       if (d.value === undefined) throw new CutError('not-json', show(here), 'undefined')
-      list.push(owned(d.value, here, above))
+      list.push(ownedIn(d.value, here, above))
     }
     out = list
   } else {
-    out = record(membersOf(v, at).map(([k, x]): [string, unknown] => [k, owned(x, [...at, k], above)]), at)
+    out = record(membersOf(v, at).map(([k, x]): [string, unknown] => [k, ownedIn(x, [...at, k], above)]), at)
   }
   above.delete(v)
   return out
