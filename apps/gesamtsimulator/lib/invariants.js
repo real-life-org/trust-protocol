@@ -203,6 +203,7 @@ import { OWN_LOG_VERSIONS } from './own-log/record.js';
 import { adoptedStands, triasOf } from './state.js';
 import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, relationships, reprobes, tuplesOf as pairTuples, withHits, withUpgrade } from './trust/recognition.js';
 import { RECOGNITION_DUTY, nextHandOver, termsFor } from './trust/recognition-wire.js';
+import { departed } from './trust/pair-register.js';
 import { ADMISSION_BOUND, candidatesOf, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js';
 import { recognitionOf } from './trust/recognition-holder.js';
 import { carriedFacts } from './trust/recognition-start.js';
@@ -681,6 +682,11 @@ function recognitionViolations(v, state) {
             say(`the register names what the probe on ${on} lists, and ${on} keeps no probe`);
     }
 }
+/** The pair labels of the relationships that hold tuples before and are gone, or hold none, after. */
+function departedLabels(before, after) {
+    const held = new Set(Object.values(after.relationships).flatMap((r) => r.tuples.map((t) => t.ownPairLabel)));
+    return Object.values(before.relationships).flatMap((r) => r.tuples.map((t) => t.ownPairLabel)).filter((l) => !held.has(l)).sort(cmp);
+}
 /** The register from one commit to the next: a state that keeps one keeps it; one begins empty on a fresh state
  *  (no relationship, contact, outbox item, effect or duty) or as the start the state before gives, with the
  *  earlier rule's machine ended in that commit (trust/recognition-begin.ts); no tuple leaves it and no group splits; two groups
@@ -689,7 +695,7 @@ function recognitionViolations(v, state) {
  *  heads the holder had before as its candidates (R1: read from the state before, not from the two lists the
  *  state after holds, which could be wrong alike); an own anchor once held stays; a record that ended keeps
  *  when and why; the duty stands where a mapping is to be handed over. */
-function recognitionTransition(v, before, after) {
+function recognitionTransition(v, before, after, op) {
     const say = (detail) => { v.push({ invariant: 'recognition', detail }); };
     if (before.recognition !== undefined && after.recognition === undefined) {
         say('the register left the state');
@@ -774,6 +780,25 @@ function recognitionTransition(v, before, after) {
     }
     if (bare(after) && !(bare(before) && jcs(before.recognition.register) === jcs(after.recognition.register)))
         say('the register has a mapping to hand over and no duty stands for it');
+    // a departure (R15): the tuples of the relationships that left the state by this act are gone from the register,
+    // with everything that names one of them, and the register is otherwise exactly what it was: what `departed`
+    // gives for those tuples, read from the state before. Only the act `trust.depart` takes a tuple from the register
+    const lost = departedLabels(before, after);
+    if (lost.length && op.kind === 'act' && op.command === 'trust.depart') {
+        const want = departed(before.recognition.register, lost);
+        if (jcs(after.recognition.register) !== jcs(want.register))
+            say(`the register after the departure of ${jcs(lost)} is not the register before without them`);
+        const anchors = Object.fromEntries(Object.entries(before.recognition.anchors).filter(([t]) => !lost.includes(t)));
+        if (jcs(after.recognition.anchors) !== jcs(anchors))
+            say('the own anchors after a departure are not those before without the tuples that left');
+        // what the pairs that went had under way is ended in this commit
+        for (const d of want.docs) {
+            const it = Object.hasOwn(after.outbox, d) ? after.outbox[d] : undefined;
+            if (it !== undefined && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed')
+                say(`the mapping ${d} of a pair that left is still under way`);
+        }
+        return;
+    }
     const fb = before.recognition.register.facts, fa = after.recognition.register.facts;
     const was = new Set(fb.tuples), now = new Set(fa.tuples);
     for (const t of was)
@@ -1203,7 +1228,7 @@ function seqInTransition(v, where, b, a) {
 /** The invariants of one commit from `before` to `after` by `op` (see the header). */
 export function transitionViolations(before, after, op) {
     const v = [];
-    recognitionTransition(v, before, after);
+    recognitionTransition(v, before, after, op);
     openingsTransition(v, before, after);
     // 6560 behind a relationship two entries share (2145): an anchor head set in this commit is a newest head of
     // the entry's relationships (the state rule does not read these entries, see headViolations)
@@ -1455,12 +1480,16 @@ export function transitionViolations(before, after, op) {
             v.push({ invariant: 'outbox', detail: `${digest}: accepted without a report (${op.kind})` });
         if (triasOf(was) === 'delivered' && triasOf(it) !== 'delivered')
             v.push({ invariant: 'outbox', detail: `${digest}: stepped back from delivered` });
-        // an act ends a document of the holder's own only where the recognition register begins: a mapping 0.1
-        // still under way, failed(task-expired), its envelope and what its history said kept, its retry gone
+        // an act ends a document of the holder's own in two places: where the recognition register begins, a mapping
+        // 0.1 still under way; failed(task-expired), its envelope and what its history said kept, its retry gone
         if (op.kind === 'act' && triasOf(was) !== 'failed' && triasOf(it) === 'failed') {
             const last = it.history[it.history.length - 1];
             const kept = jcs(it.envelope) === jcs(was.envelope) && it.history.length === was.history.length + 1 && jcs(it.history.slice(0, -1)) === jcs(was.history);
-            if (!(before.recognition === undefined && after.recognition !== undefined && it.type === CONTINUITY_MAPPING_TYPE && last.reason === 'task-expired' && kept && it.nextAttemptAt === undefined))
+            const start = before.recognition === undefined && after.recognition !== undefined && it.type === CONTINUITY_MAPPING_TYPE;
+            // or where a relationship departs at a holder with the register: a mapping 0.2 of a pair with an end that left
+            // (a document its record names: its mapping 0.2)
+            const left = op.command === 'trust.depart' && before.recognition !== undefined && departed(before.recognition.register, departedLabels(before, after)).docs.includes(digest);
+            if (!((start || left) && last.reason === 'task-expired' && kept && it.nextAttemptAt === undefined))
                 v.push({ invariant: 'outbox', detail: `${digest}: failed by the act ${op.command} without a rule` });
         }
     }

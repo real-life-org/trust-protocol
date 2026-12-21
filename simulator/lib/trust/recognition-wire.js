@@ -60,6 +60,7 @@ import { candidatesOf, entryOf } from './state.js';
 import { tupleByRkid } from '../receive.js';
 import { ACK_TYPE } from '../ack.js';
 import { MESSAGE_TYPE } from '../message.js';
+import { triasOf } from '../state.js';
 import { isKnownDuty } from '../codec.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
 import { checkMapping, hitEntry, issueMapping, keptNames, mapping2FormOk } from '../continuity-mapping.js';
@@ -289,6 +290,22 @@ export function withDeparted(state, left) {
         return { state: state, docs: [] };
     const anchors = Object.fromEntries(Object.entries(rec.anchors).filter(([t]) => !left.includes(t)));
     return { state: withRecognition(state, { register: out.register, anchors }), docs: out.docs };
+}
+/** The departure of the relationships that held the tuples `left`, at a holder that keeps the register: the state
+ *  with them gone from it (`withDeparted`), and the documents to end (`close`): of what the pairs that go had
+ *  handed over (their mappings 0.2), those the outbox still has under way. A document the transport already took
+ *  may still arrive; nothing here waits for it. The duty of the register is not touched: it runs at the time it
+ *  had, finds what is left to hand over, and ends where nothing is. The state as it is, and nothing to end, where
+ *  it keeps no register. */
+export function departedFrom(state, left) {
+    const out = withDeparted(state, left);
+    if (out.state === state)
+        return { state: state, close: [] };
+    const close = out.docs.filter((d) => {
+        const it = Object.hasOwn(state.outbox, d) ? state.outbox[d] : undefined;
+        return it !== undefined && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed';
+    });
+    return { state: out.state, close };
 }
 /** A kept probe was let go (retainKept): the register forgets what it named, in the same state. */
 export function withForgotten(state, labels, when) {
