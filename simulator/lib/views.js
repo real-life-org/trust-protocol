@@ -82,7 +82,10 @@
 //     its issue step, held in the enactment. A chained relationship (a husk) is no
 //     RelationshipView of its own, only an id in chainedFrom: it shows no
 //     carrierNonce, because no adapter instance runs for it (profile
-//     RLTP-VTI-1230)
+//     RLTP-VTI-1230); the carrier nonce a husk was opened with is a
+//     binding of the relationship it went into (bindings), as long as the
+//     key of a tuple opened under it is held: what was deposited there is
+//     still fetched
 //   - a contact without a relationship breaks an invariant and throws
 import { freezeDeep } from './util-freeze.js';
 import { heldOf, triasOf, sharedConnectOriginOf, sharedConnectIndex } from './state.js';
@@ -147,15 +150,61 @@ const relationshipsOf = (state, c, ids, ix) => {
  *  found in the per-read label index. */
 const firstHints = (r, rix, scix) => {
     const first = r.tuples[0];
-    const rec = first ? rix.get(first.ownPairLabel) : undefined;
-    // a relationship a shared-connect enactment opened has no record: the counterparty's card is the one
-    // in its issue step, held in the enactment's flow snapshot (shared-connect-holder.ts)
-    const sce = !rec && first ? scix.get(first.ownPairLabel) : undefined;
-    const card = rec ? (rec.relId === r.id ? rec.card : undefined) : sce && 'r-' + sce.label.slice('pair/'.length) === r.id ? cardOfIssue(sce.flow.issueTheirs) : undefined;
-    if (!card)
+    const opened = first ? openedBy(first, rix, scix) : undefined;
+    return opened && opened.domain === r.id ? opened.hints : undefined;
+};
+/** The enactment that opened tuple `q`, as far as the state records it: the id of the relationship it opened
+ *  (the domain its carrier nonce is held under) and the delivery hints of the counterparty's card. From the
+ *  enactment record of the tuple's label, or, for a tuple a shared-connect enactment opened (no record), from
+ *  that enactment: the counterparty's card is the one in its issue step, held in the flow snapshot
+ *  (shared-connect-holder.ts). Undefined where neither is held: nothing is derived from the label alone. */
+const openedBy = (q, rix, scix) => {
+    const rec = rix.get(q.ownPairLabel);
+    const sce = rec ? undefined : scix.get(q.ownPairLabel);
+    if (!rec && !sce)
         return undefined;
+    const card = rec ? rec.card : cardOfIssue(sce.flow.issueTheirs);
     const h = card?.deliveryHints;
-    return Array.isArray(h) && h.length ? h.filter((x) => typeof x === 'string') : undefined;
+    return { domain: rec ? rec.relId : 'r-' + sce.label.slice('pair/'.length), hints: Array.isArray(h) && h.length ? h.filter((x) => typeof x === 'string') : undefined };
+};
+/** The carrier bindings of relationship `r` (CarrierBindingView): its own where it holds a nonce, and one per
+ *  tuple that was opened under another domain with a nonce and whose key is held. The binding that sends
+ *  first, the others by domain. */
+const bindingsOf = (state, r, rix, scix) => {
+    const by = new Map();
+    const own = canonicalCarrierNonce(state.register, r.id);
+    if (own) {
+        const hints = firstHints(r, rix, scix);
+        by.set(r.id, { domain: r.id, carrierNonce: { nonce: own.nonce, generation: own.generation }, rkids: [], ...(hints ? { counterpartDeliveryHints: hints } : {}), sends: true });
+    }
+    for (const q of r.tuples) {
+        const key = Object.hasOwn(state.addresses.keys, q.rkid) ? state.addresses.keys[q.rkid] : undefined;
+        if (!key || key.retiredAt !== undefined)
+            continue;
+        const opened = openedBy(q, rix, scix);
+        if (!opened)
+            continue;
+        let b = by.get(opened.domain);
+        if (!b) {
+            // (the entries of another domain are read here only: where they cannot be ranked, a nonce that is no
+            // base64url beside another of its generation, there is no binding, and the rest of the view stands)
+            let n;
+            try {
+                n = canonicalCarrierNonce(state.register, opened.domain);
+            }
+            catch {
+                continue;
+            }
+            if (!n)
+                continue;
+            b = { domain: opened.domain, carrierNonce: { nonce: n.nonce, generation: n.generation }, rkids: [], ...(opened.hints ? { counterpartDeliveryHints: opened.hints } : {}), sends: false };
+            by.set(opened.domain, b);
+        }
+        b.rkids.push(q.rkid);
+    }
+    for (const b of by.values())
+        b.rkids.sort(cmp);
+    return [...by.values()].sort((a, b) => (a.sends === b.sends ? cmp(a.domain, b.domain) : a.sends ? -1 : 1));
 };
 const relationshipView = (state, r, rix, scix) => {
     const n = canonicalCarrierNonce(state.register, r.id);
@@ -165,6 +214,7 @@ const relationshipView = (state, r, rix, scix) => {
         chainedFrom: husksOf(state, r.id).sort(cmp),
         ...(n ? { carrierNonce: { nonce: n.nonce, generation: n.generation } } : {}),
         ...(hints ? { counterpartDeliveryHints: hints } : {}),
+        bindings: bindingsOf(state, r, rix, scix),
     };
 };
 const project = (state, c, ix, rix, scix) => {
