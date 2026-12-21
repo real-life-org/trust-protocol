@@ -2,10 +2,11 @@
 // `HolderState.recognition`), and what a holder that keeps it does
 // differently (trust-protocol#271, step 4b-3a-2b).
 //
-// The switch is the state: a holder whose state carries the register
-// follows the rule of trust/recognition.ts, one whose state carries none
-// follows Trust 0.31 as before, and nothing but the testing command
-// `recognition.begin` ever writes the register into a state: the empty one
+// The switch is the state's phase (codec 16): a holder whose state is
+// `active` keeps the register and follows the rule of trust/recognition.ts,
+// one whose state is `off` follows Trust 0.31 as before (so does one that
+// is `pending`, which no act writes yet), and nothing but the testing
+// command `recognition.begin` ever writes the register into a state: the empty one
 // on a fresh state, the start of the state the earlier rule left on any
 // other (trust/recognition-begin.ts). The acts of a holder do not create
 // it, so no state an app holds today is touched.
@@ -46,7 +47,7 @@
 // `recognitionTransition`) hold the register against the relationships in
 // every state and every commit.
 
-import type { HolderState, Millis, RecognitionState } from '../state.js'
+import type { HolderState, Millis, Recognition, RecognitionState } from '../state.js'
 import { noRegister } from './pair-register.js'
 
 /** The term of a pair (`key-retention`, Delivery §7: P90D) and the least time between two hand-overs of one
@@ -54,19 +55,33 @@ import { noRegister } from './pair-register.js'
 export const RECOGNITION_RETENTION: Millis = 90 * 86_400_000
 export const RECOGNITION_GAP: Millis = 86_400_000
 
-/** The state's recognition register with the own anchors of its tuples, or null where the state carries none. */
-export function recognitionOf (state: Readonly<HolderState>): RecognitionState | null {
+/** The phase of recognition in the state (codec 16): `off` (the earlier rule), `pending` (the start is pending; no
+ *  act writes it yet, and a holder treats it as `off`), or `active` (the holder keeps the register). */
+export function phaseOf (state: Readonly<HolderState>): Recognition['phase'] {
+  return state.recognition.phase
+}
+
+/** The register as the state stores it, with the own anchors of its tuples, where the phase is `active`, or null:
+ *  without the phase and without the openings laid over. For the rules that compare what two states store. */
+export function storedRecognitionOf (state: Readonly<HolderState>): RecognitionState | null {
   const rec = state.recognition
-  if (rec === undefined) return null
+  if (rec.phase !== 'active') return null
+  return { register: rec.register, anchors: rec.anchors }
+}
+
+/** The state's recognition register with the own anchors of its tuples where the phase is `active`, or null. */
+export function recognitionOf (state: Readonly<HolderState>): RecognitionState | null {
+  const rec = storedRecognitionOf(state)
+  if (rec === null) return null
   // the holder's openings laid over the facts: the candidates of a tuple that keeps no list follow from them
   return { ...rec, register: { ...rec.register, facts: { ...rec.register.facts, openings: state.openings } } }
 }
 
-/** The state with this recognition register; the state given is left as it is. */
+/** The state with this recognition register, its phase `active`; the state given is left as it is. */
 export function withRecognition (state: Readonly<HolderState>, recognition: RecognitionState): HolderState {
   // (the openings are the state's own, laid over the facts by `recognitionOf`: not stored with the register)
   const { openings: _, ...facts } = recognition.register.facts
-  return { ...state, recognition: { ...recognition, register: { ...recognition.register, facts } } }
+  return { ...state, recognition: { phase: 'active', register: { ...recognition.register, facts }, anchors: recognition.anchors } }
 }
 
 /** A holder begins to keep the register on a state that never held anyone: the empty one. A state that keeps

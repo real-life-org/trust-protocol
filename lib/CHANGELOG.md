@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The field `recognition` of the holder's state at codec 16 (unreleased) is required and carries its phase
+  (trust-protocol#271, step 4c): `{ phase: 'off' }`, the holder runs the earlier rule (what an absent field meant);
+  `{ phase: 'pending' }`, the start of the register is pending; `{ phase: 'active', register, anchors }`, the holder
+  keeps the register (what a present field meant). No act writes `pending` yet, and a holder treats it as `off`.
+  `MIGRATIONS[15]` writes `off` for a codec-15 state without the register and `active`, with the same register and
+  anchors, for one with it; a fresh state is `off`. `phaseOf` (`trust/recognition-holder.ts`) reads the phase;
+  `recognitionOf` reads the register where the phase is `active`. The rules of the commit add that the phase never
+  goes back (off, pending, active). Nothing behaves differently.
 - A holder that keeps the recognition register lets a relationship depart (trust-protocol#271; R15). `trust.depart`
   is no longer refused there, and the error `recognition-held` is gone from `ActError`. In the commit of the
   departure the relationships the act selects leave with their tuples (a contact, an alias, or one relationship
@@ -55,8 +63,8 @@
 - `ContinuityDuty.from` (codec 16, optional): a probe duty whose probe goes out once more names the first
   sequence that fulfils it. The acknowledgement of a probe sent before is recorded and completes nothing; the
   duty stands on a tuple that completed a probe before, and the tuple's probe state is not reset. **Codec 16** is
-  codec 15 plus this optional field; codec 15 is read through a migration that changes the version alone
-  (`MIGRATIONS[15]`), and a codec-15 state that carries the field is refused as a shape error. Fixtures
+  codec 15 plus this optional field and the phase of `recognition` (above); codec 15 is read through a migration
+  that sets the version and the phase (`MIGRATIONS[15]`), and a codec-15 state that carries the field is refused as a shape error. Fixtures
   `test/fixtures/state-v16*.json`, schema `schemas/holder-state-v16.schema.json`.
 - The rules of the commit (`transitionViolations`): a register begins empty on a fresh state or as the start the
   state before gives (tuples, kept candidate lists, chained pairs and their heads, tuples gone, which kept

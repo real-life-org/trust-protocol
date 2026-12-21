@@ -1106,8 +1106,13 @@ the state as opaque JSON and gives it back; the library decodes it
 - **Codec 16** is the format this library writes: codec 15, and the
   optional `from` of a continuity duty (`ContinuityDuty.from`): a probe
   duty whose probe goes out once more names the first sequence that
-  fulfils it (`trust/recognition-begin.ts`). Codec 15 is read through a
-  migration that changes the version alone.
+  fulfils it (`trust/recognition-begin.ts`); and the field `recognition`
+  required, carrying its phase (`phaseOf`, `trust/recognition-holder.ts`):
+  `off`, the holder runs the earlier rule; `pending`, the start is pending
+  (no act writes it yet, and a holder treats it as `off`); `active`, with
+  the register and the own anchors. Codec 15 is read through a migration
+  that sets the version and writes `off` for a state without the register
+  and `active` for one with it.
 - **Codec 15**: codec 14, and the
   holder's openings (`openings`, `trust/openings.ts`): which tuples led
   its relationships, counted in openings. A tuple opened from codec 15 on
