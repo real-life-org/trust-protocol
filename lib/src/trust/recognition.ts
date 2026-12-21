@@ -82,10 +82,11 @@ export const noFacts = (): RecognitionFacts => ({ tuples: [], candidates: {}, pr
 const sorted = (xs: Iterable<string>): string[] => [...new Set(xs)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 
 /** The facts of two holders as one: the union of each list, in either
- *  order the same. A union of facts carries no departure: a holder that
- *  still holds a tuple the other departed brings it back with everything
- *  that names it. Whoever unites the facts of two holders has to carry a
- *  departure as a fact of its own and apply it to both first. Nothing either held is dropped, the tuples named for an
+ *  order the same. For facts that only add up, as in the model's sync: a
+ *  union carries no departure. A holder that still holds a tuple the other
+ *  departed brings it back with everything that names it, and candidates
+ *  that follow from a holder's openings come out as lists that may name a
+ *  tuple that left. What it gives after a departure is no register to keep. Nothing either held is dropped, the tuples named for an
  *  owed pair included. A chained pair names one appended tuple on both (the
  *  earlier version had one chain); were they to differ, the lower stands. */
 export function unionFacts (a: RecognitionFacts, b: RecognitionFacts): RecognitionFacts {
