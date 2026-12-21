@@ -1,0 +1,210 @@
+{
+  "name": "departed-a-chain-carried-over",
+  "shows": "Both chained x onto p under the earlier version and both upgraded; each owes its mapping over the chained pair. One person departs the relationship before anything is fetched: the whole chain leaves it. Its mapping was under way and is fetched once; the counterpart verifies it and keeps its chain, with its own mapping owed until the time has passed, then resting.",
+  "setup": {
+    "tuples": [
+      "p",
+      "x"
+    ],
+    "rank": [
+      "x",
+      "p"
+    ],
+    "single": true,
+    "ackApart": true,
+    "begin": {
+      "a": {
+        "chains": [
+          [
+            "p",
+            "x"
+          ]
+        ],
+        "candidates": {
+          "p": [],
+          "x": [
+            "p"
+          ]
+        },
+        "kept": [
+          "x"
+        ]
+      },
+      "b": {
+        "chains": [
+          [
+            "p",
+            "x"
+          ]
+        ],
+        "candidates": {
+          "p": [],
+          "x": [
+            "p"
+          ]
+        },
+        "kept": [
+          "x"
+        ]
+      }
+    }
+  },
+  "steps": [
+    {
+      "upgrade": "a",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "p+x"
+          ],
+          "b": []
+        },
+        "heads": [
+          "x"
+        ]
+      }
+    },
+    {
+      "upgrade": "b",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "p+x"
+          ],
+          "b": [
+            "p+x"
+          ]
+        },
+        "heads": [
+          "x"
+        ]
+      }
+    },
+    {
+      "depart": "x",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [],
+        "stillOwed": {
+          "a": [],
+          "b": [
+            "p+x"
+          ]
+        },
+        "heads": []
+      }
+    },
+    {
+      "fetchMapping": "p+x",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": [
+            "p+x"
+          ]
+        },
+        "heads": [
+          "p"
+        ]
+      }
+    },
+    {
+      "tick": "b",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "p",
+            "x"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        },
+        "heads": [
+          "p"
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "relationships": {
+      "a1": [],
+      "a2": [],
+      "b1": [
+        [
+          "p",
+          "x"
+        ]
+      ],
+      "b2": []
+    },
+    "candidates": {
+      "a": {
+        "p": [],
+        "x": [
+          "p"
+        ]
+      },
+      "b": {
+        "p": [],
+        "x": [
+          "p"
+        ]
+      }
+    },
+    "stillOwed": {
+      "a": [],
+      "b": []
+    },
+    "heads": {
+      "a": [],
+      "b": [
+        "p"
+      ]
+    },
+    "closed": {
+      "a": {
+        "dormant": [],
+        "lapsed": []
+      },
+      "b": {
+        "dormant": [
+          "p+x"
+        ],
+        "lapsed": []
+      }
+    },
+    "left": {
+      "a": [
+        "p",
+        "x"
+      ],
+      "b": []
+    }
+  }
+}

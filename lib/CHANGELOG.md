@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- A holder that keeps the recognition register lets a relationship depart (trust-protocol#271; R15). `trust.depart`
+  is no longer refused there, and the error `recognition-held` is gone from `ActError`. In the commit of the
+  departure the relationships the act selects leave with their tuples (a contact, an alias, or one relationship
+  by `relationshipId`); the register loses those tuples with everything that names one of them and their own
+  anchors (`departed`); every mapping 0.2 of a pair with such an end that the outbox still has under way is
+  failed by the engine (`Applied.close`, `failed(task-expired)`, a `delivery.status` event). Nothing else of the
+  register moves. A document the transport had already taken may still reach the counterpart, which is told
+  nothing; its acknowledgement and its own mapping find no pair here and unite nothing. The rules of the commit
+  bind this to the act: only `trust.depart` takes a tuple from the register, the register after it is the one
+  before without the tuples of the relationships that left, and the act ends only the documents of the pairs
+  that went.
+- Fixed: a holder of the earlier rule that had let a contact go could not begin to keep the recognition register
+  where a tuple it still holds was opened with the departed one as a candidate: the start wrote that name into
+  the register and the codec refused the state. The register now holds, of what a tuple was opened with, the
+  candidates that are still held; the list at the tuple is history and stays as written. A probe sent once more
+  names only candidates that are held, and a head whose only candidate left sends none.
+- The rule of a departure for the recognition register (trust-protocol#271; R15 of the model, port-experimente
+  `src/lab/wiedererkennung`): `withoutTuples` and `restWithout` (`trust/recognition.ts`), `departed`
+  (`trust/pair-register.ts`) and `withDeparted` (`trust/recognition-wire.ts`). The tuples of whole relationships
+  leave the register with everything that names one of them; what stays is exactly what it was, because a
+  departure is no event of the register (no clock, no key, no reading). `departed` names the documents the pairs
+  that go had handed over. Nothing calls it yet: a holder that keeps the register still refuses `trust.depart`.
+  The eight traces of the model with a departure are read by the rule and by the register
+  (`test/fixtures/recognition`). A union of the facts of two holders carries no departure (`unionFacts`).
 - Internal: the engine's persistence seam admits states itself (validates a read or a next state and makes the
   engine's frozen snapshot), and a write's proof is a variant per format; nothing behaves differently
   (`test/engine-admit.test.mjs`).

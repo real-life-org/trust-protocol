@@ -1,0 +1,200 @@
+{
+  "name": "departed-and-met-again",
+  "shows": "Two people share a tuple; one departs the relationship. They meet again. The one that left holds the new tuple alone, a new contact; its probe lists nothing. The other still holds the old tuple and lists it, which nobody there holds any more: no hit on either side. It keeps two relationships, one of them with nobody behind it.",
+  "setup": {
+    "tuples": [
+      "t1",
+      "t2"
+    ],
+    "single": true
+  },
+  "steps": [
+    {
+      "open": "t1",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "open": "t1",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "fetchProbe": "t1",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "fetchProbe": "t1",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "depart": "t1",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "open": "t2",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t2"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "open": "t2",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "fetchProbe": "t2",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t2"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    },
+    {
+      "fetchProbe": "t2",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        }
+      }
+    }
+  ],
+  "expect": {
+    "relationships": {
+      "a1": [
+        [
+          "t2"
+        ]
+      ],
+      "a2": [],
+      "b1": [
+        [
+          "t1"
+        ],
+        [
+          "t2"
+        ]
+      ],
+      "b2": []
+    },
+    "candidates": {
+      "a": {
+        "t1": [],
+        "t2": []
+      },
+      "b": {
+        "t1": [],
+        "t2": [
+          "t1"
+        ]
+      }
+    },
+    "stillOwed": {
+      "a": [],
+      "b": []
+    },
+    "left": {
+      "a": [
+        "t1"
+      ],
+      "b": []
+    }
+  }
+}

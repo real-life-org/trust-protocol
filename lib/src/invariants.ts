@@ -201,7 +201,8 @@ import { OWN_LOG_VERSIONS } from './own-log/record.js'
 import { adoptedStands, triasOf } from './state.js'
 import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } from './state.js'
 import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, relationships, reprobes, tuplesOf as pairTuples, withHits, withUpgrade } from './trust/recognition.js'
-import { RECOGNITION_DUTY, nextHandOver, termsFor } from './trust/recognition-wire.js'
+import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, nextHandOver, termsFor } from './trust/recognition-wire.js'
+import { departed } from './trust/pair-register.js'
 import { ADMISSION_BOUND, candidatesOf, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
 import { recognitionOf } from './trust/recognition-holder.js'
 import { carriedFacts } from './trust/recognition-start.js'
@@ -544,11 +545,15 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
       if (r.activeHead !== head || jcs(active) !== jcs([head])) say(`${r.id}: led by ${r.activeHead} with ${jcs(active)} not deactivated, the register names ${head}`)
     }
   }
+  const heldLabels = new Set(f.tuples)
   for (const r of held) {
     for (const t of r.tuples) {
-      // a list the tuple keeps is the one the register holds for it; a tuple that keeps none has none there
+      // a list the tuple keeps is the one the register holds for it, as far as its tuples are still held (the
+      // tuple's list is history: a candidate that left with its relationship stays written there); a tuple
+      // that keeps none has none there
       const named = Object.hasOwn(f.candidates, t.ownPairLabel) ? f.candidates[t.ownPairLabel] : undefined
-      if (jcs((t.candidates ?? null) as never) !== jcs((named ?? null) as never)) say(`${t.ownPairLabel}: opened with the candidates ${jcs((t.candidates ?? null) as never)}, the register holds ${jcs((named ?? null) as never)}`)
+      const kept = t.candidates === undefined ? null : t.candidates.filter((c) => heldLabels.has(c)).sort(cmp)
+      if (jcs(kept as never) !== jcs((named ?? null) as never)) say(`${t.ownPairLabel}: opened with the candidates ${jcs((t.candidates ?? null) as never)}, of which ${jcs(kept as never)} are held, the register holds ${jcs((named ?? null) as never)}`)
     }
   }
   const retired = held.flatMap((r) => r.tuples).filter((t) => state.addresses.tombstones.includes(t.rkid)).map((t) => t.ownPairLabel).sort(cmp)
@@ -591,6 +596,12 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
   }
 }
 
+/** The pair labels of the relationships that hold tuples before and are gone, or hold none, after. */
+function departedLabels (before: Readonly<HolderState>, after: Readonly<HolderState>): string[] {
+  const held = new Set(Object.values(after.relationships).flatMap((r) => r.tuples.map((t) => t.ownPairLabel)))
+  return Object.values(before.relationships).flatMap((r) => r.tuples.map((t) => t.ownPairLabel)).filter((l) => !held.has(l)).sort(cmp)
+}
+
 /** The register from one commit to the next: a state that keeps one keeps it; one begins empty on a fresh state
  *  (no relationship, contact, outbox item, effect or duty) or as the start the state before gives, with the
  *  earlier rule's machine ended in that commit (trust/recognition-begin.ts); no tuple leaves it and no group splits; two groups
@@ -599,7 +610,7 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
  *  heads the holder had before as its candidates (R1: read from the state before, not from the two lists the
  *  state after holds, which could be wrong alike); an own anchor once held stays; a record that ended keeps
  *  when and why; the duty stands where a mapping is to be handed over. */
-function recognitionTransition (v: Violation[], before: Readonly<HolderState>, after: Readonly<HolderState>): void {
+function recognitionTransition (v: Violation[], before: Readonly<HolderState>, after: Readonly<HolderState>, op: CommitOp): void {
   const say = (detail: string): void => { v.push({ invariant: 'recognition', detail }) }
   if (before.recognition !== undefined && after.recognition === undefined) { say('the register left the state'); return }
   if (after.recognition === undefined) return
@@ -656,6 +667,31 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
     return
   }
   if (bare(after) && !(bare(before) && jcs(before.recognition.register as never) === jcs(after.recognition.register as never))) say('the register has a mapping to hand over and no duty stands for it')
+  // a departure (R15): the tuples of the relationships that left the state by this act are gone from the register,
+  // with everything that names one of them, and the register is otherwise exactly what it was: what `departed`
+  // gives for those tuples, read from the state before. Only the act `trust.depart` takes a tuple from the register
+  const lost = departedLabels(before, after)
+  if (lost.length && op.kind === 'act' && op.command === 'trust.depart') {
+    // read from the state before: whole relationships left, and they are the ones the act says it let go
+    const went: string[] = []
+    for (const r of Object.values(before.relationships)) {
+      const n = r.tuples.filter((t) => lost.includes(t.ownPairLabel)).length
+      if (n > 0 && n < r.tuples.length) say(`the departure took ${n} of the ${r.tuples.length} tuples of ${r.id}: a relationship leaves whole`)
+      if (n > 0) went.push(r.id)
+    }
+    const named = (op.events ?? []).filter((e) => e.type === 'contact.departed').flatMap((e) => (e as { relationshipIds: string[] }).relationshipIds).filter((id) => Object.hasOwn(before.relationships, id) && before.relationships[id]!.tuples.length > 0)
+    if (jcs(went.sort(cmp)) !== jcs([...new Set(named)].sort(cmp))) say(`the relationships that lost their tuples are ${jcs(went)}, the act let ${jcs([...new Set(named)].sort(cmp))} go`)
+    const want = departed(before.recognition.register, lost)
+    if (jcs(after.recognition.register as never) !== jcs(want.register as never)) say(`the register after the departure of ${jcs(lost)} is not the register before without them`)
+    const anchors = Object.fromEntries(Object.entries(before.recognition.anchors).filter(([t]) => !lost.includes(t)))
+    if (jcs(after.recognition.anchors as never) !== jcs(anchors as never)) say('the own anchors after a departure are not those before without the tuples that left')
+    // what the pairs that went had under way is ended in this commit
+    for (const d of want.docs) {
+      const it = Object.hasOwn(after.outbox, d) ? after.outbox[d] : undefined
+      if (it !== undefined && it.type === CONTINUITY_MAPPING_2_TYPE && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed') say(`the mapping ${d} of a pair that left is still under way`)
+    }
+    return
+  }
   const fb = before.recognition.register.facts, fa = after.recognition.register.facts
   const was = new Set(fb.tuples), now = new Set(fa.tuples)
   for (const t of was) if (!now.has(t)) say(`${t} left the register`)
@@ -1004,7 +1040,7 @@ function seqInTransition (v: Violation[], where: string, b: Readonly<{ hwm: stri
 /** The invariants of one commit from `before` to `after` by `op` (see the header). */
 export function transitionViolations (before: Readonly<HolderState>, after: Readonly<HolderState>, op: CommitOp): Violation[] {
   const v: Violation[] = []
-  recognitionTransition(v, before, after)
+  recognitionTransition(v, before, after, op)
   openingsTransition(v, before, after)
   // 6560 behind a relationship two entries share (2145): an anchor head set in this commit is a newest head of
   // the entry's relationships (the state rule does not read these entries, see headViolations)
@@ -1197,12 +1233,15 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     const n = (x: typeof it): number => x.history.filter((s) => s.status === 'accepted').length
     if (n(it) > n(was) && op.kind !== 'report') v.push({ invariant: 'outbox', detail: `${digest}: accepted without a report (${op.kind})` })
     if (triasOf(was) === 'delivered' && triasOf(it) !== 'delivered') v.push({ invariant: 'outbox', detail: `${digest}: stepped back from delivered` })
-    // an act ends a document of the holder's own only where the recognition register begins: a mapping 0.1
-    // still under way, failed(task-expired), its envelope and what its history said kept, its retry gone
+    // an act ends a document of the holder's own in two places: where the recognition register begins, a mapping
+    // 0.1 still under way; failed(task-expired), its envelope and what its history said kept, its retry gone
     if (op.kind === 'act' && triasOf(was) !== 'failed' && triasOf(it) === 'failed') {
       const last = it.history[it.history.length - 1] as { status: string, reason?: string }
       const kept = jcs(it.envelope as never) === jcs(was.envelope as never) && it.history.length === was.history.length + 1 && jcs(it.history.slice(0, -1) as never) === jcs(was.history as never)
-      if (!(before.recognition === undefined && after.recognition !== undefined && it.type === CONTINUITY_MAPPING_TYPE && last.reason === 'task-expired' && kept && it.nextAttemptAt === undefined)) v.push({ invariant: 'outbox', detail: `${digest}: failed by the act ${op.command} without a rule` })
+      const start = before.recognition === undefined && after.recognition !== undefined && it.type === CONTINUITY_MAPPING_TYPE
+      // or where a relationship departs at a holder with the register: a mapping 0.2 of a pair with an end that left
+      const left = op.command === 'trust.depart' && before.recognition !== undefined && it.type === CONTINUITY_MAPPING_2_TYPE && departed(before.recognition.register, departedLabels(before, after)).docs.includes(digest)
+      if (!((start || left) && last.reason === 'task-expired' && kept && it.nextAttemptAt === undefined)) v.push({ invariant: 'outbox', detail: `${digest}: failed by the act ${op.command} without a rule` })
     }
   }
   // an item leaves the outbox only when it is terminal
