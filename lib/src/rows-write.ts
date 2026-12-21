@@ -55,6 +55,12 @@ export function baseOf (load: Extract<RowsLoad, { kind: 'loaded' }>): RowsBase {
   return Object.freeze({ version: load.version, chunks: Object.freeze([...load.chunks]), head: load.head })
 }
 
+/** What the attempt rules need of a base, in either row format: its token and the attempts its head lists. */
+export interface AttemptBase {
+  readonly version: string
+  readonly head: { readonly attempts: readonly string[] }
+}
+
 /** How many attempts a head lists at most. A write that would list more is refused; no id is displaced for room. */
 export const ATTEMPTS_MAX = 64
 
@@ -89,7 +95,7 @@ export function writerOf (id: string): string | null {
 export const attemptKey = (id: string): string => `a/${id}`
 
 /** Whether `id` is not listed in the base's head. The store is asked at the base's version by `attemptUnused`. */
-export function attemptFree (base: RowsBase, id: string): boolean {
+export function attemptFree (base: AttemptBase, id: string): boolean {
   return !base.head.attempts.includes(id)
 }
 

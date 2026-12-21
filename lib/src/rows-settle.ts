@@ -1,7 +1,9 @@
-// rows-settle — the proof of an attempt of the test format (rows-format.ts,
-// rows-write.ts): whether a commit whose answer was lost landed, who may
+// rows-settle — the proof of an attempt of the row formats (the test format,
+// rows-format.ts and rows-write.ts, and the logical rows test format,
+// rows-logical.ts): whether a commit whose answer was lost landed, who may
 // delete an attempt row, and the check that an id is unused. Private: not
-// exported from any entry point, and nothing in the library calls it yet.
+// exported from any entry point; rows-attempts.ts uses it for both formats,
+// which differ only in how a head lists its attempts (`HeadAttempts`).
 //
 // The proof of an attempt is two marks written in its commit: the row
 // `a/<id>` and the id in the head's `attempts`. Settling reads both under
@@ -36,8 +38,17 @@
 // the caller's preparation of each write (with an opening, the first).
 import { parseHead } from './rows-format.js'
 import { attemptFree, attemptKey, writerOf } from './rows-write.js'
-import type { RowsBase, RowsProof } from './rows-write.js'
+import type { AttemptBase, RowsProof } from './rows-write.js'
 import type { RecordStore } from './record-store.js'
+
+/** How a format's head lists its attempts: the list, or why the text is no head of the format. */
+export type HeadAttempts = (headText: string) => { readonly ok: true, readonly attempts: readonly string[] } | { readonly ok: false, readonly why: string }
+
+/** The attempts of a head of the test format (rows-format.ts). */
+export const rowsHeadAttempts: HeadAttempts = (headText) => {
+  const parsed = parseHead(headText)
+  return parsed.ok ? { ok: true, attempts: parsed.head.attempts } : { ok: false, why: parsed.why }
+}
 
 /** How often settling starts again from the head after a read conflict before it gives up (still open). */
 export const SETTLE_RESTARTS = 8
@@ -60,17 +71,17 @@ export class RowsDamaged extends Error {
  * error of a read as it is (`RecordStoreError`): in each the attempt stays
  * unsettled.
  */
-export async function settleRows (records: RecordStore, proof: RowsProof): Promise<'landed' | 'absent'> {
+export async function settleRows (records: RecordStore, proof: RowsProof, attemptsOf: HeadAttempts = rowsHeadAttempts): Promise<'landed' | 'absent'> {
   const id = proof.attempt, base = proof.base
   const key = attemptKey(id)
   for (let a = 0; a <= SETTLE_RESTARTS; a++) {
     const top = await records.readHead()
     if (top.kind !== 'records') throw new RowsDamaged(`rows: settling found a ${top.kind} stock where a records stock was written`)
-    const parsed = parseHead(top.head)
+    const parsed = attemptsOf(top.head)
     if (!parsed.ok) throw new RowsDamaged(`rows: settling found a head this format does not read: ${parsed.why}`)
     const got = await records.get([key], top.version)
     if (!got.ok) continue
-    const listed = parsed.head.attempts.includes(id)
+    const listed = parsed.attempts.includes(id)
     const present = got.rows.some((r) => r.key === key)
     // the token the attempt was made on: nothing was written since, so the attempt did not land
     if (top.version === base) {
@@ -89,7 +100,7 @@ export async function settleRows (records: RecordStore, proof: RowsProof): Promi
  * own (`writer`'s mark) whose outcome it knows (`known`). An id of another
  * mark is never among them, whatever `known` says.
  */
-export function settledOwn (base: RowsBase, writer: string, known: Iterable<string>): string[] {
+export function settledOwn (base: AttemptBase, writer: string, known: Iterable<string>): string[] {
   const k = new Set(known)
   return base.head.attempts.filter((id) => k.has(id) && writerOf(id) === writer)
 }
@@ -100,7 +111,7 @@ export function settledOwn (base: RowsBase, writer: string, known: Iterable<stri
  * the predecessor's end is certain (`predecessorEnded: true`); without that
  * statement nothing is taken over and everything is carried.
  */
-export function orphanedAttempts (base: RowsBase, options: { readonly predecessorEnded: boolean }): string[] {
+export function orphanedAttempts (base: AttemptBase, options: { readonly predecessorEnded: boolean }): string[] {
   if (options.predecessorEnded !== true) return []
   return [...base.head.attempts]
 }
@@ -112,7 +123,7 @@ export function orphanedAttempts (base: RowsBase, options: { readonly predecesso
  * moved past the base; the write would conflict anyway. A read error is
  * thrown as it is.
  */
-export async function attemptUnused (records: RecordStore, base: RowsBase, id: string): Promise<'unused' | 'used' | 'stale'> {
+export async function attemptUnused (records: RecordStore, base: AttemptBase, id: string): Promise<'unused' | 'used' | 'stale'> {
   if (!attemptFree(base, id)) return 'used'
   const key = attemptKey(id)
   const got = await records.get([key], base.version)
