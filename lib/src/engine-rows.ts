@@ -21,7 +21,7 @@
 import { CODEC, decodeState, encodeKeeping } from './codec.js'
 import { emptyState } from './state.js'
 import type { HolderState } from './state.js'
-import type { Encoded } from './codec.js'
+import { freezeDeep } from './util-freeze.js'
 import { InfraError } from './results.js'
 import { RecordStoreError, recordCommitRequest } from './record-store.js'
 import type { RecordChange, RecordStore } from './record-store.js'
@@ -30,7 +30,7 @@ import type { RowsLoad } from './rows-format.js'
 import { attemptFree, attemptId, attemptKey, baseOf, prepareRowsWrite, writerMark } from './rows-write.js'
 import type { RowsBase } from './rows-write.js'
 import { RowsDamaged, attemptUnused, settleRows, settledOwn } from './rows-settle.js'
-import { WriteRefused } from './engine-persistence.js'
+import { WriteRefused, Whole } from './engine-persistence.js'
 import type { Persistence, PersistenceCtx, PreparedWrite, Stored, Unsettled } from './engine-persistence.js'
 
 export interface RowsOptions {
@@ -85,11 +85,12 @@ class Rows implements Persistence {
     const got = await this.#load(known !== null && base !== null && base.version === known ? known : null)
     if (got.kind === 'hit') return { hit: true, version: got.version }
     if (got.kind !== 'loaded') throw damaged(got.kind === 'empty' ? 'the stock is empty after it was opened' : `the stock is no longer of the test format (${got.reason}: ${got.why})`)
-    // the base is kept before the engine decodes: a stock whose state does not decode makes every read throw,
-    // and a write needs a read that decoded under the same token, so no write is ever made on such a base
+    // the base is kept before the engine admits the state: a stock whose state does not decode makes every read
+    // throw, and a write needs a read that decoded under the same token, so no write is ever made on such a base
     this.#base = baseOf(got)
     if (known !== null && got.version === known) return { hit: true, version: got.version }
-    return { hit: false, version: got.version, snapshot: { state: got.raw, version: got.version } }
+    const raw = got.raw
+    return { hit: false, version: got.version, admitted: () => freezeDeep(decodeState(raw)) }
   }
 
   async open (): Promise<void> {
@@ -136,7 +137,11 @@ class Rows implements Persistence {
     if (this.#predecessorEnded) for (const id of got.head.attempts) this.#orphaned.add(id)
   }
 
-  async prepareWrite (version: string | null, next: HolderState, encoded: Encoded): Promise<PreparedWrite> {
+  /** the whole next state encoded: this format writes its canonical text in chunks */
+  admit (_before: Readonly<HolderState>, next: HolderState): Whole { return new Whole(next) }
+
+  async prepareWrite (version: string | null, candidate: Whole): Promise<PreparedWrite> {
+    const { next, encoded } = candidate
     const base = this.#base
     if (base === null || version !== base.version) throw new Error('rows: a write on a token this opening did not read')
     const records = this.#records
@@ -165,7 +170,7 @@ class Rows implements Persistence {
     if (unused === 'used') throw damaged(`the fresh attempt ${id} is in use on the stock`)
     const call = prepared.call
     return {
-      proof: { text: encoded.text, rows: prepared.proof },
+      proof: { kind: 'rows', rows: prepared.proof },
       commit: async () => {
         let res: Awaited<ReturnType<typeof call>>
         // the adapter's commit begins here, in the first step of this function: nothing before it
@@ -189,8 +194,8 @@ class Rows implements Persistence {
   }
 
   async settle (u: Unsettled): Promise<boolean> {
+    if (u.proof.kind !== 'rows') throw new Error('rows: an unsettled commit without its attempt')
     const proof = u.proof.rows
-    if (proof === undefined) throw new Error('rows: an unsettled commit without its attempt')
     let end: 'landed' | 'absent'
     try { end = await settleRows(this.#records, proof) } catch (e) {
       if (isDamage(e)) throw damaged(`settling the attempt ${proof.attempt}: ${(e as Error).message}`, e)

@@ -5,10 +5,12 @@
 // keeping it can sit beside the one store value without touching what the engine decides. Nothing here is
 // exported from the package.
 //
-// The engine talks to the seam in four places:
-//   - read   (#read):   the stored token and, unless it is the one the engine decoded last, the snapshot itself;
-//                       the decode, the cache and "the store holds no state" stay in the engine
+// The engine talks to the seam in five places:
+//   - read   (#read):   the stored token and, unless it is the one the engine holds the snapshot of, the stored
+//                       state admitted (decoded, validated, deep-frozen); the cache stays in the engine
 //   - open   (load):    initialise an empty stock or check an existing one, once, before the first operation
+//   - admit  (#run):    the next state of an attempt validated and made into the candidate snapshot, where the
+//                       engine encoded it before: before the wake computation and the `check` hook
 //   - prepareWrite (#write): everything before the commit, everything that waits included; the engine then
 //                       asks the gate and makes the call itself, with nothing in between (build rule 20:
 //                       #write is the one place that commits)
@@ -17,8 +19,9 @@
 // `oneValue` is the store port of ports.ts: the whole state as one value under one token. `rows`
 // (engine-rows.ts) is the rows test format in a record store, reachable only through testing.ts.
 import { jcs } from './core.js'
-import { CODEC, decodeState } from './codec.js'
+import { CODEC, decodeState, encodeKeeping } from './codec.js'
 import type { Encoded } from './codec.js'
+import { freezeDeep } from './util-freeze.js'
 import { emptyState, toOpaque } from './state.js'
 import type { Dec, HolderState } from './state.js'
 import type { CommitResult, Store, StoreSnapshot } from './ports.js'
@@ -27,16 +30,42 @@ import { InfraError } from './results.js'
 import type { RowsProof } from './rows-write.js'
 import type { Entropy } from './entropy.js'
 
-/** What a read found. Under the token named as known only that token: the snapshot's state is not looked at
- *  (a store may form it on access, ports.ts). Otherwise the snapshot as the port returned it, not copied, so
- *  that its state is read where the engine reads it and nowhere else. */
+/** What a read found. Under the token named as known only that token: the stored state is not looked at (a
+ *  store may form it on access, ports.ts). Otherwise `admitted`, which reads the stored state when the engine
+ *  calls it and returns it decoded, validated and deep-frozen (it throws as `decodeState` does). */
 export type Stored =
   | { readonly hit: true, readonly version: string }
-  | { readonly hit: false, readonly version: string | null, readonly snapshot: StoreSnapshot }
+  | { readonly hit: false, readonly version: string | null, readonly admitted: () => Readonly<HolderState> }
 
-/** What tells a commit of unknown outcome apart, kept from before the commit was called: the text written
- *  (`oneValue`), and for `rows` the attempt with its base. */
-export interface WriteProof { readonly text: string, readonly rows?: RowsProof }
+/** The next state of an attempt, admitted (`Persistence.admit`). Opaque to the engine but for `snapshot`. */
+export interface Candidate {
+  /** The state the engine installs as its snapshot once the commit answered `ok`: canonical, detached from the
+   *  act's objects, deep-frozen. Called at most once by the engine, only after `ok`; a throw clears the
+   *  engine's cache and the commit stands. */
+  snapshot (): Readonly<HolderState>
+}
+
+/**
+ * The candidate of both formats today: the whole next state encoded (`encodeKeeping`), validated at once. Its
+ * snapshot is the tree parsed from the canonical text, so it is the state `decodeState` returns for that text,
+ * with nothing of `next` in it. Not `freezeDeep(next)`: freezeDeep skips an object that is already frozen
+ * together with everything below it (an act may hand over a shallowly frozen part), and the act's objects can
+ * hold their keys in another order and be shared with what the act returns. The refusal of earlier Type URIs
+ * runs in `decoded()`, so only when the snapshot is taken, after the commit (as before this seam took it).
+ */
+export class Whole implements Candidate {
+  readonly next: HolderState
+  readonly encoded: Encoded
+  /** validates; an invalid next state is a programming error and throws here */
+  constructor (next: HolderState) { this.next = next; this.encoded = encodeKeeping(next) }
+  snapshot (): Readonly<HolderState> { return freezeDeep(this.encoded.decoded()) }
+}
+
+/** What tells a commit of unknown outcome apart, kept from before the commit was called: the canonical text
+ *  written (`oneValue`), or the attempt with its base (`rows`). */
+export type WriteProof =
+  | { readonly kind: 'text', readonly text: string }
+  | { readonly kind: 'rows', readonly rows: RowsProof }
 
 /** A commit whose outcome is unknown: what settling needs to tell whether it landed. */
 export interface Unsettled { readonly proof: WriteProof, readonly actId?: string, readonly commitSeq: Dec, readonly events: HolderEvent[] }
@@ -65,15 +94,20 @@ export interface PersistenceCtx { readonly entropy: Entropy, readonly subtle: Su
 export type PersistenceOf = (ctx: PersistenceCtx) => Persistence
 
 export interface Persistence {
-  /** The stored token, and the snapshot unless the token is `known` (null: nothing is known). A failing read
-   *  is InfraError('store-read'). */
+  /** The stored token, and unless the token is `known` (null: nothing is known) the stored state admitted.
+   *  A failing read is InfraError('store-read'). */
   read (known: string | null): Promise<Stored>
   /** Initialise an empty stock with the empty state, or check that the stored one decodes. */
   open (): Promise<void>
-  /** Everything a commit needs before it is called, everything that waits included (a digest, a read of the
-   *  store): the engine awaits it before it asks the gate, so nothing waits between the engine's last check and
-   *  the commit. The engine makes the call. `oneValue` answers synchronously. */
-  prepareWrite (version: string | null, next: HolderState, encoded: Encoded): PreparedWrite | Promise<PreparedWrite>
+  /** Admit the next state of an attempt: validate it and make what becomes the engine's snapshot when the
+   *  commit lands. Synchronous: it runs where the engine encoded, before the `check` hook; an invalid next state
+   *  throws here. `before` is the very snapshot the attempt started from. */
+  admit (before: Readonly<HolderState>, next: HolderState): Candidate
+  /** Everything a commit of `candidate` needs before it is called, everything that waits included (a digest, a
+   *  read of the store): the engine awaits it before it asks the gate, so nothing waits between the engine's
+   *  last check and the commit. The engine makes the call. `oneValue` answers synchronously. The candidate is
+   *  one this persistence's `admit` returned. */
+  prepareWrite (version: string | null, candidate: Candidate): PreparedWrite | Promise<PreparedWrite>
   /** After a commit threw: did it land? Decided from `read`, the engine's own read, so that no
    *  implementation takes a state it holds as proof. A failing read throws, and the commit stays unsettled. */
   settle (unsettled: Unsettled, read: () => Promise<{ state: Readonly<HolderState>, version: string | null }>): Promise<boolean>
@@ -92,7 +126,16 @@ class OneValue implements Persistence {
   async read (known: string | null): Promise<Stored> {
     const snap = await this.#readRaw()
     if (known !== null && snap.version !== null && known === snap.version) return { hit: true, version: snap.version }
-    return { hit: false, version: snap.version, snapshot: snap }
+    // the snapshot as the port returned it, not copied: its state is read here, twice (a store may form it on
+    // access, ports.ts), when the engine admits it and not before
+    return {
+      hit: false,
+      version: snap.version,
+      admitted: () => {
+        if (snap.state === null) throw new Error('engine: the store holds no state')
+        return freezeDeep(decodeState(snap.state))
+      },
+    }
   }
 
   async open (): Promise<void> {
@@ -105,16 +148,20 @@ class OneValue implements Persistence {
     decodeState(again.state)
   }
 
-  prepareWrite (version: string | null, next: HolderState, encoded: Encoded): PreparedWrite {
-    const opaque = toOpaque(next)
-    return { commit: () => this.#store.commit(version, opaque), proof: { text: encoded.text } }
+  admit (_before: Readonly<HolderState>, next: HolderState): Whole { return new Whole(next) }
+
+  prepareWrite (version: string | null, candidate: Whole): PreparedWrite {
+    const opaque = toOpaque(candidate.next)
+    return { commit: () => this.#store.commit(version, opaque), proof: { kind: 'text', text: candidate.encoded.text } }
   }
 
   async settle (u: Unsettled, read: () => Promise<{ state: Readonly<HolderState>, version: string | null }>): Promise<boolean> {
+    const proof = u.proof
+    if (proof.kind !== 'text') throw new Error('oneValue: an unsettled commit without its text')
     const { state } = await read()
     // the journal entry at that commitSeq with these very events: another
     // opening's commit of the same act at the same commitSeq is not this one
-    return jcs(state) === u.proof.text ||
+    return jcs(state) === proof.text ||
       (u.actId !== undefined && Object.hasOwn(state.acts, u.actId) && state.acts[u.actId].commitSeq === u.commitSeq &&
         jcs(state.acts[u.actId].events) === jcs(u.events))
   }

@@ -287,8 +287,6 @@
 //     queue. The check is this engine's, as with handOver: one opening per
 //     store at a time is the app's to keep
 import { jcs, b64uOf } from './core.js'
-import { decodeState, encodeKeeping } from './codec.js'
-import type { Encoded } from './codec.js'
 import { heldOf, triasOf } from './state.js'
 import type { ActRecord, Dec, Duty, Effect, HolderState, Millis, OutboxItem, OutboxStep, Prompt, PromptChoice, PromptKind, StoredAck } from './state.js'
 import type { Access, CarrierKey, DeliveryReport, KeyProvider, KeyRelease, Log, Outbound, PreTransportReason, Recipient, RetryPolicy, Store } from './ports.js'
@@ -301,7 +299,7 @@ import type { Entropy, PlatformRandom } from './entropy.js'
 import { ED_PKCS8, X_PKCS8 } from './keys-seed.js'
 import { freezeDeep } from './util-freeze.js'
 import { WriteRefused, oneValue } from './engine-persistence.js'
-import type { Persistence, PersistenceOf, PreparedWrite, Unsettled } from './engine-persistence.js'
+import type { Candidate, Persistence, PersistenceOf, PreparedWrite, Unsettled } from './engine-persistence.js'
 import { ACK_TYPE } from './ack.js'
 import { challengeAged } from './encounter.js'
 import { ackOutbound, handlerPrepared, isTaskRefusal, markDelivered, prepareReceive } from './receive.js'
@@ -1309,9 +1307,9 @@ class HolderEngine implements Engine {
     let got: Awaited<ReturnType<Persistence['read']>>
     try { got = await this.#persistence.read(kept === null ? null : kept.version) } catch (e) { throw this.#noteDamage(e) }
     if (got.hit) return { state: kept!.state, version: got.version }
-    const snap = got.snapshot
-    if (snap.state === null) throw new Error('engine: the store holds no state')
-    const state = freezeDeep(decodeState(snap.state))
+    // the stored state as the persistence admits it: decoded, validated, deep-frozen (and refused as
+    // "the store holds no state" where it is null)
+    const state = got.admitted()
     this.#decoded = got.version === null ? null : { version: got.version, state }
     return { state, version: got.version }
   }
@@ -1376,7 +1374,7 @@ class HolderEngine implements Engine {
    * question stands outside the catch: a commit that throws has an unknown
    * outcome, a commit that never began has none.
    */
-  async #write (version: string | null, next: HolderState, encoded: Encoded, pending: Omit<Unsettled, 'proof'>, gate?: GateRun): Promise<Awaited<ReturnType<Store['commit']>>> {
+  async #write (version: string | null, candidate: Candidate, pending: Omit<Unsettled, 'proof'>, gate?: GateRun): Promise<Awaited<ReturnType<Store['commit']>>> {
     // everything before the commit, everything that waits included; then the question and the call with nothing
     // between them. `oneValue` prepares synchronously and is not awaited: an await there would put a turn of
     // the microtask queue between `check` and the commit (engine-store-calls.test.mjs, "closed in a microtask
@@ -1384,7 +1382,7 @@ class HolderEngine implements Engine {
     // question; whatever close() did meanwhile, the question below sees it
     let write: PreparedWrite
     try {
-      const w = this.#persistence.prepareWrite(version, next, encoded)
+      const w = this.#persistence.prepareWrite(version, candidate)
       write = w instanceof Promise ? await w : w
     } catch (e) { throw this.#noteDamage(e) }
     if (gate) gate.open()
@@ -1395,14 +1393,11 @@ class HolderEngine implements Engine {
       this.#unsettled = { proof: write.proof, ...pending }
       throw new InfraError('unknown-commit-outcome', undefined, { cause: e })
     }
-    // the state just written, under its new token: the next read takes it without decoding the store's copy.
-    // `encoded` is encodeKeeping(next): its tree is the one parsed from the canonical text and validated, so it
-    // is the state decodeState would return for it, with nothing of `next` in it. Not freezeDeep(next):
-    // freezeDeep skips an object that is already frozen together with everything below it (an act may hand
-    // over a shallowly frozen part), and the act's objects can hold their keys in another order and be shared
-    // with what the act returns
+    // the state just written, under its new token: the next read takes it without reading the store's copy.
+    // The candidate's snapshot (Candidate, engine-persistence.ts) is taken here and only here, once the commit
+    // answered `ok`; where it throws, the commit stands and the next read loads the stock
     if (res.ok) {
-      try { this.#decoded = { version: res.version, state: freezeDeep(encoded.decoded()) } } catch { this.#decoded = null }
+      try { this.#decoded = { version: res.version, state: candidate.snapshot() } } catch { this.#decoded = null }
     }
     return res
   }
@@ -1477,9 +1472,9 @@ class HolderEngine implements Engine {
         checkLatch(state, r.latch, at)
         const seq = inc(state.commitSeq)
         const next: HolderState = { ...r.latch, commitSeq: seq, lastWhen: at }
-        const encoded = encodeKeeping(next)
+        const candidate = this.#persistence.admit(state, next)   // validates; an invalid next state throws here
         if (this.#check) this.#check(state, next, op.kind === 'act' ? { ...op, events: [] } : op)
-        const res = await this.#write(version, next, encoded, { commitSeq: seq, events: [] }, gate)
+        const res = await this.#write(version, candidate, { commitSeq: seq, events: [] }, gate)
         if (!res.ok) continue
         this.#announce(seq, [])
         return refusal
@@ -1533,7 +1528,7 @@ class HolderEngine implements Engine {
         : r.state.acts
       const effects = r.renames?.length ? renameAcks(r.state.effects, r.renames) : r.state.effects
       const next: HolderState = { ...r.state, effects, commitSeq: seq, lastWhen: at, outbox, duties, acts }
-      const encoded = encodeKeeping(next)   // validates; an invalid next state is a programming error
+      const candidate = this.#persistence.admit(state, next)   // validates; an invalid next state is a programming error
       // the timer for the documents this commit issues: each one's first
       // retry or its send deadline, whichever comes first, beside the duty
       // work the module's state opened
@@ -1552,7 +1547,7 @@ class HolderEngine implements Engine {
             : op.kind === 'resume' ? { kind: 'resume', fulfilled: d.fulfilled ?? [] }
               : op.kind === 'act' ? { ...op, events, ...(r.detail !== undefined ? { detail: r.detail } : {}) } : op)
       }
-      const res = await this.#write(version, next, encoded, { commitSeq: seq, events, ...(def.human ? { actId } : {}) }, gate)
+      const res = await this.#write(version, candidate, { commitSeq: seq, events, ...(def.human ? { actId } : {}) }, gate)
       if (!res.ok) continue
       // the commit landed, in this branch and no other: a gated act starts its POST here, before anything is
       // awaited and before any listener runs
