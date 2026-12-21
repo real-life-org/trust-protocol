@@ -48,6 +48,7 @@
     "dist/rows-settle.*",
     "dist/rows-move.*",
     "dist/rows-clear.*",
+    "dist/rows-cut.*",
     "dist/testing.*",
     "dist/state-builder.*",
     "dist/keys-seed.*",
