@@ -6,8 +6,9 @@
 //
 // The switch is the state's phase (codec 16): a holder whose state is
 // `active` keeps the register and follows the rule of trust/recognition.ts,
-// one whose state is `off` follows Trust 0.31 as before (so does one that
-// is `pending`, which no act writes yet), and nothing but the testing
+// one whose state is `off` follows Trust 0.31 as before, one whose state
+// is `pending` waits for the start (`phaseOf` below; only the testing
+// command `recognition.pend` writes that phase), and nothing but the testing
 // command `recognition.begin` ever writes the register into a state: the empty one
 // on a fresh state, the start of the state the earlier rule left on any
 // other (trust/recognition-begin.ts). The acts of a holder do not create
