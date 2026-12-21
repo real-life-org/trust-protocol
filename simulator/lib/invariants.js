@@ -202,7 +202,7 @@ import { ackAlive, ackFactKey, uncheckedVersionOf } from './own/holder.js';
 import { OWN_LOG_VERSIONS } from './own-log/record.js';
 import { adoptedStands, triasOf } from './state.js';
 import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, relationships, reprobes, tuplesOf as pairTuples, withHits, withUpgrade } from './trust/recognition.js';
-import { RECOGNITION_DUTY, nextHandOver, termsFor } from './trust/recognition-wire.js';
+import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, nextHandOver, termsFor } from './trust/recognition-wire.js';
 import { departed } from './trust/pair-register.js';
 import { ADMISSION_BOUND, candidatesOf, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js';
 import { recognitionOf } from './trust/recognition-holder.js';
@@ -785,6 +785,18 @@ function recognitionTransition(v, before, after, op) {
     // gives for those tuples, read from the state before. Only the act `trust.depart` takes a tuple from the register
     const lost = departedLabels(before, after);
     if (lost.length && op.kind === 'act' && op.command === 'trust.depart') {
+        // read from the state before: whole relationships left, and they are the ones the act says it let go
+        const went = [];
+        for (const r of Object.values(before.relationships)) {
+            const n = r.tuples.filter((t) => lost.includes(t.ownPairLabel)).length;
+            if (n > 0 && n < r.tuples.length)
+                say(`the departure took ${n} of the ${r.tuples.length} tuples of ${r.id}: a relationship leaves whole`);
+            if (n > 0)
+                went.push(r.id);
+        }
+        const named = (op.events ?? []).filter((e) => e.type === 'contact.departed').flatMap((e) => e.relationshipIds).filter((id) => Object.hasOwn(before.relationships, id) && before.relationships[id].tuples.length > 0);
+        if (jcs(went.sort(cmp)) !== jcs([...new Set(named)].sort(cmp)))
+            say(`the relationships that lost their tuples are ${jcs(went)}, the act let ${jcs([...new Set(named)].sort(cmp))} go`);
         const want = departed(before.recognition.register, lost);
         if (jcs(after.recognition.register) !== jcs(want.register))
             say(`the register after the departure of ${jcs(lost)} is not the register before without them`);
@@ -794,7 +806,7 @@ function recognitionTransition(v, before, after, op) {
         // what the pairs that went had under way is ended in this commit
         for (const d of want.docs) {
             const it = Object.hasOwn(after.outbox, d) ? after.outbox[d] : undefined;
-            if (it !== undefined && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed')
+            if (it !== undefined && it.type === CONTINUITY_MAPPING_2_TYPE && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed')
                 say(`the mapping ${d} of a pair that left is still under way`);
         }
         return;
@@ -1487,8 +1499,7 @@ export function transitionViolations(before, after, op) {
             const kept = jcs(it.envelope) === jcs(was.envelope) && it.history.length === was.history.length + 1 && jcs(it.history.slice(0, -1)) === jcs(was.history);
             const start = before.recognition === undefined && after.recognition !== undefined && it.type === CONTINUITY_MAPPING_TYPE;
             // or where a relationship departs at a holder with the register: a mapping 0.2 of a pair with an end that left
-            // (a document its record names: its mapping 0.2)
-            const left = op.command === 'trust.depart' && before.recognition !== undefined && departed(before.recognition.register, departedLabels(before, after)).docs.includes(digest);
+            const left = op.command === 'trust.depart' && before.recognition !== undefined && it.type === CONTINUITY_MAPPING_2_TYPE && departed(before.recognition.register, departedLabels(before, after)).docs.includes(digest);
             if (!((start || left) && last.reason === 'task-expired' && kept && it.nextAttemptAt === undefined))
                 v.push({ invariant: 'outbox', detail: `${digest}: failed by the act ${op.command} without a rule` });
         }

@@ -303,7 +303,9 @@ export function departedFrom(state, left) {
         return { state: state, close: [] };
     const close = out.docs.filter((d) => {
         const it = Object.hasOwn(state.outbox, d) ? state.outbox[d] : undefined;
-        return it !== undefined && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed';
+        // (a record names its mappings 0.2; the codec does not hold that against the outbox, so a stored state could
+        // name another document: only a mapping 0.2 is ended here)
+        return it !== undefined && it.type === CONTINUITY_MAPPING_2_TYPE && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed';
     });
     return { state: out.state, close };
 }
