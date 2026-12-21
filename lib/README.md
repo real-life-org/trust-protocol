@@ -300,12 +300,15 @@ chained into it whose card offered an N, as long as the key of a tuple
 opened under it is held. A binding names the id of the relationship it
 was opened under (`domain`, which stays the same after a union), its
 canonical nonce entry, the own key-agreement ids of its tuples (`rkids`)
-and the counterpart's hints from the card of that enactment. An app runs
-one adapter instance per binding and keeps the instance's state under
-`domain` and nonce: what the counterpart deposited at a binding that no
-longer sends is still fetched, and an id in `chainedFrom` closes nothing
-that `bindings` lists. An answer goes back on the binding its document
-arrived on; the app records that with what it fetched. The
+and the counterpart's hints from the card of that enactment. No binding
+may send: a relationship whose first card offered no N has none of its
+own. What follows is the app's part, the library only names the
+bindings: to keep fetching what the counterpart deposited at a binding
+that no longer sends, an app runs one adapter instance per binding,
+keeps the instance's state under `domain` and nonce, and closes nothing
+that `bindings` lists because its id appears in `chainedFrom`; to answer
+on the binding a document arrived on, it records that binding with what
+it fetched. The
 library offers no rotation or replacement of N (profile RLTP-VTI-1245);
 with its one writer per holder, `carrierNonce` is the N the counterpart
 saw. The VTI adapter module builds and reads the hint:

@@ -186,7 +186,15 @@ const bindingsOf = (state, r, rix, scix) => {
             continue;
         let b = by.get(opened.domain);
         if (!b) {
-            const n = canonicalCarrierNonce(state.register, opened.domain);
+            // (the entries of another domain are read here only: where they cannot be ranked, a nonce that is no
+            // base64url beside another of its generation, there is no binding, and the rest of the view stands)
+            let n;
+            try {
+                n = canonicalCarrierNonce(state.register, opened.domain);
+            }
+            catch {
+                continue;
+            }
             if (!n)
                 continue;
             b = { domain: opened.domain, carrierNonce: { nonce: n.nonce, generation: n.generation }, rkids: [], ...(opened.hints ? { counterpartDeliveryHints: opened.hints } : {}), sends: false };
