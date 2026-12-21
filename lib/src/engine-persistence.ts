@@ -51,7 +51,7 @@ export interface Candidate {
  * with nothing of `next` in it. Not `freezeDeep(next)`: freezeDeep skips an object that is already frozen
  * together with everything below it (an act may hand over a shallowly frozen part), and the act's objects can
  * hold their keys in another order and be shared with what the act returns. The refusal of earlier Type URIs
- * runs in `decoded()`, so only when the snapshot is taken, after the commit (as before this seam took it).
+ * runs in `encodeKeeping`, so in `admit`, before the commit: such a state is never written.
  */
 export class Whole implements Candidate {
   readonly next: HolderState
