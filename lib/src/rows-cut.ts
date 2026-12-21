@@ -43,7 +43,7 @@
 // Every refusal is a `CutError` with a code, a class (`unknown`: a part or version this library does not know,
 // reported only when nothing else is wrong; `malformed`: everything else) and the path, `$`-rooted and dotted as
 // the codec names it. Nothing a state or a row list can contain makes `cut` or `join` throw anything else: both
-// read what they are given once, at the boundary, into owned data (a read that fails is `unreadable`, and the
+// take what they are given over once, whole, at the boundary, into owned data (`owned` for every value `cut` writes, `readRows` for `join`; a read that fails is `unreadable`, and the
 // value it threw is never looked at), and judge only that. `unknown` is one verdict (`Verdict`): a tag, a member
 // or a version this cut does not know, in a row or a member that is otherwise well-formed JSON.
 import { jcs } from './core.js'
@@ -261,10 +261,48 @@ function membersOf (o: unknown, at: readonly string[]): Array<[string, unknown]>
   return out
 }
 
-/** the canonical text of a value: `jcs` reads it once, member by member, and refuses what is not JSON (a cycle
- *  included); a read that fails inside is refused the same way */
-function textOf (v: unknown, at: readonly string[]): string {
-  try { return jcs(v) } catch { throw new CutError('not-json', show(at), 'no JSON value') }
+/**
+ * A foreign value taken over once, whole, into owned plain data: every container is read once by its
+ * descriptors (never by a getter, never enumerated twice), every primitive is judged, and what comes back shares
+ * nothing with the caller. A read that fails is `unreadable`; what is no JSON (an accessor, a hole, a symbol key,
+ * `undefined`, a function, a BigInt, a number that is not finite, text that is not well-formed, a container of
+ * another prototype, a cycle) is `not-json`. Everything after works on the copy alone.
+ */
+function owned (v: unknown, at: readonly string[], above: Set<object> = new Set()): unknown {
+  if (v === null || typeof v === 'boolean') return v
+  if (typeof v === 'string') { if (!wellFormed(v)) throw new CutError('not-json', show(at), 'text that is not well-formed Unicode'); return v }
+  if (typeof v === 'number') { if (!Number.isFinite(v)) throw new CutError('not-json', show(at), 'a number that is not finite'); return v }
+  if (typeof v !== 'object') throw new CutError('not-json', show(at), 'no JSON value')
+  const where = show(at)
+  if (above.has(v)) throw new CutError('not-json', where, 'a cycle')
+  const array = read(where, 'the value', () => Array.isArray(v))
+  const proto: unknown = read(where, 'the prototype', () => Object.getPrototypeOf(v))
+  if (array ? proto !== Array.prototype : !isPlainProto(proto)) throw new CutError('not-json', where, 'a container of another prototype')
+  above.add(v)
+  let out: unknown
+  if (array) {
+    const length = read(where, 'the length', () => Object.getOwnPropertyDescriptor(v, 'length'))?.value as unknown
+    if (!Number.isSafeInteger(length) || (length as number) < 0) throw new CutError('unreadable', where, 'a list without a length')
+    const list: unknown[] = []
+    for (let i = 0; i < (length as number); i++) {
+      const here = [...at, String(i)]
+      const d = read(show(here), 'the member', () => Object.getOwnPropertyDescriptor(v, String(i)))
+      if (d === undefined) throw new CutError('not-json', show(here), 'a hole')
+      if (!Object.hasOwn(d, 'value')) throw new CutError('not-json', show(here), 'an accessor')
+      if (d.value === undefined) throw new CutError('not-json', show(here), 'undefined')
+      list.push(owned(d.value, here, above))
+    }
+    out = list
+  } else {
+    out = record(membersOf(v, at).map(([k, x]): [string, unknown] => [k, owned(x, [...at, k], above)]), at)
+  }
+  above.delete(v)
+  return out
+}
+
+/** the canonical text of owned data (`owned`): nothing of the caller is read here */
+function textOf (own: unknown, at: readonly string[]): string {
+  try { return jcs(own) } catch { throw new CutError('not-json', show(at), 'no JSON value') }
 }
 
 /** The form the table names at the top of a value row, for `cut` (on the state) and `join` (on the parsed text):
@@ -304,17 +342,19 @@ function emit (out: Array<{ pt: string, row: Row }>, tag: string, key: readonly 
 
 function cutPart (p: CutPart, v: unknown, out: Array<{ pt: string, row: Row }>): void {
   if (p.kind === 'scalar' || p.kind === 'value') {
-    checkShape(p, v, show(p.at))
-    emit(out, p.tag, [], textOf(v, p.at))
+    // taken over once; the form and the text are judged on the copy
+    const own = owned(v, p.at)
+    checkShape(p, own, show(p.at))
+    emit(out, p.tag, [], textOf(own, p.at))
     return
   }
   const entries = membersOf(v, p.at)
   if (entries.length === 0) { emit(out, p.tag, [], '{}'); return }
   for (const [k, e] of entries) {
-    if (p.kind === 'map') { emit(out, p.tag, [k], textOf(e, [...p.at, k])); continue }
+    if (p.kind === 'map') { emit(out, p.tag, [k], textOf(owned(e, [...p.at, k]), [...p.at, k])); continue }
     const inner = membersOf(e, [...p.at, k])
     if (inner.length === 0) { emit(out, p.tag, [k], '{}'); continue }
-    for (const [j, x] of inner) emit(out, p.tag, [k, j], textOf(x, [...p.at, k, j]))
+    for (const [j, x] of inner) emit(out, p.tag, [k, j], textOf(owned(x, [...p.at, k, j]), [...p.at, k, j]))
   }
 }
 
@@ -331,7 +371,7 @@ export function cut (state: unknown, version: number = CUT_VERSION): Row[] {
     for (const [k, v] of have) {
       if (node.members.has(k)) continue
       // what this cut does not know is unknown only if it is JSON; else the state is malformed
-      textOf(v, [...node.at, k])
+      owned(v, [...node.at, k])
       verdict.unknown(new CutError('unknown-member', show([...node.at, k]), 'a member the cut does not know'))
     }
     for (const [name, m] of node.members) {
