@@ -433,6 +433,12 @@ export interface TaskHandler<T = any, P = any> {
    *  act pinned and checks that pin itself (Trust 8270); absent: the arrival
    *  tuple must be the active head of a live relationship (6190, 6240) */
   pinned?: true
+  /** under the arrival tuple's binding: the document may arrive on any tuple of a live relationship, also one
+   *  that does not lead it. The key of the tuple is live, the tuple is the relationship's and the issuer its
+   *  counterpart, as for any document; only the head is not asked. For what must not be lost while two sides
+   *  lead different tuples of one relationship (a message). The handler books against the relationship, not
+   *  the tuple, where one document must not take effect twice */
+  anyTuple?: true
   /** whether this holder takes the type at all, on the state the preparation reads: where it answers false the
    *  document is failed(unknown-type) at stage 6, before proof and decode, as if no handler were registered.
    *  Absent: always. For a type one version of the holder's rules takes and another does not (the continuity
@@ -1197,6 +1203,7 @@ class HolderEngine implements Engine {
         if (h.proof !== 'absent' && h.proof !== 'required') throw new TypeError(`task ${uri} (module ${m.name}) needs its proof declaration: 'absent' or 'required'`)
         if (h.channel !== undefined && typeof h.channel !== 'function') throw new TypeError(`task ${uri} (module ${m.name}): channel must be a function`)
         if (h.pinned !== undefined && (h.pinned !== true || h.channel !== undefined)) throw new TypeError(`task ${uri} (module ${m.name}): pinned is true or absent, and only under the tuple binding`)
+        if (h.anyTuple !== undefined && (h.anyTuple !== true || h.channel !== undefined || h.pinned !== undefined)) throw new TypeError(`task ${uri} (module ${m.name}): anyTuple is true or absent, only under the tuple binding, and not beside pinned`)
         tasks.set(uri, Object.freeze({ ...h }))
       }
       for (const [kind, h] of Object.entries(m.duties ?? {})) {

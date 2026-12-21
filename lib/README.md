@@ -300,9 +300,12 @@ chained into it whose card offered an N, as long as the key of a tuple
 opened under it is held. A binding names the id of the relationship it
 was opened under (`domain`, which stays the same after a union), its
 canonical nonce entry, the own key-agreement ids of its tuples (`rkids`)
-and the counterpart's hints from the card of that enactment. No binding
-may send: a relationship whose first card offered no N has none of its
-own. What follows is the app's part, the library only names the
+and the counterpart's hints from the card of that enactment. At most one
+binding sends: the relationship's own, where it holds an N (`sends:
+true`). A relationship whose first card offered no N has no binding of
+its own, and then none sends. A binding that came in by a union or a
+chain is fetched from only (`sends: false`), also where it is the only
+one. What follows is the app's part, the library only names the
 bindings: to keep fetching what the counterpart deposited at a binding
 that no longer sends, an app runs one adapter instance per binding,
 keeps the instance's state under `domain` and nonce, and closes nothing
