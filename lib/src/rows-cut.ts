@@ -1,6 +1,7 @@
 // rows-cut — the lossless cut of a holder state into logical rows, and its join (fine sketch "the holder state as
 // rows", 12.2, 12.5 and 12.6; step 4 of 12.10). Private: in no entry point, and nothing uses it yet. No physical
-// keys, no row ids, no tree, no diff: what a row IS, logically, and that cutting and joining lose nothing.
+// keys, no row ids, no tree (the diff of two states is rows-diff.ts, by this table): what a row IS, logically, and
+// that cutting and joining lose nothing.
 //
 // One table (`CUT`) is the single place that says how a state is cut and joined; `cut` and `join` are generic over
 // it. Each row kind has a stable tag (a fixed text, today equal to the dotted path of the field in state.ts, so
@@ -162,11 +163,16 @@ export const CUT: readonly CutPart[] = Object.freeze([
   part('recognition.register.old', 'scalar', OPT),
 ])
 
-/** A wrapper: an object that only holds members of the table. */
-interface Node { readonly at: readonly string[], readonly members: ReadonlyMap<string, Node | CutPart>, readonly mayLack: ReadonlySet<string> }
-interface Table { readonly root: Node, readonly byTag: ReadonlyMap<string, CutPart> }
+// What rows-diff.ts walks by (the same table, no second one) is exported below for it and marked so; nothing
+// else uses it.
 
-const isPart = (m: Node | CutPart): m is CutPart => Object.hasOwn(m, 'kind')
+/** A wrapper: an object that only holds members of the table. For rows-diff.ts. */
+export interface Node { readonly at: readonly string[], readonly members: ReadonlyMap<string, Node | CutPart>, readonly mayLack: ReadonlySet<string> }
+/** For rows-diff.ts. */
+export interface Table { readonly root: Node, readonly byTag: ReadonlyMap<string, CutPart> }
+
+/** For rows-diff.ts. */
+export const isPart = (m: Node | CutPart): m is CutPart => Object.hasOwn(m, 'kind')
 
 function tableOf (parts: readonly CutPart[]): Table {
   const under = (at: readonly string[]): CutPart[] => parts.filter((p) => at.every((k, i) => p.at[i] === k))
@@ -191,7 +197,8 @@ function tableOf (parts: readonly CutPart[]): Table {
 
 const TABLES: ReadonlyMap<number, Table> = new Map([[1, tableOf(CUT)]])
 
-function tableFor (version: unknown): Table {
+/** The table of a cut version; `version-unknown` for any other value. For rows-diff.ts. */
+export function tableFor (version: unknown): Table {
   // the version is never formatted: it may be anything
   const t = typeof version === 'number' ? TABLES.get(version) : undefined
   if (t === undefined) throw new CutError('version-unknown', '$', 'no cut of this version')
@@ -207,8 +214,8 @@ export const fragText = (path: RowPath, frag: { i: number, n: number }): string 
 /** The canonical fragmentation of a row text: one piece when it fits in FRAGMENT_BYTES, else n ≥ 2. */
 export const fragmentsOf = (text: string): string[] => cutByBytes(text, FRAGMENT_BYTES)
 
-/** The path as the codec names it: `$`, then `.segment` for each. */
-const show = (segments: readonly string[]): string => '$' + segments.map((k) => '.' + k).join('')
+/** The path as the codec names it: `$`, then `.segment` for each. For rows-diff.ts. */
+export const show = (segments: readonly string[]): string => '$' + segments.map((k) => '.' + k).join('')
 
 /** Whether two row lists are the same, row for row. */
 export function rowsEqual (a: readonly Row[], b: readonly Row[]): boolean {
@@ -230,9 +237,10 @@ export function rowsEqual (a: readonly Row[], b: readonly Row[]): boolean {
 
 const wellFormed = (s: string): boolean => (s as unknown as { isWellFormed(): boolean }).isWellFormed()
 
-/** one reflective read of a foreign value: what it gives, or `unreadable` at `at` */
-function read<T> (at: string, what: string, fn: () => T): T {
-  try { return fn() } catch { throw new CutError('unreadable', at, `${what} could not be read`) }
+/** one reflective read of a foreign value: what it gives, or `unreadable` at `at` (a path, or a function that
+ *  forms it: formed only for the refusal) */
+function read<T> (at: string | (() => string), what: string, fn: () => T): T {
+  try { return fn() } catch { throw new CutError('unreadable', typeof at === 'string' ? at : at(), `${what} could not be read`) }
 }
 
 const isPlainProto = (proto: unknown): boolean => proto === Object.prototype || proto === null
@@ -242,7 +250,8 @@ const isPlainProto = (proto: unknown): boolean => proto === Object.prototype || 
  * record (an array, null, a primitive, a function, a container of another prototype), and symbol keys,
  * non-enumerable members, accessors, `undefined` and keys that are not well-formed Unicode.
  */
-function membersOf (o: unknown, at: readonly string[]): Array<[string, unknown]> {
+/** For rows-diff.ts too. */
+export function membersOf (o: unknown, at: readonly string[]): Array<[string, unknown]> {
   const where = show(at)
   if (o === null || typeof o !== 'object' || read(where, 'the value', () => Array.isArray(o))) throw new CutError('not-object', where, 'a record expected')
   if (!isPlainProto(read(where, 'the prototype', () => Object.getPrototypeOf(o)))) throw new CutError('not-object', where, 'a plain record expected (an exotic container)')
@@ -251,7 +260,8 @@ function membersOf (o: unknown, at: readonly string[]): Array<[string, unknown]>
   for (const k of keys) {
     if (typeof k === 'symbol') throw new CutError('not-json', where, 'a symbol key')
     if (!wellFormed(k)) throw new CutError('not-json', where, 'a key that is not well-formed Unicode')
-    const d = read(show([...at, k]), 'the member', () => Object.getOwnPropertyDescriptor(o, k))
+    // the member's path is formed only for a refusal: this runs once per entry of every map a commit replaced
+    const d = read(() => show([...at, k]), 'the member', () => Object.getOwnPropertyDescriptor(o, k))
     if (d === undefined) throw new CutError('unreadable', show([...at, k]), 'a member that is listed and not there')
     if (!d.enumerable) throw new CutError('not-json', show([...at, k]), 'a non-enumerable own property')
     if (!Object.hasOwn(d, 'value')) throw new CutError('not-json', show([...at, k]), 'an accessor')
@@ -267,9 +277,9 @@ function membersOf (o: unknown, at: readonly string[]): Array<[string, unknown]>
  * nothing with the caller. A read that fails is `unreadable`; what is no JSON (an accessor, a hole, a symbol key,
  * `undefined`, a function, a BigInt, a number that is not finite, text that is not well-formed, a container of
  * another prototype, a list with a member beside its elements, a cycle, a nesting deeper than the stack carries)
- * is `not-json`. Everything after works on the copy alone.
+ * is `not-json`. Everything after works on the copy alone. The one take-over, for `cut` and rows-diff.ts.
  */
-function owned (v: unknown, at: readonly string[]): unknown {
+export function owned (v: unknown, at: readonly string[]): unknown {
   // every read of the caller's value inside is guarded and ends as a CutError, so anything else that comes out
   // is the walk's own end: a value nested deeper than the stack carries
   try { return ownedIn(v, at, new Set()) } catch (e) {
@@ -300,7 +310,7 @@ function ownedIn (v: unknown, at: readonly string[], above: Set<object>): unknow
     const list: unknown[] = []
     for (let i = 0; i < (length as number); i++) {
       const here = [...at, String(i)]
-      const d = read(show(here), 'the member', () => Object.getOwnPropertyDescriptor(v, String(i)))
+      const d = read(() => show(here), 'the member', () => Object.getOwnPropertyDescriptor(v, String(i)))
       if (d === undefined) throw new CutError('not-json', show(here), 'a hole')
       if (!Object.hasOwn(d, 'value')) throw new CutError('not-json', show(here), 'an accessor')
       if (d.value === undefined) throw new CutError('not-json', show(here), 'undefined')
@@ -314,14 +324,14 @@ function ownedIn (v: unknown, at: readonly string[], above: Set<object>): unknow
   return out
 }
 
-/** the canonical text of owned data (`owned`): nothing of the caller is read here */
-function textOf (own: unknown, at: readonly string[]): string {
+/** the canonical text of owned data (`owned`): nothing of the caller is read here. For rows-diff.ts too. */
+export function textOf (own: unknown, at: readonly string[]): string {
   try { return jcs(own) } catch { throw new CutError('not-json', show(at), 'no JSON value') }
 }
 
 /** The form the table names at the top of a value row, for `cut` (on the state) and `join` (on the parsed text):
- *  one rule for both. */
-function checkShape (p: CutPart, v: unknown, where: string): void {
+ *  one rule for both (and rows-diff.ts). */
+export function checkShape (p: CutPart, v: unknown, where: string): void {
   if (p.shape === undefined) return
   const array = read(where, 'the value', () => Array.isArray(v))
   if (p.shape === 'array') {
@@ -331,11 +341,21 @@ function checkShape (p: CutPart, v: unknown, where: string): void {
   if (v === null || typeof v !== 'object' || array || !isPlainProto(read(where, 'the prototype', () => Object.getPrototypeOf(v)))) throw new CutError('not-object', where, 'a plain record expected')
 }
 
+/** An entry of a map whose table names an id field carries its key there: one rule for `cut` (on the owned copy),
+ *  `join` (on the parsed text) and rows-diff.ts. `own` is owned or parsed data, never a caller's object. */
+export function checkId (p: CutPart, key: string, own: unknown, where: string): void {
+  if (p.id === undefined) return
+  if (own === null || typeof own !== 'object' || Array.isArray(own) || !Object.hasOwn(own, p.id) || (own as Record<string, unknown>)[p.id] !== key) {
+    throw new CutError('id-differs', where, `the entry's ${p.id} is not its key`)
+  }
+}
+
 /**
  * The one verdict of a refusal (build rule 9). Something malformed is the answer as soon as it is found; an
  * unknown part (a member, a tag) is held until everything else has been judged and is the answer only then.
+ * For rows-diff.ts too.
  */
-class Verdict {
+export class Verdict {
   #unknown: CutError | null = null
   unknown (e: CutError): void { this.#unknown ??= e }
   /** after everything else was judged: the unknown part, if one was found */
@@ -344,31 +364,45 @@ class Verdict {
 
 // ── cut ────────────────────────────────────────────────────────────────
 
-const freezeRow = (r: Row): Row => Object.freeze(r)
+/** The rows of one entry: its path, and its text as one row or as its canonical fragments; frozen. The one place
+ *  that makes rows (cut, and rows-diff.ts for what changed). */
+export function rowsOf (tag: string, key: readonly string[], text: string): Row[] {
+  const path: RowPath = Object.freeze({ tag, key: Object.freeze([...key]) })
+  const parts = fragmentsOf(text)
+  if (parts.length === 1) return [Object.freeze({ path, text })]
+  return parts.map((t, i) => Object.freeze({ path, frag: Object.freeze({ i, n: parts.length }), text: t }))
+}
 
 function emit (out: Array<{ pt: string, row: Row }>, tag: string, key: readonly string[], text: string): void {
-  const path: RowPath = Object.freeze({ tag, key: Object.freeze([...key]) })
-  const pt = pathText(path)
-  const parts = fragmentsOf(text)
-  if (parts.length === 1) { out.push({ pt, row: freezeRow({ path, text }) }); return }
-  parts.forEach((t, i) => out.push({ pt, row: freezeRow({ path, frag: Object.freeze({ i, n: parts.length }), text: t }) }))
+  const rows = rowsOf(tag, key, text)
+  const pt = pathText(rows[0].path)
+  for (const row of rows) out.push({ pt, row })
+}
+
+/** A scalar or value part of `cut` and rows-diff.ts: taken over once; the form and the text judged on the copy. */
+export function partText (p: CutPart, v: unknown): string {
+  const own = owned(v, p.at)
+  checkShape(p, own, show(p.at))
+  return textOf(own, p.at)
+}
+
+/** A map entry of `cut` and rows-diff.ts: taken over once, its id checked on the copy, its canonical text. */
+export function entryText (p: CutPart, key: readonly string[], v: unknown): string {
+  const at = [...p.at, ...key]
+  const own = owned(v, at)
+  if (key.length === 1) checkId(p, key[0], own, show(at))
+  return textOf(own, at)
 }
 
 function cutPart (p: CutPart, v: unknown, out: Array<{ pt: string, row: Row }>): void {
-  if (p.kind === 'scalar' || p.kind === 'value') {
-    // taken over once; the form and the text are judged on the copy
-    const own = owned(v, p.at)
-    checkShape(p, own, show(p.at))
-    emit(out, p.tag, [], textOf(own, p.at))
-    return
-  }
+  if (p.kind === 'scalar' || p.kind === 'value') { emit(out, p.tag, [], partText(p, v)); return }
   const entries = membersOf(v, p.at)
   if (entries.length === 0) { emit(out, p.tag, [], '{}'); return }
   for (const [k, e] of entries) {
-    if (p.kind === 'map') { emit(out, p.tag, [k], textOf(owned(e, [...p.at, k]), [...p.at, k])); continue }
+    if (p.kind === 'map') { emit(out, p.tag, [k], entryText(p, [k], e)); continue }
     const inner = membersOf(e, [...p.at, k])
     if (inner.length === 0) { emit(out, p.tag, [k], '{}'); continue }
-    for (const [j, x] of inner) emit(out, p.tag, [k, j], textOf(owned(x, [...p.at, k, j]), [...p.at, k, j]))
+    for (const [j, x] of inner) emit(out, p.tag, [k, j], entryText(p, [k, j], x))
   }
 }
 
@@ -542,7 +576,7 @@ export function join (rows: readonly Row[], version: number = CUT_VERSION): Hold
     if (isMarker && text !== '{}') throw new CutError('not-marker', g.at, 'a row with fewer key segments than an entry is the marker {}')
     if (k === 0) { got.marker = true; continue }
     if (p.kind === 'map') {
-      if (p.id !== undefined && (!isRecordAt(value, g.at) || value[p.id] !== g.key[0])) throw new CutError('id-differs', g.at, `the entry's ${p.id} is not its key`)
+      checkId(p, g.key[0], value, g.at)
       got.entries.set(g.key[0], value)
       continue
     }
