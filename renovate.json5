@@ -14,4 +14,15 @@
   // workflow in meta.
   $schema: 'https://docs.renovatebot.com/renovate-schema.json',
   extends: ['github>real-life-org/meta//renovate/default.json5'],
+  packageRules: [
+    {
+      // lib/ keeps published versions of this library under aliases (`rltp-0-50`, `rltp-0-51`: npm aliases of
+      // @real-life/trust-protocol at exactly that version). Tests run against them as the other side
+      // (lib/test/own-versions.test.mjs, lib/test/recognition-versions.test.mjs) and a fixture generator
+      // writes states with one. An alias names its version: it is never updated. A later version gets a new
+      // alias, by hand.
+      matchDepNames: ['rltp-*'],
+      enabled: false,
+    },
+  ],
 }
