@@ -292,9 +292,20 @@ The library interprets no hint. Each relationship of a contact view names
 the own canonical carrier-nonce entry (`carrierNonce: {nonce,
 generation}`) and the counterpart's hints from the card of the enactment
 that opened it (`counterpartDeliveryHints`); a re-encounter chained into
-the relationship changes neither, and the chained relationship shows no
-`carrierNonce`: the app closes the adapter instance of a relationship
-once its id appears in another relationship's `chainedFrom`. The
+the relationship changes neither, and the chained relationship is no
+relationship of the view any more. Its N is not lost: `bindings` lists
+every carrier binding the relationship is reached on, its own (`sends:
+true`, the two fields above) and one for each relationship united or
+chained into it whose card offered an N, as long as the key of a tuple
+opened under it is held. A binding names the id of the relationship it
+was opened under (`domain`, which stays the same after a union), its
+canonical nonce entry, the own key-agreement ids of its tuples (`rkids`)
+and the counterpart's hints from the card of that enactment. An app runs
+one adapter instance per binding and keeps the instance's state under
+`domain` and nonce: what the counterpart deposited at a binding that no
+longer sends is still fetched, and an id in `chainedFrom` closes nothing
+that `bindings` lists. An answer goes back on the binding its document
+arrived on; the app records that with what it fetched. The
 library offers no rotation or replacement of N (profile RLTP-VTI-1245);
 with its one writer per holder, `carrierNonce` is the N the counterpart
 saw. The VTI adapter module builds and reads the hint:
