@@ -200,9 +200,11 @@ export function withUpgrade(f, found = {}) {
 /** After the upgrade: the heads whose probe goes out once more, those not
  *  gone without a kept probe of the counterpart that were opened with a
  *  candidate (RECOGNITION.md, "An upgrade sends the probe once more"). */
-export const reprobes = (f, above) => 
-// (a candidate that is held: one that left names nobody a probe could find)
-heads(f, above).filter((h) => !f.gone.includes(h) && !Object.hasOwn(f.probes, h) && candidatesIn(f, h).some((c) => f.tuples.includes(c)));
+export const reprobes = (f, above) => {
+    // (a candidate that is held: one that left names nobody a probe could find)
+    const held = new Set(f.tuples), gone = new Set(f.gone);
+    return heads(f, above).filter((h) => !gone.has(h) && !Object.hasOwn(f.probes, h) && candidatesIn(f, h).some((c) => held.has(c)));
+};
 /** R15: the facts after the tuples `left` have left, the tuples of whole relationships. They are gone with
  *  everything that names one of them: what they were opened with and the probes kept on them, their names in the
  *  candidates and in the kept probes of the tuples that stay (a kept probe stays, also where it then names

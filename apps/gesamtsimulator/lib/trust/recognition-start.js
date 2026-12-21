@@ -69,11 +69,13 @@ export function carriedFacts(state, names = {}) {
         if (rel.tuples.length > 1)
             chainHeads.push(rel.activeHead);
     }
-    // a candidate that left with its relationship under the earlier rule is no tuple of the register
+    // a candidate that left with its relationship under the earlier rule is no tuple of the register (the labels
+    // held, indexed once: the lists together are as long as the square of the tuples)
+    const held = new Set(tuples);
     for (const t of Object.keys(candidates))
-        candidates[t] = candidates[t].filter((c) => tuples.includes(c));
+        candidates[t] = candidates[t].filter((c) => held.has(c));
     // a pair is written as two labels joined by '+': a label that holds one cannot be told apart in it
-    if (tuples.some((t) => t.includes('+')) || new Set(tuples).size !== tuples.length)
+    if (tuples.some((t) => t.includes('+')) || held.size !== tuples.length)
         return null;
     const wanted = keptToName(state).map((k) => k.tuple);
     if (names === null || typeof names !== 'object' || JSON.stringify(Object.keys(names).sort()) !== JSON.stringify(wanted))
