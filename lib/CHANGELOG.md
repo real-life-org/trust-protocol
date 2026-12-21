@@ -26,6 +26,9 @@
   that go had handed over. Nothing calls it yet: a holder that keeps the register still refuses `trust.depart`.
   The eight traces of the model with a departure are read by the rule and by the register
   (`test/fixtures/recognition`). A union of the facts of two holders carries no departure (`unionFacts`).
+- Internal: the engine's persistence seam admits states itself (validates a read or a next state and makes the
+  engine's frozen snapshot), and a write's proof is a variant per format; nothing behaves differently
+  (`test/engine-admit.test.mjs`).
 - Internal: the recognition register is tested against the published library (trust-protocol#271, step 4b-3c
   c-3; `test/recognition-versions.test.mjs`, the dev dependency `rltp-0-51`: 0.51.0 as npm serves it). The nine
   scenarios of the earlier rule end the same whether 0.51.0 or this library without the register runs either
