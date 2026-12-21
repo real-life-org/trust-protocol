@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Internal, nothing uses it yet: a holder state is cut into logical rows and joined back without loss
+  (`rows-cut.ts`, in no entry point; `test/rows-cut.test.mjs`).
 - Internal: the engine's persistence seam admits states itself (validates a read or a next state and makes the
   engine's frozen snapshot), and a write's proof is a variant per format; nothing behaves differently
   (`test/engine-admit.test.mjs`).
