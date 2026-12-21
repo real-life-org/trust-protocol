@@ -123,6 +123,15 @@ const unitedProvenance = (p0: Relationship['provenance'], pn: Relationship['prov
  * caller has established that they are one and which tuple leads; a call
  * that names anything else throws.
  */
+/** The rates with what `from` counted added to `into` (times in order), and no entry left for `from`. */
+function unitedRates (rates: HolderState['messages']['rates'], into: string, from: string): HolderState['messages']['rates'] {
+  if (!Object.hasOwn(rates, from)) return rates
+  const { [from]: taken, ...rest } = rates
+  const own = Object.hasOwn(rates, into) ? rates[into]! : { invites: [], messages: [] }
+  const both = (x: readonly number[], y: readonly number[]): number[] => [...x, ...y].sort((p, q) => p - q)
+  return { ...rest, [into]: { invites: both(own.invites, taken!.invites), messages: both(own.messages, taken!.messages) } }
+}
+
 export function unite (state: Readonly<HolderState>, into: string, from: string, head: string, bound: bigint): Chained {
   const R0 = Object.hasOwn(state.relationships, into) ? state.relationships[into] : undefined
   const Rn = Object.hasOwn(state.relationships, from) ? state.relationships[from] : undefined
@@ -179,9 +188,10 @@ export function unite (state: Readonly<HolderState>, into: string, from: string,
   }
   // the block is relationship-level state (Message Tasks 6010, 6030): the
   // one that stays keeps its own and takes that of the one taken in
-  const messages = blockedRel(state, Rn.id) && !blockedRel(state, R0.id)
-    ? { ...state.messages, blocked: withBlocked(state.messages.blocked, [R0.id], true) }
-    : state.messages
+  const blocked = blockedRel(state, Rn.id) && !blockedRel(state, R0.id) ? withBlocked(state.messages.blocked, [R0.id], true) : state.messages.blocked
+  // and so are the rates (4.2): what the one taken in counted is counted by the one that stays, or uniting two
+  // relationships would give their counterpart a second allowance
+  const messages = { ...state.messages, blocked, rates: unitedRates(state.messages.rates, R0.id, Rn.id) }
   // every entry the relationship taken in stood behind stands behind the united one
   const contacts: HolderState['contacts'] = {}
   for (const [id, c] of Object.entries(state.contacts)) {

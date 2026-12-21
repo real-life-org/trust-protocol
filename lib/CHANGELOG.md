@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- A message is taken on any tuple of a live relationship whose key is held, not only on the tuple that leads
+  it (trust-protocol#271, step 4c). The two sides of a relationship can lead different tuples for a while (one
+  chained or united, the other not yet); what one of them sent to the tuple it led was refused on the other side
+  (RLTP-TRU-6240) and failed at the sender's horizon. Everything else of the reception stands: the key of the
+  tuple is live, the tuple is the relationship's, the issuer its counterpart, the MAC that of the arrival tuple.
+  The message is booked at the tuple it arrived on; the bounds (rate, inbox), the block and the one effect per
+  `mid` are the relationship's: the same message on another tuple of the relationship is taken with no second
+  effect, another body under its `mid` is refused there too. Every other type is refused on a tuple that does
+  not lead, as before. For a holder with and without the recognition register.
+- `TaskHandler.anyTuple`: a handler under the tuple binding may take its type on any tuple of a live
+  relationship (true or absent; not beside `pinned`).
+- Two relationships that become one count their message and invite rates together (`unite`): the one that
+  stays counts what the one taken in counted.
 - A holder that keeps the recognition register lets a relationship depart (trust-protocol#271; R15). `trust.depart`
   is no longer refused there, and the error `recognition-held` is gone from `ActError`. In the commit of the
   departure the relationships the act selects leave with their tuples (a contact, an alias, or one relationship

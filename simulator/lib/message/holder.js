@@ -146,25 +146,28 @@ async function macRefusal(ctx, doc, rkid, counterpartKeyAgreement) {
     }
     return (await messageMac(key, doc.payload.body, S)) !== doc.payload.proof.mac ? refuse('validation-failed', 'RLTP-MSG-4020') : null;
 }
+/** The record of `mid` on any tuple of the relationship, with the tuple that holds it: a message is one message
+ *  for the relationship, whichever of its tuples it arrived on. */
+const recordOf = (state, rel, mid) => {
+    for (const t of rel.tuples) {
+        const r = Object.hasOwn(state.messages.records, t.ownPairLabel) && Object.hasOwn(state.messages.records[t.ownPairLabel], mid) ? state.messages.records[t.ownPairLabel][mid] : undefined;
+        if (r !== undefined)
+            return { label: t.ownPairLabel, bodyDigest: r.bodyDigest };
+    }
+    return undefined;
+};
 const messageTask = {
     proof: 'absent',
+    // a message is taken on any tuple of a live relationship whose key is held, not only on the one that leads:
+    // while two sides lead different tuples of one relationship (two contacts becoming one), what one of them
+    // sent to the tuple it led must arrive. Its MAC is that of the arrival tuple; the bounds, the block and the
+    // one effect per `mid` are the relationship's
+    anyTuple: true,
     // stage 7: the closed form (4010); the calendar is a verifier's check (3030)
     decode(p) {
         if (!messageShapeOk(p))
             return refuse('malformed', 'RLTP-MSG-4010');
         return calOK(p.body.sentAt) ? p : refuse('validation-failed', 'RLTP-MSG-3030');
-    },
-    // the proof alone, for a message refused because its tuple no longer leads: the MAC of 4020 under the keys of
-    // the arrival tuple, and a sending time inside the window a message is taken in (4040, 4050). `sentAt` is what
-    // the MAC covers of the message's age
-    async evidence(ctx, doc, arr) {
-        const at = tupleByRkid(ctx.snapshot, arr.rkid);
-        if (!at || (await macRefusal(ctx, doc, arr.rkid, at.tuple.counterpartKeyAgreement)) !== null)
-            return null;
-        const sentAt = Date.parse(doc.payload.body.sentAt);
-        if (!Number.isFinite(sentAt) || sentAt + MESSAGE_LIFETIME_MS < ctx.when || sentAt > ctx.when + MESSAGE_FUTURE_MS)
-            return null;
-        return { issued: sentAt };
     },
     async prepare(ctx, doc, arr) {
         const s = ctx.snapshot;
@@ -180,7 +183,7 @@ const messageTask = {
         // the inbox bound is counted before the block too (4130): a new mid
         // meets the entries held, blocked or not; once it passes, a block
         // discards it, an entry taken over at once
-        const known = s.messages.records[at.tuple.ownPairLabel]?.[doc.payload.body.mid] !== undefined;
+        const known = recordOf(s, at.rel, doc.payload.body.mid) !== undefined;
         if (!known && inboxCount(s, relId) >= INBOX_BOUND)
             return refuse('rate-limited', 'RLTP-MSG-4110');
         return { bodyDigest: await digestDoc(doc.payload.body, S) };
@@ -198,7 +201,9 @@ const messageTask = {
         if (sentAt > tRef + MESSAGE_FUTURE_MS)
             return refuse('validation-failed', 'RLTP-MSG-4050');
         const { bodyDigest } = prepared.value;
-        const held = Object.hasOwn(state.messages.records, label) && Object.hasOwn(state.messages.records[label], body.mid) ? state.messages.records[label][body.mid] : undefined;
+        // (known on any tuple of the relationship: the same message sent again on another of its tuples is the
+        // same message, and another body under its `mid` is refused there too)
+        const held = recordOf(state, at.rel, body.mid);
         if (held && held.bodyDigest !== bodyDigest)
             return refuse('validation-failed', 'RLTP-MSG-4330');
         // the rate counts every new document digest accepted, before the block (4110, 4130)
