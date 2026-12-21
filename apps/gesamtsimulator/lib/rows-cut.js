@@ -44,7 +44,10 @@
 //
 // Every refusal is a `CutError` with a code, a class (`unknown`: a part or version this library does not know,
 // reported only when nothing else is wrong; `malformed`: everything else) and the path, `$`-rooted and dotted as
-// the codec names it. Nothing a state or a row list can contain makes `cut` or `join` throw anything else.
+// the codec names it. Nothing a state or a row list can contain makes `cut` or `join` throw anything else: both
+// read what they are given once, at the boundary, into owned data (a read that fails is `unreadable`, and the
+// value it threw is never looked at), and judge only that. `unknown` is one verdict (`Verdict`): a tag, a member
+// or a version this cut does not know, in a row or a member that is otherwise well-formed JSON.
 import { jcs } from './core.js';
 import { cutByBytes } from './rows-format.js';
 /** The version of the cut this library writes and reads. */
@@ -150,9 +153,10 @@ function tableOf(parts) {
 }
 const TABLES = new Map([[1, tableOf(CUT)]]);
 function tableFor(version) {
+    // the version is never formatted: it may be anything
     const t = typeof version === 'number' ? TABLES.get(version) : undefined;
     if (t === undefined)
-        throw new CutError('version-unknown', '$', `no cut of version ${String(version)}`);
+        throw new CutError('version-unknown', '$', 'no cut of this version');
     return t;
 }
 // ── paths and fragments ────────────────────────────────────────────────
@@ -179,26 +183,42 @@ export function rowsEqual(a, b) {
     }
     return true;
 }
-// ── cut ────────────────────────────────────────────────────────────────
+// ── reading at the boundary ────────────────────────────────────────────
+// Everything foreign (the state, the row list) is read here and only here, each value once, into owned data. A read
+// that fails (a proxy's trap, a revoked proxy, a getter that throws) is `unreadable`; the value thrown is never
+// looked at, so nothing it is can escape. Everything after works on owned data, outside any catch.
 const wellFormed = (s) => s.isWellFormed();
+/** one reflective read of a foreign value: what it gives, or `unreadable` at `at` */
+function read(at, what, fn) {
+    try {
+        return fn();
+    }
+    catch {
+        throw new CutError('unreadable', at, `${what} could not be read`);
+    }
+}
+const isPlainProto = (proto) => proto === Object.prototype || proto === null;
 /**
  * The own members of a plain record, each read once by its descriptor: refuses anything that is not a plain
- * record (an array, null, a container of another prototype), and symbol keys, non-enumerable members, accessors,
- * `undefined` and keys that are not well-formed Unicode.
+ * record (an array, null, a primitive, a function, a container of another prototype), and symbol keys,
+ * non-enumerable members, accessors, `undefined` and keys that are not well-formed Unicode.
  */
 function membersOf(o, at) {
-    if (o === null || typeof o !== 'object' || Array.isArray(o))
-        throw new CutError('not-object', show(at), 'a record expected');
-    const proto = Object.getPrototypeOf(o);
-    if (proto !== Object.prototype && proto !== null)
-        throw new CutError('not-object', show(at), 'a plain record expected (an exotic container)');
+    const where = show(at);
+    if (o === null || typeof o !== 'object' || read(where, 'the value', () => Array.isArray(o)))
+        throw new CutError('not-object', where, 'a record expected');
+    if (!isPlainProto(read(where, 'the prototype', () => Object.getPrototypeOf(o))))
+        throw new CutError('not-object', where, 'a plain record expected (an exotic container)');
+    const keys = read(where, 'the members', () => Reflect.ownKeys(o));
     const out = [];
-    for (const k of Reflect.ownKeys(o)) {
+    for (const k of keys) {
         if (typeof k === 'symbol')
-            throw new CutError('not-json', show(at), 'a symbol key');
-        const d = Object.getOwnPropertyDescriptor(o, k);
+            throw new CutError('not-json', where, 'a symbol key');
         if (!wellFormed(k))
-            throw new CutError('not-json', show(at), 'a key that is not well-formed Unicode');
+            throw new CutError('not-json', where, 'a key that is not well-formed Unicode');
+        const d = read(show([...at, k]), 'the member', () => Object.getOwnPropertyDescriptor(o, k));
+        if (d === undefined)
+            throw new CutError('unreadable', show([...at, k]), 'a member that is listed and not there');
         if (!d.enumerable)
             throw new CutError('not-json', show([...at, k]), 'a non-enumerable own property');
         if (!Object.hasOwn(d, 'value'))
@@ -209,15 +229,42 @@ function membersOf(o, at) {
     }
     return out;
 }
-/** canonical text of an entry, or not-json at its path */
+/** the canonical text of a value: `jcs` reads it once, member by member, and refuses what is not JSON (a cycle
+ *  included); a read that fails inside is refused the same way */
 function textOf(v, at) {
     try {
         return jcs(v);
     }
-    catch (e) {
-        throw new CutError('not-json', show(at), e.message);
+    catch {
+        throw new CutError('not-json', show(at), 'no JSON value');
     }
 }
+/** The form the table names at the top of a value row, for `cut` (on the state) and `join` (on the parsed text):
+ *  one rule for both. */
+function checkShape(p, v, where) {
+    if (p.shape === undefined)
+        return;
+    const array = read(where, 'the value', () => Array.isArray(v));
+    if (p.shape === 'array') {
+        if (!array || read(where, 'the prototype', () => Object.getPrototypeOf(v)) !== Array.prototype)
+            throw new CutError('not-array', where, 'an array expected');
+        return;
+    }
+    if (v === null || typeof v !== 'object' || array || !isPlainProto(read(where, 'the prototype', () => Object.getPrototypeOf(v))))
+        throw new CutError('not-object', where, 'a plain record expected');
+}
+/**
+ * The one verdict of a refusal (build rule 9). Something malformed is the answer as soon as it is found; an
+ * unknown part (a member, a tag) is held until everything else has been judged and is the answer only then.
+ */
+class Verdict {
+    #unknown = null;
+    unknown(e) { this.#unknown ??= e; }
+    /** after everything else was judged: the unknown part, if one was found */
+    settle() { if (this.#unknown !== null)
+        throw this.#unknown; }
+}
+// ── cut ────────────────────────────────────────────────────────────────
 const freezeRow = (r) => Object.freeze(r);
 function emit(out, tag, key, text) {
     const path = Object.freeze({ tag, key: Object.freeze([...key]) });
@@ -231,10 +278,7 @@ function emit(out, tag, key, text) {
 }
 function cutPart(p, v, out) {
     if (p.kind === 'scalar' || p.kind === 'value') {
-        if (p.shape === 'array' && (!Array.isArray(v) || Object.getPrototypeOf(v) !== Array.prototype))
-            throw new CutError('not-array', show(p.at), 'an array expected');
-        if (p.shape === 'record')
-            membersOf(v, p.at);
+        checkShape(p, v, show(p.at));
         emit(out, p.tag, [], textOf(v, p.at));
         return;
     }
@@ -259,80 +303,103 @@ function cutPart(p, v, out) {
 }
 /**
  * Cut a state into its rows, in the order of their `pathText` (fragments by index). Refuses with a `CutError`
- * (see the head of this file); an unknown member is reported only when nothing else is wrong.
+ * (see the head of this file); an unknown member is the answer only when nothing else is wrong.
  */
 export function cut(state, version = CUT_VERSION) {
     const table = tableFor(version);
-    try {
-        const out = [];
-        let unknown = null;
-        const walk = (node, o) => {
-            const have = new Map(membersOf(o, node.at));
-            for (const k of have.keys()) {
-                if (!node.members.has(k))
-                    unknown ??= new CutError('unknown-member', show([...node.at, k]), 'a member the cut does not know');
+    const out = [];
+    const verdict = new Verdict();
+    const walk = (node, o) => {
+        const have = new Map(membersOf(o, node.at));
+        for (const [k, v] of have) {
+            if (node.members.has(k))
+                continue;
+            // what this cut does not know is unknown only if it is JSON; else the state is malformed
+            textOf(v, [...node.at, k]);
+            verdict.unknown(new CutError('unknown-member', show([...node.at, k]), 'a member the cut does not know'));
+        }
+        for (const [name, m] of node.members) {
+            if (!have.has(name)) {
+                if (node.mayLack.has(name))
+                    continue;
+                throw new CutError('missing', show([...node.at, name]), 'a member the cut requires');
             }
-            for (const [name, m] of node.members) {
-                if (!have.has(name)) {
-                    if (node.mayLack.has(name))
-                        continue;
-                    throw new CutError('missing', show([...node.at, name]), 'a member the cut requires');
-                }
-                const v = have.get(name);
-                if (isPart(m))
-                    cutPart(m, v, out);
-                else
-                    walk(m, v);
-            }
-        };
-        walk(table.root, state);
-        if (unknown !== null)
-            throw unknown;
-        // a stable sort: the fragments of one path stay in their order
-        out.sort((a, b) => (a.pt < b.pt ? -1 : a.pt > b.pt ? 1 : 0));
-        return out.map((x) => x.row);
-    }
-    catch (e) {
-        if (e instanceof CutError)
-            throw e;
-        throw new CutError('unreadable', '$', `the state could not be read: ${e?.message ?? String(e)}`);
-    }
+            const v = have.get(name);
+            if (isPart(m))
+                cutPart(m, v, out);
+            else
+                walk(m, v);
+        }
+    };
+    walk(table.root, state);
+    verdict.settle();
+    // a stable sort: the fragments of one path stay in their order
+    out.sort((a, b) => (a.pt < b.pt ? -1 : a.pt > b.pt ? 1 : 0));
+    return out.map((x) => x.row);
 }
-const isRecord = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+/** an object that is not an array, read safely */
+const isRecordAt = (x, where) => x !== null && typeof x === 'object' && !read(where, 'the value', () => Array.isArray(x));
+/** a member of a foreign object, read once */
+const field = (o, k, where) => read(where, `the member ${k}`, () => o[k]);
 function readRow(r, index) {
     const where = `rows[${index}]`;
     const bad = (why) => { throw new CutError('row-malformed', where, why); };
-    if (!isRecord(r))
+    if (!isRecordAt(r, where))
         return bad('a row is an object');
-    const path = r.path, frag = r.frag, text = r.text;
-    if (!isRecord(path))
+    const path = field(r, 'path', where), frag = field(r, 'frag', where), text = field(r, 'text', where);
+    if (!isRecordAt(path, where))
         return bad('a path is an object');
-    const tag = path.tag, key = path.key;
+    const tag = field(path, 'tag', where), keyIn = field(path, 'key', where);
     if (typeof tag !== 'string' || !wellFormed(tag))
         return bad('a tag is well-formed text');
-    if (!Array.isArray(key) || key.some((k) => typeof k !== 'string' || !wellFormed(k)))
-        return bad('a key is a list of well-formed texts');
+    if (keyIn === null || typeof keyIn !== 'object' || !read(where, 'the key', () => Array.isArray(keyIn)))
+        return bad('a key is a list');
+    const length = read(where, 'the key', () => keyIn.length);
+    if (!Number.isSafeInteger(length) || length < 0)
+        return bad('a key is a list');
+    const key = [];
+    for (let i = 0; i < length; i++) {
+        const k = read(where, 'a key segment', () => keyIn[i]);
+        if (typeof k !== 'string' || !wellFormed(k))
+            return bad('a key segment is well-formed text');
+        key.push(k);
+    }
     if (typeof text !== 'string' || !wellFormed(text))
         return bad('a row text is well-formed text');
     let f = null;
     if (frag !== undefined) {
-        if (!isRecord(frag))
+        if (!isRecordAt(frag, where))
             return bad('fragment coordinates are an object');
-        const i = frag.i, n = frag.n;
+        const i = field(frag, 'i', where), n = field(frag, 'n', where);
         if (!Number.isSafeInteger(i) || !Number.isSafeInteger(n))
             return bad('fragment coordinates are whole numbers');
         f = { i: i, n: n };
     }
-    const segs = [tag, ...key];
-    return { tag, key: [...key], frag: f, text, at: show(segs) };
+    return { tag, key, frag: f, text, at: show([tag, ...key]) };
+}
+/** The row list read once, row by row, into owned data. */
+function readRows(rows) {
+    if (rows === null || typeof rows !== 'object' || !read('rows', 'the list', () => Array.isArray(rows)))
+        throw new CutError('row-malformed', 'rows', 'a list of rows expected');
+    const length = read('rows', 'the list', () => rows.length);
+    if (!Number.isSafeInteger(length) || length < 0)
+        throw new CutError('row-malformed', 'rows', 'a list of rows expected');
+    const out = [];
+    for (let i = 0; i < length; i++)
+        out.push(readRow(read(`rows[${i}]`, 'the row', () => rows[i]), i));
+    return out;
 }
 /** a record with members inserted in the order `jcs` writes them, so that it enumerates as the parsed text does
- *  (integer-like keys first, as JavaScript lists them); `__proto__` becomes an own member */
-function record(entries) {
+ *  (integer-like keys first, as JavaScript lists them); `__proto__` becomes an own member. Two entries for one
+ *  member are refused, never one written over the other. */
+function record(entries, at) {
     const o = {};
     const sorted = [...entries].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-    for (const [k, v] of sorted)
+    for (const [k, v] of sorted) {
+        if (Object.hasOwn(o, k))
+            throw new CutError('duplicate', show([...at, k]), 'two rows for one member');
         Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
+    }
     return o;
 }
 /**
@@ -342,160 +409,149 @@ function record(entries) {
  */
 export function join(rows, version = CUT_VERSION) {
     const table = tableFor(version);
-    try {
-        if (!Array.isArray(rows))
-            throw new CutError('row-malformed', 'rows', 'a list of rows expected');
-        // group by path: one plain row, or the fragments of one text
-        const groups = new Map();
-        for (let i = 0; i < rows.length; i++) {
-            const r = readRow(rows[i], i);
-            const pt = pathText({ tag: r.tag, key: r.key });
-            let g = groups.get(pt);
-            if (g === undefined) {
-                g = { tag: r.tag, key: r.key, at: r.at, plain: null, frags: new Map() };
-                groups.set(pt, g);
-            }
-            if (r.frag === null) {
-                if (g.plain !== null || g.frags.size > 0)
-                    throw new CutError('duplicate', r.at, 'the same path twice');
-                g.plain = r.text;
-            }
-            else {
-                if (g.plain !== null)
-                    throw new CutError('duplicate', r.at, 'the same path twice (a row and fragments)');
-                if (g.frags.has(r.frag.i))
-                    throw new CutError('duplicate', r.at, `fragment ${r.frag.i} twice`);
-                g.frags.set(r.frag.i, r);
-            }
+    const verdict = new Verdict();
+    // group by path: one plain row, or the fragments of one text
+    const groups = new Map();
+    for (const r of readRows(rows)) {
+        const pt = pathText({ tag: r.tag, key: r.key });
+        let g = groups.get(pt);
+        if (g === undefined) {
+            g = { tag: r.tag, key: r.key, at: r.at, plain: null, frags: new Map() };
+            groups.set(pt, g);
         }
-        let unknown = null;
-        const gathered = new Map();
-        for (const g of groups.values()) {
-            // the text: a plain row within the bound, or the canonical fragmentation of one text
-            let text;
-            if (g.plain !== null) {
-                if (fragmentsOf(g.plain).length !== 1)
-                    throw new CutError('fragment', g.at, `a row text over ${FRAGMENT_BYTES} bytes is not cut into fragments`);
-                text = g.plain;
-            }
-            else {
-                const fs = [...g.frags.values()];
-                const n = fs[0].frag.n;
-                if (n < 2)
-                    throw new CutError('fragment', g.at, 'a fragmented text has at least two fragments');
-                if (fs.some((f) => f.frag.n !== n))
-                    throw new CutError('fragment', g.at, 'fragments of one text with differing counts');
-                if (fs.some((f) => f.frag.i < 0 || f.frag.i >= n))
-                    throw new CutError('fragment', g.at, 'a fragment index out of range');
-                if (fs.length !== n)
-                    throw new CutError('fragment', g.at, `${fs.length} of ${n} fragments`);
-                const parts = [];
-                for (let i = 0; i < n; i++)
-                    parts.push(g.frags.get(i).text);
-                text = parts.join('');
-                const canonical = fragmentsOf(text);
-                if (canonical.length !== n || canonical.some((c, i) => c !== parts[i]))
-                    throw new CutError('fragment', g.at, 'the fragments are not the canonical cut of their text');
-            }
-            const p = table.byTag.get(g.tag);
-            if (p === undefined) {
-                unknown ??= new CutError('unknown-tag', g.at, 'a tag the cut does not know');
-                continue;
-            }
-            const k = g.key.length;
-            const max = p.kind === 'map' ? 1 : p.kind === 'map2' ? 2 : 0;
-            if (k > max)
-                throw new CutError('key-count', g.at, `a ${p.kind} row has at most ${max} key segments`);
-            // the text is the canonical form of what it parses to (no white space, no member twice, numbers as jcs writes them)
-            let value;
-            try {
-                value = JSON.parse(text);
-            }
-            catch {
-                throw new CutError('not-canonical', g.at, 'the row text is no JSON');
-            }
-            let again;
-            try {
-                again = jcs(value);
-            }
-            catch {
-                throw new CutError('not-canonical', g.at, 'the row text has no canonical form');
-            }
-            if (again !== text)
-                throw new CutError('not-canonical', g.at, 'the row text is not the canonical form of its content');
-            let got = gathered.get(p);
-            if (got === undefined) {
-                got = { marker: false, entries: new Map(), inner: new Map() };
-                gathered.set(p, got);
-            }
-            if (p.kind === 'scalar' || p.kind === 'value') {
-                if (k !== 0)
-                    throw new CutError('key-count', g.at, `a ${p.kind} row has no key segment`);
-                got.value = value;
-                continue;
-            }
-            const isMarker = k < max;
-            if (isMarker && text !== '{}')
-                throw new CutError('not-marker', g.at, 'a row with fewer key segments than an entry is the marker {}');
-            if (k === 0) {
-                got.marker = true;
-                continue;
-            }
-            if (p.kind === 'map') {
-                if (p.id !== undefined && (!isRecord(value) || value[p.id] !== g.key[0]))
-                    throw new CutError('id-differs', g.at, `the entry's ${p.id} is not its key`);
-                got.entries.set(g.key[0], value);
-                continue;
-            }
-            let inner = got.inner.get(g.key[0]);
-            if (inner === undefined) {
-                inner = { marker: false, entries: new Map() };
-                got.inner.set(g.key[0], inner);
-            }
-            if (k === 1)
-                inner.marker = true;
-            else
-                inner.entries.set(g.key[1], value);
+        if (r.frag === null) {
+            if (g.plain !== null || g.frags.size > 0)
+                throw new CutError('duplicate', r.at, 'the same path twice');
+            g.plain = r.text;
         }
-        // contradictions: a marker beside entries of the same map
-        for (const [p, got] of gathered) {
-            if (got.marker && (got.entries.size > 0 || got.inner.size > 0))
-                throw new CutError('contradiction', show(p.at), 'an empty marker beside entries');
-            for (const [k, inner] of got.inner)
-                if (inner.marker && inner.entries.size > 0)
-                    throw new CutError('contradiction', show([...p.at, k]), 'an empty marker beside entries');
+        else {
+            if (g.plain !== null)
+                throw new CutError('duplicate', r.at, 'the same path twice (a row and fragments)');
+            if (g.frags.has(r.frag.i))
+                throw new CutError('duplicate', r.at, `fragment ${r.frag.i} twice`);
+            g.frags.set(r.frag.i, r);
         }
-        const present = (node) => [...node.members.values()].some((m) => (isPart(m) ? gathered.has(m) : present(m)));
-        const build = (node) => {
-            const out = [];
-            for (const [name, m] of node.members) {
-                if (!(isPart(m) ? gathered.has(m) : present(m))) {
-                    if (node.mayLack.has(name))
-                        continue;
-                    throw new CutError('missing', show([...node.at, name]), 'a part the cut requires has no row');
-                }
-                if (!isPart(m)) {
-                    out.push([name, build(m)]);
+    }
+    const gathered = new Map();
+    for (const g of groups.values()) {
+        // the text: a plain row within the bound, or the canonical fragmentation of one text
+        let text;
+        if (g.plain !== null) {
+            if (fragmentsOf(g.plain).length !== 1)
+                throw new CutError('fragment', g.at, `a row text over ${FRAGMENT_BYTES} bytes is not cut into fragments`);
+            text = g.plain;
+        }
+        else {
+            const fs = [...g.frags.values()];
+            const n = fs[0].frag.n;
+            if (n < 2)
+                throw new CutError('fragment', g.at, 'a fragmented text has at least two fragments');
+            if (fs.some((f) => f.frag.n !== n))
+                throw new CutError('fragment', g.at, 'fragments of one text with differing counts');
+            if (fs.some((f) => f.frag.i < 0 || f.frag.i >= n))
+                throw new CutError('fragment', g.at, 'a fragment index out of range');
+            if (fs.length !== n)
+                throw new CutError('fragment', g.at, `${fs.length} of ${n} fragments`);
+            const parts = [];
+            for (let i = 0; i < n; i++)
+                parts.push(g.frags.get(i).text);
+            text = parts.join('');
+            const canonical = fragmentsOf(text);
+            if (canonical.length !== n || canonical.some((c, i) => c !== parts[i]))
+                throw new CutError('fragment', g.at, 'the fragments are not the canonical cut of their text');
+        }
+        // the text is the canonical form of what it parses to (no white space, no member twice, numbers as jcs writes
+        // them): judged for every row, an unknown tag included, before the tag is looked up
+        let value;
+        try {
+            value = JSON.parse(text);
+        }
+        catch {
+            throw new CutError('not-canonical', g.at, 'the row text is no JSON');
+        }
+        let again;
+        try {
+            again = jcs(value);
+        }
+        catch {
+            throw new CutError('not-canonical', g.at, 'the row text has no canonical form');
+        }
+        if (again !== text)
+            throw new CutError('not-canonical', g.at, 'the row text is not the canonical form of its content');
+        const p = table.byTag.get(g.tag);
+        if (p === undefined) {
+            verdict.unknown(new CutError('unknown-tag', g.at, 'a tag the cut does not know'));
+            continue;
+        }
+        const k = g.key.length;
+        const max = p.kind === 'map' ? 1 : p.kind === 'map2' ? 2 : 0;
+        if (k > max)
+            throw new CutError('key-count', g.at, `a ${p.kind} row has at most ${max} key segments`);
+        let got = gathered.get(p);
+        if (got === undefined) {
+            got = { marker: false, entries: new Map(), inner: new Map() };
+            gathered.set(p, got);
+        }
+        if (p.kind === 'scalar' || p.kind === 'value') {
+            checkShape(p, value, g.at);
+            got.value = value;
+            continue;
+        }
+        const isMarker = k < max;
+        if (isMarker && text !== '{}')
+            throw new CutError('not-marker', g.at, 'a row with fewer key segments than an entry is the marker {}');
+        if (k === 0) {
+            got.marker = true;
+            continue;
+        }
+        if (p.kind === 'map') {
+            if (p.id !== undefined && (!isRecordAt(value, g.at) || value[p.id] !== g.key[0]))
+                throw new CutError('id-differs', g.at, `the entry's ${p.id} is not its key`);
+            got.entries.set(g.key[0], value);
+            continue;
+        }
+        let inner = got.inner.get(g.key[0]);
+        if (inner === undefined) {
+            inner = { marker: false, entries: new Map() };
+            got.inner.set(g.key[0], inner);
+        }
+        if (k === 1)
+            inner.marker = true;
+        else
+            inner.entries.set(g.key[1], value);
+    }
+    // contradictions: a marker beside entries of the same map
+    for (const [p, got] of gathered) {
+        if (got.marker && (got.entries.size > 0 || got.inner.size > 0))
+            throw new CutError('contradiction', show(p.at), 'an empty marker beside entries');
+        for (const [k, inner] of got.inner)
+            if (inner.marker && inner.entries.size > 0)
+                throw new CutError('contradiction', show([...p.at, k]), 'an empty marker beside entries');
+    }
+    const present = (node) => [...node.members.values()].some((m) => (isPart(m) ? gathered.has(m) : present(m)));
+    const build = (node) => {
+        const out = [];
+        for (const [name, m] of node.members) {
+            if (!(isPart(m) ? gathered.has(m) : present(m))) {
+                if (node.mayLack.has(name))
                     continue;
-                }
-                const got = gathered.get(m);
-                if (m.kind === 'scalar' || m.kind === 'value')
-                    out.push([name, got.value]);
-                else if (m.kind === 'map')
-                    out.push([name, record(got.entries)]);
-                else
-                    out.push([name, record([...got.inner].map(([k, inner]) => [k, record(inner.entries)]))]);
+                throw new CutError('missing', show([...node.at, name]), 'a part the cut requires has no row');
             }
-            return record(out);
-        };
-        const state = build(table.root);
-        if (unknown !== null)
-            throw unknown;
-        return state;
-    }
-    catch (e) {
-        if (e instanceof CutError)
-            throw e;
-        throw new CutError('unreadable', 'rows', `the rows could not be read: ${e?.message ?? String(e)}`);
-    }
+            if (!isPart(m)) {
+                out.push([name, build(m)]);
+                continue;
+            }
+            const got = gathered.get(m);
+            if (m.kind === 'scalar' || m.kind === 'value')
+                out.push([name, got.value]);
+            else if (m.kind === 'map')
+                out.push([name, record(got.entries, m.at)]);
+            else
+                out.push([name, record([...got.inner].map(([k, inner]) => [k, record(inner.entries, [...m.at, k])]), m.at)]);
+        }
+        return record(out, node.at);
+    };
+    const state = build(table.root);
+    verdict.settle();
+    return state;
 }
