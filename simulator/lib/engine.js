@@ -664,6 +664,8 @@ class HolderEngine {
                     throw new TypeError(`task ${uri} (module ${m.name}): channel must be a function`);
                 if (h.pinned !== undefined && (h.pinned !== true || h.channel !== undefined))
                     throw new TypeError(`task ${uri} (module ${m.name}): pinned is true or absent, and only under the tuple binding`);
+                if (h.anyTuple !== undefined && (h.anyTuple !== true || h.channel !== undefined || h.pinned !== undefined))
+                    throw new TypeError(`task ${uri} (module ${m.name}): anyTuple is true or absent, only under the tuple binding, and not beside pinned`);
                 tasks.set(uri, Object.freeze({ ...h }));
             }
             for (const [kind, h] of Object.entries(m.duties ?? {})) {
