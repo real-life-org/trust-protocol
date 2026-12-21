@@ -50,8 +50,14 @@ jobs:
       # the workbench carries its own copy so it also runs as a Claude Design
       # project; it must stay byte-identical to the freeze
       - run: diff -r simulator/lib apps/gesamtsimulator/lib
-      # the simulator suites run AGAINST that frozen copy: between releases
-      # they test the library as last released into the simulators
+      # the simulator suites run against THIS build, not against the committed
+      # freeze, which may lie behind: the freeze is regenerated in the runner
+      # (after the checks of the committed copies above) and not committed, so
+      # a library change that breaks a simulator fails here and not weeks
+      # later at the release
+      - run: |
+          node scripts/build-simulator-lib.mjs
+          rm -rf apps/gesamtsimulator/lib && cp -r simulator/lib apps/gesamtsimulator/lib
       # simulator-side parity with the library build (node:test suites)
       - run: npm test
         working-directory: simulator

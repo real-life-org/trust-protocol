@@ -193,8 +193,12 @@ needs no entry anywhere. A test file must not depend on another having run.
 The frozen copies of the library (`simulator/lib/` and
 `apps/gesamtsimulator/lib/`) are refreshed when a library version is
 released, not in every change: leave them alone in a change under `lib/`.
-Between releases they may lie behind `lib/src`, and the simulator suites
-test the library as last frozen. The change that raises the version in
+Between releases they may lie behind `lib/src`. CI regenerates the freeze
+in its runner and runs the simulator suites against the current build, so a
+library change that breaks a simulator still fails in its own pull request;
+locally, the suites test the library as last frozen unless you regenerate
+the copies (and put them back before committing: `git checkout --
+simulator/lib apps/gesamtsimulator/lib`). The change that raises the version in
 `lib/package.json` refreezes both and commits them. `scripts/build-simulator-lib.mjs`
 writes `simulator/lib/` only; the workbench copy is replaced wholesale so
 that modules removed from the library do not survive as orphans:
