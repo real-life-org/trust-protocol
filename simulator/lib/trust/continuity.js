@@ -704,7 +704,7 @@ async function prepareProbe(ctx, label) {
     // of those, the ones still held: a candidate that left with its relationship is history and is named to nobody.
     // (The earlier rule names its prior candidates as it did, Trust 6730: a holder without the register is not
     // changed here.)
-    const named = recognitionOf(st) === null ? t.priorCandidates.map((pc) => pc.ownPairLabel) : candidatesOf(st, t).filter((l) => tupleByLabel(st, l) !== null);
+    const named = recognitionOf(st) === null ? t.priorCandidates.map((pc) => pc.ownPairLabel) : ((held) => candidatesOf(st, t).filter((l) => held.has(l)))(new Set(Object.values(st.relationships).flatMap((r) => r.tuples.map((x) => x.ownPairLabel))));
     for (const l of named)
         if (l !== t.ownPairLabel)
             priors.push((await ctx.keys.anchorOf(l)).anchor);

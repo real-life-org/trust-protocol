@@ -621,13 +621,14 @@ function recognitionViolations(v, state) {
                 say(`${r.id}: led by ${r.activeHead} with ${jcs(active)} not deactivated, the register names ${head}`);
         }
     }
+    const heldLabels = new Set(f.tuples);
     for (const r of held) {
         for (const t of r.tuples) {
             // a list the tuple keeps is the one the register holds for it, as far as its tuples are still held (the
             // tuple's list is history: a candidate that left with its relationship stays written there); a tuple
             // that keeps none has none there
             const named = Object.hasOwn(f.candidates, t.ownPairLabel) ? f.candidates[t.ownPairLabel] : undefined;
-            const kept = t.candidates === undefined ? null : t.candidates.filter((c) => f.tuples.includes(c)).sort(cmp);
+            const kept = t.candidates === undefined ? null : t.candidates.filter((c) => heldLabels.has(c)).sort(cmp);
             if (jcs(kept) !== jcs((named ?? null)))
                 say(`${t.ownPairLabel}: opened with the candidates ${jcs((t.candidates ?? null))}, of which ${jcs(kept)} are held, the register holds ${jcs((named ?? null))}`);
         }
