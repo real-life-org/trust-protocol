@@ -126,7 +126,7 @@ export { ACK_LIMITS, OWN_LIMITS } from './own/holder.js'
 export type { OwnSentView, RereadOutcome, TakeDetail, TakeOutcome } from './own/holder.js'
 export type { HolderLogin, LoginDecision, LoginPorts, LoginReply, LoginRequest, LoginSent, LoginView, OpenRefusal, Opened } from './login/holder.js'
 export type { DeviceKeyResult } from './identity-state.js'
-export type { ContactView, RelationshipView, ClassView, SealedClassView, ClassesView, ContactProfileView, GroupView, PendingJoinView, ProfileView, PromptView, InboxMessageView, DeliveryItemView, DeliveryStatusView } from './views.js'
+export type { ContactView, RelationshipView, CarrierBindingView, ClassView, SealedClassView, ClassesView, ContactProfileView, GroupView, PendingJoinView, ProfileView, PromptView, InboxMessageView, DeliveryItemView, DeliveryStatusView } from './views.js'
 export type { EnginePorts, CommitListener, CryptoHandle, TransportEntry, TransportView, TransportRefusal, AnswerableEntry } from './engine.js'
 export type { ContractHarness } from './store-contract.js'
 // experimental: the record store, the port the engine will write through (record-store.ts)
