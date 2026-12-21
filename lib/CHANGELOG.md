@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `RelationshipView.bindings` (`CarrierBindingView`): every carrier binding a relationship is reached on
+  (trust-protocol#271, step 4c). Beside the relationship's own nonce (`sends: true`, as `carrierNonce` and
+  `counterpartDeliveryHints` show it) the view lists the nonce a relationship united or chained into it was
+  opened with, under that relationship's id (`domain`), with the own key-agreement ids of the tuples opened
+  under it and the hints of the counterpart's card of that enactment, as long as one of those keys is held.
+  The domain is read from the enactment that opened the tuple (encounter record or shared-connect enactment),
+  never from the label alone. An app that runs one adapter instance per binding keeps fetching what the
+  counterpart deposited at a binding the relationship no longer sends on; until now a chained relationship
+  showed no nonce and the app closed its instance. A view only: no state changes, `carrierNonce` and
+  `counterpartDeliveryHints` are as before.
 - The field `recognition` of the holder's state at codec 16 (unreleased) is required and carries its phase
   (trust-protocol#271, step 4c): `{ phase: 'off' }`, the holder runs the earlier rule (what an absent field meant);
   `{ phase: 'pending' }`, the start of the register is pending; `{ phase: 'active', register, anchors }`, the holder

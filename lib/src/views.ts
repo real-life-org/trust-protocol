@@ -80,7 +80,10 @@
 //     its issue step, held in the enactment. A chained relationship (a husk) is no
 //     RelationshipView of its own, only an id in chainedFrom: it shows no
 //     carrierNonce, because no adapter instance runs for it (profile
-//     RLTP-VTI-1230)
+//     RLTP-VTI-1230); the carrier nonce a husk was opened with is a
+//     binding of the relationship it went into (bindings), as long as the
+//     key of a tuple opened under it is held: what was deposited there is
+//     still fetched
 //   - a contact without a relationship breaks an invariant and throws
 import { freezeDeep } from './util-freeze.js'
 import type { Json } from './core.js'
@@ -218,6 +221,30 @@ export interface RelationshipView {
    *  signed, uninterpreted; absent where that card carried none. A card of
    *  a later enactment chained into the relationship changes nothing */
   counterpartDeliveryHints?: string[]
+  /** every carrier binding the relationship is reached on: its own and those of the relationships united or
+   *  chained into it, as long as a key of theirs is held. What the counterpart deposited at any of them is
+   *  still to be fetched */
+  bindings: CarrierBindingView[]
+}
+
+/** One carrier binding of a relationship: the carrier nonce a card of this side offered, with what an adapter
+ *  needs to run an instance for it. */
+export interface CarrierBindingView {
+  /** the id of the relationship the binding was opened under (the enactment that offered its nonce). It
+   *  stays the same when that relationship is united or chained into another: with the nonce, the key an
+   *  app keeps the binding's state under */
+  domain: string
+  /** the domain's canonical carrier-nonce entry (Identity §7a.3) */
+  carrierNonce: { nonce: string, generation: Dec }
+  /** the own key-agreement ids of the tuples opened under the domain whose key is held: a document for one
+   *  of them can be deposited here. Empty only on the binding that sends */
+  rkids: string[]
+  /** the counterpart's delivery hints from the card of the enactment that opened the domain, as signed,
+   *  uninterpreted; absent where that card carried none */
+  counterpartDeliveryHints?: string[]
+  /** the binding new documents of the relationship are sent on: the relationship's own (`carrierNonce`
+   *  above). At most one; every binding is fetched from */
+  sends: boolean
 }
 
 /** One group the holder is in, on its way into, or was in. */
@@ -366,14 +393,53 @@ const relationshipsOf = (state: Readonly<HolderState>, c: Readonly<Contact>, ids
  *  found in the per-read label index. */
 const firstHints = (r: Readonly<Relationship>, rix: RecordIndex, scix: SharedConnectIndex): string[] | undefined => {
   const first = r.tuples[0]
-  const rec = first ? rix.get(first.ownPairLabel) : undefined
-  // a relationship a shared-connect enactment opened has no record: the counterparty's card is the one
-  // in its issue step, held in the enactment's flow snapshot (shared-connect-holder.ts)
-  const sce = !rec && first ? scix.get(first.ownPairLabel) : undefined
-  const card = rec ? (rec.relId === r.id ? rec.card : undefined) : sce && 'r-' + sce.label.slice('pair/'.length) === r.id ? cardOfIssue((sce.flow as { issueTheirs?: unknown }).issueTheirs) : undefined
-  if (!card) return undefined
+  const opened = first ? openedBy(first, rix, scix) : undefined
+  return opened && opened.domain === r.id ? opened.hints : undefined
+}
+
+/** The enactment that opened tuple `q`, as far as the state records it: the id of the relationship it opened
+ *  (the domain its carrier nonce is held under) and the delivery hints of the counterparty's card. From the
+ *  enactment record of the tuple's label, or, for a tuple a shared-connect enactment opened (no record), from
+ *  that enactment: the counterparty's card is the one in its issue step, held in the flow snapshot
+ *  (shared-connect-holder.ts). Undefined where neither is held: nothing is derived from the label alone. */
+const openedBy = (q: Readonly<Tuple>, rix: RecordIndex, scix: SharedConnectIndex): { domain: string, hints: string[] | undefined } | undefined => {
+  const rec = rix.get(q.ownPairLabel)
+  const sce = rec ? undefined : scix.get(q.ownPairLabel)
+  if (!rec && !sce) return undefined
+  const card = rec ? rec.card : cardOfIssue((sce!.flow as { issueTheirs?: unknown }).issueTheirs)
   const h = (card as { deliveryHints?: unknown } | undefined)?.deliveryHints
-  return Array.isArray(h) && h.length ? h.filter((x): x is string => typeof x === 'string') : undefined
+  return { domain: rec ? rec.relId : 'r-' + sce!.label.slice('pair/'.length), hints: Array.isArray(h) && h.length ? h.filter((x): x is string => typeof x === 'string') : undefined }
+}
+
+/** The carrier bindings of relationship `r` (CarrierBindingView): its own where it holds a nonce, and one per
+ *  tuple that was opened under another domain with a nonce and whose key is held. The binding that sends
+ *  first, the others by domain. */
+const bindingsOf = (state: Readonly<HolderState>, r: Readonly<Relationship>, rix: RecordIndex, scix: SharedConnectIndex): CarrierBindingView[] => {
+  const by = new Map<string, CarrierBindingView>()
+  const own = canonicalCarrierNonce(state.register, r.id)
+  if (own) {
+    const hints = firstHints(r, rix, scix)
+    by.set(r.id, { domain: r.id, carrierNonce: { nonce: own.nonce, generation: own.generation }, rkids: [], ...(hints ? { counterpartDeliveryHints: hints } : {}), sends: true })
+  }
+  for (const q of r.tuples) {
+    const key = Object.hasOwn(state.addresses.keys, q.rkid) ? state.addresses.keys[q.rkid] : undefined
+    if (!key || key.retiredAt !== undefined) continue
+    const opened = openedBy(q, rix, scix)
+    if (!opened) continue
+    let b = by.get(opened.domain)
+    if (!b) {
+      // (the entries of another domain are read here only: where they cannot be ranked, a nonce that is no
+      // base64url beside another of its generation, there is no binding, and the rest of the view stands)
+      let n: ReturnType<typeof canonicalCarrierNonce>
+      try { n = canonicalCarrierNonce(state.register, opened.domain) } catch { continue }
+      if (!n) continue
+      b = { domain: opened.domain, carrierNonce: { nonce: n.nonce, generation: n.generation }, rkids: [], ...(opened.hints ? { counterpartDeliveryHints: opened.hints } : {}), sends: false }
+      by.set(opened.domain, b)
+    }
+    b.rkids.push(q.rkid)
+  }
+  for (const b of by.values()) b.rkids.sort(cmp)
+  return [...by.values()].sort((a, b) => (a.sends === b.sends ? cmp(a.domain, b.domain) : a.sends ? -1 : 1))
 }
 
 const relationshipView = (state: Readonly<HolderState>, r: Readonly<Relationship>, rix: RecordIndex, scix: SharedConnectIndex): RelationshipView => {
@@ -384,6 +450,7 @@ const relationshipView = (state: Readonly<HolderState>, r: Readonly<Relationship
     chainedFrom: husksOf(state, r.id).sort(cmp),
     ...(n ? { carrierNonce: { nonce: n.nonce, generation: n.generation } } : {}),
     ...(hints ? { counterpartDeliveryHints: hints } : {}),
+    bindings: bindingsOf(state, r, rix, scix),
   }
 }
 
