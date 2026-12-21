@@ -285,6 +285,17 @@ const messageTask: TaskHandler<MessagePayload, { bodyDigest: string }> = {
     if (!messageShapeOk(p)) return refuse('malformed', 'RLTP-MSG-4010')
     return calOK(p.body.sentAt) ? p : refuse('validation-failed', 'RLTP-MSG-3030')
   },
+  // the proof alone, for a message that is not taken though it arrived on a tuple that does not lead (the bounds
+  // of the relationship, a body that contradicts its mid): the MAC of 4020 under the keys of the arrival tuple,
+  // and a sending time inside the window a message is taken in (4040, 4050). `sentAt` is what the MAC covers of
+  // the message's age. A sign of life of the counterpart all the same
+  async evidence (ctx, doc, arr) {
+    const at = tupleByRkid(ctx.snapshot, arr.rkid)
+    if (!at || (await macRefusal(ctx, doc, arr.rkid, at.tuple.counterpartKeyAgreement)) !== null) return null
+    const sentAt = Date.parse(doc.payload.body.sentAt)
+    if (!Number.isFinite(sentAt) || sentAt + MESSAGE_LIFETIME_MS < ctx.when || sentAt > ctx.when + MESSAGE_FUTURE_MS) return null
+    return { issued: sentAt }
+  },
   async prepare (ctx, doc, arr) {
     const s = ctx.snapshot
     const S = ctx.crypto.subtle
@@ -297,9 +308,14 @@ const messageTask: TaskHandler<MessagePayload, { bodyDigest: string }> = {
     // the inbox bound is counted before the block too (4130): a new mid
     // meets the entries held, blocked or not; once it passes, a block
     // discards it, an entry taken over at once
-    const known = recordOf(s, at.rel, doc.payload.body.mid) !== undefined
-    if (!known && inboxCount(s, relId) >= INBOX_BOUND) return refuse('rate-limited', 'RLTP-MSG-4110')
-    return { bodyDigest: await digestDoc(doc.payload.body, S) }
+    const known = recordOf(s, at.rel, doc.payload.body.mid)
+    if (known === undefined && inboxCount(s, relId) >= INBOX_BOUND) return refuse('rate-limited', 'RLTP-MSG-4110')
+    const bodyDigest = await digestDoc(doc.payload.body, S)
+    // another body under a mid the relationship knows (4330): said here already where the sending time is inside
+    // the window (4040 and 4050 come first, at the commit, which says 4330 again after them)
+    const sentAt = Date.parse(doc.payload.body.sentAt)
+    if (known !== undefined && known.bodyDigest !== bodyDigest && sentAt + MESSAGE_LIFETIME_MS >= ctx.when && sentAt <= ctx.when + MESSAGE_FUTURE_MS) return refuse('validation-failed', 'RLTP-MSG-4330')
+    return { bodyDigest }
   },
   // stage 9, on t_ref = arr.when (raised to lastWhen, the mark of 4060)
   apply (state, prepared, doc, arr) {
@@ -325,7 +341,9 @@ const messageTask: TaskHandler<MessagePayload, { bodyDigest: string }> = {
     // under a block: discard — the record, the cache entry and the ack, nothing else (6210, 6220)
     if (blockedRel(state, relId)) return { state: next }
     const entry: InboxEntry = { id: arr.digest, tuple: label, mid: body.mid, body: body as unknown as JsonObject, receivedAt: tRef, displayAt: Math.min(sentAt, tRef) }
-    const contactId = entryOf(state, at.rel)?.id ?? at.rel.contactId
+    // the contact the inbox view names for the entry (views.ts): the entry of the arrival tuple, which on a
+    // tuple that does not lead can be another than the one the relationship sends under
+    const contactId = (findContact(state, at.tuple.entryId) ?? findContact(state, at.rel.contactId))?.id ?? entryOf(state, at.rel)?.id ?? at.rel.contactId
     return {
       state: { ...next, messages: { ...next.messages, inbox: { ...next.messages.inbox, [entry.id]: entry } } },
       events: [{ type: 'message.received', contactId, inboxId: entry.id }],

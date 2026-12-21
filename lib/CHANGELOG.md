@@ -9,8 +9,12 @@
   tuple is live, the tuple is the relationship's, the issuer its counterpart, the MAC that of the arrival tuple.
   The message is booked at the tuple it arrived on; the bounds (rate, inbox), the block and the one effect per
   `mid` are the relationship's: the same message on another tuple of the relationship is taken with no second
-  effect, another body under its `mid` is refused there too. Every other type is refused on a tuple that does
-  not lead, as before. For a holder with and without the recognition register.
+  effect, another body under its `mid` is refused there too. A type that was refused on a tuple that
+  does not lead is refused there as before. For a holder with and without the recognition register. A message
+  that is not taken on such a tuple (a full inbox, the rate, another body under a known `mid`), whose MAC holds
+  and whose `sentAt` is inside the window a message is taken in, is a sign of life for the register, as the
+  refused message was before. The event `message.received` names the contact
+  the inbox shows the message under.
 - `TaskHandler.anyTuple`: a handler under the tuple binding may take its type on any tuple of a live
   relationship (true or absent; not beside `pinned`).
 - Two relationships that become one count their message and invite rates together (`unite`): the one that

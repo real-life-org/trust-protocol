@@ -316,8 +316,16 @@ export async function prepareReceive(ctx, env, tasks, elsewhere = null, heedsAli
     }
     const arrival = Object.freeze({ rkid, threadId: doc.threadId, digest, when: ctx.when });
     const value = h.prepare ? await h.prepare(ctx, rdoc, arrival) : undefined;
-    if (isTaskRefusal(value))
-        return refused(value, 8);
+    if (isTaskRefusal(value)) {
+        const no = refused(value, 8);
+        // not taken, on a tuple that does not lead (a type that may arrive on any tuple): where the handler can prove
+        // the document the counterpart's under this tuple's keys it is a sign of life, as a document refused for the
+        // head is
+        if (!h.anyTuple || !h.evidence || !at || at.rel.activeHead === at.tuple.ownPairLabel || !heedsAlive(state))
+            return no;
+        const proven = await h.evidence(ctx, rdoc, arrival);
+        return proven === null ? no : { ...no, alive: { rkid, ...proven } };
+    }
     // the ack, sealed before the transaction (4.2: created inside the
     // effect's transaction — it commits with the cache entry or not at all),
     // in the form the document's class selects (4.4)
