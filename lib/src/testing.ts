@@ -27,7 +27,7 @@ export type { MoveOptions, MoveResult } from './rows-move.js'
 export type { ClearOptions, ClearResult } from './rows-clear.js'
 // experimental, test stocks only: holders and engines over the logical rows test format (a row of the store per
 // row of the cut; a commit writes the rows the act changed), in an InMemoryRecordStore the factory creates itself
-export { logicalStock, logicalStockFrom, createLogicalHolder, createLogicalEngine } from './rows-logical-testing.js'
+export { logicalStock, logicalStockFrom, createLogicalHolder, createLogicalEngine, createLogicalHolderOn, writeLogicalStockFrom } from './rows-logical-testing.js'
 export type { LogicalStock, LogicalOpening } from './rows-logical-testing.js'
 export { emptyState } from './state.js'
 export { stateBuilder, emptyTuple } from './state-builder.js'

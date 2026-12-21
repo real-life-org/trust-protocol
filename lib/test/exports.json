@@ -803,6 +803,7 @@
   "continuityTestModule",
   "createLogicalEngine",
   "createLogicalHolder",
+  "createLogicalHolderOn",
   "createRowsEngine",
   "createRowsHolder",
   "emptyState",
@@ -822,6 +823,7 @@
   "stateBuilder",
   "stateViolations",
   "storeContract",
-  "transitionViolations"
+  "transitionViolations",
+  "writeLogicalStockFrom"
  ]
 }

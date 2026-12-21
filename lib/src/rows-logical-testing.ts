@@ -7,10 +7,15 @@
 // `RowsStock` (raw connections, the calls of the engines opened on it, commits begun, the stored state), so that
 // tests drive both row formats alike; a commit's call carries the bytes the port measures for it.
 //
-// `logicalStockFrom(state)` writes a given holder state (decoded first: an older codec is migrated, as a load of
-// the one value would) as rows into a fresh stock, in as many commits as the port's limits need, for loading the
+// `logicalStockFrom(state)` writes a given holder state (decoded first: an older codec is migrated to the current
+// one, as a load of the one value would; the format itself holds the current codec only) as rows into a fresh stock, in as many commits as the port's limits need, for loading the
 // saved measuring stocks. It is not the move of an installation: no `moving` state, no legacy lock, an empty
 // record store only.
+//
+// The two exceptions to that boundary, for an app's measuring harness on its own adapter (an IndexedDB adapter
+// against `recordStoreContract`): `writeLogicalStockFrom` writes a state as `logicalStockFrom` does into a record
+// store the caller gives, which must be empty, and `createLogicalHolderOn` opens a holder on the format over a
+// record store the caller gives. Test stocks only, as everything here: the format is no format a device keeps.
 import { decodeState, encodeKeeping } from './codec.js'
 import { InMemoryRecordStore } from './record-store-memory.js'
 import { loadLogical, writeLogicalStock } from './rows-logical.js'
@@ -76,6 +81,23 @@ export async function logicalStockFrom (state: unknown): Promise<LogicalStock> {
 export interface LogicalOpening extends LogicalOptions {
   /** the stock to open; a fresh one by default */
   readonly stock?: LogicalStock
+}
+
+/**
+ * EXPERIMENTAL, test stocks only: `logicalStockFrom` into a record store the caller gives (an adapter of an app,
+ * for its measuring harness), which must be empty. Returns the token and the number of commits.
+ */
+export async function writeLogicalStockFrom (records: RecordStore, state: unknown): Promise<{ version: string, commits: number }> {
+  return writeLogicalStock(records, encodeKeeping(decodeState(state)).decoded())
+}
+
+/**
+ * EXPERIMENTAL, test stocks only: `createLogicalHolder` over a record store the caller gives (an adapter of an app,
+ * for its measuring harness) instead of a stock this module made. Its calls are not recorded.
+ */
+export async function createLogicalHolderOn (records: RecordStore, ports: Omit<EnginePorts, 'store'>, opts?: HolderOptions, options?: LogicalOptions): Promise<Holder> {
+  // ports that name a store or a record store are refused by createEngineOn, the one place that judges them
+  return createHolderOn(logicalRows(records, { predecessorEnded: options?.predecessorEnded === true }), ports, opts)
 }
 
 function openingOf (ports: unknown, opening: LogicalOpening | undefined): { stock: LogicalStock, records: RecordStore, options: LogicalOptions } {
