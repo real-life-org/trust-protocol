@@ -46,7 +46,10 @@ export const tuplesOf = (p) => { const i = p.indexOf('+'); return [p.slice(0, i)
 export const noFacts = () => ({ tuples: [], candidates: {}, probes: {}, united: [], owed: {}, acknowledged: [], chained: {}, chainHeads: [], gone: [] });
 const sorted = (xs) => [...new Set(xs)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 /** The facts of two holders as one: the union of each list, in either
- *  order the same. Nothing either held is dropped, the tuples named for an
+ *  order the same. A union of facts carries no departure: a holder that
+ *  still holds a tuple the other departed brings it back with everything
+ *  that names it. Whoever unites the facts of two holders has to carry a
+ *  departure as a fact of its own and apply it to both first. Nothing either held is dropped, the tuples named for an
  *  owed pair included. A chained pair names one appended tuple on both (the
  *  earlier version had one chain); were they to differ, the lower stands. */
 export function unionFacts(a, b) {
@@ -196,7 +199,34 @@ export function withUpgrade(f, found = {}) {
 /** After the upgrade: the heads whose probe goes out once more, those not
  *  gone without a kept probe of the counterpart that were opened with a
  *  candidate (RECOGNITION.md, "An upgrade sends the probe once more"). */
-export const reprobes = (f, above) => heads(f, above).filter((h) => !f.gone.includes(h) && !Object.hasOwn(f.probes, h) && (Object.hasOwn(f.candidates, h) ? f.candidates[h].length > 0 : f.openings !== undefined && anyNamedAt(f.openings, h)));
+export const reprobes = (f, above) => 
+// (a candidate that is held: one that left names nobody a probe could find)
+heads(f, above).filter((h) => !f.gone.includes(h) && !Object.hasOwn(f.probes, h) && candidatesIn(f, h).some((c) => f.tuples.includes(c)));
+/** R15: the facts after the tuples `left` have left, the tuples of whole relationships. They are gone with
+ *  everything that names one of them: what they were opened with and the probes kept on them, their names in the
+ *  candidates and in the kept probes of the tuples that stay (a kept probe stays, also where it then names
+ *  nothing), every pair with such an end (united, owed, acknowledged, chained), and their marks (`gone`,
+ *  `chainHeads`). Everything over tuples that stay is as it was: no clock, no key and no reading is involved.
+ *  The openings a holder lays over its facts are its history and are not touched. */
+export function withoutTuples(f, left) {
+    if (!left.some((t) => f.tuples.includes(t)))
+        return f;
+    const stays = (t) => !left.includes(t);
+    const whole = (p) => tuplesOf(p).every(stays);
+    const lists = (x) => Object.fromEntries(Object.entries(x).filter(([t]) => stays(t)).map(([t, xs]) => [t, xs.filter(stays)]));
+    return {
+        ...f,
+        tuples: f.tuples.filter(stays), candidates: lists(f.candidates), probes: lists(f.probes),
+        united: f.united.filter(whole), acknowledged: f.acknowledged.filter(whole),
+        owed: Object.fromEntries(Object.entries(f.owed).filter(([p]) => whole(p))), chained: Object.fromEntries(Object.entries(f.chained).filter(([p]) => whole(p))),
+        chainHeads: f.chainHeads.filter(stays), gone: f.gone.filter(stays),
+    };
+}
+/** R15: what rests after the tuples `left` have left: every pair with such an end rests no more and is woken no more. */
+export function restWithout(r, left) {
+    const whole = (p) => tuplesOf(p).every((t) => !left.includes(t));
+    return [...r.dormant, ...r.lapsed, ...r.awake].every(whole) ? r : { dormant: r.dormant.filter(whole), lapsed: r.lapsed.filter(whole), awake: r.awake.filter(whole) };
+}
 export const noRest = () => ({ dormant: [], lapsed: [], awake: [] });
 const without = (xs, p) => xs.filter((x) => x !== p);
 /** Whether `pair` rests and no sign of life woke it: it is not sent. */

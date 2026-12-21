@@ -1,0 +1,279 @@
+{
+  "name": "departed-after-the-answer-left",
+  "shows": "The schedule of departed-before-the-answer-left up to the departure; here the answer was under way already. The counterpart fetches it, verifies it and unites the two tuples: one relationship there, with nobody behind it, and nothing owed.",
+  "setup": {
+    "tuples": [
+      "t1",
+      "t2"
+    ],
+    "single": true,
+    "ackApart": true
+  },
+  "steps": [
+    {
+      "open": "t1",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        },
+        "heads": [
+          "t1"
+        ]
+      }
+    },
+    {
+      "open": "t1",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        },
+        "heads": [
+          "t1"
+        ]
+      }
+    },
+    {
+      "open": "t2",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        },
+        "heads": [
+          "t1",
+          "t2"
+        ]
+      }
+    },
+    {
+      "open": "t2",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        },
+        "heads": [
+          "t1",
+          "t2"
+        ]
+      }
+    },
+    {
+      "fetchProbe": "t2",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "t1+t2"
+          ],
+          "b": []
+        },
+        "heads": [
+          "t1",
+          "t2"
+        ]
+      }
+    },
+    {
+      "fetchMapping": "t1+t2",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1",
+            "t2"
+          ]
+        ],
+        "stillOwed": {
+          "a": [
+            "t1+t2"
+          ],
+          "b": [
+            "t1+t2"
+          ]
+        },
+        "heads": [
+          "t2"
+        ]
+      }
+    },
+    {
+      "fetchAck": "t1+t2",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1"
+          ],
+          [
+            "t2"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": [
+            "t1+t2"
+          ]
+        },
+        "heads": [
+          "t1",
+          "t2"
+        ]
+      }
+    },
+    {
+      "depart": "t1",
+      "on": "b1",
+      "effect": true,
+      "after": {
+        "relationships": [],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        },
+        "heads": []
+      }
+    },
+    {
+      "fetchMapping": "t1+t2",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1",
+            "t2"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        },
+        "heads": [
+          "t2"
+        ]
+      }
+    },
+    {
+      "fetchProbe": "t1",
+      "on": "a1",
+      "effect": true,
+      "after": {
+        "relationships": [
+          [
+            "t1",
+            "t2"
+          ]
+        ],
+        "stillOwed": {
+          "a": [],
+          "b": []
+        },
+        "heads": [
+          "t2"
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "relationships": {
+      "a1": [
+        [
+          "t1",
+          "t2"
+        ]
+      ],
+      "a2": [],
+      "b1": [],
+      "b2": []
+    },
+    "candidates": {
+      "a": {
+        "t1": [],
+        "t2": [
+          "t1"
+        ]
+      },
+      "b": {
+        "t1": [],
+        "t2": [
+          "t1"
+        ]
+      }
+    },
+    "stillOwed": {
+      "a": [],
+      "b": []
+    },
+    "heads": {
+      "a": [
+        "t2"
+      ],
+      "b": []
+    },
+    "closed": {
+      "a": {
+        "dormant": [],
+        "lapsed": []
+      },
+      "b": {
+        "dormant": [],
+        "lapsed": []
+      }
+    },
+    "left": {
+      "a": [],
+      "b": [
+        "t1",
+        "t2"
+      ]
+    }
+  }
+}

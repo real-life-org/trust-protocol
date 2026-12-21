@@ -622,10 +622,13 @@ function recognitionViolations(v, state) {
     }
     for (const r of held) {
         for (const t of r.tuples) {
-            // a list the tuple keeps is the one the register holds for it; a tuple that keeps none has none there
+            // a list the tuple keeps is the one the register holds for it, as far as its tuples are still held (the
+            // tuple's list is history: a candidate that left with its relationship stays written there); a tuple
+            // that keeps none has none there
             const named = Object.hasOwn(f.candidates, t.ownPairLabel) ? f.candidates[t.ownPairLabel] : undefined;
-            if (jcs((t.candidates ?? null)) !== jcs((named ?? null)))
-                say(`${t.ownPairLabel}: opened with the candidates ${jcs((t.candidates ?? null))}, the register holds ${jcs((named ?? null))}`);
+            const kept = t.candidates === undefined ? null : t.candidates.filter((c) => f.tuples.includes(c)).sort(cmp);
+            if (jcs(kept) !== jcs((named ?? null)))
+                say(`${t.ownPairLabel}: opened with the candidates ${jcs((t.candidates ?? null))}, of which ${jcs(kept)} are held, the register holds ${jcs((named ?? null))}`);
         }
     }
     const retired = held.flatMap((r) => r.tuples).filter((t) => state.addresses.tombstones.includes(t.rkid)).map((t) => t.ownPairLabel).sort(cmp);

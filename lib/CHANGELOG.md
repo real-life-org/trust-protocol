@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Fixed: a holder of the earlier rule that had let a contact go could not begin to keep the recognition register
+  where a tuple it still holds was opened with the departed one as a candidate: the start wrote that name into
+  the register and the codec refused the state. The register now holds, of what a tuple was opened with, the
+  candidates that are still held; the list at the tuple is history and stays as written. A probe sent once more
+  names only candidates that are held, and a head whose only candidate left sends none.
+- The rule of a departure for the recognition register (trust-protocol#271; R15 of the model, port-experimente
+  `src/lab/wiedererkennung`): `withoutTuples` and `restWithout` (`trust/recognition.ts`), `departed`
+  (`trust/pair-register.ts`) and `withDeparted` (`trust/recognition-wire.ts`). The tuples of whole relationships
+  leave the register with everything that names one of them; what stays is exactly what it was, because a
+  departure is no event of the register (no clock, no key, no reading). `departed` names the documents the pairs
+  that go had handed over. Nothing calls it yet: a holder that keeps the register still refuses `trust.depart`.
+  The eight traces of the model with a departure are read by the rule and by the register
+  (`test/fixtures/recognition`). A union of the facts of two holders carries no departure (`unionFacts`).
 - Internal: the recognition register is tested against the published library (trust-protocol#271, step 4b-3c
   c-3; `test/recognition-versions.test.mjs`, the dev dependency `rltp-0-51`: 0.51.0 as npm serves it). The nine
   scenarios of the earlier rule end the same whether 0.51.0 or this library without the register runs either

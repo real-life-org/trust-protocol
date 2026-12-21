@@ -40,8 +40,25 @@
 // the start carried over from the earlier version's state (`carriedOver`
 // takes the facts; building them is trust/recognition-start.ts).
 import { jcs } from '../core.js';
-import { afterFreshProbe, afterTime, back, canVerify, canWake, groups, heads, hitsOn, noFacts, noRest, outstanding, pairOf, reprobes, sent, travelsOn, tuplesOf, withAcknowledged, withUnited, withUpgrade, woken, } from './recognition.js';
+import { afterFreshProbe, afterTime, back, canVerify, canWake, groups, heads, hitsOn, noFacts, noRest, outstanding, pairOf, reprobes, sent, restWithout, travelsOn, tuplesOf, withAcknowledged, withUnited, withUpgrade, withoutTuples, woken, } from './recognition.js';
 export const noRegister = () => ({ old: false, facts: noFacts(), rest: noRest(), pairs: {} });
+/** R15, a departure: the register without the tuples `left` (the tuples of whole relationships; the holder says
+ *  which), and the documents the pairs that go with them had handed over (`docs`: for the holder to end what is
+ *  still under way). The facts lose them as `withoutTuples` says, every pair with such an end loses its record and
+ *  its rest. No event of the register: the clock is not read, nothing is settled, no kept probe is read again, so
+ *  every record, term, flight and rest of a pair of tuples that stay is exactly what it was. */
+export function departed(s, left) {
+    const facts = withoutTuples(s.facts, left);
+    if (facts === s.facts)
+        return { register: s, docs: [] };
+    const whole = (p) => tuplesOf(p).every((t) => !left.includes(t));
+    const docs = Object.entries(s.pairs).filter(([p]) => !whole(p)).flatMap(([, r]) => r.out.docs);
+    return {
+        register: { ...s, facts, rest: restWithout(s.rest, left), pairs: Object.fromEntries(Object.entries(s.pairs).filter(([p]) => whole(p))) },
+        // (a document carries one pair: none is named twice)
+        docs: docs.sort(),
+    };
+}
 /** The register of a holder coming from the earlier version: its facts as
  *  that version left them (`chained`, `chainHeads`, `gone`, the kept
  *  probes), nothing owed yet. `upgraded` is its first event. A hit that

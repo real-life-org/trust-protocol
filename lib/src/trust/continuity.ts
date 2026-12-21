@@ -733,7 +733,8 @@ async function prepareProbe (ctx: PrepareCtx, label: string): Promise<ProbeIssue
   // 6730, 6740: the own pair anchors of the prior-candidate set, never the fresh tuple's
   const priors: string[] = []
   // (a holder that keeps the recognition register names the candidates of the tuple, by the openings)
-  const named = recognitionOf(st) === null ? t.priorCandidates.map((pc) => pc.ownPairLabel) : candidatesOf(st, t)
+  // of those, the ones still held: a candidate that left with its relationship is history and is named to nobody
+  const named = recognitionOf(st) === null ? t.priorCandidates.map((pc) => pc.ownPairLabel) : candidatesOf(st, t).filter((l) => tupleByLabel(st, l) !== null)
   for (const l of named) if (l !== t.ownPairLabel) priors.push((await ctx.keys.anchorOf(l)).anchor)
   const k = await probeKeyOf(shared, own, t.counterpartAnchor, S)
   const chunks = await buildProbeChunks(k, seq, priors.filter((a) => a !== own), () => ctx.entropy.bytes('pad', 32), S)

@@ -63,7 +63,7 @@ import { MESSAGE_TYPE } from '../message.js';
 import { isKnownDuty } from '../codec.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
 import { checkMapping, hitEntry, issueMapping, keptNames, mapping2FormOk } from '../continuity-mapping.js';
-import { checkInputOf, commit, due, plan } from './pair-register.js';
+import { checkInputOf, commit, departed, due, plan } from './pair-register.js';
 import { candidatesIn, groups, heads, namedBy, outstanding } from './recognition.js';
 import { RECOGNITION_GAP, RECOGNITION_RETENTION, recognitionOf, withRecognition } from './recognition-holder.js';
 import { keysKept } from './recognition-keys.js';
@@ -275,6 +275,20 @@ export function withOpened(state, before, label, when) {
     if (!tuple || JSON.stringify(candidatesOf(state, tuple)) !== JSON.stringify(ruled))
         throw new Error(`recognition: the tuple ${label} was opened with other candidates than the heads the register has`);
     return readOwed(out.state);
+}
+/** R15: the state's register without the tuples `left`, the tuples of whole relationships that leave the holder
+ *  (pair-register.ts `departed`), and their own anchors; `docs`: the documents the pairs that go had handed over.
+ *  The state as it is where it keeps no register or holds none of them. Only the register is written here: the
+ *  relationships, the duties and the outbox are the caller's (the departure itself, trust/entries.ts). */
+export function withDeparted(state, left) {
+    const rec = recognitionOf(state);
+    if (rec === null)
+        return { state: state, docs: [] };
+    const out = departed(rec.register, left);
+    if (out.register === rec.register)
+        return { state: state, docs: [] };
+    const anchors = Object.fromEntries(Object.entries(rec.anchors).filter(([t]) => !left.includes(t)));
+    return { state: withRecognition(state, { register: out.register, anchors }), docs: out.docs };
 }
 /** A kept probe was let go (retainKept): the register forgets what it named, in the same state. */
 export function withForgotten(state, labels, when) {

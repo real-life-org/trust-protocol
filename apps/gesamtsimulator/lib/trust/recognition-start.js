@@ -8,7 +8,9 @@
 //
 // What is read, and from where:
 //   tuples      every tuple of every relationship, by its own pair label
-//   candidates  as the tuple keeps them since codec 9 (`Tuple.candidates`)
+//   candidates  as the tuple keeps them since codec 9 (`Tuple.candidates`),
+//               those that are still held: one that left with its
+//               relationship is history at the tuple and no name here
 //   chained     the earlier version appended a tuple to the head of a
 //               chain: each tuple of a relationship after its first, with
 //               the one before it, and the appended one as the tuple the
@@ -55,7 +57,8 @@ export function carriedFacts(state, names = {}) {
         for (const [i, t] of rel.tuples.entries()) {
             tuples.push(t.ownPairLabel);
             // (the list a tuple keeps; a tuple opened since codec 15 keeps none, and its candidates follow from the
-            // openings the holder lays over the facts)
+            // openings the holder lays over the facts. The tuple's list is history and may name a tuple that has left
+            // since; the register holds the names of tuples held, below)
             if (t.candidates !== undefined)
                 candidates[t.ownPairLabel] = sorted(t.candidates);
             if (state.addresses.tombstones.includes(t.rkid))
@@ -66,6 +69,9 @@ export function carriedFacts(state, names = {}) {
         if (rel.tuples.length > 1)
             chainHeads.push(rel.activeHead);
     }
+    // a candidate that left with its relationship under the earlier rule is no tuple of the register
+    for (const t of Object.keys(candidates))
+        candidates[t] = candidates[t].filter((c) => tuples.includes(c));
     // a pair is written as two labels joined by '+': a label that holds one cannot be told apart in it
     if (tuples.some((t) => t.includes('+')) || new Set(tuples).size !== tuples.length)
         return null;
