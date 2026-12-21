@@ -94,7 +94,7 @@
 // links; so a relationship rotating up to a head another entry's lineage
 // extends opens no merge, while the same relationships arriving the other
 // way round can (test/trust-ported.test.mjs, "the other direction").
-import { recognitionOf } from './recognition-holder.js';
+import { departedFrom } from './recognition-wire.js';
 import { blockedRel, withBlocked, withoutRelationships } from '../message/holder.js';
 import { petnameOf } from '../state.js';
 import { CLASSES, anchorSet, classOnToward, conflicts, entryOf, entryRelationships, feeding, findContact, husksOf, joins, lags, liveRel, newestHeads, newestOf, supersededIn, withLeads, } from './state.js';
@@ -747,8 +747,14 @@ export function depart(state, input, bound) {
     // 2850: a relationship that ceased to lag with the departure gets the classes on for it
     const f = followClasses(state, admitPending(next, bound));
     next = f.state;
+    // a holder that keeps the recognition register (R15): the tuples of the relationships that leave are gone from
+    // it in this commit with everything that names them, and with them every mapping of a pair with such an end that
+    // is still under way (the engine ends those documents)
+    const gone = departedFrom(next, [...leaving].flatMap((id) => (Object.hasOwn(state.relationships, id) ? state.relationships[id].tuples.map((t) => t.ownPairLabel) : [])));
+    next = gone.state;
     return {
         ...(f.duties.length ? { duties: f.duties } : {}),
+        ...(gone.close.length ? { close: gone.close } : {}),
         state: next, events: [{ type: 'contact.departed', contactId: c.id, relationshipIds: relIds.filter((id) => Object.hasOwn(state.relationships, id)).sort(cmp), removed }],
         ...(renames.length ? { renames } : {}),
     };
@@ -789,10 +795,6 @@ export function entryCommands(bound) {
                     throw new TypeError('trust.depart: contactId must be a non-empty string');
                 if (i.relationshipId !== undefined && (typeof i.relationshipId !== 'string' || i.relationshipId === ''))
                     throw new TypeError('trust.depart: relationshipId must be a non-empty string');
-                // a holder that keeps the recognition register has no rule yet for a tuple that leaves it
-                // (trust-protocol#271): the departure is refused, nothing is removed
-                if (recognitionOf(state) !== null)
-                    return { ok: false, code: 'recognition-held' };
                 return depart(state, i, bound);
             },
         },

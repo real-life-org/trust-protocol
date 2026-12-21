@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- A holder that keeps the recognition register lets a relationship depart (trust-protocol#271; R15). `trust.depart`
+  is no longer refused there, and the error `recognition-held` is gone from `ActError`. In the commit of the
+  departure the relationships the act selects leave with their tuples (a contact, an alias, or one relationship
+  by `relationshipId`); the register loses those tuples with everything that names one of them and their own
+  anchors (`departed`); every mapping 0.2 of a pair with such an end that the outbox still has under way is
+  failed by the engine (`Applied.close`, `failed(task-expired)`, a `delivery.status` event). Nothing else of the
+  register moves. A document the transport had already taken may still reach the counterpart, which is told
+  nothing; its acknowledgement and its own mapping find no pair here and unite nothing. The rules of the commit
+  bind this to the act: only `trust.depart` takes a tuple from the register, the register after it is the one
+  before without the tuples of the relationships that left, and the act ends only the documents of the pairs
+  that went.
 - Fixed: a holder of the earlier rule that had let a contact go could not begin to keep the recognition register
   where a tuple it still holds was opened with the departed one as a candidate: the start wrote that name into
   the register and the codec refused the state. The register now holds, of what a tuple was opened with, the
