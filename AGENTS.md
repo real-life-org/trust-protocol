@@ -187,8 +187,9 @@ cd simulator && npm test && for t in rltp-crypto-test clock-test introduce-test 
 In `simulator/`, `npm test` covers only `simulator/test/*.test.mjs`; the
 eight standalone `*-test.mjs` scripts in the loop are the rest of its suite.
 
-The library's test script runs every `lib/test/*.test.mjs`: a new test file
-needs no entry anywhere. A test file must not depend on another having run.
+The library's test script (`lib/test/run.mjs`) runs every
+`lib/test/*.test.mjs`: a new test file needs no entry anywhere. It lists the
+files itself, so the run does not depend on a shell expanding a pattern. A test file must not depend on another having run.
 
 The frozen copies of the library (`simulator/lib/` and
 `apps/gesamtsimulator/lib/`) are refreshed when a library version is
