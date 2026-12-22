@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://real-life.org/trust-protocol/lib/holder-state-v16.schema.json",
   "title": "HolderState, codec 16",
-  "description": "NON-NORMATIVE. The stored state of an @real-life/trust-protocol holder at codec 16 (lib/src/codec.ts): the library's storage format, not a protocol artifact. lib/src/holder-state-v16.ts is generated from it (scripts/build-holder-state-types.mjs). Not expressible here and checked by the codec alone: a record's id equals its key (contacts, relationships, groups, duties, rotations, prompts, acts, roster, invitations, records, introductions, offers, challenges, the inbox), an envelope's rkid equals its recipient's keyAgreement, and a set of strings (joining.surfaced, joining.declined, messages.blocked, messages.ready, a tuple's candidates, a kept probe's blinded values) is sorted, a tuple's candidates do not name its own ownPairLabel, and an adopted outbox item has one of four histories (submitted; then delivered; or given up by the holder, failed with expired-by-adapter-policy or task-expired; then delivered late), and no act names it among the documents it issued; a contact's petname is as petnameOf keeps it (NFC, trimmed, no C0, C1 or bidi control characters); and of the recognition register (codec 12; from codec 16 on the register and anchors of the phase active) everything that refers from one field to another: a pair label is well-formed and no name a plain object inherits, every set is sorted, candidates names tuples of facts.tuples (from codec 15 on only a tuple opened before that codec has a list there; before it, candidates has exactly the keys of facts.tuples) and anchors names tuples of it (a tuple may have no anchor yet), candidates and the names of a kept probe name other held tuples, probes, gone and chainHeads name held tuples, a pair names two different held tuples in canonical order (pairOf), chained[p] and owed[p] name ends of p, the keys of pairs are those of facts.owed, united and acknowledged are among them, a start carried over (old) takes nothing on, unites, acknowledges and rests nothing and keeps no record; rest names only pairs with an open record, dormant and lapsed are apart, an awake pair rests and was woken, wakeAt only on a pair that rests and is not awake and never on a closed record, sign (codec 14: the time the document of the last sign of life says it was issued) only on a pair that was woken, a document is listed once in the whole register, flight is one of its own docs, tried is null exactly when docs is empty, answered null exactly when held is, held present exactly when the pair is united. Of the own devices' stock (own), the codec alone checks that a record kept under an own: key is a record of the profile in its canonical form, of a version this library reads (x-own-log/0.1 or 0.2), and of the version its v names, that what is kept under a raw: key is unchecked: canonical JSON within the bound of a record (OWN_RECORD_BOUND) that names a version of the profile other than 0.1, the version its v names, whether or not this library reads that version (a piece of a version it reads is read by the next own.take, not by the codec), and that legacy is sorted, names no digest twice and names every adopted outbox item. That a record's key is its id or the digest of its text, that an envelope's key is its hash, and the stock's limits (OWN_LIMITS) are kept by the act that fills it (own.take), and the limits of the acknowledgements (ACK_LIMITS) by the receive that keeps one, not by the codec; that an acknowledgement is kept under what it was judged on the codec checks. A stored acknowledgement counts as sent exactly when it names why (sentBy), and only an unsent one may be held by the adapter (held); the schema states both, and that a due answer (answerDue) comes with its number (answers). The holder's openings (codec 15): what they say against the relationships (every tuple held has an entry, the tuples that lead are those with an open stretch, the bounds do not fall and lie within the count) the invariants hold, not the codec.",
+  "description": "NON-NORMATIVE. The stored state of an @real-life/trust-protocol holder at codec 16 (lib/src/codec.ts): the library's storage format, not a protocol artifact. lib/src/holder-state-v16.ts is generated from it (scripts/build-holder-state-types.mjs). Not expressible here and checked by the codec alone: a record's id equals its key (contacts, relationships, groups, duties, rotations, prompts, acts, roster, invitations, records, introductions, offers, challenges, the inbox), an envelope's rkid equals its recipient's keyAgreement, and a set of strings (joining.surfaced, joining.declined, messages.blocked, messages.ready, a tuple's candidates, a kept probe's blinded values) is sorted, a tuple's candidates do not name its own ownPairLabel, and an adopted outbox item has one of four histories (submitted; then delivered; or given up by the holder, failed with expired-by-adapter-policy or task-expired; then delivered late), and no act names it among the documents it issued; a contact's petname is as petnameOf keeps it (NFC, trimmed, no C0, C1 or bidi control characters); and of the recognition register (codec 12; from codec 16 on the register and anchors of the phase active) everything that refers from one field to another: a pair label is well-formed and no name a plain object inherits, every set is sorted, candidates names tuples of facts.tuples (from codec 15 on only a tuple opened before that codec has a list there; before it, candidates has exactly the keys of facts.tuples) and anchors names tuples of it (a tuple may have no anchor yet), candidates and the names of a kept probe name other held tuples, probes, gone and chainHeads name held tuples, a pair names two different held tuples in canonical order (pairOf), chained[p] and owed[p] name ends of p, the keys of pairs are those of facts.owed, united and acknowledged are among them, a start carried over (old) takes nothing on, unites, acknowledges and rests nothing and keeps no record; rest names only pairs with an open record, dormant and lapsed are apart, an awake pair rests and was woken, wakeAt only on a pair that rests and is not awake and never on a closed record, sign (codec 14: the time the document of the last sign of life says it was issued) only on a pair that was woken, a document is listed once in the whole register, flight is one of its own docs, tried is null exactly when docs is empty, answered null exactly when held is, held present exactly when the pair is united. Of the own devices' stock (own), the codec alone checks that a record kept under an own: key is a record of the profile in its canonical form, of a version this library reads (x-own-log/0.1 or 0.2), and of the version its v names, that what is kept under a raw: key is unchecked: canonical JSON within the bound of a record (OWN_RECORD_BOUND) that names a version of the profile other than 0.1, the version its v names, whether or not this library reads that version (a piece of a version it reads is read by the next own.take, not by the codec), and that legacy is sorted, names no digest twice and names every adopted outbox item. That a record's key is its id or the digest of its text, that an envelope's key is its hash, and the stock's limits (OWN_LIMITS) are kept by the act that fills it (own.take), and the limits of the acknowledgements (ACK_LIMITS) by the receive that keeps one, not by the codec; that an acknowledgement is kept under what it was judged on the codec checks. A stored acknowledgement counts as sent exactly when it names why (sentBy), and only an unsent one may be held by the adapter (held); the schema states both, and that the answers due (due, codec 16) come with the number granted (answers); that their numbers ascend, none above answers, and that no two are for the same line (two without one count as the same), the codec alone checks. The holder's openings (codec 15): what they say against the relationships (every tuple held has an entry, the tuples that lead are those with an open stretch, the bounds do not fall and lie within the count) the invariants hold, not the codec.",
   "type": "object",
   "properties": {
     "codec": {
@@ -2281,13 +2281,36 @@
             "carrier-refused-retriable"
           ]
         },
+        "via": {
+          "description": "the line the document arrived on, where the app named one: the ack and its retries go back there (codec 16; written by nothing yet)",
+          "$ref": "#/$defs/Via"
+        },
         "answers": {
           "type": "integer",
           "minimum": 1,
           "maximum": 9007199254740991
         },
-        "answerDue": {
-          "const": true
+        "due": {
+          "description": "the duplicates' answers that are due (Delivery RLTP-DEL-6330), each under its own number and, where the duplicate's arrival named one, for its own line; replaces answerDue (codec 16)",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "n": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "via": {
+                "$ref": "#/$defs/Via"
+              }
+            },
+            "required": [
+              "n"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
@@ -2324,10 +2347,31 @@
         }
       },
       "dependentRequired": {
-        "answerDue": [
+        "due": [
           "answers"
         ]
       },
+      "additionalProperties": false
+    },
+    "Via": {
+      "description": "a line a document arrived on, as the app names it at reception (the origin of the binding and its carrier nonce at that time): kept with what is owed for the document, never put on the wire (state.ts Via)",
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "domain",
+        "nonce"
+      ],
       "additionalProperties": false
     },
     "ReissueMappingDuty": {

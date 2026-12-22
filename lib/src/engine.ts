@@ -125,7 +125,7 @@
 //     when, start) is the same check with the deposit's start inside the
 //     queue: nothing of this engine runs between the check and the start.
 //     A duplicate makes an answer due, stored with the ack (answers,
-//     answerDue: kept across a lock): a `resend` entry numbered by it,
+//     due: kept across a lock): a `resend` entry numbered by it,
 //     beside the ack's retries and independent of their state, deadline the
 //     effect's retention; the begun hand-over ends it (a commit): it is one
 //     hand-over with no retries (Delivery 6330), so a deposit the wire
@@ -2029,8 +2029,8 @@ class HolderEngine implements Engine {
         const eff = Object.keys(state.effects).find((d) => state.effects[d].ack?.digest === input.digest)
         if (eff === undefined) return { state: state as HolderState }
         const a = state.effects[eff].ack!
-        if (a.answerDue !== true || a.answers !== input.n) return { state: state as HolderState }
-        const { answerDue: _d, ...rest } = a
+        if (a.due === undefined || a.answers !== input.n) return { state: state as HolderState }
+        const { due: _d, ...rest } = a
         return { state: { ...state, effects: { ...state.effects, [eff]: { ...state.effects[eff], ack: rest } } } }
       },
     }
@@ -2160,8 +2160,8 @@ class HolderEngine implements Engine {
             // own, kept across a lock until it begins; while one is due, a
             // further duplicate is answered by it (the same bytes)
             const a = state.effects[plan.digest].ack
-            const next: HolderState = a && a.answerDue === undefined
-              ? { ...state, effects: { ...state.effects, [plan.digest]: { ...state.effects[plan.digest], ack: { ...a, answers: (a.answers ?? 0) + 1, answerDue: true } } } }
+            const next: HolderState = a && a.due === undefined
+              ? { ...state, effects: { ...state.effects, [plan.digest]: { ...state.effects[plan.digest], ack: { ...a, answers: (a.answers ?? 0) + 1, due: [{ n: (a.answers ?? 0) + 1 }] } } } }
               : state as HolderState
             return { state: next, release: a ? [ackOutbound(a, a.attempt + 1)] : [], detail: { disposition: 'duplicate-known', digest: plan.digest } }
           }
@@ -2651,7 +2651,7 @@ function transportEntryOf (state: Readonly<HolderState>, kind: 'document' | 'ack
   if (resend !== undefined) {
     // a duplicate's answer: its own hand-over, apart from the retries and
     // whatever state they are in, while due and the effect keeps the ack (6335)
-    if (a.answerDue !== true || a.answers !== resend || when >= state.effects[d].expiresAt) return null
+    if (a.due === undefined || a.answers !== resend || when >= state.effects[d].expiresAt) return null
     return structuredClone({
       digest, kind, envelope: a.envelope, type: ACK_TYPE, threadId: a.threadId, recipient: a.recipient, attempt: a.attempt, since: a.at,
       notAfter: state.effects[d].expiresAt, resend,
@@ -2698,7 +2698,7 @@ function transportEntries (state: Readonly<HolderState>, when: Millis, horizonMs
   // the duplicates' answers due, each its own entry beside the retries
   for (const d of Object.keys(state.effects).sort()) {
     const a = state.effects[d].ack
-    if (a === null || a.answerDue !== true) continue
+    if (a === null || a.due === undefined) continue
     const e = transportEntryOf(state, 'ack', a.digest, when, horizonMs, a.answers, acks)
     if (e) out.push(e)
   }

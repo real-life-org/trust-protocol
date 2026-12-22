@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Codec 16 (unreleased, changed in place): `StoredAck.due` replaces `answerDue`. The duplicates' answers that are
+  due are a list, each entry under its number (`n`, ascending, at most `answers`) and, where the duplicate's arrival
+  named one, for its own line (`via`); never empty, no two entries for the same line. `StoredAck.via` (new, of the
+  form `Via { domain, nonce }`) names the line the document arrived on; nothing writes it yet. `MIGRATIONS[15]` turns
+  an ack's `answerDue` (with `answers: k`) into `due: [{ n: k }]`; codecs up to 15 keep `answerDue`. The engine
+  keeps one answer due at most, as before. Nothing behaves differently.
 - A holder whose start is pending settles and starts before every resume (trust-protocol#271, step 4c). Two steps,
   each in a commit of its own, before the outbox, the duties and the sweeps run and before anything is handed
   over (`recognitionOpening` in `trust/recognition-begin.ts`): `recognition.settle` ends what the earlier rule's

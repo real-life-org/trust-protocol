@@ -1127,9 +1127,14 @@ the state as opaque JSON and gives it back; the library decodes it
   required, carrying its phase (`phaseOf`, `trust/recognition-holder.ts`):
   `off`, the holder runs the earlier rule; `pending`, the start is pending
   (the earlier rule has ended; only the testing command `recognition.pend` writes it); `active`, with
-  the register and the own anchors. Codec 15 is read through a migration
-  that sets the version and writes `off` for a state without the register
-  and `active` for one with it.
+  the register and the own anchors. A stored acknowledgement keeps the
+  duplicates' answers that are due as a list (`StoredAck.due`, each under
+  its number and, where the duplicate's arrival named one, for its own
+  line) and may name the line its document arrived on (`StoredAck.via`,
+  written by nothing yet). Codec 15 is read through a migration that sets
+  the version, writes `off` for a state without the register and `active`
+  for one with it, and turns an acknowledgement's `answerDue` into
+  `due: [{ n: answers }]`.
 - **Codec 15**: codec 14, and the
   holder's openings (`openings`, `trust/openings.ts`): which tuples led
   its relationships, counted in openings. A tuple opened from codec 15 on
