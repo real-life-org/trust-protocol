@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+- A holder whose start is pending settles and starts before every resume (trust-protocol#271, step 4c). Two steps,
+  each in a commit of its own, before the outbox, the duties and the sweeps run and before anything is handed
+  over (`recognitionOpening` in `trust/recognition-begin.ts`): `recognition.settle` ends what the earlier rule's
+  mapping left on such a state (its duties leave, its documents under way end as `failed(task-expired)`), with
+  no key, so that no document of that rule is handed over once it has ended, also on a state that was written
+  pending with that work still standing; `recognition.start` makes the whole start or nothing. Where the start
+  cannot be made (a port fails, a key does not answer for a kept probe or for a mapping to issue, the stock
+  cannot be carried over, a duty of another library stands where the start needs one) the resume succeeds, what
+  is due goes out, the phase stays `pending`, and the next resume tries again on the state it finds; where
+  waiting may help, the result's `nextDueAt` names a time (`START_RETRY_MS`, `START_UNREAD_MS`). A key store
+  that never answers is given `START_WAIT_MS` (ten seconds of wall time) and the resume goes on without the
+  start. A holder is `active` only with the complete register. `prepareStart` and `applyStart` throw
+  `StartBlocked` for what leaves a start pending, `issuedFor` throws `KeyMissing` where a key of a pair is not
+  there; a port that fails reaches the step as the engine's `InfraError`; anything else is a fault and fails
+  the resume. No holder of an app is pending yet (`recognition.pend` is a testing command).
+- `HolderModule.withholds`: a document of the outbox a module withholds on a state. The transport view does not
+  offer it and no permission to hand it over holds, also one given before, whatever engine reads the state.
+  The continuity module withholds a mapping 0.1 once the earlier rule has ended.
+- `HolderModule.opening`: what a module settles before a resume, by name. The engine runs each step, in the
+  order registered, as a commit of its own (an act under that name, not human, no input) before every resume;
+  its events come first in the resume's result and the earliest time it names is the result's where the resume
+  names none earlier. A step that changes nothing commits nothing. A step that throws fails the resume. A step
+  writes no act into the journal and hands nothing over: the engine refuses that before anything is written. A
+  step under the name of a command or a gated act, whichever is registered first, or a human one, is refused
+  at registration.
+- The rules of the commit let a duty of the earlier rule's mapping leave, and a document of it under way end,
+  in the commit that ends that rule (as before) and in the two opening steps on a state whose start is pending,
+  and by no other act.
 - `pendingTransport` finds the effect of each acknowledgement's digest through a lookup built once per call,
   not by a scan of all effects per acknowledgement (acknowledgements times effects): at 3000 unsent
   acknowledgements about 50 ms a call instead of about 1.7 s. The entries, their order and the types are
