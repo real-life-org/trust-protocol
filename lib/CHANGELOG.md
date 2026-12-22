@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Cutting a row text into fragments or chunks (`cutByBytes` in `rows-format.ts`, internal) no longer counts the
+  bytes of a text that cannot reach the limit: a text of at most a third of the limit in UTF-16 units is one
+  piece. Every text is cut as before. Joining a stock of rows re-cuts every row text to check its fragments;
+  measured in Node (`measure-open-logical.mjs`, twice in alternation), an opening at 300 contacts takes 346 and
+  367 ms instead of 382 and 417 ms.
 - `fieldReport(state)`: a report on a holder's state with no contents, for a person to copy out of the app when
   something is wrong (trust-protocol#271). Fixed names and numbers only: the library's version (`LIBRARY_VERSION`,
   new), the state format the library writes and the one the state names, the phase of recognition, counts
