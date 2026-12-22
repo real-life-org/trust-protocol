@@ -134,7 +134,8 @@ import { MESSAGE_COMMANDS, messageModule } from './message/holder.js'
 import { boundPieces, ownModule, ownSentView, OWN_COMMANDS, type OwnSentView } from './own/holder.js'
 import type { Json } from './core.js'
 import { b64uOf } from './core.js'
-import { contactView, contactsView, deliveryStatusView, groupsView, inboxView, pendingJoinsView, profileView, promptsView } from './views.js'
+import { contactView, contactsView, deliveryIndex, deliveryStatusView, groupsView, inboxView, pendingJoinsView, profileView, promptsView } from './views.js'
+import type { DeliveryIndex } from './views.js'
 import type { ContactView, DeliveryStatusView, GroupView, InboxMessageView, PendingJoinView, ProfileView, PromptView } from './views.js'
 
 /** All views over one committed state, read from the store once (`Holder.views()`).
@@ -163,6 +164,19 @@ export interface HolderViews {
   ownSent (): OwnSentView
 }
 
+/** deliveryIndex of a committed state, built on the first deliveryStatus asked of it and kept while the state
+ *  is: the engine hands out the same deep-frozen state until the next commit, which makes a new one, so the
+ *  index never outlives the state it was built from and is never stale. A views object and the holder's own
+ *  deliveryStatus on one commit share it (an app asks once per open message). */
+const deliveryIndexKept = new WeakMap<object, DeliveryIndex>()
+const deliveryIndexOf = (state: Readonly<HolderState>): DeliveryIndex => {
+  // the state's own freeze only: Object.isFrozen of a map of thousands of entries reads every one
+  if (!Object.isFrozen(state)) return deliveryIndex(state)
+  let ix = deliveryIndexKept.get(state)
+  if (!ix) deliveryIndexKept.set(state, (ix = deliveryIndex(state)))
+  return ix
+}
+
 /** The views over `state`, each evaluated when called. */
 function viewsAt (state: Readonly<HolderState>, subtle: SubtleCrypto): HolderViews {
   return Object.freeze({
@@ -179,7 +193,7 @@ function viewsAt (state: Readonly<HolderState>, subtle: SubtleCrypto): HolderVie
     profile: () => freezeDeep(profileView(state)),
     prompts: () => freezeDeep(promptsView(state)),
     inbox: () => freezeDeep(inboxView(state)),
-    deliveryStatus: (x: string) => freezeDeep(deliveryStatusView(state, x)),
+    deliveryStatus: (x: string) => freezeDeep(deliveryStatusView(state, x, deliveryIndexOf(state))),
     logins: () => freezeDeep(loginsView(state)),
     ownSent: () => freezeDeep(ownSentView(state)),
   })
@@ -569,7 +583,7 @@ async function holderOver (engineOf: (modules: HolderModule[], o: EngineOptions)
     profile: async () => profileView(await read()),
     prompts: async () => promptsView(await read()),
     inbox: async () => inboxView(await read()),
-    deliveryStatus: async (x: string) => deliveryStatusView(await read(), x),
+    deliveryStatus: async (x: string) => { const s = await read(); return deliveryStatusView(s, x, deliveryIndexOf(s)) },
     replay: (actId: string, when: Millis) => engine.replay(actId, when),
     pendingTransport: (when: Millis) => engine.pendingTransport(when),
     mayHandOver: (entry: TransportEntry, when: Millis) => engine.mayHandOver(entry, when),
