@@ -76,12 +76,12 @@ export async function prepareStart (ctx: PrepareCtx): Promise<StartPrep | null> 
   for (const k of keptToName(st as HolderState)) {
     const at = held.find((x) => x.tuple.ownPairLabel === k.tuple)!
     const shared = await pairShared(ctx, at.tuple)
-    if (!shared) throw new Error(`recognition: the probe kept on ${k.tuple} cannot be read, the key of the tuple does not answer`)
+    if (!shared) throw new StartBlocked(`recognition: the probe kept on ${k.tuple} cannot be read, the key of the tuple does not answer`, ctx.when + START_UNREAD_MS)
     const others = held.filter((x) => x.tuple.ownPairLabel !== k.tuple).map((x) => ({ id: x.tuple.ownPairLabel, counterpart: x.tuple.counterpartAnchor }))
     names[k.tuple] = await keptNames(shared, { own: anchors[k.tuple]!, counterpart: k.counterpartAnchor }, others, k.blinded, ctx.crypto.subtle)
   }
   const reg = carriedRegister(st as HolderState, names)
-  if (reg === null) throw new Error('recognition: the state of the earlier rule cannot be carried over (a pair label holds a +, or two tuples share one)')
+  if (reg === null) throw new StartBlocked('recognition: the state of the earlier rule cannot be carried over (a pair label holds a +, or two tuples share one)', null)
   const wants = plan(reg, { kind: 'upgraded' }, ctx.when, termsFor(st, anchors))
   return { anchors, names, issued: await issuedFor(ctx, st, anchors, wants, ctx.when) }
 }
@@ -96,6 +96,70 @@ const mappingsUnderWay = (state: Readonly<HolderState>): string[] => Object.keys
   const it = state.outbox[d]!
   return it.type === MAPPING_1 && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed'
 })
+
+/** The start cannot be made on this state now. `again` says when to come back for it: a time, where what is in
+ *  the way may pass (a key that does not answer), or null where only another state changes it (a stock that
+ *  cannot be carried over, a duty of another library where the start needs one). The holder waits meanwhile
+ *  (`phaseOf`). */
+export class StartBlocked extends Error {
+  readonly again: Millis | null
+  constructor (message: string, again: Millis | null) { super(message); this.name = 'StartBlocked'; this.again = again }
+}
+/** How long a holder waits before it tries the start again by itself: after a port failed, and after a key did
+ *  not answer for a probe it keeps. Every resume tries anyway; these only name a time to come back at. */
+export const START_RETRY_MS: Millis = 10 * 60_000
+export const START_UNREAD_MS: Millis = 86_400_000
+
+/** What is left of the earlier rule's mapping on a state where that rule has ended: its duties leave and its
+ *  documents under way end (`close`). Nothing where the rule still runs, and nothing where nothing is left. */
+function settled (state: Readonly<HolderState>): Applied {
+  if (phaseOf(state) === 'off') return { state: state as HolderState }
+  const duties = withoutMappingDuties(state), close = mappingsUnderWay(state)
+  const left = Object.keys(duties).length !== Object.keys(state.duties).length
+  return { state: left ? { ...state, duties } : state as HolderState, ...(close.length ? { close } : {}) }
+}
+
+/** What a holder settles before every resume (engine `HolderModule.opening`), each in a commit of its own:
+ *
+ *  `recognition.settle`: on a state whose start is pending, what the earlier rule's mapping left is ended (a
+ *  state a migration wrote holds it still). No key is asked: it cannot fail, and it runs before the outbox
+ *  tries anything again, so no document of the earlier rule is handed over once that rule has ended.
+ *
+ *  `recognition.start`: on a state whose start is pending, the whole start, or nothing. Where it cannot be made
+ *  (a port fails, a key does not answer for a kept probe or for a mapping to issue, the stock cannot be carried
+ *  over, a duty of another library stands where the start needs one) the state stays as it is, the phase
+ *  `pending`, and the resume goes on: the start holds nothing else up. The next resume tries again on the state
+ *  it finds; where waiting may help the step names a time. */
+export const recognitionOpening = {
+  'recognition.settle': {
+    human: false,
+    apply: (state: Readonly<HolderState>): Applied => (phaseOf(state) === 'pending' ? settled(state) : { state: state as HolderState }),
+  },
+  'recognition.start': {
+    human: false,
+    async prepare (ctx: PrepareCtx): Promise<StartTry> {
+      if (phaseOf(ctx.snapshot) !== 'pending') return { kind: 'none' }
+      try {
+        return { kind: 'ready', prep: await prepareStart(ctx) }
+      } catch (e) {
+        // (a port that fails, a key that does not answer: whatever the preparation met, the resume goes on)
+        return { kind: 'later', again: e instanceof StartBlocked ? e.again : ctx.when + START_RETRY_MS }
+      }
+    },
+    apply (state: Readonly<HolderState>, prepared: { value: StartTry }, _input: undefined, when: Millis): Applied {
+      const p = prepared.value
+      if (phaseOf(state) !== 'pending' || p.kind === 'none') return { state: state as HolderState }
+      if (p.kind === 'later') return { state: state as HolderState, ...(p.again !== null ? { nextDueAt: Math.max(p.again, when + 1) } : {}) }
+      try {
+        return applyStart(state, p.prep, when)
+      } catch (e) {
+        if (e instanceof StartBlocked) return { state: state as HolderState, ...(e.again !== null ? { nextDueAt: Math.max(e.again, when + 1) } : {}) }
+        throw e
+      }
+    },
+  },
+} as const
+type StartTry = { kind: 'none' } | { kind: 'ready', prep: StartPrep | null } | { kind: 'later', again: Millis | null }
 
 /** The earlier rule ends and the start is pending: the phase is `pending`, the duties of a mapping 0.1 leave, and
  *  the documents of one that are under way are ended (`close`). No key is needed and nothing is read: this is
@@ -128,14 +192,14 @@ export function applyStart (state: Readonly<HolderState>, prep: StartPrep | null
     const at = held.find((x) => x.tuple.ownPairLabel === h)!
     const from: Dec = (BigInt(at.tuple.probeOut.seq) + 1n).toString()
     const id = `continuity:probe:${h}`
-    if (Object.hasOwn(duties, id) && !isKnownDuty(duties[id]!)) throw new Error(`recognition: the start cannot begin, a duty of a version this library does not know stands where the probe of ${h} is to go out once more (${id})`)
+    if (Object.hasOwn(duties, id) && !isKnownDuty(duties[id]!)) throw new StartBlocked(`recognition: the start cannot begin, a duty of a version this library does not know stands where the probe of ${h} is to go out once more (${id})`, null)
     duties[id] = { kind: 'continuity', v: 1, id, relId: at.rel.id, tuple: h, step: 'probe', from, dueAt: when + Math.floor(i / REPROBES_AN_HOUR) * HOUR } satisfies ContinuityDuty
   }
   // 4
   const next = withDuty(withRecognition({ ...state, duties }, { register: out.register, anchors: prep.anchors }), when)
   // the earlier rule's machine is not ended where what replaces it could not run: the register has a mapping to
   // hand over, and under the id of the duty that does it stands one this library does not know
-  if (nextHandOver(next, when) !== null && !(next.duties[RECOGNITION_DUTY]?.kind === RECOGNITION_DUTY && next.duties[RECOGNITION_DUTY].v === 1)) throw new Error('recognition: the start cannot begin, a duty this library does not know stands where the duty that hands the mappings over is to stand')
+  if (nextHandOver(next, when) !== null && !(next.duties[RECOGNITION_DUTY]?.kind === RECOGNITION_DUTY && next.duties[RECOGNITION_DUTY].v === 1)) throw new StartBlocked('recognition: the start cannot begin, a duty this library does not know stands where the duty that hands the mappings over is to stand', null)
   // (nothing moves by the start: the relationships and contacts are the objects they were, and the register a
   // state starts with groups the tuples as its relationships hold them, each chain under its active head; the
   // rules of the commit hold both, invariants.ts)

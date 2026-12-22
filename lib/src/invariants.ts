@@ -919,8 +919,8 @@ export function dutyDrops (before: Readonly<HolderState>, after: Readonly<Holder
   if (d.kind === 'merge') return false
   if (relGone) return true                                                      // (b) departed, moved
   if (d.kind === 'continuity') {
-    // (g) the duty of a mapping 0.1, in the commit that ends the earlier rule
-    if ((d as { step: string }).step === 'mapping' && ends(before, after)) return true
+    // (g) the duty of a mapping 0.1, in the commit that ends the earlier rule or any after it
+    if ((d as { step: string }).step === 'mapping' && phaseOf(after) !== 'off') return true
     // (e) on receive, by the end of its own step only
     if (op.kind !== 'receive') return false
     const label = (d as { tuple: string }).tuple
@@ -1259,7 +1259,7 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     if (op.kind === 'act' && triasOf(was) !== 'failed' && triasOf(it) === 'failed') {
       const last = it.history[it.history.length - 1] as { status: string, reason?: string }
       const kept = jcs(it.envelope as never) === jcs(was.envelope as never) && it.history.length === was.history.length + 1 && jcs(it.history.slice(0, -1) as never) === jcs(was.history as never)
-      const start = ends(before, after) && it.type === CONTINUITY_MAPPING_TYPE
+      const start = phaseOf(after) !== 'off' && it.type === CONTINUITY_MAPPING_TYPE
       // or where a relationship departs at a holder with the register: a mapping 0.2 of a pair with an end that left
       const left = op.command === 'trust.depart' && storedRecognitionOf(before) !== null && it.type === CONTINUITY_MAPPING_2_TYPE && departed(storedRecognitionOf(before)!.register, departedLabels(before, after)).docs.includes(digest)
       if (!((start || left) && last.reason === 'task-expired' && kept && it.nextAttemptAt === undefined)) v.push({ invariant: 'outbox', detail: `${digest}: failed by the act ${op.command} without a rule` })

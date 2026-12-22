@@ -546,6 +546,13 @@ export interface HolderModule {
   duties?: Record<string, DutyHandler>
   /** reconciliation sweeps, run by resume after the duties, by name */
   sweeps?: Record<string, SweepHandler>
+  /** what the module settles before a resume, by name: the engine runs each, in the order registered, as a
+   *  commit of its own (an act under that name, not human, with no input) before the outbox, the duties and the
+   *  sweeps of every resume, and before anything is handed over. A step answers: a port that fails is its own to
+   *  catch and to come back for (`nextDueAt`); one that throws fails the resume, as any preparation does. What it
+   *  ends, announces or names as due is part of the resume's result. A step that returns the state it was given
+   *  and nothing else commits nothing */
+  opening?: Record<string, CommandDef<undefined>>
   /** ack handlers by the full task type URI of the acknowledged document;
    *  at most one per type across all modules */
   acks?: Record<string, AckHandler>
@@ -1013,6 +1020,9 @@ interface GateRun {
 interface Halt { halt: true, detail: unknown }
 interface InternalDef {
   human: boolean
+  /** a step that changes nothing commits nothing, whatever the time (an opening step: the resume that follows
+   *  raises lastWhen) */
+  still?: true
   prepare?: (ctx: PrepareCtx, input: any) => Promise<unknown>
   apply: (state: Readonly<HolderState>, prepared: Prepared<any>, input: any, when: Millis) => InternalApplied | Refusal | Halt
 }
@@ -1060,6 +1070,7 @@ class HolderEngine implements Engine {
   readonly #tasks: ReadonlyMap<string, TaskHandler>
   readonly #duties: ReadonlyMap<string, DutyHandler>
   readonly #sweeps: ReadonlyMap<string, SweepHandler>
+  readonly #openings: ReadonlyArray<readonly [string, InternalDef]>
   readonly #acks: ReadonlyMap<string, AckHandler>
   readonly #failures: ReadonlyMap<string, FailureHandler>
   readonly #ownRetries: ReadonlySet<string>
@@ -1171,6 +1182,7 @@ class HolderEngine implements Engine {
     const tasks = new Map<string, TaskHandler>()
     const duties = new Map<string, DutyHandler>()
     const sweeps = new Map<string, SweepHandler>()
+    const openings: Array<[string, InternalDef]> = []
     const acks = new Map<string, AckHandler>()
     const failures = new Map<string, FailureHandler>()
     const ownRetries = new Set<string>()
@@ -1212,6 +1224,11 @@ class HolderEngine implements Engine {
         if (!Number.isSafeInteger(h.v) || h.v < 1) throw new TypeError(`duty ${kind} (module ${m.name}) needs its version v, a positive integer`)
         if (h.awaitHolds !== undefined && typeof h.awaitHolds !== 'function') throw new TypeError(`duty ${kind} (module ${m.name}): awaitHolds must be a function`)
         duties.set(kind, Object.freeze({ ...h }))
+      }
+      for (const [name, h] of Object.entries(m.opening ?? {})) {
+        if (openings.some(([n]) => n === name) || commands.has(name) || (BUILTIN as readonly string[]).includes(name)) throw new Error(`duplicate opening step ${name} (module ${m.name})`)
+        if (typeof h?.apply !== 'function' || h.human !== false) throw new TypeError(`opening step ${name} (module ${m.name}) needs apply and is not human`)
+        openings.push([name, Object.freeze({ ...h, still: true }) as InternalDef])
       }
       for (const [name, h] of Object.entries(m.sweeps ?? {})) {
         if (sweeps.has(name)) throw new Error(`duplicate sweep ${name} (module ${m.name})`)
@@ -1277,6 +1294,7 @@ class HolderEngine implements Engine {
     this.#tasks = tasks
     this.#duties = duties
     this.#sweeps = sweeps
+    this.#openings = openings
     this.#acks = acks
     this.#failures = failures
     this.#ownRetries = ownRetries
@@ -1507,7 +1525,7 @@ class HolderEngine implements Engine {
       // (on the state with the documents closed: each has its retention deadline from this commit on)
       const wake = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, Object.keys(closed).length ? { ...r.state, outbox: { ...r.state.outbox, ...closed } } : r.state, newDuties, at))
       const extra = { ...(wake !== undefined ? { nextDueAt: wake } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) }
-      if (!def.human && r.state === state && !r.renames?.length && at === state.lastWhen && !drafts.length && !eventDrafts.length && !newDuties.length && !emit.length) {
+      if (!def.human && r.state === state && !r.renames?.length && (at === state.lastWhen || def.still === true) && !drafts.length && !eventDrafts.length && !newDuties.length && !emit.length) {
         return { ok: true, outbound: [...release], events: [], ...extra }
       }
       const seq = inc(state.commitSeq)
@@ -2389,10 +2407,21 @@ class HolderEngine implements Engine {
     // earlier commit included — leaves nothing to go out until one completes
     return this.#enqueue(async () => {
       this.#resumed = false
+      // what the modules settle first (HolderModule.opening), each in its own commit
+      const before: HolderEvent[] = []
+      let due: Millis | undefined
+      for (const [name, def] of this.#openings) {
+        const o = await this.#run(def, { kind: 'act', command: name }, undefined, when)
+        if (isHalt(o) || !o.ok) throw new Error(`engine: the opening step ${name} does not refuse`)
+        if (o.outbound.length) throw new Error(`engine: the opening step ${name} hands nothing over`)
+        before.push(...o.events)
+        if (o.nextDueAt !== undefined) due = due === undefined ? o.nextDueAt : Math.min(due, o.nextDueAt)
+      }
       const r = await this.#run(this.#builtins.resume, { kind: 'resume' }, null, when)
       if (isHalt(r) || !r.ok) throw new Error('engine: resume does not refuse')
       this.#resumed = true
-      return { outbound: r.outbound, events: r.events, ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}) }
+      const nextDueAt = r.nextDueAt === undefined ? due : due === undefined ? r.nextDueAt : Math.min(r.nextDueAt, due)
+      return { outbound: r.outbound, events: before.length ? freezeDeep([...before, ...r.events]) : r.events, ...(nextDueAt !== undefined ? { nextDueAt } : {}) }
     }).catch((e) => { this.#resumed = false; throw e })
   }
 
