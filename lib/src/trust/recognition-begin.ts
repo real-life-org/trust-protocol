@@ -114,6 +114,24 @@ export class StartBlocked extends Error {
   readonly again: Millis | null
   constructor (message: string, again: Millis | null) { super(message); this.name = 'StartBlocked'; this.again = again }
 }
+/** An attempt at the start that was given up asked a port for something more. Never leaves this file. */
+class StartOver extends Error {}
+/** `port` as an attempt at the start may use it: every call asks `ended` first, which throws once the attempt
+ *  is over. What is no function is handed on as it is. */
+function untilOver<T extends object> (port: T, ended: () => void): T {
+  if (port === undefined || port === null) return port
+  const out: Record<string, unknown> = {}
+  // (own members and those of a class the port may be an instance of; a port is a plain bundle of functions)
+  for (let o: object | null = port; o !== null && o !== Object.prototype; o = Object.getPrototypeOf(o) as object | null) {
+    for (const name of Object.getOwnPropertyNames(o)) {
+      if (name === 'constructor' || Object.hasOwn(out, name)) continue
+      const v = (port as Record<string, unknown>)[name]
+      out[name] = typeof v !== 'function' ? v : (...args: unknown[]) => { ended(); return (v as (...a: unknown[]) => unknown).apply(port, args) }
+    }
+  }
+  return out as T
+}
+
 /** How long a holder waits before it tries the start again by itself: after a port failed, and after a key did
  *  not answer for a probe it keeps. Every resume tries anyway; these only name a time to come back at. */
 export const START_RETRY_MS: Millis = 10 * 60_000
@@ -150,10 +168,18 @@ export const recognitionOpening = {
     human: false,
     async prepare (ctx: PrepareCtx): Promise<StartTry> {
       if (phaseOf(ctx.snapshot) !== 'pending') return { kind: 'none' }
-      // the key store is given no longer than START_WAIT_MS: one that never answers does not hold the resume up
+      // the key store is given no longer than START_WAIT_MS: one that never answers does not hold the resume up.
+      // When that time is over the attempt is over with it: it asks its ports nothing more, also where a call
+      // that was outstanding answers later (the ports it was handed refuse from then on), so nothing of an
+      // attempt runs on beside the resume that gave it up or beside a later attempt
+      let over = false
+      const ended = (): void => { if (over) throw new StartOver() }
+      const attempt: PrepareCtx = Object.freeze({ ...ctx, keys: untilOver(ctx.keys, ended), entropy: untilOver(ctx.entropy, ended) })
       let timer: ReturnType<typeof setTimeout> | undefined
-      const late = new Promise<StartTry>((resolve) => { timer = setTimeout(() => resolve({ kind: 'later', again: ctx.when + START_RETRY_MS }), START_WAIT_MS) })
-      const made = prepareStart(ctx).then((prep): StartTry => ({ kind: 'ready', prep }), (e: unknown): StartTry => {
+      const late = new Promise<StartTry>((resolve) => { timer = setTimeout(() => { over = true; resolve({ kind: 'later', again: ctx.when + START_RETRY_MS }) }, START_WAIT_MS) })
+      const made = prepareStart(attempt).then((prep): StartTry => ({ kind: 'ready', prep }), (e: unknown): StartTry => {
+        // (an attempt that was given up ends here, whatever it met after that)
+        if (over) return { kind: 'later', again: ctx.when + START_RETRY_MS }
         // what leaves a start pending is said where it arises (`StartBlocked`), and a port that fails is the
         // engine's InfraError: for these the resume goes on. Anything else is a fault and fails the resume
         if (e instanceof StartBlocked) return { kind: 'later', again: e.again }
