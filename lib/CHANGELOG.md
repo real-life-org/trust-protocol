@@ -46,9 +46,11 @@
   cannot be made (a port fails, a key does not answer for a kept probe or for a mapping to issue, the stock
   cannot be carried over, a duty of another library stands where the start needs one) the resume succeeds, what
   is due goes out, the phase stays `pending`, and the next resume tries again on the state it finds; where
-  waiting may help, the result's `nextDueAt` names a time (`START_RETRY_MS`, `START_UNREAD_MS`). A key store
-  that never answers is given `START_WAIT_MS` (ten seconds of wall time) and the resume goes on without the
-  start. A holder is `active` only with the complete register. `prepareStart` and `applyStart` throw
+  waiting may help, the result's `nextDueAt` names a time (`START_RETRY_MS`, `START_UNREAD_MS`). A port
+  of the start (the key store, the entropy, the crypto handle) is given `START_WAIT_MS` (ten seconds of wall
+  time) for each answer: where one does not come the resume goes on without the start, and a start whose ports
+  go on answering runs to its end however many tuples it reads (a bound on the attempt as a whole would leave
+  a holder with a slow key store pending for good, every attempt beginning with the first key). A holder is `active` only with the complete register. `prepareStart` and `applyStart` throw
   `StartBlocked` for what leaves a start pending, `issuedFor` throws `KeyMissing` where a key of a pair is not
   there; a port that fails reaches the step as the engine's `InfraError`; anything else is a fault and fails
   the resume. No holder of an app is pending yet (`recognition.pend` is a testing command).
