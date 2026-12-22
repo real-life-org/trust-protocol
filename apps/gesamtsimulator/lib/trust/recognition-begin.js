@@ -44,7 +44,7 @@ import { isKnownDuty } from '../codec.js';
 import { keptNames } from '../continuity-mapping.js';
 import { triasOf } from '../state.js';
 import { commit, plan } from './pair-register.js';
-import { begun, phaseOf, recognitionOf, withRecognition } from './recognition-holder.js';
+import { begun, recognitionOf, withRecognition } from './recognition-holder.js';
 import { carriedRegister, keptToName } from './recognition-start.js';
 import { RECOGNITION_DUTY, issuedFor, nextHandOver, termsFor, withDuty } from './recognition-wire.js';
 import { pairShared } from './star.js';
@@ -81,25 +81,6 @@ export async function prepareStart(ctx) {
     const wants = plan(reg, { kind: 'upgraded' }, ctx.when, termsFor(st, anchors));
     return { anchors, names, issued: await issuedFor(ctx, st, anchors, wants, ctx.when) };
 }
-/** The duties of the state without those of the earlier rule's mapping (a duty of a version this library does
- *  not know is another library's: it stays as it is). */
-const withoutMappingDuties = (state) => Object.fromEntries(Object.entries(state.duties).filter(([, d]) => !(isKnownDuty(d) && d.kind === 'continuity' && d.step === 'mapping')));
-/** The documents of a mapping 0.1 that are still under way: the engine ends each in the commit that names them. */
-const mappingsUnderWay = (state) => Object.keys(state.outbox).sort(cmp).filter((d) => {
-    const it = state.outbox[d];
-    return it.type === MAPPING_1 && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed';
-});
-/** The earlier rule ends and the start is pending: the phase is `pending`, the duties of a mapping 0.1 leave, and
- *  the documents of one that are under way are ended (`close`). No key is needed and nothing is read: this is
- *  the part of the start that cannot fail. What the start reads stays as it is (the tuples, their candidates,
- *  the kept probes, the keys; `phaseOf` says what the holder does meanwhile). A state whose phase is not `off`
- *  is left as it is. */
-export function applyPending(state) {
-    if (phaseOf(state) !== 'off')
-        return { state: state };
-    const close = mappingsUnderWay(state);
-    return { state: { ...state, duties: withoutMappingDuties(state), recognition: { phase: 'pending' } }, ...(close.length ? { close } : {}) };
-}
 /** The commit (see the header). Throws where what was prepared is not what this state takes: the engine binds a
  *  preparation to the state it read, so that is a fault. */
 export function applyStart(state, prep, when) {
@@ -118,7 +99,7 @@ export function applyStart(state, prep, when) {
         throw new Error('recognition: what the preparation issued is not what the start takes on');
     // 1, 2: the register; the duties of the earlier rule's mapping leave
     // (a duty of a version this library does not know is another library's: it stays as it is, here and below)
-    const duties = withoutMappingDuties(state);
+    const duties = Object.fromEntries(Object.entries(state.duties).filter(([, d]) => !(isKnownDuty(d) && d.kind === 'continuity' && d.step === 'mapping')));
     // 3: the probe once more, in the order of the labels, eight an hour
     const held = tuplesOf(state);
     for (const [i, h] of [...out.reprobe].sort(cmp).entries()) {
@@ -138,6 +119,9 @@ export function applyStart(state, prep, when) {
     // (nothing moves by the start: the relationships and contacts are the objects they were, and the register a
     // state starts with groups the tuples as its relationships hold them, each chain under its active head; the
     // rules of the commit hold both, invariants.ts)
-    const close = mappingsUnderWay(state);
+    const close = Object.keys(state.outbox).sort(cmp).filter((d) => {
+        const it = state.outbox[d];
+        return it.type === MAPPING_1 && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed';
+    });
     return { state: next, ...(close.length ? { close } : {}) };
 }

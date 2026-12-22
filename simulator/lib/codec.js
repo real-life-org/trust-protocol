@@ -14,12 +14,9 @@
 // stored documents, outbound or acks.
 //
 // Codec 16 is codec 15 plus the optional `from` of a continuity duty (the probe that goes out once more,
-// trust/recognition-begin.ts), and `recognition` made a required field with a phase (trust/recognition-holder.ts):
-// `off`, the holder runs the earlier rule (what an absent field meant up to codec 15); `pending`, the start is
-// pending (the earlier rule has ended); `active` with the register and the anchors (what a present field meant).
-// MIGRATIONS[15] sets the version and the phase: `off` for a state without the field, `active` for one with it. Its
-// fixtures are lib/test/fixtures/state-v16*.json (test/fixtures/gen-state-v16.mjs); those of codec 15 are kept as
-// written and decode through the migration.
+// trust/recognition-begin.ts). MIGRATIONS[15] only sets the version. Its fixtures are
+// lib/test/fixtures/state-v16*.json (test/fixtures/gen-state-v16.mjs); those of codec 15 are kept as written and
+// decode through the migration.
 //
 // Codec 13 is the format of 0.50.0: codec 12 plus the slice `own`, the
 // stock of the person's own devices' records (own/holder.ts): records as
@@ -105,8 +102,7 @@ export const CODEC = 16;
  * 13 → 14 sets the version and gives every pair record of the recognition register `sign`: codec 14 only widens what the stock and the journal may hold.
  * 14 → 15 adds the holder's openings (trust/openings.ts): every tuple held gets a number, and a stretch that is
  * open where it leads; the candidates a tuple keeps stay as the list they are.
- * 15 → 16 sets the version and gives `recognition` its phase: absent becomes `off`, present becomes `active` with the
- * same register and anchors (codec 16 also adds the optional `from` of a continuity duty).
+ * 15 → 16 is the version alone: codec 16 only adds an optional field.
  */
 export const MIGRATIONS = Object.freeze({
     3: (state) => ({ ...state, codec: 4 }),
@@ -155,14 +151,8 @@ export const MIGRATIONS = Object.freeze({
         tuples.forEach((t, i) => { Object.defineProperty(led, t.ownPairLabel, { value: t.deactivated ? [i + 1, i + 1] : [i + 1], enumerable: true, writable: true, configurable: true }); });
         return { ...state, codec: 15, openings: { count: tuples.length, led } };
     },
-    // codec 16: a continuity duty may carry `from`, the first sequence of a probe that goes out once more; and
-    // `recognition` is required and carries its phase: a state without the register runs the earlier rule (off), one
-    // with it keeps the register (active)
-    15: (state) => ({
-        ...state,
-        codec: 16,
-        recognition: state.recognition === undefined ? { phase: 'off' } : { phase: 'active', register: state.recognition.register, anchors: state.recognition.anchors },
-    }),
+    // codec 16: a continuity duty may carry `from`, the first sequence of a probe that goes out once more; the version alone
+    15: (state) => ({ ...state, codec: 16 }),
     // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
     8: (state) => {
         // the labels of the held tuples by counterpart anchor, built once
@@ -681,8 +671,7 @@ const recognitionShape = (n) => obj({
     }),
     anchors: rec(str),
 });
-/** The recognition register of codec 12: its shape, then what it says of itself. From codec 16 on, the register
- *  and anchors of the phase `active` (`recognitionPhase`). */
+/** The recognition register of codec 12: its shape, then what it says of itself. */
 const recognition = (n) => (x, p) => {
     recognitionShape(n)(x, p);
     const { register: r, anchors } = x;
@@ -788,24 +777,6 @@ const recognition = (n) => (x, p) => {
             fail(`${at}.sign`, RG + 'only on a pair that was woken');
     }
 };
-/** The field `recognition` of codec 16: exactly one of three closed forms. `off` and `pending` carry nothing
- *  else; `active` carries the register and the anchors, checked as the field of codecs 12 to 15 was. */
-const recognitionPhase = (n) => {
-    const bare = obj({ phase: str });
-    const active = recognition(n);
-    return (x, p) => {
-        if (!isObj(x))
-            fail(p, 'object expected');
-        if (!Object.hasOwn(x, 'phase'))
-            fail(`${p}.phase`, 'missing');
-        const { phase, ...rest } = x;
-        lit('off', 'pending', 'active')(phase, `${p}.phase`);
-        if (phase === 'active')
-            active(rest, p);
-        else
-            bare(x, p);
-    };
-};
 /** the HolderState of codec n (3 to 13): codec 4 adds `held` on an
  *  accepted outbox step and on its delivery.status event; the later
  *  codecs' additions are marked where they apply */
@@ -870,9 +841,7 @@ const codecShape = (n) => obj({
             acks: rec(obj({ ref: str, threadId: str, rkid: str, issuer: str, keyAgreement: str, at: millis })),
             legacy: arr(str),
         }) } : {}),
-    // codec 16: the phase of recognition, required
-    ...(n >= 16 ? { recognition: recognitionPhase(n) } : {}),
-}, n >= 12 && n < 16 ? { recognition: recognition(n) } : {});
+}, n >= 12 ? { recognition: recognition(n) } : {});
 /** a non-empty array */
 const filled = (v) => (x, p) => {
     arr(v)(x, p);
@@ -1098,7 +1067,8 @@ export function decodeEncoded(text) {
     return admitEncoded(JSON.parse(text));
 }
 /**
- * encodeState, keeping the tree it validated (internal: the engine's commit path). The tree is parsed from
+ * encodeState, keeping the tree it validated (internal: the engine's commit path). Throws as decodeState would
+ * for the text (an earlier Type URI included), so nothing is encoded that cannot be loaded. The tree is parsed from
  * the canonical text, so it shares no object with `state` and holds its keys in canonical order; the
  * validator only reads it.
  */
@@ -1106,9 +1076,12 @@ export function encodeKeeping(state) {
     const text = canonical(state);
     const tree = JSON.parse(text);
     validatorOf(LIBRARY_CHAIN, CODEC)(tree);
-    return { text, decoded: () => admitEncoded(tree) };
+    // refused here, before anything is stored: a state written with an earlier Type URI is one no later read loads
+    const admitted = admitEncoded(tree);
+    return { text, decoded: () => admitted };
 }
-/** Serialize a state for storage: canonical JSON, validated first. */
+/** Serialize a state for storage: canonical JSON, validated first; a state `decodeState` would refuse is not
+ *  serialized (StateCodecError). */
 export function encodeState(state) {
     return encodeKeeping(state).text;
 }

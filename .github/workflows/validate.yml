@@ -29,9 +29,18 @@ jobs:
       - run: node scripts/check-deviations-issues.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # simulator/lib/ is the committed freeze of lib/dist — byte identity
-      # keeps the buildless simulators on the single library source
-      - run: node scripts/build-simulator-lib.mjs --check
+      # simulator/lib/ is the committed freeze of lib/dist. It is refrozen
+      # when a library version is released, not in every change: between
+      # releases it may lie behind lib/src. A pull request that changes the
+      # version in lib/package.json is a release and must carry a fresh freeze
+      # (release.yml checks the same at the tag, before it publishes).
+      - name: a release carries a fresh freeze of the library
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha }}"
+          BASE="$(git show "${{ github.event.pull_request.base.sha }}:lib/package.json" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version")"
+          HEAD="$(node -p "require('./lib/package.json').version")"
+          if [ "$BASE" != "$HEAD" ]; then node scripts/build-simulator-lib.mjs --check; else echo "no release ($HEAD): the freeze is not checked"; fi
       # the vector generators that run on lib/dist must reproduce their
       # committed vectors byte for byte (the others run in npm run validate)
       - run: npm run check:generators:lib
@@ -41,8 +50,14 @@ jobs:
       # the workbench carries its own copy so it also runs as a Claude Design
       # project; it must stay byte-identical to the freeze
       - run: diff -r simulator/lib apps/gesamtsimulator/lib
-      # the simulator suites run AGAINST that frozen copy — they are the
-      # workbench-level integration tests of lib/src
+      # the simulator suites run against THIS build, not against the committed
+      # freeze, which may lie behind: the freeze is regenerated in the runner
+      # (after the checks of the committed copies above) and not committed, so
+      # a library change that breaks a simulator fails here and not weeks
+      # later at the release
+      - run: |
+          node scripts/build-simulator-lib.mjs
+          rm -rf apps/gesamtsimulator/lib && cp -r simulator/lib apps/gesamtsimulator/lib
       # simulator-side parity with the library build (node:test suites)
       - run: npm test
         working-directory: simulator

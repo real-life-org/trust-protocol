@@ -32,6 +32,10 @@
 - Internal, nothing uses it yet: a holder state is cut into logical rows and joined back without loss
   (`rows-cut.ts`, in no entry point; `test/rows-cut.test.mjs`).
 
+- A next state that names a document type in the form before Delivery 0.84 is refused before it is written
+  (`codec-type-uri`, from `encodeState` and from the engine's commit path, at the path `decodeState` names). Until
+  now such a state was committed and refused on every later read, so the holder could no longer open its own
+  store. The act that would produce it is rejected, nothing is stored, and the holder goes on.
 - The field `recognition` of the holder's state at codec 16 (unreleased) is required and carries its phase
   (trust-protocol#271, step 4c): `{ phase: 'off' }`, the holder runs the earlier rule (what an absent field meant);
   `{ phase: 'pending' }`, the start of the register is pending; `{ phase: 'active', register, anchors }`, the holder

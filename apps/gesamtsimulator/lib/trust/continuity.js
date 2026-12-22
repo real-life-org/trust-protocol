@@ -281,8 +281,8 @@ import { ADMISSION_BOUND, activeTuple, candidatesOf, entryOf, liveRel, tupleByLa
 import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared } from './star.js';
 import { unite } from './unite.js';
 import { isKnownDuty } from '../codec.js';
-import { earlierRule, phaseOf, recognitionOf } from './recognition-holder.js';
-import { applyPending, applyStart, prepareStart } from './recognition-begin.js';
+import { recognitionOf } from './recognition-holder.js';
+import { applyStart, prepareStart } from './recognition-begin.js';
 import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withAlive, withForgotten, withLife, withReleased, lifeMark, withOpened, written } from './recognition-wire.js';
 import { plan } from './pair-register.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
@@ -296,8 +296,6 @@ export const KEPT_PROBE_MS = 90 * 86_400_000;
 export const NEW_TUPLE = 'continuity.newTuple';
 /** The testing module's command that makes a holder keep the recognition register (./testing). */
 export const RECOGNITION_BEGIN = 'recognition.begin';
-/** The testing module's command that ends the earlier rule and leaves the start pending (./testing). */
-export const RECOGNITION_PEND = 'recognition.pend';
 const inc = (d) => (BigInt(d) + 1n).toString();
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const refuse = (reason, ref) => ({ ok: false, reason, ...(ref ? { ref } : {}) });
@@ -364,10 +362,6 @@ export function continuityKeys(state, when) {
     // (trust/recognition-wire.ts): no flow of 0.31 runs on it
     if (recognitionOf(state) !== null)
         return recognitionKeys(state, when);
-    // while the start is pending: the key of every held tuple, whatever leads. The start reads a kept probe with
-    // the key of its tuple and issues a mapping with both ends of a pair; a key let go before it is lost to it
-    if (!earlierRule(state))
-        return Object.values(state.relationships).flatMap((r) => r.tuples.map((t) => t.rkid));
     const out = new Set();
     let byLabel = null; // every tuple by its own label, once per call
     for (const rel of Object.values(state.relationships)) {
@@ -433,9 +427,8 @@ export function openTuple(state, i, rkid, when) {
     if (tupleByLabel(state, i.ownPairLabel))
         throw new Error(`${NEW_TUPLE}: label ${i.ownPairLabel} is in use`);
     const heads = state.entryOrder.heads;
-    // (the prior candidates of the earlier rule's flow; a holder that keeps the recognition register, or whose
-    // start is pending, writes none)
-    const priorCandidates = !earlierRule(state) ? [] : Object.values(state.relationships)
+    // (the prior candidates of the earlier rule's flow; a holder that keeps the recognition register writes none)
+    const priorCandidates = recognitionOf(state) !== null ? [] : Object.values(state.relationships)
         .filter((r) => liveRel(r))
         .sort((a, b) => (heads.indexOf(a.id) - heads.indexOf(b.id)) || cmp(a.id, b.id))
         .map((r) => activeTuple(r))
@@ -711,7 +704,7 @@ async function prepareProbe(ctx, label) {
     // of those, the ones still held: a candidate that left with its relationship is history and is named to nobody.
     // (The earlier rule names its prior candidates as it did, Trust 6730: a holder without the register is not
     // changed here.)
-    const named = earlierRule(st) ? t.priorCandidates.map((pc) => pc.ownPairLabel) : ((held) => candidatesOf(st, t).filter((l) => held.has(l)))(new Set(Object.values(st.relationships).flatMap((r) => r.tuples.map((x) => x.ownPairLabel))));
+    const named = recognitionOf(st) === null ? t.priorCandidates.map((pc) => pc.ownPairLabel) : ((held) => candidatesOf(st, t).filter((l) => held.has(l)))(new Set(Object.values(st.relationships).flatMap((r) => r.tuples.map((x) => x.ownPairLabel))));
     for (const l of named)
         if (l !== t.ownPairLabel)
             priors.push((await ctx.keys.anchorOf(l)).anchor);
@@ -761,7 +754,7 @@ function continuityDuty(bound) {
                 return prepareProbe(ctx, d.tuple);
             // with the recognition register nothing is prepared for a mapping 0.1: no key is asked for one and no
             // entropy drawn, so a port that fails for it cannot fail the resume
-            return !earlierRule(ctx.snapshot) ? Promise.resolve(null) : prepareMappingWork(ctx, d.tuple);
+            return recognitionOf(ctx.snapshot) !== null ? Promise.resolve(null) : prepareMappingWork(ctx, d.tuple);
         },
         apply(state, duty, ctx, when) {
             const d = duty;
@@ -799,8 +792,8 @@ function continuityDuty(bound) {
                     outbound: q.outbound, duties: [again(attempt + 1)],
                 };
             }
-            // a mapping duty left from the earlier rule ends here: the mapping 0.1 is neither issued nor sent again
-            if (!earlierRule(state))
+            // a mapping duty left from before the register ends here: the mapping 0.1 is neither issued nor sent again
+            if (recognitionOf(state) !== null)
                 return { state: state };
             const w = p;
             const o = t.continuityOut;
@@ -886,8 +879,8 @@ const probeFailed = (state, ref, when, { backoff }) => {
 };
 /** The alignment delivered: its duty ends (6850). */
 const mappingAck = (state, ref) => {
-    // once the earlier rule has ended the acknowledgement of a mapping 0.1 completes its delivery and nothing else
-    if (!earlierRule(state))
+    // with the recognition register the acknowledgement of a mapping 0.1 completes its delivery and nothing else
+    if (recognitionOf(state) !== null)
         return { state: state };
     const at = tupleByRkid(state, state.outbox[ref].recipient.rkid);
     if (!at || !at.tuple.continuityOut.sent.includes(ref))
@@ -902,8 +895,8 @@ const mappingAck = (state, ref) => {
 };
 /** A failed mapping that still stands: the resend is due at once (6840). */
 const mappingFailed = (state, ref, when, { backoff }) => {
-    // once the earlier rule has ended a failed mapping 0.1 is not sent again
-    if (!earlierRule(state))
+    // with the recognition register a failed mapping 0.1 is not sent again
+    if (recognitionOf(state) !== null)
         return { state: state };
     const at = tupleByRkid(state, state.outbox[ref].recipient.rkid);
     if (!at || !liveHead(state, at.tuple.ownPairLabel))
@@ -993,10 +986,6 @@ function probeTask(bound, limit) {
                 const issued = await issuedFor(ctx, st, anchors, plan(rec.register, event, arrival.when, termsFor(st, anchors)), arrival.when, { [label]: union });
                 return { kind: 'complete', label, probe: body.probe, blinded: union, matches: [], record: false, issues: [], recognition: { anchors, event, issued } };
             }
-            // while the start is pending the probe is kept as it completed and nothing follows from it: the start reads
-            // it (trust/recognition-begin.ts). No candidate is matched, no key of one is asked for
-            if (!earlierRule(st))
-                return { kind: 'complete', label, probe: body.probe, blinded: union, matches: [], record: false, issues: [] };
             const inUnion = new Set(union);
             const matches = [];
             for (const pc of t.priorCandidates) {
@@ -1067,9 +1056,8 @@ function probeTask(bound, limit) {
 function mappingTask(bound) {
     return {
         proof: 'absent',
-        // only the earlier rule takes the mapping 0.1: to a holder that keeps the recognition register, or whose start
-        // is pending, it is an unknown type, no ack
-        applies: (state) => earlierRule(state),
+        // a holder that keeps the recognition register does not take the mapping 0.1: an unknown type, no ack
+        applies: (state) => recognitionOf(state) === null,
         // step 1 (6940): the schema and a calendar-valid issuedAt
         decode: (payload) => (continuityMappingOk(payload) ? payload : refuse('malformed', 'RLTP-TRU-6940')),
         async prepare(ctx, doc, arrival) {
@@ -1174,9 +1162,6 @@ const answered = (state, label) => dropDuty(withTuple(state, label, (y) => ({ ..
 /** A kept probe leaves once `when` lies after the time it completed plus
  *  KEPT_PROBE_MS; the highest completed sequence (`hwm`) stays. */
 export function retainKept(state, when) {
-    // while the start is pending every kept probe stays: the start reads them
-    if (phaseOf(state) === 'pending')
-        return state;
     const over = (t) => t.probeIn.kept !== null && t.probeIn.kept.at + KEPT_PROBE_MS < when;
     // one copy of the relationships however many let a probe go (a first tick after a long pause lets many)
     let relationships = null;
@@ -1194,8 +1179,6 @@ export function retainKept(state, when) {
 }
 /** When retainKept lets a probe go (the timer contract). */
 export function keptDeadlines(state) {
-    if (phaseOf(state) === 'pending')
-        return [];
     const out = [];
     for (const rel of Object.values(state.relationships))
         for (const t of rel.tuples)
@@ -1255,12 +1238,6 @@ export const continuityTestModule = Object.freeze({
             human: false,
             prepare: (ctx) => prepareStart(ctx),
             apply: (state, prepared, _input, when) => applyStart(state, prepared.value, when),
-        },
-        // the earlier rule ends and the start is pending (trust/recognition-begin.ts `applyPending`); a state whose
-        // phase is not `off` is left as it is
-        [RECOGNITION_PEND]: {
-            human: false,
-            apply: (state) => applyPending(state),
         },
     }),
 });

@@ -43,6 +43,13 @@ jobs:
           node scripts/changelog-section.mjs "$PKG" > /dev/null
       - run: npm ci --no-audit --no-fund
         working-directory: lib
+      # a released version is the one frozen into the simulators: the freeze
+      # is refreshed in the release change, and checked here before anything
+      # is published
+      - run: npm run build
+        working-directory: lib
+      - run: node scripts/build-simulator-lib.mjs --check
+      - run: diff -r simulator/lib apps/gesamtsimulator/lib
       # prepack runs build + the full vector contract
       - run: npm publish --provenance --access public
         working-directory: lib

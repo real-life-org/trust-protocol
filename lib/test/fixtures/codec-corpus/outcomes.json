@@ -26,8 +26,8 @@
   "type-uri": 4,
   "cross": 96
  },
- "accepted": 424,
- "refused": 877,
+ "accepted": 422,
+ "refused": 879,
  "uncovered": [
   "unknown-field register.pairNonces entry: its entries are no records",
   "unknown-field register.carriers entry: its entries are no records",
@@ -1255,9 +1255,9 @@
   "order/acts.*.outboundDigests.none@v16/decode": {"ok":true,"sha256":"5b1e44ce9e1305b7be35b0bd0fee50c374631d0feae36764193cdb63d12d8a50"},
   "order/acts.*.outboundDigests.none@v16/encode": {"ok":true,"sha256":"5b1e44ce9e1305b7be35b0bd0fee50c374631d0feae36764193cdb63d12d8a50"},
   "type-uri/outbox.*.type@live/decode": {"ok":false,"error":"StateCodecError","code":"codec-type-uri","path":"$.outbox.uEiAZ0fh1n_Nzcp1kDBKW89T0t1ynBXjRpAwPWgwI23J6DQ.type"},
-  "type-uri/outbox.*.type@live/encode": {"ok":true,"sha256":"2b863b18968d1731333c091f11556589ed8396f5a70e7ff73f1252fda02ff3db"},
+  "type-uri/outbox.*.type@live/encode": {"ok":false,"error":"StateCodecError","code":"codec-type-uri","path":"$.outbox.uEiAZ0fh1n_Nzcp1kDBKW89T0t1ynBXjRpAwPWgwI23J6DQ.type"},
   "type-uri/joining.invites.*.invite.type@open/decode": {"ok":false,"error":"StateCodecError","code":"codec-type-uri","path":"$.joining.invites.uEiCX4PzV4tvRs9-srmC7i0bk2Genh-GsY-SBZga12wgfbw.invite.type"},
-  "type-uri/joining.invites.*.invite.type@open/encode": {"ok":true,"sha256":"2ac73a93581e81f9dcb9086fd3f3e4fb819688b91cbd72479d576d217b01d0ea"},
+  "type-uri/joining.invites.*.invite.type@open/encode": {"ok":false,"error":"StateCodecError","code":"codec-type-uri","path":"$.joining.invites.uEiCX4PzV4tvRs9-srmC7i0bk2Genh-GsY-SBZga12wgfbw.invite.type"},
   "cross/adopted-named-by-an-act@transport/decode": {"ok":false,"error":"StateCodecError","code":"shape","path":"$.acts.fixture-47.outboundDigests"},
   "cross/adopted-named-by-an-act@transport/encode": {"ok":false,"error":"StateCodecError","code":"shape","path":"$.acts.fixture-47.outboundDigests"},
   "cross/an-act-item-made-adopted@transport/decode": {"ok":false,"error":"StateCodecError","code":"shape","path":"$.acts.fixture-52.outboundDigests"},

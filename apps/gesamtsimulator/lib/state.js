@@ -66,7 +66,6 @@ export function emptyState(codec) {
         own: { records: {}, envelopes: {}, acks: {}, legacy: [] },
         joining: { preludes: {}, invites: {}, surfaced: [], declined: [] },
         messages: { blocked: [], rates: {}, ready: [], records: {}, inbox: {} },
-        recognition: { phase: 'off' },
     };
 }
 const CHANNELS = ['scan', 'displayed', 'link', 'sent'];
