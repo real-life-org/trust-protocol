@@ -127,9 +127,10 @@ export function pathOfKey (key: string): { path: RowPath, frag?: { i: number, n:
     if (s === null) return null
     out = { path: { tag: s[0], key: s.slice(1) }, frag: { i: v[1] as number, n: v[2] as number } }
   }
-  // the one encoding: the text the writer forms for this path
-  const again = out.frag === undefined ? pathText(out.path) : fragText(out.path, out.frag)
-  return again === text ? out : null
+  // the one encoding, judged on the key itself and not on the decoded text: the decoder is lenient (it drops a
+  // byte order mark and replaces bytes that are no UTF-8), so two keys could otherwise name one path. A path the
+  // writer cannot encode (text that is not well-formed) is no key of this format either.
+  try { return logicalKey(out) === key ? out : null } catch { return null }
 }
 
 // ── the head ───────────────────────────────────────────────────────────
