@@ -2558,10 +2558,24 @@ const notAfterOf = (it: Readonly<OutboxItem>, horizonMs: number): Millis | null 
   return it.expiresAt !== undefined ? Math.min(it.expiresAt, expiry) : expiry
 }
 
+/** The effect that answers for each ack digest: the first effect, in the
+ *  enumeration order of `state.effects`, whose ack has it (the engine makes
+ *  no two acks of one digest: an ack names the document it acknowledges,
+ *  and the effect is kept under that document's digest). One pass. */
+function ackEffects (state: Readonly<HolderState>): ReadonlyMap<string, string> {
+  const of = new Map<string, string>()
+  for (const d of Object.keys(state.effects)) {
+    const a = state.effects[d].ack
+    if (a !== null && !of.has(a.digest)) of.set(a.digest, d)
+  }
+  return of
+}
+
 /** The transport entry of one pending document or ack at `when`, or null:
  *  terminal, accepted, sent, past its deadline, or absent (RLTP-DEL-6135:
- *  absent means stop). */
-function transportEntryOf (state: Readonly<HolderState>, kind: 'document' | 'ack', digest: string, when: Millis, horizonMs: number, resend?: number): TransportEntry | null {
+ *  absent means stop). `acks`: ackEffects of `state`, when the caller
+ *  looks up many. */
+function transportEntryOf (state: Readonly<HolderState>, kind: 'document' | 'ack', digest: string, when: Millis, horizonMs: number, resend?: number, acks?: ReadonlyMap<string, string>): TransportEntry | null {
   if (kind === 'document') {
     if (!Object.hasOwn(state.outbox, digest)) return null
     const it = state.outbox[digest]
@@ -2577,26 +2591,24 @@ function transportEntryOf (state: Readonly<HolderState>, kind: 'document' | 'ack
       ...(last.status === 'awaiting-transport' ? { held: last.reason } : it.nextAttemptAt !== undefined ? { nextAttemptAt: it.nextAttemptAt } : {}),
     })
   }
-  for (const d of Object.keys(state.effects)) {
-    const a = state.effects[d].ack
-    if (a === null || a.digest !== digest) continue
-    if (resend !== undefined) {
-      // a duplicate's answer: its own hand-over, apart from the retries and
-      // whatever state they are in, while due and the effect keeps the ack (6335)
-      if (a.answerDue !== true || a.answers !== resend || when >= state.effects[d].expiresAt) return null
-      return structuredClone({
-        digest, kind, envelope: a.envelope, type: ACK_TYPE, threadId: a.threadId, recipient: a.recipient, attempt: a.attempt, since: a.at,
-        notAfter: state.effects[d].expiresAt, resend,
-      })
-    }
-    const notAfter = Math.min(a.at + horizonMs, Number.MAX_SAFE_INTEGER)
-    if (a.sent || when >= notAfter) return null
+  const d = (acks ?? ackEffects(state)).get(digest)
+  if (d === undefined) return null
+  const a = state.effects[d].ack!
+  if (resend !== undefined) {
+    // a duplicate's answer: its own hand-over, apart from the retries and
+    // whatever state they are in, while due and the effect keeps the ack (6335)
+    if (a.answerDue !== true || a.answers !== resend || when >= state.effects[d].expiresAt) return null
     return structuredClone({
-      digest, kind, envelope: a.envelope, type: ACK_TYPE, threadId: a.threadId, recipient: a.recipient, attempt: a.attempt, since: a.at, notAfter,
-      ...(a.held !== undefined ? { held: a.held } : a.nextAttemptAt !== undefined ? { nextAttemptAt: a.nextAttemptAt } : {}),
+      digest, kind, envelope: a.envelope, type: ACK_TYPE, threadId: a.threadId, recipient: a.recipient, attempt: a.attempt, since: a.at,
+      notAfter: state.effects[d].expiresAt, resend,
     })
   }
-  return null
+  const notAfter = Math.min(a.at + horizonMs, Number.MAX_SAFE_INTEGER)
+  if (a.sent || when >= notAfter) return null
+  return structuredClone({
+    digest, kind, envelope: a.envelope, type: ACK_TYPE, threadId: a.threadId, recipient: a.recipient, attempt: a.attempt, since: a.at, notAfter,
+    ...(a.held !== undefined ? { held: a.held } : a.nextAttemptAt !== undefined ? { nextAttemptAt: a.nextAttemptAt } : {}),
+  })
 }
 
 /** Everything the holder keeps for transport at `when`: the outbox items
@@ -2621,17 +2633,19 @@ function transportEntries (state: Readonly<HolderState>, when: Millis, horizonMs
     const e = transportEntryOf(state, 'document', d, when, horizonMs)
     if (e) out.push(e)
   }
+  // the effect of each ack digest, found once: a lookup per ack, not a scan of all effects
+  const acks = ackEffects(state)
   for (const d of Object.keys(state.effects).sort()) {
     const a = state.effects[d].ack
     if (a === null) continue
-    const e = transportEntryOf(state, 'ack', a.digest, when, horizonMs)
+    const e = transportEntryOf(state, 'ack', a.digest, when, horizonMs, undefined, acks)
     if (e) out.push(e)
   }
   // the duplicates' answers due, each its own entry beside the retries
   for (const d of Object.keys(state.effects).sort()) {
     const a = state.effects[d].ack
     if (a === null || a.answerDue !== true) continue
-    const e = transportEntryOf(state, 'ack', a.digest, when, horizonMs, a.answers)
+    const e = transportEntryOf(state, 'ack', a.digest, when, horizonMs, a.answers, acks)
     if (e) out.push(e)
   }
   return out
