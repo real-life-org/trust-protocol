@@ -289,7 +289,7 @@ import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared }
 import { unite } from './unite.js'
 import { isKnownDuty } from '../codec.js'
 import { earlierRule, phaseOf, recognitionOf } from './recognition-holder.js'
-import { applyPending, applyStart, prepareStart } from './recognition-begin.js'
+import { applyPending, applyStart, prepareStart, recognitionOpening } from './recognition-begin.js'
 import type { StartPrep } from './recognition-begin.js'
 import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withAlive, withForgotten, withLife, withReleased, lifeMark, withOpened, written } from './recognition-wire.js'
 import type { RegisterPrep } from './recognition-wire.js'
@@ -1193,8 +1193,14 @@ export function keptDeadlines (state: Readonly<HolderState>): Millis[] {
 // ── the module's parts ─────────────────────────────────────────────────
 
 /** What trustModule registers for continuity. */
-export function continuityParts (bound: bigint, limit: number): Pick<HolderModule, 'tasks' | 'duties' | 'acks' | 'failures' | 'ownRetries' | 'keepKeys' | 'retain' | 'deadlines' | 'accepted' | 'alive' | 'heedsAlive' | 'released'> {
+export function continuityParts (bound: bigint, limit: number): Pick<HolderModule, 'tasks' | 'duties' | 'acks' | 'failures' | 'ownRetries' | 'keepKeys' | 'retain' | 'deadlines' | 'accepted' | 'alive' | 'heedsAlive' | 'released' | 'opening' | 'withholds'> {
   return {
+    // a holder whose start is pending: what the earlier rule left is ended, and the start is tried, before every
+    // resume (trust/recognition-begin.ts)
+    opening: recognitionOpening,
+    // once the earlier rule has ended no document of its mapping is handed over, whatever engine reads the state
+    // and whether it has settled it yet (a permission given before that end holds no longer)
+    withholds: (state, item) => item.type === CONTINUITY_MAPPING_TYPE && !earlierRule(state),
     // a holder with the register: a tuple whose address key the tick let go is gone for the register too
     released: withReleased,
     // a holder with the register: every document taken on a tuple is a sign of life of its counterpart
