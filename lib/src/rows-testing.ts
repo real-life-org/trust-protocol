@@ -17,7 +17,7 @@
 // (rows-clear.ts).
 import { decodeState, encodeKeeping } from './codec.js'
 import { InMemoryRecordStore } from './record-store-memory.js'
-import { recordCommitRequest } from './record-store.js'
+import { recordCommitMeasure, recordCommitRequest } from './record-store.js'
 import type { RecordChange, RecordStore } from './record-store.js'
 import { ROWS_LOCK, chunkKey, chunksOf, headOf, loadRows } from './rows-format.js'
 import { rows } from './engine-rows.js'
@@ -36,7 +36,7 @@ export type RowsCall =
   | { readonly opening: number, readonly op: 'readHead' }
   | { readonly opening: number, readonly op: 'get', readonly keys: readonly string[] }
   | { readonly opening: number, readonly op: 'scan', readonly from: string, readonly after?: string }
-  | { readonly opening: number, readonly op: 'commit', readonly kind: RecordChange['kind'], readonly put: readonly string[], readonly add: readonly string[], readonly del: readonly string[] }
+  | { readonly opening: number, readonly op: 'commit', readonly kind: RecordChange['kind'], readonly put: readonly string[], readonly add: readonly string[], readonly del: readonly string[], readonly bytes?: number }
 
 /** EXPERIMENTAL, test stocks only: a stock of the rows test format, created by `rowsStock()`. */
 export interface RowsStock {
@@ -95,8 +95,9 @@ export function rowsStock (): RowsStock {
   return handle
 }
 
-/** A connection that writes each call into the stock's log as it enters the adapter, and passes it on at once. */
-function logged (conn: InMemoryRecordStore, calls: RowsCall[], opening: number): RecordStore {
+/** A connection that writes each call into the stock's log as it enters the adapter, and passes it on at once; a
+ *  commit with the bytes the port measures for it (absent where the request is malformed). For both row formats. */
+export function logged (conn: InMemoryRecordStore, calls: RowsCall[], opening: number): RecordStore {
   const keysOf = (rs: unknown): string[] => (Array.isArray(rs) ? rs.map((r) => (typeof r === 'string' ? r : String((r as { key?: unknown })?.key))) : [])
   return Object.freeze({
     readHead () { calls.push({ opening, op: 'readHead' }); return conn.readHead() },
@@ -107,7 +108,9 @@ function logged (conn: InMemoryRecordStore, calls: RowsCall[], opening: number):
     },
     commit (expected: string | null, change: RecordChange) {
       const c = change as { kind: RecordChange['kind'], put?: unknown, add?: unknown, del?: unknown }
-      calls.push({ opening, op: 'commit', kind: c.kind, put: keysOf(c.put), add: keysOf(c.add), del: keysOf(c.del) })
+      let bytes: number | undefined
+      try { bytes = recordCommitMeasure(expected, change).bytes } catch { bytes = undefined }
+      calls.push({ opening, op: 'commit', kind: c.kind, put: keysOf(c.put), add: keysOf(c.add), del: keysOf(c.del), ...(bytes === undefined ? {} : { bytes }) })
       return conn.commit(expected, change)
     },
   })

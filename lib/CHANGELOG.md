@@ -67,6 +67,14 @@
   snapshot built from it, sharing every part that did not change (`rows-diff.ts`, in no entry point;
   `test/rows-diff.test.mjs`, `test/measure-rows-diff.mjs`). Each change names the old rows it leaves stale. The cut
   now refuses an entry whose id member is not its key (`id-differs`), with the one check `join` uses.
+- Experimental, test stocks only: a second test format of the engine's state in a record store, a row per row of
+  the cut, where a commit writes only the rows the act changed (`engine-logical.ts`, `rows-logical.ts`; in
+  `./testing`: `logicalStock`, `logicalStockFrom`, `createLogicalEngine`, `createLogicalHolder`, and over a record
+  store the caller gives `createLogicalHolderOn`, `writeLogicalStockFrom`). No tree, no derived keys, no envelope,
+  no bounded tick, no reader of another codec (refused as `codec-unknown` or `codec-newer`): a missing or stale row
+  is not detected. The attempts, their ownership and settling are one implementation for both row formats
+  (`rows-attempts.ts`). Tests: `test/engine-logical.test.mjs`, `test/engine-logical-model.test.mjs`,
+  `test/engine-logical-deltas.test.mjs`; measurement: `test/measure-rows-logical.mjs`.
 
 - A next state that names a document type in the form before Delivery 0.84 is refused before it is written
   (`codec-type-uri`, from `encodeState` and from the engine's commit path, at the path `decodeState` names). Until
