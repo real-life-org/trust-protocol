@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- `pendingTransport` is linear in the outbox and the effects: the effect of each acknowledgement's digest is
-  found once per call, not by a scan of all effects per acknowledgement (at 3000 unsent acknowledgements about
-  50 ms a call instead of about 1.7 s). The entries, their order and the types are unchanged.
+- `pendingTransport` finds the effect of each acknowledgement's digest through a lookup built once per call,
+  not by a scan of all effects per acknowledgement (acknowledgements times effects): at 3000 unsent
+  acknowledgements about 50 ms a call instead of about 1.7 s. The entries, their order and the types are
+  unchanged.
 - `RelationshipView.bindings` (`CarrierBindingView`): every carrier binding a relationship is reached on
   (trust-protocol#271, step 4c). Beside the relationship's own nonce (`sends: true`, as `carrierNonce` and
   `counterpartDeliveryHints` show it) the view lists the nonce a relationship united or chained into it was
