@@ -7,7 +7,6 @@
   the opening reads the head only (on a stock of 300 contacts the second load was about 80 % of a cold open). An
   opening whose last step is its own create hands over nothing; a stock that moved meanwhile is loaded by its new
   token as for any read. The store port (`createEngine`) is unchanged: its store calls per operation are pinned.
-
 - A holder whose start is pending settles and starts before every resume (trust-protocol#271, step 4c). Two steps,
   each in a commit of its own, before the outbox, the duties and the sweeps run and before anything is handed
   over (`recognitionOpening` in `trust/recognition-begin.ts`): `recognition.settle` ends what the earlier rule's
