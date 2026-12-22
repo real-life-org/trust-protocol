@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- `receive(env, when, { via })`: the app names the line an envelope arrived on (`Via`: the origin of the binding
+  and its carrier nonce, as `RelationshipView.bindings` gives them), and the holder keeps it with what it owes
+  for the document, in the commit of the reception (trust-protocol#271, step 4c). The acknowledgement names it
+  where it is handed out (`Outbound.via`), in its retries and in its transport entry (`TransportEntry.via`), so
+  that it goes back where the document came from, also after a restart. The answer to a duplicate names the
+  line the duplicate arrived on: an answer is due per line, each under its own number (`StoredAck.due`), beside
+  the acknowledgement's own retries on the line of the original; duplicates that name no line share one, as
+  before. A holder keeps `ANSWERS_DUE_MAX` (4) answers due for one document; a duplicate on a further line is
+  refused for now (`failed`, `rate-limited`: nothing handed out, nothing written), so that whoever fetched it
+  brings it again. The value is the app's: the library reads nothing from it and it is never on the wire. An
+  app that names no line gets what it got before.
+- `DeliveryReport.resend`: a report about the hand-over of a duplicate's answer names the answer's number and
+  changes nothing of the acknowledgement's own retries (until now `accepted` for the answer ended the retries,
+  also where they were on another line and had not begun). The VTI mediator adapter names it in `report(id)`.
+  The answer `receive` hands out for a duplicate carries its number (`Outbound.resend`), also where one is due
+  for its line already, so that an app that sends it itself can report it: `accepted`, `delivered` or `failed`
+  with the number ends that answer where it is still due; `awaiting-transport` ends nothing.
+- `reconcile(view, holder, now, { line })` of the VTI mediator adapter: the line the adapter's wire serves. An
+  entry that names a line (`TransportEntry.via`) is filed only by the adapter of that line; for any other adapter,
+  and for one given no line, it stays with the holder, neither filed nor handed over. Entries that name no line
+  are taken as before.
+- Codec 16 (unreleased, changed in place): `StoredAck.due` replaces `answerDue`. The duplicates' answers that are
+  due are a list, each entry under its number (`n`, ascending, at most `answers`) and, where the duplicate's arrival
+  named one, for its own line (`via`); never empty, at most four, no two entries for the same line. `StoredAck.via` (new, of the
+  form `Via { domain, nonce }`) names the line the document arrived on. `MIGRATIONS[15]` turns
+  an ack's `answerDue` (with `answers: k`) into `due: [{ n: k }]`; codecs up to 15 keep `answerDue`.
 - An opening on the row test formats (`createRowsEngine`, `createLogicalEngine` and their holders) loads the stock
   once: the state it admitted becomes the engine's cache under the token it was read at, so the first read after
   the opening reads the head only (on a stock of 300 contacts the second load was about 80 % of a cold open). An
