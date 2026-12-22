@@ -958,7 +958,8 @@ function viaOf (opts: unknown): Via | undefined {
   if (v === undefined) return undefined
   if (v === null || typeof v !== 'object') throw new TypeError('receive: via is { domain, nonce }')
   const { domain, nonce } = v as { domain?: unknown, nonce?: unknown }
-  const text = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && [...x].length <= 512
+  // a text the codec can keep: a lone surrogate is none (it would be taken here and fail at the write)
+  const text = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && [...x].length <= 512 && !/\p{Surrogate}/u.test(x)
   if (!text(domain) || !text(nonce)) throw new TypeError('receive: via names its domain and its nonce, each a text of 1 to 512 characters')
   return Object.freeze({ domain, nonce })
 }
@@ -2206,7 +2207,7 @@ class HolderEngine implements Engine {
               // as many lines as the holder keeps an answer for at once: a duplicate on a further one is turned
               // away for now, with no acknowledgement handed out, so that whoever fetched it keeps it and brings
               // it again; taken as known it would be answered from nowhere the holder remembers
-              if (due.length >= ANSWERS_DUE_MAX) return { halt: true, detail: { disposition: 'failed', reason: 'rate-limited', digest: plan.digest } as ReceiveResult }
+              if (due.length >= ANSWERS_DUE_MAX) return { halt: true, detail: { disposition: 'failed', reason: 'rate-limited', stage: 9, digest: plan.digest } }
               const n = (a.answers ?? 0) + 1
               const ack: StoredAck = { ...a, answers: n, due: [...due, { n, ...(via !== undefined ? { via } : {}) }] }
               return { state: { ...state, effects: { ...state.effects, [plan.digest]: { ...state.effects[plan.digest], ack } } }, release: [ackOutbound(a, a.attempt + 1, via)], detail: { disposition: 'duplicate-known', digest: plan.digest } }
