@@ -1389,6 +1389,13 @@ register's pairs by state) and the rules the state breaks, each by name
 and count. Its strings are fixed words and its other values counts: no
 key, identifier, digest, name, text or time of the state is in it.
 
+```ts
+import { decodeState, fieldReport } from '@real-life/trust-protocol'
+
+const now = fieldReport((await holder.snapshot()).state)
+const stored = fieldReport(decodeState(raw))
+```
+
 ## Versions
 
 This package uses its own semver; the specification uses castings.

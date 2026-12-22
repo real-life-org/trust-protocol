@@ -5,18 +5,18 @@
 
 import { CODEC } from './codec.js'
 import { stateViolations } from './invariants.js'
-import type { HolderState } from './state.js'
+import type { HolderState, OpaqueHolderState } from './state.js'
 import { dutyOf } from './trust/pair-register.js'
 import { phaseOf, recognitionOf } from './trust/recognition-holder.js'
 import { LIBRARY_VERSION } from './version.js'
 
 /** The duty kinds a report names. A duty of any other kind (one a later version wrote: its kind is data) is
  *  counted under `other`. */
-export const REPORT_DUTY_KINDS = ['reissue-mapping', 'class-on', 'profile', 'continuity', 'merge', 'intro-ack', 'rotation'] as const
+export const REPORT_DUTY_KINDS = Object.freeze(['reissue-mapping', 'class-on', 'profile', 'continuity', 'merge', 'intro-ack', 'rotation'] as const)
 /** The states of a pair in the recognition register, as `dutyOf` names them. */
-export const REPORT_PAIR_STATES = ['none', 'hit', 'sent', 'united', 'moot', 'dormant', 'lapsed'] as const
+export const REPORT_PAIR_STATES = Object.freeze(['none', 'hit', 'sent', 'united', 'moot', 'dormant', 'lapsed'] as const)
 /** The invariants `stateViolations` names. A violation under any other name is counted under `other`. */
-export const REPORT_INVARIANTS = ['addresses', 'assembly', 'baseline', 'bindings', 'commitSeq', 'duties', 'effects', 'encounter', 'entries', 'groups', 'head', 'introductions', 'journal', 'login-goes-on', 'login-state', 'messages', 'openings', 'outbox', 'owed', 'own', 'positions', 'profile', 'recognition', 'register', 'salts', 'tuples'] as const
+export const REPORT_INVARIANTS = Object.freeze(['addresses', 'assembly', 'baseline', 'bindings', 'commitSeq', 'duties', 'effects', 'encounter', 'entries', 'groups', 'head', 'introductions', 'journal', 'login-goes-on', 'login-state', 'messages', 'openings', 'outbox', 'owed', 'own', 'positions', 'profile', 'recognition', 'register', 'salts', 'tuples'] as const)
 
 export interface FieldReport {
   /** the version of the library that made the report */
@@ -31,7 +31,7 @@ export interface FieldReport {
     relationshipsOfSeveral: number
     tuples: number
     groups: number
-    /** documents in the outbox, and of them those not yet at an end */
+    /** documents in the outbox */
     outbox: number
     effects: number
     /** acknowledgements kept and not yet sent, and the answers to duplicates that are due */
@@ -49,7 +49,9 @@ export interface FieldReport {
 
 const zero = <K extends string>(keys: readonly K[]): Record<K, number> => Object.fromEntries(keys.map((k) => [k, 0])) as Record<K, number>
 
-export function fieldReport (state: Readonly<HolderState>): FieldReport {
+export function fieldReport (opaque: OpaqueHolderState): FieldReport {
+  // (an app holds a state only as the opaque type: of a snapshot, or of `decodeState`)
+  const state = opaque as unknown as Readonly<HolderState>
   const relationships = Object.values(state.relationships)
   const acks = Object.values(state.effects).flatMap((e) => (e.ack ? [e.ack] : []))
   const duties = zero([...REPORT_DUTY_KINDS, 'other'])
