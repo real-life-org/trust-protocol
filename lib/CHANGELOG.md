@@ -36,6 +36,10 @@
   `test/rows-diff.test.mjs`, `test/measure-rows-diff.mjs`). Each change names the old rows it leaves stale. The cut
   now refuses an entry whose id member is not its key (`id-differs`), with the one check `join` uses.
 
+- A next state that names a document type in the form before Delivery 0.84 is refused before it is written
+  (`codec-type-uri`, from `encodeState` and from the engine's commit path, at the path `decodeState` names). Until
+  now such a state was committed and refused on every later read, so the holder could no longer open its own
+  store. The act that would produce it is rejected, nothing is stored, and the holder goes on.
 - A holder that keeps the recognition register lets a relationship depart (trust-protocol#271; R15). `trust.depart`
   is no longer refused there, and the error `recognition-held` is gone from `ActError`. In the commit of the
   departure the relationships the act selects leave with their tuples (a contact, an alias, or one relationship

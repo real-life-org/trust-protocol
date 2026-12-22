@@ -2,8 +2,7 @@
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
 // rows-cut — the lossless cut of a holder state into logical rows, and its join (fine sketch "the holder state as
 // rows", 12.2, 12.5 and 12.6; step 4 of 12.10). Private: in no entry point, and nothing uses it yet. No physical
-// keys, no row ids, no tree (the diff of two states is rows-diff.ts, by this table): what a row IS, logically, and
-// that cutting and joining lose nothing.
+// keys, no row ids, no tree, no diff: what a row IS, logically, and that cutting and joining lose nothing.
 //
 // One table (`CUT`) is the single place that says how a state is cut and joined; `cut` and `join` are generic over
 // it. Each row kind has a stable tag (a fixed text, today equal to the dotted path of the field in state.ts, so
@@ -128,8 +127,7 @@ export const CUT = Object.freeze([
     part('recognition.register.rest', 'value', { ...RECORD, ...OPT }),
     part('recognition.register.old', 'scalar', OPT),
 ]);
-/** For rows-diff.ts. */
-export const isPart = (m) => Object.hasOwn(m, 'kind');
+const isPart = (m) => Object.hasOwn(m, 'kind');
 function tableOf(parts) {
     const under = (at) => parts.filter((p) => at.every((k, i) => p.at[i] === k));
     const allOptional = (at) => under(at).every((p) => p.optional);
@@ -154,8 +152,7 @@ function tableOf(parts) {
     return { root: build([]), byTag };
 }
 const TABLES = new Map([[1, tableOf(CUT)]]);
-/** The table of a cut version; `version-unknown` for any other value. For rows-diff.ts. */
-export function tableFor(version) {
+function tableFor(version) {
     // the version is never formatted: it may be anything
     const t = typeof version === 'number' ? TABLES.get(version) : undefined;
     if (t === undefined)
@@ -169,8 +166,8 @@ export const pathText = (path) => jcs([path.tag, ...path.key]);
 export const fragText = (path, frag) => jcs([[path.tag, ...path.key], frag.i, frag.n]);
 /** The canonical fragmentation of a row text: one piece when it fits in FRAGMENT_BYTES, else n ≥ 2. */
 export const fragmentsOf = (text) => cutByBytes(text, FRAGMENT_BYTES);
-/** The path as the codec names it: `$`, then `.segment` for each. For rows-diff.ts. */
-export const show = (segments) => '$' + segments.map((k) => '.' + k).join('');
+/** The path as the codec names it: `$`, then `.segment` for each. */
+const show = (segments) => '$' + segments.map((k) => '.' + k).join('');
 /** Whether two row lists are the same, row for row. */
 export function rowsEqual(a, b) {
     if (a.length !== b.length)
@@ -191,14 +188,13 @@ export function rowsEqual(a, b) {
 // that fails (a proxy's trap, a revoked proxy, a getter that throws) is `unreadable`; the value thrown is never
 // looked at, so nothing it is can escape. Everything after works on owned data, outside any catch.
 const wellFormed = (s) => s.isWellFormed();
-/** one reflective read of a foreign value: what it gives, or `unreadable` at `at` (a path, or a function that
- *  forms it: formed only for the refusal) */
+/** one reflective read of a foreign value: what it gives, or `unreadable` at `at` */
 function read(at, what, fn) {
     try {
         return fn();
     }
     catch {
-        throw new CutError('unreadable', typeof at === 'string' ? at : at(), `${what} could not be read`);
+        throw new CutError('unreadable', at, `${what} could not be read`);
     }
 }
 const isPlainProto = (proto) => proto === Object.prototype || proto === null;
@@ -207,8 +203,7 @@ const isPlainProto = (proto) => proto === Object.prototype || proto === null;
  * record (an array, null, a primitive, a function, a container of another prototype), and symbol keys,
  * non-enumerable members, accessors, `undefined` and keys that are not well-formed Unicode.
  */
-/** For rows-diff.ts too. */
-export function membersOf(o, at) {
+function membersOf(o, at) {
     const where = show(at);
     if (o === null || typeof o !== 'object' || read(where, 'the value', () => Array.isArray(o)))
         throw new CutError('not-object', where, 'a record expected');
@@ -221,8 +216,7 @@ export function membersOf(o, at) {
             throw new CutError('not-json', where, 'a symbol key');
         if (!wellFormed(k))
             throw new CutError('not-json', where, 'a key that is not well-formed Unicode');
-        // the member's path is formed only for a refusal: this runs once per entry of every map a commit replaced
-        const d = read(() => show([...at, k]), 'the member', () => Object.getOwnPropertyDescriptor(o, k));
+        const d = read(show([...at, k]), 'the member', () => Object.getOwnPropertyDescriptor(o, k));
         if (d === undefined)
             throw new CutError('unreadable', show([...at, k]), 'a member that is listed and not there');
         if (!d.enumerable)
@@ -241,9 +235,9 @@ export function membersOf(o, at) {
  * nothing with the caller. A read that fails is `unreadable`; what is no JSON (an accessor, a hole, a symbol key,
  * `undefined`, a function, a BigInt, a number that is not finite, text that is not well-formed, a container of
  * another prototype, a list with a member beside its elements, a cycle, a nesting deeper than the stack carries)
- * is `not-json`. Everything after works on the copy alone. The one take-over, for `cut` and rows-diff.ts.
+ * is `not-json`. Everything after works on the copy alone.
  */
-export function owned(v, at) {
+function owned(v, at) {
     // every read of the caller's value inside is guarded and ends as a CutError, so anything else that comes out
     // is the walk's own end: a value nested deeper than the stack carries
     try {
@@ -291,7 +285,7 @@ function ownedIn(v, at, above) {
         const list = [];
         for (let i = 0; i < length; i++) {
             const here = [...at, String(i)];
-            const d = read(() => show(here), 'the member', () => Object.getOwnPropertyDescriptor(v, String(i)));
+            const d = read(show(here), 'the member', () => Object.getOwnPropertyDescriptor(v, String(i)));
             if (d === undefined)
                 throw new CutError('not-json', show(here), 'a hole');
             if (!Object.hasOwn(d, 'value'))
@@ -308,8 +302,8 @@ function ownedIn(v, at, above) {
     above.delete(v);
     return out;
 }
-/** the canonical text of owned data (`owned`): nothing of the caller is read here. For rows-diff.ts too. */
-export function textOf(own, at) {
+/** the canonical text of owned data (`owned`): nothing of the caller is read here */
+function textOf(own, at) {
     try {
         return jcs(own);
     }
@@ -318,8 +312,8 @@ export function textOf(own, at) {
     }
 }
 /** The form the table names at the top of a value row, for `cut` (on the state) and `join` (on the parsed text):
- *  one rule for both (and rows-diff.ts). */
-export function checkShape(p, v, where) {
+ *  one rule for both. */
+function checkShape(p, v, where) {
     if (p.shape === undefined)
         return;
     const array = read(where, 'the value', () => Array.isArray(v));
@@ -331,21 +325,11 @@ export function checkShape(p, v, where) {
     if (v === null || typeof v !== 'object' || array || !isPlainProto(read(where, 'the prototype', () => Object.getPrototypeOf(v))))
         throw new CutError('not-object', where, 'a plain record expected');
 }
-/** An entry of a map whose table names an id field carries its key there: one rule for `cut` (on the owned copy),
- *  `join` (on the parsed text) and rows-diff.ts. `own` is owned or parsed data, never a caller's object. */
-export function checkId(p, key, own, where) {
-    if (p.id === undefined)
-        return;
-    if (own === null || typeof own !== 'object' || Array.isArray(own) || !Object.hasOwn(own, p.id) || own[p.id] !== key) {
-        throw new CutError('id-differs', where, `the entry's ${p.id} is not its key`);
-    }
-}
 /**
  * The one verdict of a refusal (build rule 9). Something malformed is the answer as soon as it is found; an
  * unknown part (a member, a tag) is held until everything else has been judged and is the answer only then.
- * For rows-diff.ts too.
  */
-export class Verdict {
+class Verdict {
     #unknown = null;
     unknown(e) { this.#unknown ??= e; }
     /** after everything else was judged: the unknown part, if one was found */
@@ -353,38 +337,23 @@ export class Verdict {
         throw this.#unknown; }
 }
 // ── cut ────────────────────────────────────────────────────────────────
-/** The rows of one entry: its path, and its text as one row or as its canonical fragments; frozen. The one place
- *  that makes rows (cut, and rows-diff.ts for what changed). */
-export function rowsOf(tag, key, text) {
-    const path = Object.freeze({ tag, key: Object.freeze([...key]) });
-    const parts = fragmentsOf(text);
-    if (parts.length === 1)
-        return [Object.freeze({ path, text })];
-    return parts.map((t, i) => Object.freeze({ path, frag: Object.freeze({ i, n: parts.length }), text: t }));
-}
+const freezeRow = (r) => Object.freeze(r);
 function emit(out, tag, key, text) {
-    const rows = rowsOf(tag, key, text);
-    const pt = pathText(rows[0].path);
-    for (const row of rows)
-        out.push({ pt, row });
-}
-/** A scalar or value part of `cut` and rows-diff.ts: taken over once; the form and the text judged on the copy. */
-export function partText(p, v) {
-    const own = owned(v, p.at);
-    checkShape(p, own, show(p.at));
-    return textOf(own, p.at);
-}
-/** A map entry of `cut` and rows-diff.ts: taken over once, its id checked on the copy, its canonical text. */
-export function entryText(p, key, v) {
-    const at = [...p.at, ...key];
-    const own = owned(v, at);
-    if (key.length === 1)
-        checkId(p, key[0], own, show(at));
-    return textOf(own, at);
+    const path = Object.freeze({ tag, key: Object.freeze([...key]) });
+    const pt = pathText(path);
+    const parts = fragmentsOf(text);
+    if (parts.length === 1) {
+        out.push({ pt, row: freezeRow({ path, text }) });
+        return;
+    }
+    parts.forEach((t, i) => out.push({ pt, row: freezeRow({ path, frag: Object.freeze({ i, n: parts.length }), text: t }) }));
 }
 function cutPart(p, v, out) {
     if (p.kind === 'scalar' || p.kind === 'value') {
-        emit(out, p.tag, [], partText(p, v));
+        // taken over once; the form and the text are judged on the copy
+        const own = owned(v, p.at);
+        checkShape(p, own, show(p.at));
+        emit(out, p.tag, [], textOf(own, p.at));
         return;
     }
     const entries = membersOf(v, p.at);
@@ -394,7 +363,7 @@ function cutPart(p, v, out) {
     }
     for (const [k, e] of entries) {
         if (p.kind === 'map') {
-            emit(out, p.tag, [k], entryText(p, [k], e));
+            emit(out, p.tag, [k], textOf(owned(e, [...p.at, k]), [...p.at, k]));
             continue;
         }
         const inner = membersOf(e, [...p.at, k]);
@@ -403,7 +372,7 @@ function cutPart(p, v, out) {
             continue;
         }
         for (const [j, x] of inner)
-            emit(out, p.tag, [k, j], entryText(p, [k, j], x));
+            emit(out, p.tag, [k, j], textOf(owned(x, [...p.at, k, j]), [...p.at, k, j]));
     }
 }
 /**
@@ -610,7 +579,8 @@ export function join(rows, version = CUT_VERSION) {
             continue;
         }
         if (p.kind === 'map') {
-            checkId(p, g.key[0], value, g.at);
+            if (p.id !== undefined && (!isRecordAt(value, g.at) || value[p.id] !== g.key[0]))
+                throw new CutError('id-differs', g.at, `the entry's ${p.id} is not its key`);
             got.entries.set(g.key[0], value);
             continue;
         }
