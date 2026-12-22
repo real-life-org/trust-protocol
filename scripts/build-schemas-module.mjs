@@ -8,7 +8,8 @@
 // emission: simulator/rltp-schemas.mjs is a permanent shim onto the
 // frozen library copy (simulator/lib/schemas.js) — one generator, ONE
 // emission, and the frozen copy is freshness-checked byte-identically
-// by scripts/build-simulator-lib.mjs --check in CI.
+// by scripts/build-simulator-lib.mjs --check when a library version is
+// released.
 //
 //   usage: node scripts/build-schemas-module.mjs           (write)
 //          node scripts/build-schemas-module.mjs --check   (drift, exit 1)

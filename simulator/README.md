@@ -28,12 +28,13 @@ carries every outbound envelope over the observable channel
 (`delivery.mjs`) into one `receive` of the device holding its key, reports
 the relay's acceptance and resumes the holders. `rltp-core.mjs` and
 `rltp-schemas.mjs` re-export the form layer and the schema bundle. Never
-edit `simulator/lib/`; change `lib/src/*.ts`, then refresh the freeze:
+edit `simulator/lib/`; change `lib/src/*.ts`, then refresh the freeze (done when a library
+version is released, see `AGENTS.md`, section "Checks"):
 
 ```sh
 cd lib && npm ci && npm run build && cd ..
 node scripts/build-simulator-lib.mjs      # re-freeze simulator/lib/
-node scripts/build-simulator-lib.mjs --check   # what CI enforces
+node scripts/build-simulator-lib.mjs --check   # what CI enforces for a release
 ```
 
 Simulator-only code (the observable channel with its faults, the clock,
