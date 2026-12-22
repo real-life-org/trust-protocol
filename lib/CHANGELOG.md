@@ -25,6 +25,14 @@
     fresh holder keeps the register, and a stock of the earlier rule starts in `resume`. `stateBuilder` builds
     a state `active` with its register where that can be said without keys (every relationship one tuple, no
     candidates, no kept probe) and `pending` otherwise.
+- `fieldReport(state)`: a report on a holder's state with no contents, for a person to copy out of the app when
+  something is wrong (trust-protocol#271). Fixed names and numbers only: the library's version (`LIBRARY_VERSION`,
+  new), the state format the library writes and the one the state names, the phase of recognition, counts
+  (contacts, relationships and those of several tuples, tuples, groups, outbox, effects, acknowledgements unsent,
+  answers due, duties by kind, prompts, rotations, and with the register its pairs by state), and the rules the
+  state breaks, each by its name and how often, never with its detail. A duty kind or a rule name this version
+  does not know is counted under `other`. No key, identifier, digest, name, text or time of the state is in it;
+  the function reads the state it is given, writes nothing and calls no port.
 - `receive(env, when, { via })`: the app names the line an envelope arrived on (`Via`: the origin of the binding
   and its carrier nonce, as `RelationshipView.bindings` gives them), and the holder keeps it with what it owes
   for the document, in the commit of the reception (trust-protocol#271, step 4c). The acknowledgement names it

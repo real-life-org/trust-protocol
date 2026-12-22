@@ -1376,6 +1376,24 @@ on every commit. `test/invariants-generator.test.mjs` runs random sequences
 of acts, receives, reports and ticks over two and three holders and checks
 every predicate after every step.
 
+## A report for the field
+
+`fieldReport(state)` describes a holder's state (`(await
+holder.snapshot()).state`) without its contents, for a person to copy out
+of the app when something is wrong: the library's version, the state
+format, the phase of recognition, counts (contacts, relationships, tuples,
+outbox, acknowledgements unsent, answers due, duties by kind, the
+register's pairs by state) and the rules the state breaks, each by name
+and count. Its strings are fixed words and its other values counts: no
+key, identifier, digest, name, text or time of the state is in it.
+
+```ts
+import { decodeState, fieldReport } from '@real-life/trust-protocol'
+
+const now = fieldReport((await holder.snapshot()).state)
+const stored = fieldReport(decodeState(raw))
+```
+
 ## Versions
 
 This package uses its own semver; the specification uses castings.

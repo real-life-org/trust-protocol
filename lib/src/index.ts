@@ -139,3 +139,6 @@ export type {
 
 // the group log (Access 3.1, 3.3–3.5), stage 1
 export * as access from './access/index.js'
+export { fieldReport, REPORT_DUTY_KINDS, REPORT_INVARIANTS, REPORT_PAIR_STATES } from './field-report.js'
+export type { FieldReport } from './field-report.js'
+export { LIBRARY_VERSION } from './version.js'
