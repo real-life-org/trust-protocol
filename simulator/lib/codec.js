@@ -1067,7 +1067,8 @@ export function decodeEncoded(text) {
     return admitEncoded(JSON.parse(text));
 }
 /**
- * encodeState, keeping the tree it validated (internal: the engine's commit path). The tree is parsed from
+ * encodeState, keeping the tree it validated (internal: the engine's commit path). Throws as decodeState would
+ * for the text (an earlier Type URI included), so nothing is encoded that cannot be loaded. The tree is parsed from
  * the canonical text, so it shares no object with `state` and holds its keys in canonical order; the
  * validator only reads it.
  */
@@ -1075,9 +1076,12 @@ export function encodeKeeping(state) {
     const text = canonical(state);
     const tree = JSON.parse(text);
     validatorOf(LIBRARY_CHAIN, CODEC)(tree);
-    return { text, decoded: () => admitEncoded(tree) };
+    // refused here, before anything is stored: a state written with an earlier Type URI is one no later read loads
+    const admitted = admitEncoded(tree);
+    return { text, decoded: () => admitted };
 }
-/** Serialize a state for storage: canonical JSON, validated first. */
+/** Serialize a state for storage: canonical JSON, validated first; a state `decodeState` would refuse is not
+ *  serialized (StateCodecError). */
 export function encodeState(state) {
     return encodeKeeping(state).text;
 }
