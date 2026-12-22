@@ -179,6 +179,7 @@ type MappingPrep = RegisterPrep
  * (`entry`, hitEntry), and where that probe does not carry the entry, or a key of the pair is not there, the
  * want is answered with null: the register leaves the hit for the next reading. `blinded` gives the values of a
  * probe that is not the tuple's kept one yet (the probe completing in this very preparation).
+ * A caller that has no next reading (the start) takes a null for what it is: a mapping it could not take on.
  */
 /** A mapping the register asks for cannot be issued: a key of its pair is not there (it does not answer, or a
  *  tuple or an anchor of the pair is not held). The caller says what follows. */
