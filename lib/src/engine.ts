@@ -287,7 +287,7 @@
 //     queue. The check is this engine's, as with handOver: one opening per
 //     store at a time is the app's to keep
 import { jcs, b64uOf } from './core.js'
-import { heldOf, triasOf } from './state.js'
+import { ANSWERS_DUE_MAX, heldOf, triasOf } from './state.js'
 import type { ActRecord, Dec, Duty, Effect, HolderState, Millis, OutboxItem, OutboxStep, Prompt, PromptChoice, PromptKind, StoredAck } from './state.js'
 import type { Access, CarrierKey, DeliveryReport, KeyProvider, KeyRelease, Log, Outbound, PreTransportReason, Recipient, RetryPolicy, Store, Via } from './ports.js'
 import type { Envelope } from './delivery.js'
@@ -946,7 +946,7 @@ const bindInput = <T>(x: T): T => freezeDeep(JSON.parse(jcs(x === undefined ? nu
 /** What `receive` hands its definition: the envelope as bound, and the line the app named for it. */
 interface ReceiveInput { readonly env: unknown, readonly via: Via | undefined }
 /** As many duplicates' answers as a holder keeps due for one document at once, each for a line of its own. */
-export const ANSWERS_DUE_MAX = 4
+export { ANSWERS_DUE_MAX }
 const sameLine = (x: Readonly<Via> | undefined, y: Readonly<Via> | undefined): boolean =>
   x === undefined ? y === undefined : y !== undefined && x.domain === y.domain && x.nonce === y.nonce
 /** The line an app names at reception, read once into a value of the engine's own: two texts of 1 to 512
@@ -2090,9 +2090,21 @@ class HolderEngine implements Engine {
           const e = state.effects[eff]
           const a = e.ack!
           // a report about the hand-over of a duplicate's answer says nothing of the acknowledgement's own
-          // retries, which may be on another line and may not have begun: it changes nothing here (the answer
-          // itself was ended when its hand-over began)
-          if (report.resend !== undefined) return { state: state as HolderState }
+          // retries, which may be on another line and may not have begun. It ends that one answer where it is
+          // still due (handed out by `receive` and sent by the app itself; through a transport entry its
+          // hand-over ended it already): taken by a service or failed, it is due no longer; held, it stays
+          if (report.resend !== undefined) {
+            const n = report.resend
+            switch (report.status) {
+              case 'awaiting-transport': return { state: state as HolderState }
+              case 'accepted': case 'delivered': case 'failed': break
+              default: throw new TypeError(`unknown report status ${String((report as { status?: unknown }).status)}`)
+            }
+            if (a.due === undefined || !a.due.some((d) => d.n === n)) return { state: state as HolderState }
+            const { due: _d, ...kept } = a
+            const left = a.due.filter((d) => d.n !== n)
+            return { state: { ...state, effects: { ...state.effects, [eff]: { ...e, ack: left.length ? { ...kept, due: left } : kept } } } }
+          }
           if (a.sent) return { state: state as HolderState }
           const { nextAttemptAt: _, held: _h, ...rest } = a
           let ack: StoredAck
@@ -2211,16 +2223,17 @@ class HolderEngine implements Engine {
             const a = state.effects[plan.digest].ack
             if (!a) return { state: state as HolderState, release: [], detail: { disposition: 'duplicate-known', digest: plan.digest } }
             const due = a.due ?? []
-            if (!due.some((d) => sameLine(d.via, via))) {
+            const has = due.find((d) => sameLine(d.via, via))
+            if (has === undefined) {
               // as many lines as the holder keeps an answer for at once: a duplicate on a further one is turned
               // away for now, with no acknowledgement handed out, so that whoever fetched it keeps it and brings
               // it again; taken as known it would be answered from nowhere the holder remembers
               if (due.length >= ANSWERS_DUE_MAX) return { halt: true, detail: { disposition: 'failed', reason: 'rate-limited', stage: 9, digest: plan.digest } }
               const n = (a.answers ?? 0) + 1
               const ack: StoredAck = { ...a, answers: n, due: [...due, { n, ...(via !== undefined ? { via } : {}) }] }
-              return { state: { ...state, effects: { ...state.effects, [plan.digest]: { ...state.effects[plan.digest], ack } } }, release: [ackOutbound(a, a.attempt + 1, via)], detail: { disposition: 'duplicate-known', digest: plan.digest } }
+              return { state: { ...state, effects: { ...state.effects, [plan.digest]: { ...state.effects[plan.digest], ack } } }, release: [ackOutbound(a, a.attempt + 1, via, n)], detail: { disposition: 'duplicate-known', digest: plan.digest } }
             }
-            return { state: state as HolderState, release: [ackOutbound(a, a.attempt + 1, via)], detail: { disposition: 'duplicate-known', digest: plan.digest } }
+            return { state: state as HolderState, release: [ackOutbound(a, a.attempt + 1, via, has.n)], detail: { disposition: 'duplicate-known', digest: plan.digest } }
           }
           case 'ack': {
             if (plan.elsewhere !== undefined || !Object.hasOwn(state.outbox, plan.ref)) {

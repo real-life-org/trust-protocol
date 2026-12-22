@@ -276,6 +276,9 @@ export interface Outbound {
   /** an acknowledgement only: the line the acknowledged document arrived on, as the app named it at reception
    *  (`receive`'s `via`). The app hands the acknowledgement back there. Not on the wire */
   via?: Via
+  /** the answer to a duplicate only: the number of that answer. A report about its hand-over carries it
+   *  (`DeliveryReport.resend`); without it the report is about the acknowledgement's own retries */
+  resend?: number
 }
 
 /** A line a document arrived on, as the app names it at reception: the origin of the binding and its carrier

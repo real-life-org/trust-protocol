@@ -2294,6 +2294,7 @@
           "description": "the duplicates' answers that are due (Delivery RLTP-DEL-6330), each under its own number and, where the duplicate's arrival named one, for its own line; replaces answerDue (codec 16)",
           "type": "array",
           "minItems": 1,
+          "maxItems": 4,
           "items": {
             "type": "object",
             "properties": {

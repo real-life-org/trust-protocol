@@ -98,7 +98,11 @@ ack it hands out and on its transport entries (`via`), so the ack goes
 back where the document came from, also after a restart. An answer is
 then due per line a duplicate arrived on, each a `resend` entry with its
 own `via`; a report about such an entry carries its number (`resend`)
-and leaves the ack's own retries as they are. The check is the opening's:
+and leaves the ack's own retries as they are. The answer `receive`
+hands out for a duplicate carries that number too (`Outbound.resend`):
+an app that sends it itself puts the number into its report, and a
+report that a service took it, or that it failed, ends that answer
+alone. At most four answers are due for one document at once. The check is the opening's:
 two openings over one store at once are not serialized with each other,
 so an app keeps one opening per store (its writer lock), and releases
 that lock, or starts the next opening, only after `await holder.close()`:
@@ -111,7 +115,11 @@ that the adapter holds it and ends nothing (RLTP-DEL-6330), and it stays
 retained with its effect for a duplicate (6335).
 `./adapters/vti-mediator` reconciles from the view
 (`reconcile(view, holder, now)`); one adapter serves one opening, so the
-next opening creates a new one. The app persists the adapter's
+next opening creates a new one. An app that names lines at reception
+tells each adapter its line, `reconcile(view, holder, now, { line })`:
+an entry that names a line is filed only by the adapter of that line and
+stays due with the holder otherwise; an adapter given no line files no
+entry that names one. The app persists the adapter's
 `ackState()`, which carries the relationship's send state, and restores it
 into the next adapter; it hands that adapter, through `answered(digest,
 now)`, the valid acknowledgements, validated refusals and validated
@@ -1138,8 +1146,8 @@ the state as opaque JSON and gives it back; the library decodes it
   the register and the own anchors. A stored acknowledgement keeps the
   duplicates' answers that are due as a list (`StoredAck.due`, each under
   its number and, where the duplicate's arrival named one, for its own
-  line) and may name the line its document arrived on (`StoredAck.via`,
-  written by nothing yet). Codec 15 is read through a migration that sets
+  line, at most four) and may name the line its document arrived on
+  (`StoredAck.via`, written where reception named one). Codec 15 is read through a migration that sets
   the version, writes `off` for a state without the register and `active`
   for one with it, and turns an acknowledgement's `answerDue` into
   `due: [{ n: answers }]`.

@@ -187,8 +187,8 @@ export interface ReceivedDocument<T = unknown> {
 }
 
 /** A sealed ack as the outbound the app sends, at the given attempt. */
-export const ackOutbound = (a: Readonly<SealedAck>, attempt: number, via?: Readonly<Via>): Outbound =>
-  structuredClone({ digest: a.digest, envelope: a.envelope, type: ACK_TYPE, threadId: a.threadId, recipient: a.recipient, attempt, ...(via !== undefined ? { via: { domain: via.domain, nonce: via.nonce } } : {}) })
+export const ackOutbound = (a: Readonly<SealedAck>, attempt: number, via?: Readonly<Via>, resend?: number): Outbound =>
+  structuredClone({ digest: a.digest, envelope: a.envelope, type: ACK_TYPE, threadId: a.threadId, recipient: a.recipient, attempt, ...(via !== undefined ? { via: { domain: via.domain, nonce: via.nonce } } : {}), ...(resend !== undefined ? { resend } : {}) })
 
 /** Signature-class types (Delivery 4.2/4.4): payloads whose authenticity
  *  is a transferable signature; their acks are signed, not MACed. The

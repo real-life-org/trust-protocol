@@ -111,7 +111,7 @@ import { jcs, iso, makeValidator } from '../core.js'
 import type { Json } from '../core.js'
 import { anchorOfEd, edRawOfAnchor, sha, cat, base58, fromBase58, b64uOf, fromB64u, platformSubtle } from '../crypto.js'
 import { carrierPrincipal, carrierScopedIdentity, validCarrierIdentifier } from '../carrier-identity.js'
-import type { CarrierConnection, CarrierContext, DeliveryReport, ReceiverRefusalCode, SubmissionRef } from '../ports.js'
+import type { CarrierConnection, CarrierContext, DeliveryReport, Via, ReceiverRefusalCode, SubmissionRef } from '../ports.js'
 import type { AnswerableEntry, TransportEntry, TransportView } from '../engine.js'
 import type { ReceiveResult } from '../results.js'
 import type { Envelope } from '../delivery.js'
@@ -1374,11 +1374,22 @@ export class MediatorCarrierAdapter {
    *  horizon from entry.since) and returns their SubmissionRefs; withdraws
    *  every filed submission still before the trias (no report, or
    *  awaiting-transport) whose digest the view does not name. Accepted and
-   *  terminal submissions stay for their reports. */
-  reconcile (view: TransportView, gate: TransportGate, rawNow: number): SubmissionRef[] {
+   *  terminal submissions stay for their reports.
+   *
+   *  `opts.line` is the line this adapter's wire serves, as the app names it at reception (`receive`'s `via`).
+   *  An entry that names a line (`TransportEntry.via`: an acknowledgement, or a duplicate's answer) is this
+   *  adapter's only where it names that one: an entry for another line, and every entry that names one where
+   *  the adapter was given none, is left with the holder, neither filed nor handed over, so that it stays due
+   *  for the adapter of its line (across a restart too). An entry that names no line is taken as before. */
+  reconcile (view: TransportView, gate: TransportGate, rawNow: number, opts?: { line?: Via }): SubmissionRef[] {
     this.#open()
     if (view?.ok !== true || !Array.isArray(view.entries)) throw new Error('reconcile needs a view of holder.pendingTransport')
     if (typeof gate?.handOver !== 'function') throw new Error('reconcile needs the holder as its gate')
+    if (opts !== undefined && (opts === null || typeof opts !== 'object')) throw new TypeError('reconcile: opts is an object')
+    const line = opts?.line
+    if (line !== undefined && (line === null || typeof line !== 'object' || typeof line.domain !== 'string' || typeof line.nonce !== 'string')) throw new TypeError('reconcile: line is { domain, nonce }')
+    const mine = (e: TransportEntry): boolean => e.via === undefined || (line !== undefined && e.via.domain === line.domain && e.via.nonce === line.nonce)
+    view = { ...view, entries: view.entries.filter(mine) }
     // one adapter per opening: its copies and the holder's grants belong to
     // that opening, and the next opening gets an adapter of its own
     if (this.#gate === null) this.#gate = gate

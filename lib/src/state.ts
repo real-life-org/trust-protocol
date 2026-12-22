@@ -649,6 +649,9 @@ export interface Effect { ack: StoredAck | null, expiresAt: Millis }
  * until expiresAt, and a redelivery of the document still earns it
  * (duplicate-known, RLTP-DEL-6335).
  */
+/** How many lines a holder keeps an answer due for at once, for one document. */
+export const ANSWERS_DUE_MAX = 4
+
 export interface StoredAck {
   /** the ack document's digest; report() on it marks the ack sent */
   digest: string

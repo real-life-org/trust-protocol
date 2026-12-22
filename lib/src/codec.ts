@@ -15,7 +15,7 @@
 // trust/recognition-begin.ts), and `recognition` made a required field with a phase (trust/recognition-holder.ts):
 // `off`, the holder runs the earlier rule (what an absent field meant up to codec 15); `pending`, the start is
 // pending (the earlier rule has ended); `active` with the register and the anchors (what a present field meant).
-// A stored ack of codec 16 may name the line its document arrived on (`via`, written by nothing yet), and the
+// A stored ack of codec 16 may name the line its document arrived on (`via`, written where reception named one), and the
 // duplicates' answers that are due are a list (`due`, each under its number and, where its arrival named one, for
 // its own line), which replaces the flag `answerDue` of codec 15.
 // MIGRATIONS[15] sets the version and the phase: `off` for a state without the field, `active` for one with it;
@@ -83,7 +83,7 @@
 import { jcs } from './core.js'
 import { TASK_NAMESPACE } from './task-uri.js'
 import type { Duty, HolderState, KnownDuty, LoginService, OutboxItem, OwnAck, RecognitionState } from './state.js'
-import { adoptedStands, petnameOf } from './state.js'
+import { ANSWERS_DUE_MAX, adoptedStands, petnameOf } from './state.js'
 import { ackFactKey, ownRecordOf, uncheckedVersionOf } from './own/holder.js'
 import { OWN_LOG } from './own-log/record.js'
 import { serviceViolations } from './login/state.js'
@@ -444,6 +444,7 @@ const dueList = (answers: number | undefined): V => (x, p) => {
   arr(obj({ n: positive }, { via }))(x, p)
   const due = x as Array<{ n: number, via?: { domain: string, nonce: string } }>
   if (due.length < 1) fail(p, 'at least one element expected')
+  if (due.length > ANSWERS_DUE_MAX) fail(p, `at most ${ANSWERS_DUE_MAX} elements expected`)
   const lines = new Set<string>()
   due.forEach((e, i) => {
     if (i > 0 && !(due[i - 1]!.n < e.n)) fail(`${p}[${i}].n`, 'due: numbers strictly ascending')
