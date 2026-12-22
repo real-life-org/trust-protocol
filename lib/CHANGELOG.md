@@ -35,6 +35,10 @@
   stays counts what the one taken in counted.
 - Internal, nothing uses it yet: a holder state is cut into logical rows and joined back without loss
   (`rows-cut.ts`, in no entry point; `test/rows-cut.test.mjs`).
+- Internal, nothing uses it yet: what a commit changes, in rows of that cut, found by object identity, and the next
+  snapshot built from it, sharing every part that did not change (`rows-diff.ts`, in no entry point;
+  `test/rows-diff.test.mjs`, `test/measure-rows-diff.mjs`). Each change names the old rows it leaves stale. The cut
+  now refuses an entry whose id member is not its key (`id-differs`), with the one check `join` uses.
 
 - A next state that names a document type in the form before Delivery 0.84 is refused before it is written
   (`codec-type-uri`, from `encodeState` and from the engine's commit path, at the path `decodeState` names). Until
