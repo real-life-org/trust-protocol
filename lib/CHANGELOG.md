@@ -6,7 +6,11 @@
   once: the state it admitted becomes the engine's cache under the token it was read at, so the first read after
   the opening reads the head only (on a stock of 300 contacts the second load was about 80 % of a cold open). An
   opening whose last step is its own create hands over nothing; a stock that moved meanwhile is loaded by its new
-  token as for any read. The store port (`createEngine`) is unchanged: its store calls per operation are pinned.
+  token as for any read.
+- An opening on the store port (`createEngine`, `createHolder`) hands over as well: the stored state is decoded
+  once, at the opening, and the first read after it takes that state by its token (the decode of a stock of 300
+  contacts ran twice at every start). The opening looks at a snapshot's `state` once (was twice); the first view
+  after it looks at none.
 - A holder whose start is pending settles and starts before every resume (trust-protocol#271, step 4c). Two steps,
   each in a commit of its own, before the outbox, the duties and the sweeps run and before anything is handed
   over (`recognitionOpening` in `trust/recognition-begin.ts`): `recognition.settle` ends what the earlier rule's
