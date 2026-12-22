@@ -241,7 +241,12 @@ export interface PreTransportReport { digest: string, status: 'awaiting-transpor
  * it never stands in for the receive core's verification of the
  * delivery-ack, which alone completes a star salt (5660) or any effect.
  */
-export type DeliveryReport = TriasReport | PreTransportReport
+export type DeliveryReport = (TriasReport | PreTransportReport) & {
+  /** the report is about the hand-over of a duplicate's answer (a transport entry with this `resend`), not about
+   *  the acknowledgement's own retries: it changes nothing of them. An adapter that hands such an entry over
+   *  names its number here */
+  resend?: number
+}
 
 /** The adapter's mapping from its submission ids to document digests. */
 export interface SubmissionRef { submissionId: string, digest: string }
@@ -268,7 +273,18 @@ export interface Outbound {
   threadId: string
   recipient: Recipient
   attempt: number
+  /** an acknowledgement only: the line the acknowledged document arrived on, as the app named it at reception
+   *  (`receive`'s `via`). The app hands the acknowledgement back there. Not on the wire */
+  via?: Via
+  /** the answer to a duplicate only: the number of that answer. A report about its hand-over carries it
+   *  (`DeliveryReport.resend`); without it the report is about the acknowledgement's own retries */
+  resend?: number
 }
+
+/** A line a document arrived on, as the app names it at reception: the origin of the binding and its carrier
+ *  nonce at that time (`RelationshipView.bindings`: `domain`, `carrierNonce.nonce`). Kept with what is owed for
+ *  the document and handed back with it; never put on the wire and never read by the library. */
+export interface Via { domain: string, nonce: string }
 
 // ── Retry policy (parameter of createHolder) ───────────────────────────
 

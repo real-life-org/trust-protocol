@@ -15,9 +15,13 @@
 // trust/recognition-begin.ts), and `recognition` made a required field with a phase (trust/recognition-holder.ts):
 // `off`, the holder runs the earlier rule (what an absent field meant up to codec 15); `pending`, the start is
 // pending (the earlier rule has ended); `active` with the register and the anchors (what a present field meant).
-// MIGRATIONS[15] sets the version and the phase: `off` for a state without the field, `active` for one with it. Its
-// fixtures are lib/test/fixtures/state-v16*.json (test/fixtures/gen-state-v16.mjs); those of codec 15 are kept as
-// written and decode through the migration.
+// A stored ack of codec 16 may name the line its document arrived on (`via`, written where reception named one), and the
+// duplicates' answers that are due are a list (`due`, each under its number and, where its arrival named one, for
+// its own line), which replaces the flag `answerDue` of codec 15.
+// MIGRATIONS[15] sets the version and the phase: `off` for a state without the field, `active` for one with it;
+// and an ack with `answerDue` gets `due: [{ n: answers }]` in its place. Its fixtures are
+// lib/test/fixtures/state-v16*.json (test/fixtures/gen-state-v16.mjs); those of codec 15 are kept as written and
+// decode through the migration.
 //
 // Codec 13 is the format of 0.50.0: codec 12 plus the slice `own`, the
 // stock of the person's own devices' records (own/holder.ts): records as
@@ -79,7 +83,7 @@
 import { jcs } from './core.js'
 import { TASK_NAMESPACE } from './task-uri.js'
 import type { Duty, HolderState, KnownDuty, LoginService, OutboxItem, OwnAck, RecognitionState } from './state.js'
-import { adoptedStands, petnameOf } from './state.js'
+import { ANSWERS_DUE_MAX, adoptedStands, petnameOf } from './state.js'
 import { ackFactKey, ownRecordOf, uncheckedVersionOf } from './own/holder.js'
 import { OWN_LOG } from './own-log/record.js'
 import { serviceViolations } from './login/state.js'
@@ -108,7 +112,8 @@ export const CODEC = 16
  * 14 → 15 adds the holder's openings (trust/openings.ts): every tuple held gets a number, and a stretch that is
  * open where it leads; the candidates a tuple keeps stay as the list they are.
  * 15 → 16 sets the version and gives `recognition` its phase: absent becomes `off`, present becomes `active` with the
- * same register and anchors (codec 16 also adds the optional `from` of a continuity duty).
+ * same register and anchors, and turns a stored ack's `answerDue` into `due: [{ n: answers }]` (codec 16 also adds
+ * the optional `from` of a continuity duty and the optional `via` of a stored ack).
  */
 export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.freeze({
   3: (state: any) => ({ ...state, codec: 4 }),
@@ -159,11 +164,13 @@ export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.
   },
   // codec 16: a continuity duty may carry `from`, the first sequence of a probe that goes out once more; and
   // `recognition` is required and carries its phase: a state without the register runs the earlier rule (off), one
-  // with it keeps the register (active)
+  // with it keeps the register (active); a stored ack's one answer due (`answerDue`, under the number `answers`)
+  // becomes the list of the answers due (`due`)
   15: (state: any) => ({
     ...state,
     codec: 16,
     recognition: state.recognition === undefined ? { phase: 'off' } : { phase: 'active', register: state.recognition.register, anchors: state.recognition.anchors },
+    effects: dueOf15(state.effects),
   }),
   // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
   8: (state: any) => {
@@ -181,6 +188,19 @@ export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.
     }
   },
 })
+
+/** The effects of a codec-15 state with every stored ack's `answerDue` turned into `due` (MIGRATIONS[15]): the
+ *  same object where no ack has one; a digest is set as an own data property, whatever its name. */
+function dueOf15 (effects: Record<string, any>): Record<string, any> {
+  let out = effects
+  for (const [d, e] of Object.entries(effects)) {
+    if (e.ack === null || e.ack.answerDue === undefined) continue
+    if (out === effects) out = { ...effects }
+    const { answerDue: _d, ...ack } = e.ack
+    Object.defineProperty(out, d, { value: { ...e, ack: { ...ack, due: [{ n: e.ack.answers }] } }, enumerable: true, writable: true, configurable: true })
+  }
+  return out
+}
 
 /**
  * The candidates of a tuple opened before codec 9, read from what is left
@@ -414,15 +434,37 @@ const outboxItemOf = (n: number): V => {
 }
 
 const DUE = { dueAt: millis }
+/** a part of a line a document arrived on (state.ts Via): a non-empty string of at most 512 characters (code
+ *  points, as the schema counts them) */
+const lineStr: V = (x, p) => { str(x, p); const n = [...(x as string)].length; if (n === 0 || n > 512) fail(p, 'a non-empty string of at most 512 characters expected') }
+const via: V = obj({ domain: lineStr, nonce: lineStr })
+/** codec 16: the duplicates' answers due, never empty, numbers ascending and within `answers`, one per line (two
+ *  without a line count as the same) */
+const dueList = (answers: number | undefined): V => (x, p) => {
+  arr(obj({ n: positive }, { via }))(x, p)
+  const due = x as Array<{ n: number, via?: { domain: string, nonce: string } }>
+  if (due.length < 1) fail(p, 'at least one element expected')
+  if (due.length > ANSWERS_DUE_MAX) fail(p, `at most ${ANSWERS_DUE_MAX} elements expected`)
+  const lines = new Set<string>()
+  due.forEach((e, i) => {
+    if (i > 0 && !(due[i - 1]!.n < e.n)) fail(`${p}[${i}].n`, 'due: numbers strictly ascending')
+    if (answers !== undefined && e.n > answers) fail(`${p}[${i}].n`, 'due: at most answers')
+    const line = e.via === undefined ? '' : JSON.stringify([e.via.domain, e.via.nonce])
+    if (lines.has(line)) fail(`${p}[${i}]`, 'due: one answer due per line')
+    lines.add(line)
+  })
+}
 /** a retained ack: sealed to the counterpart key, like an outbox item */
-/** codec 3: sent exactly when it names why; held only while unsent */
-const storedAck: V = (x, p) => {
+/** codec 3: sent exactly when it names why; held only while unsent. Codec 16: `due` and `via` in the place of
+ *  `answerDue` */
+const storedAckOf = (n: number): V => (x, p) => {
   obj({ digest: str, envelope, threadId: str, recipient, at: millis, attempt: positive, sent: bool }, {
     nextAttemptAt: millis, sentBy: lit('accepted', 'failed', 'horizon'), held: lit('offline', 'transport-unreachable', 'carrier-refused-retriable'),
-    answers: positive, answerDue: lit(true),
+    answers: positive, ...(n >= 16 ? { via, due: dueList(isObj(x) ? (x as { answers?: number }).answers : undefined) } : { answerDue: lit(true) }),
   })(x, p)
-  const a = x as { recipient: { keyAgreement: string }, envelope: { rkid: string }, sent: boolean, sentBy?: string, held?: string, answers?: number, answerDue?: true }
+  const a = x as { recipient: { keyAgreement: string }, envelope: { rkid: string }, sent: boolean, sentBy?: string, held?: string, answers?: number, answerDue?: true, due?: unknown }
   if (a.answerDue !== undefined && a.answers === undefined) fail(`${p}.answers`, 'present with answerDue')
+  if (a.due !== undefined && a.answers === undefined) fail(`${p}.answers`, 'present with due')
   if (a.envelope.rkid !== a.recipient.keyAgreement) fail(`${p}.envelope.rkid`, 'must equal recipient.keyAgreement')
   if (a.sent !== (a.sentBy !== undefined)) fail(`${p}.sentBy`, 'present exactly when sent')
   if (a.sent && a.held !== undefined) fail(`${p}.held`, 'only while unsent')
@@ -781,7 +823,7 @@ const codecShape = (n: number): V => obj({
   ...(n >= 15 ? { openings: obj({ count: natural, led: rec((x, p) => { arr(positive)(x, p); if ((x as unknown[]).length < 1) fail(p, 'the number of an opening expected') }) }) } : {}),
   groups: keyed(n >= 5 ? group5 : group, 'id'),
   profile: obj({ body: json, revision: dec }),
-  effects: rec(obj({ ack: nullable(storedAck), expiresAt: millis })),
+  effects: rec(obj({ ack: nullable(storedAckOf(n)), expiresAt: millis })),
   outbox: rec(outboxItemOf(n)),
   duties: keyed(dutyOf(n), 'id'),
   rotations: keyed(obj({

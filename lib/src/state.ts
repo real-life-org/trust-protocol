@@ -649,6 +649,9 @@ export interface Effect { ack: StoredAck | null, expiresAt: Millis }
  * until expiresAt, and a redelivery of the document still earns it
  * (duplicate-known, RLTP-DEL-6335).
  */
+/** How many lines a holder keeps an answer due for at once, for one document. */
+export const ANSWERS_DUE_MAX = 4
+
 export interface StoredAck {
   /** the ack document's digest; report() on it marks the ack sent */
   digest: string
@@ -668,13 +671,21 @@ export interface StoredAck {
   sentBy?: 'accepted' | 'failed' | 'horizon'
   /** unsent and held by the adapter: its last report was awaiting-transport */
   held?: PreTransportReason
+  /** the line the document arrived on, where the app named one: the ack and its retries go back there */
+  via?: Via
   /** the duplicates' answers granted so far (Delivery RLTP-DEL-6330): each
    *  stage-4 duplicate arriving while none is due grants the next */
   answers?: number
-  /** an answer is due: granted, its hand-over not yet begun; kept across a
-   *  lock, apart from the retries and `sent` (present with `answers`) */
-  answerDue?: true
+  /** the duplicates' answers that are due (Delivery RLTP-DEL-6330), each granted under its own number and, where
+   *  the duplicate's arrival named one, for its own line; replaces `answerDue` (codec 16). Absent where none is due;
+   *  never empty; numbers ascending, each ≤ answers, no two for the same line (two without a line count as the same).
+   *  Granted, its hand-over not yet begun; kept across a lock, apart from the retries and `sent` (present with
+   *  `answers`) */
+  due?: Array<{ n: number, via?: Via }>
 }
+
+export type { Via } from './ports.js'
+import type { Via } from './ports.js'
 
 export type OutboxStatus = 'submitted' | 'accepted' | 'delivered' | 'failed'
 

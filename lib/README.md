@@ -90,7 +90,19 @@ is the check alone). A document missing from the view is not to be sent.
 A duplicate makes an answer due, stored with the ack and kept across a
 lock: a `resend` entry beside the ack's retries, independent of their
 state, ended by the begun hand-over; a duplicate while one is due is
-answered by it (the same bytes). The check is the opening's:
+answered by it (the same bytes). An app that fetches on more than one
+line of a relationship (`bindings` of the contact view) names the line
+at reception, `receive(env, when, { via: { domain, nonce } })`: the
+holder keeps it with what it owes for the document and names it on the
+ack it hands out and on its transport entries (`via`), so the ack goes
+back where the document came from, also after a restart. An answer is
+then due per line a duplicate arrived on, each a `resend` entry with its
+own `via`; a report about such an entry carries its number (`resend`)
+and leaves the ack's own retries as they are. The answer `receive`
+hands out for a duplicate carries that number too (`Outbound.resend`):
+an app that sends it itself puts the number into its report, and a
+report that a service took it, or that it failed, ends that answer
+alone. At most four answers are due for one document at once. The check is the opening's:
 two openings over one store at once are not serialized with each other,
 so an app keeps one opening per store (its writer lock), and releases
 that lock, or starts the next opening, only after `await holder.close()`:
@@ -103,7 +115,11 @@ that the adapter holds it and ends nothing (RLTP-DEL-6330), and it stays
 retained with its effect for a duplicate (6335).
 `./adapters/vti-mediator` reconciles from the view
 (`reconcile(view, holder, now)`); one adapter serves one opening, so the
-next opening creates a new one. The app persists the adapter's
+next opening creates a new one. An app that names lines at reception
+tells each adapter its line, `reconcile(view, holder, now, { line })`:
+an entry that names a line is filed only by the adapter of that line and
+stays due with the holder otherwise; an adapter given no line files no
+entry that names one. The app persists the adapter's
 `ackState()`, which carries the relationship's send state, and restores it
 into the next adapter; it hands that adapter, through `answered(digest,
 now)`, the valid acknowledgements, validated refusals and validated
@@ -1127,9 +1143,14 @@ the state as opaque JSON and gives it back; the library decodes it
   required, carrying its phase (`phaseOf`, `trust/recognition-holder.ts`):
   `off`, the holder runs the earlier rule; `pending`, the start is pending
   (the earlier rule has ended; only the testing command `recognition.pend` writes it); `active`, with
-  the register and the own anchors. Codec 15 is read through a migration
-  that sets the version and writes `off` for a state without the register
-  and `active` for one with it.
+  the register and the own anchors. A stored acknowledgement keeps the
+  duplicates' answers that are due as a list (`StoredAck.due`, each under
+  its number and, where the duplicate's arrival named one, for its own
+  line, at most four) and may name the line its document arrived on
+  (`StoredAck.via`, written where reception named one). Codec 15 is read through a migration that sets
+  the version, writes `off` for a state without the register and `active`
+  for one with it, and turns an acknowledgement's `answerDue` into
+  `due: [{ n: answers }]`.
 - **Codec 15**: codec 14, and the
   holder's openings (`openings`, `trust/openings.ts`): which tuples led
   its relationships, counted in openings. A tuple opened from codec 15 on
