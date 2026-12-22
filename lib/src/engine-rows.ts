@@ -31,7 +31,7 @@ import type { RowsBase } from './rows-write.js'
 import { rowsHeadAttempts } from './rows-settle.js'
 import { AttemptLedger, formatErrors, isDamage } from './rows-attempts.js'
 import { Whole } from './engine-persistence.js'
-import type { Persistence, PersistenceCtx, PreparedWrite, Stored, Unsettled } from './engine-persistence.js'
+import type { Opened, Persistence, PersistenceCtx, PreparedWrite, Stored, Unsettled } from './engine-persistence.js'
 
 export interface RowsOptions {
   /** the opening knows that the one before it on this stock has ended (the host's exclusive right): the
@@ -83,7 +83,9 @@ class Rows implements Persistence {
     return { hit: false, version: got.version, admitted: () => freezeDeep(decodeState(raw)) }
   }
 
-  async open (): Promise<void> {
+  /** Hands over the state of the stock it loaded, under that load's token; after its own create nothing (the
+   *  first read loads the stock it created) */
+  async open (): Promise<Opened | null> {
     this.#ledger.draw(this.#entropy)
     const first = await this.#load(null)
     if (first.kind === 'loaded') return this.#take(first)
@@ -105,7 +107,7 @@ class Rows implements Persistence {
       if (res.ok) {
         this.#base = Object.freeze({ version: res.version, chunks: Object.freeze(chunks), head: parsed.head })
         this.#ledger.know(id)
-        return
+        return null
       }
       cause = res
     } catch (e) { cause = e }
@@ -117,14 +119,16 @@ class Rows implements Persistence {
       throw new InfraError('store-commit', 'rows: could not create the stock', { cause })
     }
     this.#ledger.know(id)
-    this.#take(again)
+    return this.#take(again)
   }
 
-  /** an existing stock of the format: its state must decode; its attempts are carried unless taken over */
-  #take (got: Extract<RowsLoad, { kind: 'loaded' }>): void {
-    decodeState(got.raw)
+  /** an existing stock of the format: its state must decode, and is handed over admitted as `read` admits it;
+   *  its attempts are carried unless taken over */
+  #take (got: Extract<RowsLoad, { kind: 'loaded' }>): Opened {
+    const state = freezeDeep(decodeState(got.raw))
     this.#base = baseOf(got)
     this.#ledger.takeOver(got.head.attempts)
+    return { version: got.version, state }
   }
 
   /** the whole next state encoded: this format writes its canonical text in chunks */

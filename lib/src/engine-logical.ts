@@ -17,6 +17,8 @@
 //     `store-capacity` before the store is asked anything (rows-logical.ts `logicalWrite`).
 //   - read / open: a cold load pages through every row, joins them and admits the result (the whole-state
 //     validator, as a load of the one value does); a read under the token this opening holds reads the head only.
+//     The opening hands the state it admitted, under the token of its load, to the engine's cache, so the first
+//     read is a hit; after its own create it hands over nothing, and the first read loads.
 //     A stock of another codec is refused at `open` and at every read by the one rule of rows-logical.ts
 //     (`codecRefusal`: `codec-newer`, or `codec-unknown` for an older one), nothing written; there is no migration.
 //   - settle, the attempts and their ownership: rows-attempts.ts, shared with the rows test format.
@@ -34,7 +36,7 @@ import type { Diff } from './rows-diff.js'
 import { loadLogical, logicalCreate, logicalHeadAttempts, logicalWrite } from './rows-logical.js'
 import type { LogicalBase, LogicalLoad, LogicalWritePrepared } from './rows-logical.js'
 import { AttemptLedger, formatErrors, isDamage } from './rows-attempts.js'
-import type { Candidate, Persistence, PersistenceCtx, PreparedWrite, Stored, Unsettled } from './engine-persistence.js'
+import type { Candidate, Opened, Persistence, PersistenceCtx, PreparedWrite, Stored, Unsettled } from './engine-persistence.js'
 
 export interface LogicalOptions {
   /** the opening knows that the one before it on this stock has ended: the attempts listed when it opens are
@@ -117,10 +119,10 @@ class Logical implements Persistence {
     return { hit: false, version: got.version, admitted: () => admitJoined(state) }
   }
 
-  async open (): Promise<void> {
+  async open (): Promise<Opened | null> {
     this.#ledger.draw(this.#entropy)
     const first = await this.#load(null)
-    if (first.kind === 'loaded' || first.kind === 'codec') { this.#take(first); return }
+    if (first.kind === 'loaded' || first.kind === 'codec') return this.#take(first)
     if (first.kind === 'refused') throw unreadable(`the logical test format never opens this stock (${first.reason}): ${first.why}`, first)
     if (first.kind !== 'empty') throw damaged('a load without a known token answered a hit')
     // empty: one create with the empty state's rows, its first attempt and the lock
@@ -130,7 +132,7 @@ class Logical implements Persistence {
     let cause: unknown
     try {
       const res = await this.#records.commit(null, created.change)
-      if (res.ok) { this.#base = { version: res.version, head: created.head }; this.#ledger.know(id); return }
+      if (res.ok) { this.#base = { version: res.version, head: created.head }; this.#ledger.know(id); return null }
       cause = res
     } catch (e) { cause = e }
     // a conflict, an `exists` or a throw: someone, maybe this call, created it. Read once more and take a stock
@@ -141,16 +143,17 @@ class Logical implements Persistence {
       throw new InfraError('store-commit', 'logical: could not create the stock', { cause })
     }
     this.#ledger.know(id)
-    this.#take(again)
+    return this.#take(again)
   }
 
   /** an existing stock: of the current codec (else the codec's refusal, nothing written), admitted as a load of
-   *  the one value is; its attempts are carried unless taken over */
-  #take (got: Extract<LogicalLoad, { kind: 'loaded' } | { kind: 'codec' }>): void {
+   *  the one value is and handed over under the load's token; its attempts are carried unless taken over */
+  #take (got: Extract<LogicalLoad, { kind: 'loaded' } | { kind: 'codec' }>): Opened {
     if (got.kind === 'codec') throw got.refusal
-    admitJoined(got.state)
+    const state = admitJoined(got.state)
     this.#ledger.takeOver(got.head.attempts)
     this.#base = { version: got.version, head: got.head }
+    return { version: got.version, state }
   }
 
   admit (before: Readonly<HolderState>, next: HolderState): LogicalCandidate { return admitLogical(before, next) }

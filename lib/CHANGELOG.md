@@ -19,9 +19,13 @@
 - Codec 16 (unreleased, changed in place): `StoredAck.due` replaces `answerDue`. The duplicates' answers that are
   due are a list, each entry under its number (`n`, ascending, at most `answers`) and, where the duplicate's arrival
   named one, for its own line (`via`); never empty, no two entries for the same line. `StoredAck.via` (new, of the
-  form `Via { domain, nonce }`) names the line the document arrived on; nothing writes it yet. `MIGRATIONS[15]` turns
-  an ack's `answerDue` (with `answers: k`) into `due: [{ n: k }]`; codecs up to 15 keep `answerDue`. The engine
-  keeps one answer due at most, as before. Nothing behaves differently.
+  form `Via { domain, nonce }`) names the line the document arrived on. `MIGRATIONS[15]` turns
+  an ack's `answerDue` (with `answers: k`) into `due: [{ n: k }]`; codecs up to 15 keep `answerDue`.
+- An opening on the row test formats (`createRowsEngine`, `createLogicalEngine` and their holders) loads the stock
+  once: the state it admitted becomes the engine's cache under the token it was read at, so the first read after
+  the opening reads the head only (on a stock of 300 contacts the second load was about 80 % of a cold open). An
+  opening whose last step is its own create hands over nothing; a stock that moved meanwhile is loaded by its new
+  token as for any read. The store port (`createEngine`) is unchanged: its store calls per operation are pinned.
 - A holder whose start is pending settles and starts before every resume (trust-protocol#271, step 4c). Two steps,
   each in a commit of its own, before the outbox, the duties and the sweeps run and before anything is handed
   over (`recognitionOpening` in `trust/recognition-begin.ts`): `recognition.settle` ends what the earlier rule's
