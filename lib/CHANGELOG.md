@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- A commit on the logical rows test format (`createLogicalEngine`, `createLogicalHolder`) validates only what the
+  act changed: its admission (`admitFrozenCanonical` in `codec.ts`, internal) skips an object that already passed
+  the same validator inside an admission of a deep-frozen tree, which every subtree the diff did not touch did,
+  and runs a cross-check (`adoptedNotJournaled`, `ownStockReads`, the refusal of earlier Type URIs) only for slice
+  objects it has not passed on. The memo is kept per validator, records only frozen objects, each after it passed,
+  and only the containers of the cut (wrappers, maps, entries). The cold load freezes the joined state before it
+  admits it, so the first commit after an opening is as cheap. Every state is accepted or refused as before, with
+  the same error and path. `admitCanonical`, `decodeState` and `encodeState` validate everything, as before.
 - An opening on the row test formats (`createRowsEngine`, `createLogicalEngine` and their holders) loads the stock
   once: the state it admitted becomes the engine's cache under the token it was read at, so the first read after
   the opening reads the head only (on a stock of 300 contacts the second load was about 80 % of a cold open). An
