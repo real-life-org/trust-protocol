@@ -90,7 +90,15 @@ is the check alone). A document missing from the view is not to be sent.
 A duplicate makes an answer due, stored with the ack and kept across a
 lock: a `resend` entry beside the ack's retries, independent of their
 state, ended by the begun hand-over; a duplicate while one is due is
-answered by it (the same bytes). The check is the opening's:
+answered by it (the same bytes). An app that fetches on more than one
+line of a relationship (`bindings` of the contact view) names the line
+at reception, `receive(env, when, { via: { domain, nonce } })`: the
+holder keeps it with what it owes for the document and names it on the
+ack it hands out and on its transport entries (`via`), so the ack goes
+back where the document came from, also after a restart. An answer is
+then due per line a duplicate arrived on, each a `resend` entry with its
+own `via`; a report about such an entry carries its number (`resend`)
+and leaves the ack's own retries as they are. The check is the opening's:
 two openings over one store at once are not serialized with each other,
 so an app keeps one opening per store (its writer lock), and releases
 that lock, or starts the next opening, only after `await holder.close()`:

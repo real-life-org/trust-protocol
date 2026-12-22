@@ -1459,7 +1459,10 @@ export class MediatorCarrierAdapter {
     if (st === null) return null
     const digest = this.#subs.get(id)!.digest
     if (digest === undefined) throw new Error('submitted without a document digest: file holder documents through reconcile')
-    return deliveryReportOf(digest, st)
+    // (a duplicate's answer handed over: the report names its number, so that the holder does not take it for a
+    // report about the acknowledgement's own retries)
+    const resend = this.#subs.get(id)!.entry?.resend
+    return resend === undefined ? deliveryReportOf(digest, st) : { ...deliveryReportOf(digest, st), resend }
   }
 
   has (id: string): boolean {

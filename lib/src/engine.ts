@@ -289,7 +289,7 @@
 import { jcs, b64uOf } from './core.js'
 import { heldOf, triasOf } from './state.js'
 import type { ActRecord, Dec, Duty, Effect, HolderState, Millis, OutboxItem, OutboxStep, Prompt, PromptChoice, PromptKind, StoredAck } from './state.js'
-import type { Access, CarrierKey, DeliveryReport, KeyProvider, KeyRelease, Log, Outbound, PreTransportReason, Recipient, RetryPolicy, Store } from './ports.js'
+import type { Access, CarrierKey, DeliveryReport, KeyProvider, KeyRelease, Log, Outbound, PreTransportReason, Recipient, RetryPolicy, Store, Via } from './ports.js'
 import type { Envelope } from './delivery.js'
 import type { HolderEvent } from './events.js'
 import { CryptoUnavailableError, InfraError } from './results.js'
@@ -759,7 +759,12 @@ export interface Engine {
    *  marks the stored ack sent */
   report (report: DeliveryReport, when: Millis): Promise<ActResult>
   /** an arriving envelope: Delivery §6.2 stages 1–9 (receive.ts) */
-  receive (env: unknown, when: Millis): Promise<ReceiveResult>
+  /** `opts.via`: the line the envelope arrived on, as the app names it (the origin of the binding and its carrier
+   *  nonce: two texts of 1 to 512 characters, else a TypeError). The holder keeps it with what it owes for the
+   *  document, in the commit of the reception: the acknowledgement, its retries and the transport entry of it
+   *  name it, and the answer to a duplicate names the line the duplicate arrived on. It is never on the wire and
+   *  the library reads nothing from it */
+  receive (env: unknown, when: Millis, opts?: { via?: Via }): Promise<ReceiveResult>
   subscribe (listener: CommitListener): () => void
   snapshot (): Promise<EngineSnapshot>
   /** the journaled result of the human act `actId`, or `unknown-act`: a
@@ -840,6 +845,10 @@ export interface TransportEntry {
    *  ack's retries: its number (StoredAck.answers), its deadline the
    *  effect's retention; its begun hand-over ends it */
   readonly resend?: number
+  /** an acknowledgement's entry: the line to hand it over on, where the app named one at reception: for the
+   *  acknowledgement's retries the line the document arrived on, for a duplicate's answer the line the duplicate
+   *  arrived on (`receive`'s `via`) */
+  readonly via?: Via
 }
 
 /** One accepted document the holder offers for binding a counterpart's
@@ -933,6 +942,26 @@ const dropUndefined = (x: unknown): unknown => {
  *  keys (Object.keys) and JSON.parse defines own data properties, so it is
  *  hashed, journaled and handed to prepare/apply like any other key. */
 const bindInput = <T>(x: T): T => freezeDeep(JSON.parse(jcs(x === undefined ? null : dropUndefined(x))) as T)
+
+/** What `receive` hands its definition: the envelope as bound, and the line the app named for it. */
+interface ReceiveInput { readonly env: unknown, readonly via: Via | undefined }
+/** As many duplicates' answers as a holder keeps due for one document at once, each for a line of its own. */
+export const ANSWERS_DUE_MAX = 4
+const sameLine = (x: Readonly<Via> | undefined, y: Readonly<Via> | undefined): boolean =>
+  x === undefined ? y === undefined : y !== undefined && x.domain === y.domain && x.nonce === y.nonce
+/** The line an app names at reception, read once into a value of the engine's own: two texts of 1 to 512
+ *  characters. Absent options, or none named: undefined. Anything else is the caller's fault and throws. */
+function viaOf (opts: unknown): Via | undefined {
+  if (opts === undefined) return undefined
+  if (opts === null || typeof opts !== 'object') throw new TypeError('receive: opts is an object')
+  const v = (opts as { via?: unknown }).via
+  if (v === undefined) return undefined
+  if (v === null || typeof v !== 'object') throw new TypeError('receive: via is { domain, nonce }')
+  const { domain, nonce } = v as { domain?: unknown, nonce?: unknown }
+  const text = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && [...x].length <= 512
+  if (!text(domain) || !text(nonce)) throw new TypeError('receive: via names its domain and its nonce, each a text of 1 to 512 characters')
+  return Object.freeze({ domain, nonce })
+}
 
 /** when + ceil(delay), clamped to safe integer milliseconds. */
 const dueAt = (when: Millis, delay: number): Millis => {
@@ -2005,7 +2034,7 @@ class HolderEngine implements Engine {
           const nextAttemptAt = dueAt(when, p.backoff(attempt))
           effects ??= { ...cur.effects }
           effects[d] = { ...cur.effects[d], ack: { ...a, attempt, nextAttemptAt } }
-          release.push(ackOutbound(a, attempt))
+          release.push(ackOutbound(a, attempt, a.via))
           due(nextAttemptAt)
         }
         if (effects) cur = { ...cur, effects }
@@ -2029,9 +2058,11 @@ class HolderEngine implements Engine {
         const eff = Object.keys(state.effects).find((d) => state.effects[d].ack?.digest === input.digest)
         if (eff === undefined) return { state: state as HolderState }
         const a = state.effects[eff].ack!
-        if (a.due === undefined || a.answers !== input.n) return { state: state as HolderState }
+        // the one answer under this number: its hand-over began, it is due no longer; the others stay
+        if (a.due === undefined || !a.due.some((d) => d.n === input.n)) return { state: state as HolderState }
         const { due: _d, ...rest } = a
-        return { state: { ...state, effects: { ...state.effects, [eff]: { ...state.effects[eff], ack: rest } } } }
+        const left = a.due.filter((d) => d.n !== input.n)
+        return { state: { ...state, effects: { ...state.effects, [eff]: { ...state.effects[eff], ack: left.length ? { ...rest, due: left } : rest } } } }
       },
     }
   }
@@ -2049,6 +2080,10 @@ class HolderEngine implements Engine {
           if (eff === undefined) return { ok: false, code: 'unknown-digest' }
           const e = state.effects[eff]
           const a = e.ack!
+          // a report about the hand-over of a duplicate's answer says nothing of the acknowledgement's own
+          // retries, which may be on another line and may not have begun: it changes nothing here (the answer
+          // itself was ended when its hand-over began)
+          if (report.resend !== undefined) return { state: state as HolderState }
           if (a.sent) return { state: state as HolderState }
           const { nextAttemptAt: _, held: _h, ...rest } = a
           let ack: StoredAck
@@ -2136,9 +2171,10 @@ class HolderEngine implements Engine {
     const elsewhere = (): ElsewhereAcks | null => this.#elsewhere
     return {
       human: false,
-      prepare: (ctx, env) => prepareReceive(ctx, env, tasks(), elsewhere() ? (s, ref) => elsewhere()!.admits(s, ref) : null, (s) => heeds().some((f) => f(s))),
-      apply (state, prepared, _env, when) {
+      prepare: (ctx, input: ReceiveInput) => prepareReceive(ctx, input.env, tasks(), elsewhere() ? (s, ref) => elsewhere()!.admits(s, ref) : null, (s) => heeds().some((f) => f(s))),
+      apply (state, prepared, input: ReceiveInput, when) {
         const plan = prepared.value as ReceivePlan
+        const via = input.via
         const cached = (ack: Effect['ack']): Effect => ({ ack, expiresAt: Math.min(when + policy().retentionMs, Number.MAX_SAFE_INTEGER) })
         switch (plan.kind) {
           case 'failed': {
@@ -2159,11 +2195,23 @@ class HolderEngine implements Engine {
             // and an answer due (Delivery RLTP-DEL-6330): a hand-over of its
             // own, kept across a lock until it begins; while one is due, a
             // further duplicate is answered by it (the same bytes)
+            // An answer is due per line: the duplicate's own (`via`), or the one for duplicates that named none.
+            // One that is due for its line answers every further duplicate on that line; a duplicate on a line
+            // that has none earns the next number. The acknowledgement's own retries, on the line of the
+            // original, are apart from all of them.
             const a = state.effects[plan.digest].ack
-            const next: HolderState = a && a.due === undefined
-              ? { ...state, effects: { ...state.effects, [plan.digest]: { ...state.effects[plan.digest], ack: { ...a, answers: (a.answers ?? 0) + 1, due: [{ n: (a.answers ?? 0) + 1 }] } } } }
-              : state as HolderState
-            return { state: next, release: a ? [ackOutbound(a, a.attempt + 1)] : [], detail: { disposition: 'duplicate-known', digest: plan.digest } }
+            if (!a) return { state: state as HolderState, release: [], detail: { disposition: 'duplicate-known', digest: plan.digest } }
+            const due = a.due ?? []
+            if (!due.some((d) => sameLine(d.via, via))) {
+              // as many lines as the holder keeps an answer for at once: a duplicate on a further one is turned
+              // away for now, with no acknowledgement handed out, so that whoever fetched it keeps it and brings
+              // it again; taken as known it would be answered from nowhere the holder remembers
+              if (due.length >= ANSWERS_DUE_MAX) return { halt: true, detail: { disposition: 'failed', reason: 'rate-limited', digest: plan.digest } as ReceiveResult }
+              const n = (a.answers ?? 0) + 1
+              const ack: StoredAck = { ...a, answers: n, due: [...due, { n, ...(via !== undefined ? { via } : {}) }] }
+              return { state: { ...state, effects: { ...state.effects, [plan.digest]: { ...state.effects[plan.digest], ack } } }, release: [ackOutbound(a, a.attempt + 1, via)], detail: { disposition: 'duplicate-known', digest: plan.digest } }
+            }
+            return { state: state as HolderState, release: [ackOutbound(a, a.attempt + 1, via)], detail: { disposition: 'duplicate-known', digest: plan.digest } }
           }
           case 'ack': {
             if (plan.elsewhere !== undefined || !Object.hasOwn(state.outbox, plan.ref)) {
@@ -2234,12 +2282,12 @@ class HolderEngine implements Engine {
               if (after.effects !== state.effects) throw new Error('engine: an accepted hook wrote the effect cache')
             }
             return {
-              state: { ...after, effects: { ...state.effects, [plan.digest]: cached({ ...plan.ack, at: when, attempt: 1, nextAttemptAt: dueAt(when, policy().backoff(1)), sent: false }) } },
+              state: { ...after, effects: { ...state.effects, [plan.digest]: cached({ ...plan.ack, at: when, attempt: 1, nextAttemptAt: dueAt(when, policy().backoff(1)), sent: false, ...(via !== undefined ? { via } : {}) }) } },
               ...(r.outbound ? { outbound: r.outbound } : {}),
               ...(r.events ? { events: r.events } : {}),
               ...(r.duties ? { duties: r.duties } : {}),
               ...(r.renames ? { renames: r.renames } : {}),
-              release: [ackOutbound(plan.ack, 1)],
+              release: [ackOutbound(plan.ack, 1, via)],
               detail: { disposition: 'unique', digest: plan.digest, type: plan.type, rkid: plan.arrival.rkid },
             }
           }
@@ -2451,11 +2499,14 @@ class HolderEngine implements Engine {
     })
   }
 
-  receive (env: unknown, when: Millis): Promise<ReceiveResult> {
-    try { checkWhen(when) } catch (e) { return Promise.reject(e) }
+  receive (env: unknown, when: Millis, opts?: { via?: Via }): Promise<ReceiveResult> {
+    // (the line is read here, once, into a value of its own: what the caller does to its object later reaches nothing)
+    let via: Via | undefined
+    try { checkWhen(when); via = viaOf(opts) } catch (e) { return Promise.reject(e) }
     // bound at the call like any input; what is not JSON is no envelope
-    let bound: unknown
-    try { bound = bindInput(env) } catch { bound = null }
+    let env0: unknown
+    try { env0 = bindInput(env) } catch { env0 = null }
+    const bound: ReceiveInput = Object.freeze({ env: env0, via })
     return this.#enqueue(async () => {
       const r = await this.#run(this.#builtins.receive, { kind: 'receive' }, bound, when)
       if (isHalt(r)) return r.detail as ReceiveResult
@@ -2651,10 +2702,11 @@ function transportEntryOf (state: Readonly<HolderState>, kind: 'document' | 'ack
   if (resend !== undefined) {
     // a duplicate's answer: its own hand-over, apart from the retries and
     // whatever state they are in, while due and the effect keeps the ack (6335)
-    if (a.due === undefined || a.answers !== resend || when >= state.effects[d].expiresAt) return null
+    const owed = a.due?.find((x) => x.n === resend)
+    if (owed === undefined || when >= state.effects[d].expiresAt) return null
     return structuredClone({
       digest, kind, envelope: a.envelope, type: ACK_TYPE, threadId: a.threadId, recipient: a.recipient, attempt: a.attempt, since: a.at,
-      notAfter: state.effects[d].expiresAt, resend,
+      notAfter: state.effects[d].expiresAt, resend, ...(owed.via !== undefined ? { via: owed.via } : {}),
     })
   }
   const notAfter = Math.min(a.at + horizonMs, Number.MAX_SAFE_INTEGER)
@@ -2662,6 +2714,7 @@ function transportEntryOf (state: Readonly<HolderState>, kind: 'document' | 'ack
   return structuredClone({
     digest, kind, envelope: a.envelope, type: ACK_TYPE, threadId: a.threadId, recipient: a.recipient, attempt: a.attempt, since: a.at, notAfter,
     ...(a.held !== undefined ? { held: a.held } : a.nextAttemptAt !== undefined ? { nextAttemptAt: a.nextAttemptAt } : {}),
+    ...(a.via !== undefined ? { via: a.via } : {}),
   })
 }
 
@@ -2699,8 +2752,10 @@ function transportEntries (state: Readonly<HolderState>, when: Millis, horizonMs
   for (const d of Object.keys(state.effects).sort()) {
     const a = state.effects[d].ack
     if (a === null || a.due === undefined) continue
-    const e = transportEntryOf(state, 'ack', a.digest, when, horizonMs, a.answers, acks)
-    if (e) out.push(e)
+    for (const owed of a.due) {
+      const e = transportEntryOf(state, 'ack', a.digest, when, horizonMs, owed.n, acks)
+      if (e) out.push(e)
+    }
   }
   return out
 }

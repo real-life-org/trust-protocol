@@ -681,10 +681,8 @@ export interface StoredAck {
   due?: Array<{ n: number, via?: Via }>
 }
 
-/** A line a document arrived on, as the app names it at reception (the origin of the binding and its carrier
- *  nonce at that time, RelationshipView.bindings): kept with what is owed for the document, handed back with it,
- *  never put on the wire. */
-export interface Via { domain: string, nonce: string }
+export type { Via } from './ports.js'
+import type { Via } from './ports.js'
 
 export type OutboxStatus = 'submitted' | 'accepted' | 'delivered' | 'failed'
 

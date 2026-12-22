@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- `receive(env, when, { via })`: the app names the line an envelope arrived on (`Via`: the origin of the binding
+  and its carrier nonce, as `RelationshipView.bindings` gives them), and the holder keeps it with what it owes
+  for the document, in the commit of the reception (trust-protocol#271, step 4c). The acknowledgement names it
+  where it is handed out (`Outbound.via`), in its retries and in its transport entry (`TransportEntry.via`), so
+  that it goes back where the document came from, also after a restart. The answer to a duplicate names the
+  line the duplicate arrived on: an answer is due per line, each under its own number (`StoredAck.due`), beside
+  the acknowledgement's own retries on the line of the original; duplicates that name no line share one, as
+  before. A holder keeps `ANSWERS_DUE_MAX` (4) answers due for one document; a duplicate on a further line is
+  refused for now (`failed`, `rate-limited`: nothing handed out, nothing written), so that whoever fetched it
+  brings it again. The value is the app's: the library reads nothing from it and it is never on the wire. An
+  app that names no line gets what it got before.
+- `DeliveryReport.resend`: a report about the hand-over of a duplicate's answer names the answer's number and
+  changes nothing of the acknowledgement's own retries (until now `accepted` for the answer ended the retries,
+  also where they were on another line and had not begun). The VTI mediator adapter names it in `report(id)`.
 - Codec 16 (unreleased, changed in place): `StoredAck.due` replaces `answerDue`. The duplicates' answers that are
   due are a list, each entry under its number (`n`, ascending, at most `answers`) and, where the duplicate's arrival
   named one, for its own line (`via`); never empty, no two entries for the same line. `StoredAck.via` (new, of the

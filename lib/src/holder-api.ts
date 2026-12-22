@@ -109,7 +109,7 @@ import { freezeDeep } from './util-freeze.js'
 import { loginEntry, loginGateOf, loginsView, readLoginPorts } from './login/holder.js'
 import type { HolderLogin, LoginPorts, LoginView } from './login/holder.js'
 import type { CommitListener, Engine, EngineOptions, EnginePorts, HolderModule, TransportEntry, TransportRefusal, TransportView } from './engine.js'
-import type { DeliveryReport } from './ports.js'
+import type { DeliveryReport, Via } from './ports.js'
 import { DECIDE, collectDecisions, promptsModule } from './prompts.js'
 import type { ActResult, ReceiveResult, ReplayResult, ResumeResult } from './results.js'
 import { InfraError } from './results.js'
@@ -393,7 +393,8 @@ export interface Holder {
   report (report: DeliveryReport, when: Millis): Promise<ActResult>
   /** an arriving envelope, as the app's transport delivered it (non-human,
    *  no actId; idempotent over the document digest) */
-  receive (env: unknown, when: Millis): Promise<ReceiveResult>
+  /** `opts.via`: the line the envelope arrived on (engine.ts `receive`) */
+  receive (env: unknown, when: Millis, opts?: { via?: Via }): Promise<ReceiveResult>
   /** after every commit: its commitSeq and events, the cue to re-read the views */
   subscribe (listener: CommitListener): () => void
   snapshot (): Promise<HolderSnapshot>
@@ -548,7 +549,7 @@ async function holderOver (engineOf: (modules: HolderModule[], o: EngineOptions)
     tick: (when: Millis) => engine.tick(when),
     resume: (when: Millis) => engine.resume(when),
     report: (report: DeliveryReport, when: Millis) => engine.report(report, when),
-    receive: (env: unknown, when: Millis) => engine.receive(env, when),
+    receive: (env: unknown, when: Millis, opts?: { via?: Via }) => engine.receive(env, when, opts),
     subscribe: (listener: CommitListener) => engine.subscribe(listener),
     snapshot: async (): Promise<HolderSnapshot> => {
       const s = await engine.snapshot()
