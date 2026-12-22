@@ -145,17 +145,25 @@ class OneValue implements Persistence {
     }
   }
 
-  /** Hands over nothing: the store's calls per operation are pinned (engine-store-calls.test.mjs), the first
-   *  view after an opening included, which reads the stored state anew. The decode here is the check alone. */
-  async open (): Promise<null> {
+  /** The stored state as it was read, decoded once: the engine's first read under the same token decodes
+   *  nothing. An opening that created the stock hands over nothing (`Opened`). */
+  async open (): Promise<Opened | null> {
     const snap = await this.#readRaw()
-    if (snap.state !== null) { decodeState(snap.state); return null }
+    const stored = snap.state   // looked at once: a store may form it on access (ports.ts)
+    if (stored !== null) return OneValue.#opened(snap.version, stored)
     let cause: unknown
     try { if ((await this.#store.commit(null, toOpaque(emptyState(CODEC)))).ok) return null } catch (e) { cause = e }
     const again = await this.#readRaw()   // conflict or unknown outcome: someone (maybe we) wrote
-    if (again.state === null) throw new InfraError('store-commit', 'could not initialise the store', { cause })
-    decodeState(again.state)
-    return null
+    const state = again.state
+    if (state === null) throw new InfraError('store-commit', 'could not initialise the store', { cause })
+    return OneValue.#opened(again.version, state)
+  }
+
+  /** `stored` decoded and frozen under the token it was read at; a store that names no token for a state it
+   *  holds has nothing a later read could be compared with, so nothing is handed over (the decode is the check). */
+  static #opened (version: string | null, stored: unknown): Opened | null {
+    const state = freezeDeep(decodeState(stored))
+    return version === null ? null : { version, state }
   }
 
   admit (_before: Readonly<HolderState>, next: HolderState): Whole { return new Whole(next) }
