@@ -67,7 +67,7 @@ export { GROUP_STAR_TYPE, groupStarView, sealedOn } from './trust/group-star.js'
 export { CONTINUITY_PROBE_TYPE, CONTINUITY_MAPPING_TYPE, NEW_TUPLE, openTuple, chainTuple, substitutePrior } from './trust/continuity.js'
 export { unite, lead } from './trust/unite.js'
 // the recognition register in the state (codec 12): read and set, used by nothing yet (trust-protocol#271)
-export { recognitionOf, withRecognition } from './trust/recognition-holder.js'
+export { phaseOf, recognitionOf, withRecognition } from './trust/recognition-holder.js'
 export type { NewTupleInput } from './trust/continuity.js'
 export {
   ENTRY_COMMANDS, mergeEntries, mergeDutiesAfter, mergeable, mergeSettings, rewriteIdentity, splitOff, depart, chainAliases, settleHead, admitPending,

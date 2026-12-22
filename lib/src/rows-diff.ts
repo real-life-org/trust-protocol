@@ -36,7 +36,7 @@
 import { jcs } from './core.js'
 import { freezeDeep } from './util-freeze.js'
 import type { HolderState } from './state.js'
-import { CUT_VERSION, CutError, Verdict, entryText, fragmentsOf, isPart, membersOf, owned, partText, pathText, rowsOf, show, tableFor } from './rows-cut.js'
+import { CUT_VERSION, CutError, Verdict, entryText, fragmentsOf, isPart, mayBeLacking, membersOf, owned, partText, pathText, rowsOf, show, tableFor } from './rows-cut.js'
 import type { CutPart, Node, Row, RowPath } from './rows-cut.js'
 
 /** The address of one physical row: its path, and its fragment coordinates where it is a fragment. */
@@ -192,7 +192,7 @@ class Walk {
     for (const [name, m] of n.members) {
       const was = o !== null && Object.hasOwn(o, name) ? o[name] : ABSENT
       if (!have.has(name)) {
-        if (!n.mayLack.has(name)) throw new CutError('missing', show([...n.at, name]), 'a member the cut requires')
+        if (!mayBeLacking(n, name, (k) => have.has(k))) throw new CutError('missing', show([...n.at, name]), 'a member the cut requires')
         if (was !== ABSENT) { this.drop(m, was); same = false }
         continue
       }

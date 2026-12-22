@@ -40,6 +40,25 @@
   (`codec-type-uri`, from `encodeState` and from the engine's commit path, at the path `decodeState` names). Until
   now such a state was committed and refused on every later read, so the holder could no longer open its own
   store. The act that would produce it is rejected, nothing is stored, and the holder goes on.
+- The field `recognition` of the holder's state at codec 16 (unreleased) is required and carries its phase
+  (trust-protocol#271, step 4c): `{ phase: 'off' }`, the holder runs the earlier rule (what an absent field meant);
+  `{ phase: 'pending' }`, the start of the register is pending; `{ phase: 'active', register, anchors }`, the holder
+  keeps the register (what a present field meant). A holder of an app is `off` or, by the testing command
+  `recognition.begin`, `active`: for it nothing behaves differently.
+  `MIGRATIONS[15]` writes `off` for a codec-15 state without the register and `active`, with the same register and
+  anchors, for one with it; a fresh state is `off`. `phaseOf` (`trust/recognition-holder.ts`) reads the phase;
+  `recognitionOf` reads the register where the phase is `active`. The rules of the commit add that the phase never
+  goes back (off, pending, active).
+- The phase `pending` (testing command `recognition.pend`, `applyPending` in `trust/recognition-begin.ts`): the
+  earlier rule has ended and the start is pending. Entering it is the part of the start that needs no key: the
+  duties of a mapping 0.1 leave and the documents of one that are under way end (`failed(task-expired)`, as at the
+  start). While it lasts the holder loses nothing the start reads: no address key of a held tuple and no kept
+  probe is let go by a tick; a probe that completes is kept and acknowledged and nothing follows from it; a
+  tuple is opened without prior candidates and its probe names the candidates of the openings; no mapping is
+  taken, 0.1 or 0.2, fresh or known (an unknown type; an acknowledgement earned before is still handed over), and
+  none is issued. Messages, encounters, a relationship that departs and transport are as they were. The start
+  (`recognition.begin`) then runs on the state as it stands. The rules of the commit hold the entry: no
+  relationship or contact is written by it, no duty of a mapping 0.1 and no document of one stays.
 - A holder that keeps the recognition register lets a relationship depart (trust-protocol#271; R15). `trust.depart`
   is no longer refused there, and the error `recognition-held` is gone from `ActError`. In the commit of the
   departure the relationships the act selects leave with their tuples (a contact, an alias, or one relationship
@@ -93,8 +112,8 @@
 - `ContinuityDuty.from` (codec 16, optional): a probe duty whose probe goes out once more names the first
   sequence that fulfils it. The acknowledgement of a probe sent before is recorded and completes nothing; the
   duty stands on a tuple that completed a probe before, and the tuple's probe state is not reset. **Codec 16** is
-  codec 15 plus this optional field; codec 15 is read through a migration that changes the version alone
-  (`MIGRATIONS[15]`), and a codec-15 state that carries the field is refused as a shape error. Fixtures
+  codec 15 plus this optional field and the phase of `recognition` (above); codec 15 is read through a migration
+  that sets the version and the phase (`MIGRATIONS[15]`), and a codec-15 state that carries the field is refused as a shape error. Fixtures
   `test/fixtures/state-v16*.json`, schema `schemas/holder-state-v16.schema.json`.
 - The rules of the commit (`transitionViolations`): a register begins empty on a fresh state or as the start the
   state before gives (tuples, kept candidate lists, chained pairs and their heads, tuples gone, which kept

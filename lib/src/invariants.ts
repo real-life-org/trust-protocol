@@ -204,7 +204,7 @@ import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstan
 import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, nextHandOver, termsFor } from './trust/recognition-wire.js'
 import { departed } from './trust/pair-register.js'
 import { ADMISSION_BOUND, candidatesOf, classOnToward, entryOf, entryRelationships, feeding, findContact, liveRel, newestHeads, newestOf } from './trust/state.js'
-import { recognitionOf } from './trust/recognition-holder.js'
+import { phaseOf, recognitionOf, storedRecognitionOf } from './trust/recognition-holder.js'
 import { carriedFacts } from './trust/recognition-start.js'
 import { classOfDuty, classOnId, hasArtifact, onFor, owedOn } from './trust/duties.js'
 import { CONTINUITY_MAPPING_TYPE, CONTINUITY_PROBE_TYPE, KEPT_PROBE_MS } from './trust/continuity.js'
@@ -409,7 +409,7 @@ function openingsTransition (v: Violation[], before: Readonly<HolderState>, afte
     if (jcs(named) !== jcs(heads)) say(`${t.ownPairLabel}: opened with the candidates ${jcs(named)}, the tuples that led before were ${jcs(heads)}`)
     // a holder of the earlier rule writes the same set as its prior candidates; one with the register writes none
     const prior = t.priorCandidates.map((pc) => pc.ownPairLabel).sort(cmp)
-    if (jcs(prior) !== jcs(after.recognition === undefined ? heads : [])) say(`${t.ownPairLabel}: opened with the prior candidates ${jcs(prior)}`)
+    if (jcs(prior) !== jcs(phaseOf(after) === 'off' ? heads : [])) say(`${t.ownPairLabel}: opened with the prior candidates ${jcs(prior)}`)
   }
 }
 
@@ -596,13 +596,22 @@ function recognitionViolations (v: Violation[], state: Readonly<HolderState>): v
   }
 }
 
+/** The order of the phases of recognition (codec 16): a commit never takes the phase back. */
+const PHASE_RANK: Readonly<Record<ReturnType<typeof phaseOf>, number>> = { off: 0, pending: 1, active: 2 }
+/** The commit that begins the register: the phase is not `active` before it and is `active` after it. */
+const begins = (before: Readonly<HolderState>, after: Readonly<HolderState>): boolean => phaseOf(before) !== 'active' && phaseOf(after) === 'active'
+/** The commit that ends the earlier rule: the phase is `off` before it and is not after it (the start is pending,
+ *  or the register begins at once). */
+const ends = (before: Readonly<HolderState>, after: Readonly<HolderState>): boolean => phaseOf(before) === 'off' && phaseOf(after) !== 'off'
+
 /** The pair labels of the relationships that hold tuples before and are gone, or hold none, after. */
 function departedLabels (before: Readonly<HolderState>, after: Readonly<HolderState>): string[] {
   const held = new Set(Object.values(after.relationships).flatMap((r) => r.tuples.map((t) => t.ownPairLabel)))
   return Object.values(before.relationships).flatMap((r) => r.tuples.map((t) => t.ownPairLabel)).filter((l) => !held.has(l)).sort(cmp)
 }
 
-/** The register from one commit to the next: a state that keeps one keeps it; one begins empty on a fresh state
+/** The register from one commit to the next: the phase never goes back (off, pending, active); a state that
+ *  keeps one keeps it; one begins empty on a fresh state
  *  (no relationship, contact, outbox item, effect or duty) or as the start the state before gives, with the
  *  earlier rule's machine ended in that commit (trust/recognition-begin.ts); no tuple leaves it and no group splits; two groups
  *  are one only where a pair over them was verified in this commit, one pair a commit, and a pair once united
@@ -612,35 +621,47 @@ function departedLabels (before: Readonly<HolderState>, after: Readonly<HolderSt
  *  when and why; the duty stands where a mapping is to be handed over. */
 function recognitionTransition (v: Violation[], before: Readonly<HolderState>, after: Readonly<HolderState>, op: CommitOp): void {
   const say = (detail: string): void => { v.push({ invariant: 'recognition', detail }) }
-  if (before.recognition !== undefined && after.recognition === undefined) { say('the register left the state'); return }
-  if (after.recognition === undefined) return
+  // the phase never goes back (off → pending → active, or off → active at the start); the register leaving the
+  // state is `active` to another phase
+  const pb = phaseOf(before), pa = phaseOf(after)
+  if (PHASE_RANK[pa] < PHASE_RANK[pb]) { say(pb === 'active' ? 'the register left the state' : `the phase went back from ${pb} to ${pa}`); return }
+  // the earlier rule ends and the start is pending: nothing of the relationships or contacts is written by it, and
+  // nothing of the earlier rule's mapping is left to run (no duty of one, no document of one under way)
+  if (pb === 'off' && pa === 'pending') {
+    if (after.relationships !== before.relationships && jcs(after.relationships as never) !== jcs(before.relationships as never)) say('the end of the earlier rule wrote a relationship')
+    if (after.contacts !== before.contacts && jcs(after.contacts as never) !== jcs(before.contacts as never)) say('the end of the earlier rule wrote a contact')
+    if (Object.values(after.duties).some((d) => isKnownDuty(d) && d.kind === 'continuity' && d.step === 'mapping')) say('the earlier rule ended and a duty of its mapping stands')
+    if (Object.values(after.outbox).some((it) => it.type === CONTINUITY_MAPPING_TYPE && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed')) say('the earlier rule ended and a document of its mapping is under way')
+  }
+  const rb = storedRecognitionOf(before), ra = storedRecognitionOf(after)
+  if (ra === null) return
   // where the register has a mapping to hand over, now or later, the duty that does it stands. A rule of the
   // commit: a state the version before wrote holds a mapping taken on and no duty, and stays as it is until a
   // commit writes the register or the tick takes it up; no commit makes such a state or ends the duty on one
   const bare = (s: Readonly<HolderState>): boolean => nextHandOver(s, s.lastWhen) !== null && !Object.hasOwn(s.duties, RECOGNITION_DUTY)
-  if (before.recognition === undefined) {
+  if (rb === null) {
     // the register begins: empty on a fresh state, or as the start the state before gives
     // (trust/recognition-start.ts). What is read without keys is compared: the tuples, the candidate lists as
     // the tuples keep them (one that keeps none has none here), the chained pairs and their heads, the tuples
     // gone, and which tuples' kept probes are named (the names themselves only the keys say). Nothing is united
     // or acknowledged by the start, and no relationship, contact or tuple is written by it
     if (bare(after)) say('the register has a mapping to hand over and no duty stands for it')
-    const fa = after.recognition.register.facts
+    const fa = ra.register.facts
     if (fa.united.length || fa.acknowledged.length) say('the register began with a pair united or acknowledged')
     if (![before.relationships, before.contacts, before.outbox, before.effects, before.duties].some((x) => Object.keys(x).length > 0)) return
     const start = carriedFacts(before as HolderState, fa.probes)
     if (start === null) { say('the register began on a state it cannot be the start of (the probes it names are not those the state keeps)'); return }
     for (const k of ['tuples', 'candidates', 'probes', 'chained', 'chainHeads', 'gone'] as const) if (jcs(start[k] as never) !== jcs(fa[k] as never)) say(`the register began with other ${k} than the state before gives`)
-    if (jcs(Object.keys(after.recognition.anchors).sort()) !== jcs(start.tuples)) say('the register began without the own anchor of every tuple, or with one of a tuple it does not hold')
+    if (jcs(Object.keys(ra.anchors).sort()) !== jcs(start.tuples)) say('the register began without the own anchor of every tuple, or with one of a tuple it does not hold')
     if (after.relationships !== before.relationships && jcs(after.relationships as never) !== jcs(before.relationships as never)) say('the start of the register wrote a relationship')
     if (after.contacts !== before.contacts && jcs(after.contacts as never) !== jcs(before.contacts as never)) say('the start of the register wrote a contact')
     // the mapping over every chained pair whose two tuples have their keys is taken on (R12), and the probe goes
     // out once more on exactly the heads the rule names for it, each from the sequence above the tuple's: a
     // duty that named a lower one would be ended by the acknowledgement of a probe sent before
-    if (jcs(Object.keys(after.recognition.anchors).sort()) === jcs(start.tuples)) {
+    if (jcs(Object.keys(ra.anchors).sort()) === jcs(start.tuples)) {
       const up = withUpgrade(start)
       for (const p of Object.keys(up.owed)) if (!Object.hasOwn(fa.owed, p)) say(`the register began without the mapping over ${p} taken on`)
-      const again = new Set(reprobes(up, termsFor(before, after.recognition.anchors).above))
+      const again = new Set(reprobes(up, termsFor(before, ra.anchors).above))
       for (const t of Object.values(before.relationships).flatMap((r) => r.tuples)) {
         const id = `continuity:probe:${t.ownPairLabel}`
         const d = Object.hasOwn(after.duties, id) ? after.duties[id]! : undefined
@@ -654,7 +675,7 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
         if (want !== undefined && from === want && (c!.step !== 'probe' || c!.tuple !== t.ownPairLabel || after.relationships[c!.relId!]?.activeHead !== t.ownPairLabel)) say(`${id}: the probe that goes out once more is not the probe duty of the head ${t.ownPairLabel}`)
       }
       // nothing is taken on beyond that: a chained pair, or a hit of a kept probe by the rule
-      const may = withHits(up, termsFor(before, after.recognition.anchors).above).owed
+      const may = withHits(up, termsFor(before, ra.anchors).above).owed
       for (const p of Object.keys(fa.owed)) if (!Object.hasOwn(may, p)) say(`the register began with the mapping over ${p} taken on, which is no chained pair and no hit`)
     }
     // the start writes no duty but its own: one the codec does not know (another version of a known kind, a
@@ -666,7 +687,7 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
     for (const [d, it] of Object.entries(after.outbox)) if (it.type === CONTINUITY_MAPPING_TYPE && triasOf(it) !== 'delivered' && triasOf(it) !== 'failed') say(`the register began and the mapping 0.1 ${d} is still under way`)
     return
   }
-  if (bare(after) && !(bare(before) && jcs(before.recognition.register as never) === jcs(after.recognition.register as never))) say('the register has a mapping to hand over and no duty stands for it')
+  if (bare(after) && !(bare(before) && jcs(rb.register as never) === jcs(ra.register as never))) say('the register has a mapping to hand over and no duty stands for it')
   // a departure (R15): the tuples of the relationships that left the state by this act are gone from the register,
   // with everything that names one of them, and the register is otherwise exactly what it was: what `departed`
   // gives for those tuples, read from the state before. Only the act `trust.depart` takes a tuple from the register
@@ -681,10 +702,10 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
     }
     const named = (op.events ?? []).filter((e) => e.type === 'contact.departed').flatMap((e) => (e as { relationshipIds: string[] }).relationshipIds).filter((id) => Object.hasOwn(before.relationships, id) && before.relationships[id]!.tuples.length > 0)
     if (jcs(went.sort(cmp)) !== jcs([...new Set(named)].sort(cmp))) say(`the relationships that lost their tuples are ${jcs(went)}, the act let ${jcs([...new Set(named)].sort(cmp))} go`)
-    const want = departed(before.recognition.register, lost)
-    if (jcs(after.recognition.register as never) !== jcs(want.register as never)) say(`the register after the departure of ${jcs(lost)} is not the register before without them`)
-    const anchors = Object.fromEntries(Object.entries(before.recognition.anchors).filter(([t]) => !lost.includes(t)))
-    if (jcs(after.recognition.anchors as never) !== jcs(anchors as never)) say('the own anchors after a departure are not those before without the tuples that left')
+    const want = departed(rb.register, lost)
+    if (jcs(ra.register as never) !== jcs(want.register as never)) say(`the register after the departure of ${jcs(lost)} is not the register before without them`)
+    const anchors = Object.fromEntries(Object.entries(rb.anchors).filter(([t]) => !lost.includes(t)))
+    if (jcs(ra.anchors as never) !== jcs(anchors as never)) say('the own anchors after a departure are not those before without the tuples that left')
     // what the pairs that went had under way is ended in this commit
     for (const d of want.docs) {
       const it = Object.hasOwn(after.outbox, d) ? after.outbox[d] : undefined
@@ -692,7 +713,7 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
     }
     return
   }
-  const fb = before.recognition.register.facts, fa = after.recognition.register.facts
+  const fb = rb.register.facts, fa = ra.register.facts
   const was = new Set(fb.tuples), now = new Set(fa.tuples)
   for (const t of was) if (!now.has(t)) say(`${t} left the register`)
   // every group of before lies within one group of after; where two of before are one after, a pair across
@@ -717,10 +738,10 @@ function recognitionTransition (v: Violation[], before: Readonly<HolderState>, a
       if (!seen.has(j)) say(`the groups ${jcs(gb[i])} and ${jcs(gb[j])} are one, and no pair over them was verified in this commit`)
     }
   }
-  for (const [t, a] of Object.entries(before.recognition.anchors)) if (after.recognition.anchors[t] !== a) say(`the own anchor of ${t} changed`)
-  for (const [p, r] of Object.entries(before.recognition.register.pairs)) {
+  for (const [t, a] of Object.entries(rb.anchors)) if (ra.anchors[t] !== a) say(`the own anchor of ${t} changed`)
+  for (const [p, r] of Object.entries(rb.register.pairs)) {
     if (r.closed === null) continue
-    const a = Object.hasOwn(after.recognition.register.pairs, p) ? after.recognition.register.pairs[p]!.closed : undefined
+    const a = Object.hasOwn(ra.register.pairs, p) ? ra.register.pairs[p]!.closed : undefined
     if (!a || a.at !== r.closed.at || a.why !== r.closed.why) say(`${p}: its record ended ${r.closed.why} at ${r.closed.at}, and says otherwise now`)
   }
 }
@@ -898,8 +919,8 @@ export function dutyDrops (before: Readonly<HolderState>, after: Readonly<Holder
   if (d.kind === 'merge') return false
   if (relGone) return true                                                      // (b) departed, moved
   if (d.kind === 'continuity') {
-    // (g) the duty of a mapping 0.1, in the commit that begins the recognition register
-    if ((d as { step: string }).step === 'mapping' && before.recognition === undefined && after.recognition !== undefined) return true
+    // (g) the duty of a mapping 0.1, in the commit that ends the earlier rule
+    if ((d as { step: string }).step === 'mapping' && ends(before, after)) return true
     // (e) on receive, by the end of its own step only
     if (op.kind !== 'receive') return false
     const label = (d as { tuple: string }).tuple
@@ -1178,7 +1199,7 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     // tuple's address key a tombstone and counts the tuple as gone in the register (a holder that keeps one,
     // trust/recognition-wire.ts withReleased), and by nothing else
     const keyFell = Object.hasOwn(before.addresses.keys, b.rkid) && !Object.hasOwn(after.addresses.keys, b.rkid) && after.addresses.tombstones.includes(b.rkid) &&
-      before.recognition !== undefined && !before.recognition.register.facts.gone.includes(b.ownPairLabel) && after.recognition !== undefined && after.recognition.register.facts.gone.includes(b.ownPairLabel)
+      storedRecognitionOf(before) !== null && !storedRecognitionOf(before)!.register.facts.gone.includes(b.ownPairLabel) && storedRecognitionOf(after) !== null && storedRecognitionOf(after)!.register.facts.gone.includes(b.ownPairLabel)
     if (b.probeIn.kept !== null && a.probeIn.kept === null && !(op.kind === 'tick' && (b.probeIn.kept.at + KEPT_PROBE_MS < after.lastWhen || keyFell))) v.push({ invariant: 'salts', detail: `${label}: the kept probe was dropped before its time` })
     // and only a probe that completes in the commit is kept: while the highest completed sequence stands, the
     // kept probe is the one held before, value for value, and one that left does not come back
@@ -1238,9 +1259,9 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     if (op.kind === 'act' && triasOf(was) !== 'failed' && triasOf(it) === 'failed') {
       const last = it.history[it.history.length - 1] as { status: string, reason?: string }
       const kept = jcs(it.envelope as never) === jcs(was.envelope as never) && it.history.length === was.history.length + 1 && jcs(it.history.slice(0, -1) as never) === jcs(was.history as never)
-      const start = before.recognition === undefined && after.recognition !== undefined && it.type === CONTINUITY_MAPPING_TYPE
+      const start = ends(before, after) && it.type === CONTINUITY_MAPPING_TYPE
       // or where a relationship departs at a holder with the register: a mapping 0.2 of a pair with an end that left
-      const left = op.command === 'trust.depart' && before.recognition !== undefined && it.type === CONTINUITY_MAPPING_2_TYPE && departed(before.recognition.register, departedLabels(before, after)).docs.includes(digest)
+      const left = op.command === 'trust.depart' && storedRecognitionOf(before) !== null && it.type === CONTINUITY_MAPPING_2_TYPE && departed(storedRecognitionOf(before)!.register, departedLabels(before, after)).docs.includes(digest)
       if (!((start || left) && last.reason === 'task-expired' && kept && it.nextAttemptAt === undefined)) v.push({ invariant: 'outbox', detail: `${digest}: failed by the act ${op.command} without a rule` })
     }
   }
@@ -1309,7 +1330,7 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     const was = Object.hasOwn(before.duties, d.id) ? before.duties[d.id] as { from?: string } : undefined
     if (was?.from === from) continue
     if (was?.from !== undefined) v.push({ invariant: 'duties', detail: `${d.id}: the first sequence of the probe that goes out once more changed` })
-    else if (!(before.recognition === undefined && after.recognition !== undefined)) v.push({ invariant: 'duties', detail: `${d.id}: a probe goes out once more without the start of the register` })
+    else if (!(begins(before, after))) v.push({ invariant: 'duties', detail: `${d.id}: a probe goes out once more without the start of the register` })
   }
   for (const d of Object.values(before.duties)) {
     if (!isKnownDuty(d)) continue

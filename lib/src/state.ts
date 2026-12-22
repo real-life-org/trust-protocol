@@ -85,11 +85,18 @@ export interface HolderState {
   logins: LoginsState
   /** the stock of the person's own devices' records (own/holder.ts; experimental) */
   own: OwnState
-  /** the recognition register (codec 12, trust/recognition-holder.ts): only the testing command
-   *  `recognition.begin` writes the field (trust/recognition-begin.ts), so no holder an app runs carries it; a holder whose
-   *  state carries it opens the state and keeps the register (trust-protocol#271) */
-  recognition?: RecognitionState
+  /** the recognition register and its phase (codec 16, trust/recognition-holder.ts): `off`, the holder runs the
+   *  earlier rule; `pending`, the earlier rule has ended and the start is pending (`phaseOf` says what a holder does meanwhile); `active`, the
+   *  holder keeps the register. Only the testing command `recognition.begin` makes a state `active`
+   *  (trust/recognition-begin.ts), so no holder an app runs is (trust-protocol#271) */
+  recognition: Recognition
 }
+
+/** The phase of recognition in the holder's state (codec 16), with the register where it is kept. */
+export type Recognition =
+  | { phase: 'off' }
+  | { phase: 'pending' }
+  | ({ phase: 'active' } & RecognitionState)
 
 /** What a holder keeps for recognition across its tuples (codec 12): the pair register (trust/pair-register.ts)
  *  and, per tuple the register holds (keyed by its own pair label), the own pair anchor of that tuple. */
@@ -1048,6 +1055,7 @@ export function emptyState (codec: number): HolderState {
     own: { records: {}, envelopes: {}, acks: {}, legacy: [] },
     joining: { preludes: {}, invites: {}, surfaced: [], declined: [] },
     messages: { blocked: [], rates: {}, ready: [], records: {}, inbox: {} },
+    recognition: { phase: 'off' },
   }
 }
 
