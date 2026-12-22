@@ -8,7 +8,8 @@
 // The engine talks to the seam in five places:
 //   - read   (#read):   the stored token and, unless it is the one the engine holds the snapshot of, the stored
 //                       state admitted (decoded, validated, deep-frozen); the cache stays in the engine
-//   - open   (load):    initialise an empty stock or check an existing one, once, before the first operation
+//   - open   (load):    initialise an empty stock or check an existing one, once, before the first operation;
+//                       what it admitted, under the token it read it at, the engine keeps as its cache
 //   - admit  (#run):    the next state of an attempt validated and made into the candidate snapshot, where the
 //                       engine encoded it before: before the wake computation and the `check` hook
 //   - prepareWrite (#write): everything before the commit, everything that waits included; the engine then
@@ -36,6 +37,11 @@ import type { Entropy } from './entropy.js'
 export type Stored =
   | { readonly hit: true, readonly version: string }
   | { readonly hit: false, readonly version: string | null, readonly admitted: () => Readonly<HolderState> }
+
+/** What an opening admitted, handed to the engine as its cache: the very object the persistence admitted (decoded,
+ *  validated, deep-frozen) under the token it was read at, so that the first read under that token is a hit. Only
+ *  a state read at `version` is handed over: an opening whose last step was its own write hands over nothing. */
+export interface Opened { readonly version: string, readonly state: Readonly<HolderState> }
 
 /** The next state of an attempt, admitted (`Persistence.admit`). Opaque to the engine but for `snapshot`. */
 export interface Candidate {
@@ -97,8 +103,9 @@ export interface Persistence {
   /** The stored token, and unless the token is `known` (null: nothing is known) the stored state admitted.
    *  A failing read is InfraError('store-read'). */
   read (known: string | null): Promise<Stored>
-  /** Initialise an empty stock with the empty state, or check that the stored one decodes. */
-  open (): Promise<void>
+  /** Initialise an empty stock with the empty state, or check that the stored one decodes. Returns what it
+   *  admitted under the token it read it at (`Opened`), or null: the engine's first read then loads. */
+  open (): Promise<Opened | null>
   /** Admit the next state of an attempt: validate it and make what becomes the engine's snapshot when the
    *  commit lands. Synchronous: it runs where the engine encoded, before the `check` hook; an invalid next state
    *  throws here. `before` is the very snapshot the attempt started from. */
@@ -138,14 +145,17 @@ class OneValue implements Persistence {
     }
   }
 
-  async open (): Promise<void> {
+  /** Hands over nothing: the store's calls per operation are pinned (engine-store-calls.test.mjs), the first
+   *  view after an opening included, which reads the stored state anew. The decode here is the check alone. */
+  async open (): Promise<null> {
     const snap = await this.#readRaw()
-    if (snap.state !== null) { decodeState(snap.state); return }
+    if (snap.state !== null) { decodeState(snap.state); return null }
     let cause: unknown
-    try { if ((await this.#store.commit(null, toOpaque(emptyState(CODEC)))).ok) return } catch (e) { cause = e }
+    try { if ((await this.#store.commit(null, toOpaque(emptyState(CODEC)))).ok) return null } catch (e) { cause = e }
     const again = await this.#readRaw()   // conflict or unknown outcome: someone (maybe we) wrote
     if (again.state === null) throw new InfraError('store-commit', 'could not initialise the store', { cause })
     decodeState(again.state)
+    return null
   }
 
   admit (_before: Readonly<HolderState>, next: HolderState): Whole { return new Whole(next) }

@@ -1351,13 +1351,21 @@ class HolderEngine implements Engine {
     // the stored state as the persistence admits it: decoded, validated, deep-frozen (and refused as
     // "the store holds no state" where it is null)
     const state = got.admitted()
-    this.#decoded = got.version === null ? null : { version: got.version, state }
+    this.#keep(got.version, state)
     return { state, version: got.version }
   }
 
-  /** Initialise an empty store with the empty state, or check the stored one decodes. */
+  /** The one place a state read from the stock becomes the cache: by a read, or handed over by the opening. */
+  #keep (version: string | null, state: Readonly<HolderState>): void {
+    this.#decoded = version === null ? null : { version, state }
+  }
+
+  /** Initialise an empty store with the empty state, or check the stored one decodes. What the opening admitted
+   *  under the token it read it at becomes the cache, as a read would have made it: the first read under that
+   *  token is a hit, and a stock that moved meanwhile is loaded by its new token as for any read. */
   async load (): Promise<void> {
-    await this.#persistence.open()
+    const opened = await this.#persistence.open()
+    if (opened !== null) this.#keep(opened.version, opened.state)
   }
 
   // ── the queue ────────────────────────────────────────────────────────
