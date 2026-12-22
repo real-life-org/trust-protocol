@@ -276,6 +276,22 @@ const PASSED = new WeakMap<V, WeakSet<object>>()
 /** the position of the value being validated, while a memoising admission runs; null otherwise */
 let position: MemoNode | null = null
 
+/** the objects at a position found deep frozen: a container's check stops at them */
+const FROZEN_DEEP = new WeakSet<object>()
+/** `e` and everything below it is frozen, so nothing of it can change after it passed. The trees are JSON data
+ *  (own enumerable string keys alone). Each object below is looked at once per check; what was found deep frozen
+ *  at a position is remembered, so the check of a map costs one lookup per entry that passed before. */
+function frozenDeep (e: object, top = true): boolean {
+  if (FROZEN_DEEP.has(e)) return true
+  if (!Object.isFrozen(e)) return false
+  for (const k of Object.keys(e)) {
+    const c = (e as Record<string, unknown>)[k]
+    if (c !== null && typeof c === 'object' && !frozenDeep(c, false)) return false
+  }
+  if (top) FROZEN_DEEP.add(e)
+  return true
+}
+
 /** Internal, for the tests of the cost (admit-what-changed.test.mjs): `runs` counts the child validations the
  *  container combinators ran, `hits` those a memoising admission skipped because the object had passed. */
 export const admitTally = { runs: 0, hits: 0 }
@@ -296,8 +312,9 @@ function visit (v: V, e: unknown, key: string, p: string): void {
   position = next
   admitTally.runs++
   try { v(e, p) } finally { position = at }
-  // reached only when `v` returned: recorded after it passed, and only what cannot change
-  if (Object.isFrozen(e)) {
+  // reached only when `v` returned: recorded after it passed, and only what cannot change, at any depth (a
+  // frozen entry over an object that is not frozen could change after it passed)
+  if (frozenDeep(e)) {
     if (seen === undefined) PASSED.set(v, new WeakSet([e]))
     else seen.add(e)
   }
@@ -305,7 +322,7 @@ function visit (v: V, e: unknown, key: string, p: string): void {
 
 /** A check over two slices, run at most once per pair of frozen slice objects inside memoising admissions. */
 function oncePerPair (memo: WeakMap<object, WeakSet<object>> | null, a: unknown, b: unknown, check: () => void): void {
-  const pair = memo !== null && a !== null && typeof a === 'object' && b !== null && typeof b === 'object' && Object.isFrozen(a) && Object.isFrozen(b)
+  const pair = memo !== null && a !== null && typeof a === 'object' && b !== null && typeof b === 'object' && frozenDeep(a) && frozenDeep(b)
   if (pair && memo.get(a)?.has(b) === true) { admitTally.hits++; return }
   check()
   if (pair) {
@@ -317,7 +334,7 @@ function oncePerPair (memo: WeakMap<object, WeakSet<object>> | null, a: unknown,
 
 /** A check over one slice, run at most once per frozen slice object inside memoising admissions. */
 function oncePer (memo: WeakSet<object> | null, a: unknown, check: () => void): void {
-  const one = memo !== null && a !== null && typeof a === 'object' && Object.isFrozen(a)
+  const one = memo !== null && a !== null && typeof a === 'object' && frozenDeep(a)
   if (one && memo.has(a)) { admitTally.hits++; return }
   check()
   if (one) memo.add(a)
@@ -1160,7 +1177,7 @@ export function admitCanonical (tree: unknown): HolderState {
  * but an object that already passed a validator inside such an admission is not validated by it again (see
  * "admission by identity" above), and a cross-check is not run again for the slice objects that passed it. A
  * root that is not frozen is admitted by `admitCanonical`, and nothing is recorded: a tree that is not frozen
- * may change after it passed. Only frozen objects are recorded, each after its validator returned. Internal:
+ * may change after it passed. Only objects frozen at every depth are recorded, each after its validator returned. Internal:
  * engine-logical.ts.
  */
 export function admitFrozenCanonical (tree: unknown): HolderState {
