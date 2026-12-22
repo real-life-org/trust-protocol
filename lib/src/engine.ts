@@ -2034,7 +2034,7 @@ class HolderEngine implements Engine {
     return {
       human: false,
       apply (state, _p, input: { digest: string, n: number }) {
-        const eff = Object.keys(state.effects).find((d) => state.effects[d].ack?.digest === input.digest)
+        const eff = ackEffects(state).get(input.digest)
         if (eff === undefined) return { state: state as HolderState }
         const a = state.effects[eff].ack!
         if (a.answerDue !== true || a.answers !== input.n) return { state: state as HolderState }
@@ -2053,7 +2053,7 @@ class HolderEngine implements Engine {
           // an ack (outbox-less, no trias; Delivery RLTP-DEL-6330): sent once
           // a service took it or the adapter gave it up; awaiting-transport
           // records that the adapter holds it and ends nothing
-          const eff = Object.keys(state.effects).find((d) => state.effects[d].ack?.digest === report.digest)
+          const eff = ackEffects(state).get(report.digest)
           if (eff === undefined) return { ok: false, code: 'unknown-digest' }
           const e = state.effects[eff]
           const a = e.ack!
@@ -2620,16 +2620,28 @@ const notAfterOf = (it: Readonly<OutboxItem>, horizonMs: number): Millis | null 
   return it.expiresAt !== undefined ? Math.min(it.expiresAt, expiry) : expiry
 }
 
+/** ackEffects of a committed state, kept while the state is: a frozen state never changes (the engine's
+ *  snapshots are deep-frozen), and a commit makes a new one, so nothing is kept across commits. */
+const ackEffectsKept = new WeakMap<object, ReadonlyMap<string, string>>()
+
 /** The effect that answers for each ack digest: the first effect, in the
  *  enumeration order of `state.effects`, whose ack has it (the engine makes
  *  no two acks of one digest: an ack names the document it acknowledges,
- *  and the effect is kept under that document's digest). One pass. */
+ *  and the effect is kept under that document's digest). The one rule for
+ *  the transport set, the gate, a report of an ack and the answered step.
+ *  One pass, once per frozen state: the reads on one committed state (a
+ *  pendingTransport and the gate for each of its entries) share it. */
 function ackEffects (state: Readonly<HolderState>): ReadonlyMap<string, string> {
+  // the state's own freeze only: Object.isFrozen of a map of thousands of entries reads every one
+  const frozen = Object.isFrozen(state)
+  const kept = frozen ? ackEffectsKept.get(state) : undefined
+  if (kept) return kept
   const of = new Map<string, string>()
   for (const d of Object.keys(state.effects)) {
     const a = state.effects[d].ack
     if (a !== null && !of.has(a.digest)) of.set(a.digest, d)
   }
+  if (frozen) ackEffectsKept.set(state, of)
   return of
 }
 
