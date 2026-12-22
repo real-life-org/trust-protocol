@@ -1023,6 +1023,20 @@ function admitEncoded (tree: unknown): HolderState {
   return tree as HolderState
 }
 
+/**
+ * The checks `decodeState` applies to a state of the current codec, run on a tree that is already canonical JSON
+ * data (observably `JSON.parse(jcs(state))`: plain records and arrays, members in that enumeration order, nothing
+ * that is not JSON), without forming its text again: the current codec's validator, then the refusal of earlier
+ * Type URIs. Throws as `decodeState` does for the same state; a state of another codec is refused as
+ * `codec-unknown` (the caller migrates first). Internal: the logical rows test format (engine-logical.ts) admits
+ * its next snapshot and its cold load with it.
+ */
+export function admitCanonical (tree: unknown): HolderState {
+  if (!isObj(tree) || tree.codec !== CODEC) throw new StateCodecError('codec-unknown', `admitCanonical takes a state of codec ${CODEC}`)
+  validatorOf(LIBRARY_CHAIN, CODEC)(tree)
+  return admitEncoded(tree)
+}
+
 /** The state `decodeState` returns for a state stored from `text`, the output of `encodeState`. */
 export function decodeEncoded (text: string): HolderState {
   return admitEncoded(JSON.parse(text))

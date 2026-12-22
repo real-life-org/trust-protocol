@@ -30,6 +30,10 @@
 - The rules of the commit let a duty of the earlier rule's mapping leave, and a document of it under way end,
   in the commit that ends that rule (as before) and in the two opening steps on a state whose start is pending,
   and by no other act.
+- `pendingTransport` finds the effect of each acknowledgement's digest through a lookup built once per call,
+  not by a scan of all effects per acknowledgement (acknowledgements times effects): at 3000 unsent
+  acknowledgements about 50 ms a call instead of about 1.7 s. The entries, their order and the types are
+  unchanged.
 - `RelationshipView.bindings` (`CarrierBindingView`): every carrier binding a relationship is reached on
   (trust-protocol#271, step 4c). Beside the relationship's own nonce (`sends: true`, as `carrierNonce` and
   `counterpartDeliveryHints` show it) the view lists the nonce a relationship united or chained into it was
@@ -59,6 +63,18 @@
   stays counts what the one taken in counted.
 - Internal, nothing uses it yet: a holder state is cut into logical rows and joined back without loss
   (`rows-cut.ts`, in no entry point; `test/rows-cut.test.mjs`).
+- Internal, nothing uses it yet: what a commit changes, in rows of that cut, found by object identity, and the next
+  snapshot built from it, sharing every part that did not change (`rows-diff.ts`, in no entry point;
+  `test/rows-diff.test.mjs`, `test/measure-rows-diff.mjs`). Each change names the old rows it leaves stale. The cut
+  now refuses an entry whose id member is not its key (`id-differs`), with the one check `join` uses.
+- Experimental, test stocks only: a second test format of the engine's state in a record store, a row per row of
+  the cut, where a commit writes only the rows the act changed (`engine-logical.ts`, `rows-logical.ts`; in
+  `./testing`: `logicalStock`, `logicalStockFrom`, `createLogicalEngine`, `createLogicalHolder`, and over a record
+  store the caller gives `createLogicalHolderOn`, `writeLogicalStockFrom`). No tree, no derived keys, no envelope,
+  no bounded tick, no reader of another codec (refused as `codec-unknown` or `codec-newer`): a missing or stale row
+  is not detected. The attempts, their ownership and settling are one implementation for both row formats
+  (`rows-attempts.ts`). Tests: `test/engine-logical.test.mjs`, `test/engine-logical-model.test.mjs`,
+  `test/engine-logical-deltas.test.mjs`; measurement: `test/measure-rows-logical.mjs`.
 
 - A next state that names a document type in the form before Delivery 0.84 is refused before it is written
   (`codec-type-uri`, from `encodeState` and from the engine's commit path, at the path `decodeState` names). Until
