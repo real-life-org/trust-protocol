@@ -6,11 +6,21 @@
 //
 // What this format does NOT do (each is a later step of the fine sketch, section 12): no hash tree over the rows,
 // no derived (HMAC) row keys, no sealed envelope `{ id, path, v }`, no bounded tick or resume (a commit over the
-// port's limits is refused, not divided), no revisions, no move of an installation. And no digest over the whole
-// state: it would cost the whole text on every commit. The integrity of the row SET is what the tree will add;
-// until then this format detects a damaged row (a key that is no path of the cut, a text that is not canonical,
-// anything `join` refuses) but NOT a missing row of a map entry or a stale row left from an earlier commit: such a
-// stock loads as a different state.
+// port's limits is refused, not divided), no revisions, no move of an installation, and no reader for a stock of
+// another codec. And no digest over the whole state: it would cost the whole text on every commit. The integrity of
+// the row SET is what the tree will add; until then this format detects a damaged row (a key that is no path of the
+// cut, a text that is not canonical, anything `join` refuses) but NOT a missing row of a map entry or a stale row
+// left from an earlier commit: such a stock loads as a different state.
+//
+// Codecs. Rows are cut with the table of the cut version the head names, and that table belongs to the codec the
+// rows were written at: a codec that changes the set of parts gets a new cut version. This format reads and writes
+// the current codec only (`codecRefusal`, the one rule, decided from the head before any row is read): a stock of
+// a newer codec is refused as `codec-newer`, one of an older codec as `codec-unknown` (this library has no way from
+// it), both as the codec's refusals, apart from damage. No device has stored rows, so there is no older stock to
+// read. What the first released codec change needs: a reader of the older cut version with its own table, the
+// joined state migrated whole (decodeState), cut with the new table, and the difference taken between the two ROW
+// SETS (not `diff` of two states: its `before` must be canonical under the current table); built with that change,
+// not before.
 //
 // Rows:
 //
@@ -25,12 +35,12 @@
 // the test format's (rows-format.ts ROWS_LOCK). A stock being filled by `writeLogicalStock` carries the head
 // `{"format":"test-logical-1-filling"}` until its last page: no reader of this format opens it.
 //
-// Loading (`loadLogical`) reads the head, then every `r/` row in pages under the head's token, turns each key back
+// Loading (`loadLogical`) reads the head, decides on its codec (`codecRefusal`), then every `r/` row in pages under the head's token, turns each key back
 // into its path (refusing a key that is not the canonical encoding of a path), joins the rows (rows-cut.ts `join`,
 // which refuses non-canonical text, unknown tags, contradictions) and checks the head's `codec` and `commitSeq`
 // against the joined state. It validates nothing with the codec: the caller admits the state.
 import { jcs } from './core.js'
-import { CODEC } from './codec.js'
+import { CODEC, StateCodecError } from './codec.js'
 import type { Dec, HolderState } from './state.js'
 import { RECORD_LIMITS, RecordStoreError, recordCommitMeasure, recordCommitRequest, recordTextBytes } from './record-store.js'
 import type { RecordChange, RecordRow, RecordStore } from './record-store.js'
@@ -184,6 +194,14 @@ export function logicalHeadOf (codec: number, commitSeq: Dec, attempts: readonly
   return { text, head: parsed.head }
 }
 
+/** The one rule on a stock's codec (see the head of this file): null for the current codec, else the codec's
+ *  refusal: `codec-newer` for a newer one, `codec-unknown` for an older one (no reader of its cut). */
+export function codecRefusal (codec: number): StateCodecError | null {
+  if (codec === CODEC) return null
+  if (codec > CODEC) return new StateCodecError('codec-newer', `codec ${codec} is newer than ${CODEC}`)
+  return new StateCodecError('codec-unknown', `logical: a stock of codec ${codec}; this format reads codec ${CODEC} only (no reader of an older cut)`)
+}
+
 // ── loading ────────────────────────────────────────────────────────────
 
 export type LogicalLoad =
@@ -192,8 +210,8 @@ export type LogicalLoad =
   | { kind: 'hit', version: string }
   /** `state`: what the rows say, joined (observably `JSON.parse(jcs(state))`), not validated, not frozen */
   | { kind: 'loaded', version: string, head: LogicalHead, state: HolderState, rows: number }
-  /** a newer codec whose rows this cut does not know: the codec's refusal belongs to the caller */
-  | { kind: 'newer', version: string, head: LogicalHead, why: string }
+  /** a head of another codec (`codecRefusal`): no row was read; the refusal belongs to the caller */
+  | { kind: 'codec', version: string, head: LogicalHead, refusal: StateCodecError }
   /** a stock this format does not read: `legacy`, `moving`, a head of an unknown format or cut, a malformed head */
   | { kind: 'refused', reason: 'legacy' | 'moving' | 'unknown' | 'malformed', why: string }
   | { kind: 'damaged', why: string, cause?: unknown }
@@ -216,6 +234,9 @@ export async function loadLogical (records: RecordStore, known: string | null, o
       const head = parsed.head
       const version = top.version
       if (known !== null && known === version) return { kind: 'hit', version }
+      // another codec's rows are cut by another table: nothing of them is read
+      const refusal = codecRefusal(head.codec)
+      if (refusal !== null) return { kind: 'codec', version, head, refusal }
       const rows: Row[] = []
       let after: string | undefined
       for (;;) {
@@ -232,8 +253,6 @@ export async function loadLogical (records: RecordStore, known: string | null, o
       let state: HolderState
       try { state = join(rows, head.cut) } catch (e) {
         if (!(e instanceof CutError)) throw e
-        // what this cut does not know, under a codec newer than this library's, is the newer codec's
-        if (e.kind === 'unknown' && head.codec > CODEC) return { kind: 'newer', version, head, why: e.message }
         return { kind: 'damaged', why: `the rows do not join: ${e.message}`, cause: e }
       }
       if (state.codec !== head.codec) return { kind: 'damaged', why: `the stored codec ${JSON.stringify(state.codec)} differs from the head's ${head.codec}` }
@@ -345,6 +364,9 @@ export function logicalCreate (state: HolderState, attempt: string | null): { ch
  * stock left `filling` is never opened by this format). Returns the token and the number of commits.
  */
 export async function writeLogicalStock (records: RecordStore, state: HolderState): Promise<{ version: string, commits: number }> {
+  // the one rule on the codec, as a reader applies it: rows of another codec are never written
+  const refusal = codecRefusal(state.codec)
+  if (refusal !== null) throw refusal
   const got = recordRows(cut(state))
   if (got.rows === null) throw new RangeError(`logical: the row key of ${got.path} would exceed ${MAX_KEY} characters`)
   const top = await records.readHead()
