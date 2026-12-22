@@ -48,7 +48,8 @@ import { commit, plan } from './pair-register.js'
 import type { Issued } from './pair-register.js'
 import { begun, phaseOf, recognitionOf, withRecognition } from './recognition-holder.js'
 import { carriedRegister, keptToName } from './recognition-start.js'
-import { RECOGNITION_DUTY, issuedFor, nextHandOver, termsFor, withDuty } from './recognition-wire.js'
+import { KeyMissing, RECOGNITION_DUTY, issuedFor, nextHandOver, termsFor, withDuty } from './recognition-wire.js'
+import { InfraError } from '../results.js'
 import { pairShared } from './star.js'
 
 /** The task type of the earlier rule's mapping (trust/continuity.ts registers it). */
@@ -83,7 +84,14 @@ export async function prepareStart (ctx: PrepareCtx): Promise<StartPrep | null> 
   const reg = carriedRegister(st as HolderState, names)
   if (reg === null) throw new StartBlocked('recognition: the state of the earlier rule cannot be carried over (a pair label holds a +, or two tuples share one)', null)
   const wants = plan(reg, { kind: 'upgraded' }, ctx.when, termsFor(st, anchors))
-  return { anchors, names, issued: await issuedFor(ctx, st, anchors, wants, ctx.when) }
+  try {
+    return { anchors, names, issued: await issuedFor(ctx, st, anchors, wants, ctx.when) }
+  } catch (e) {
+    // (the mapping over a chained pair needs both its keys: where one does not answer the start waits, as for a
+    // kept probe it cannot read)
+    if (e instanceof KeyMissing) throw new StartBlocked(e.message, ctx.when + START_UNREAD_MS)
+    throw e
+  }
 }
 
 /** The duties of the state without those of the earlier rule's mapping (a duty of a version this library does
@@ -108,6 +116,8 @@ export class StartBlocked extends Error {
 /** How long a holder waits before it tries the start again by itself: after a port failed, and after a key did
  *  not answer for a probe it keeps. Every resume tries anyway; these only name a time to come back at. */
 export const START_RETRY_MS: Millis = 10 * 60_000
+/** How long the start waits for the key store in one resume (wall time, not the holder's clock). */
+export const START_WAIT_MS = 10_000
 export const START_UNREAD_MS: Millis = 86_400_000
 
 /** What is left of the earlier rule's mapping on a state where that rule has ended: its duties leave and its
@@ -139,12 +149,17 @@ export const recognitionOpening = {
     human: false,
     async prepare (ctx: PrepareCtx): Promise<StartTry> {
       if (phaseOf(ctx.snapshot) !== 'pending') return { kind: 'none' }
-      try {
-        return { kind: 'ready', prep: await prepareStart(ctx) }
-      } catch (e) {
-        // (a port that fails, a key that does not answer: whatever the preparation met, the resume goes on)
-        return { kind: 'later', again: e instanceof StartBlocked ? e.again : ctx.when + START_RETRY_MS }
-      }
+      // the key store is given no longer than START_WAIT_MS: one that never answers does not hold the resume up
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<StartTry>((resolve) => { timer = setTimeout(() => resolve({ kind: 'later', again: ctx.when + START_RETRY_MS }), START_WAIT_MS) })
+      const made = prepareStart(ctx).then((prep): StartTry => ({ kind: 'ready', prep }), (e: unknown): StartTry => {
+        // what leaves a start pending is said where it arises (`StartBlocked`), and a port that fails is the
+        // engine's InfraError: for these the resume goes on. Anything else is a fault and fails the resume
+        if (e instanceof StartBlocked) return { kind: 'later', again: e.again }
+        if (e instanceof InfraError) return { kind: 'later', again: ctx.when + START_RETRY_MS }
+        throw e
+      })
+      try { return await Promise.race([made, late]) } finally { clearTimeout(timer) }
     },
     apply (state: Readonly<HolderState>, prepared: { value: StartTry }, _input: undefined, when: Millis): Applied {
       const p = prepared.value

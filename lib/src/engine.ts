@@ -553,6 +553,10 @@ export interface HolderModule {
    *  ends, announces or names as due is part of the resume's result. A step that returns the state it was given
    *  and nothing else commits nothing */
   opening?: Record<string, CommandDef<undefined>>
+  /** a document of the outbox the module withholds on this state: the transport view does not offer it and no
+   *  permission to hand it over holds, also one given before. For a document a rule has ended in every state
+   *  that follows (whatever engine reads the state, and whether or not it has settled it yet) */
+  withholds?: (state: Readonly<HolderState>, item: Readonly<OutboxItem>) => boolean
   /** ack handlers by the full task type URI of the acknowledged document;
    *  at most one per type across all modules */
   acks?: Record<string, AckHandler>
@@ -1081,6 +1085,7 @@ class HolderEngine implements Engine {
   readonly #alive: ReadonlyArray<NonNullable<HolderModule['alive']>>
   readonly #heeds: ReadonlyArray<(state: Readonly<HolderState>) => boolean>
   readonly #changed: ReadonlyArray<NonNullable<HolderModule['changed']>>
+  readonly #withholds: ReadonlyArray<NonNullable<HolderModule['withholds']>>
   readonly #elsewhere: ElsewhereAcks | null
   readonly #deadlines: ReadonlyArray<(state: Readonly<HolderState>) => Iterable<Millis>>
   readonly #builtins: Readonly<Record<typeof BUILTIN[number], InternalDef>>
@@ -1193,6 +1198,7 @@ class HolderEngine implements Engine {
     const alive: Array<NonNullable<HolderModule['alive']>> = []
     const heeds: Array<(state: Readonly<HolderState>) => boolean> = []
     const changed: Array<NonNullable<HolderModule['changed']>> = []
+    const withholds: Array<NonNullable<HolderModule['withholds']>> = []
     let elsewhere: ElsewhereAcks | null = null
     const deadlines: Array<(state: Readonly<HolderState>) => Iterable<Millis>> = []
     const names = new Set<string>()
@@ -1226,7 +1232,7 @@ class HolderEngine implements Engine {
         duties.set(kind, Object.freeze({ ...h }))
       }
       for (const [name, h] of Object.entries(m.opening ?? {})) {
-        if (openings.some(([n]) => n === name) || commands.has(name) || (BUILTIN as readonly string[]).includes(name)) throw new Error(`duplicate opening step ${name} (module ${m.name})`)
+        if (openings.some(([n]) => n === name) || (BUILTIN as readonly string[]).includes(name)) throw new Error(`duplicate opening step ${name} (module ${m.name})`)
         if (typeof h?.apply !== 'function' || h.human !== false) throw new TypeError(`opening step ${name} (module ${m.name}) needs apply and is not human`)
         openings.push([name, Object.freeze({ ...h, still: true }) as InternalDef])
       }
@@ -1267,6 +1273,10 @@ class HolderEngine implements Engine {
         if (typeof m.deadlines !== 'function') throw new TypeError(`deadlines (module ${m.name}) must be a function`)
         deadlines.push(m.deadlines)
       }
+      if (m.withholds !== undefined) {
+        if (typeof m.withholds !== 'function') throw new TypeError(`withholds (module ${m.name}) must be a function`)
+        withholds.push(m.withholds)
+      }
       if (m.changed !== undefined) {
         if (typeof m.changed !== 'function') throw new TypeError(`changed (module ${m.name}) must be a function`)
         changed.push(m.changed)
@@ -1291,6 +1301,11 @@ class HolderEngine implements Engine {
     for (const name of Object.keys(this.#gate?.defs ?? {})) {
       if (commands.has(name) || (BUILTIN as readonly string[]).includes(name)) throw new Error(`the gated act ${name} is also a command`)
     }
+    // an opening step commits as an act under its name: no command and no gated act shares it, whichever module
+    // was registered first
+    for (const [name] of openings) {
+      if (commands.has(name) || Object.hasOwn(this.#gate?.defs ?? {}, name)) throw new Error(`duplicate opening step ${name}: also a command or a gated act`)
+    }
     this.#tasks = tasks
     this.#duties = duties
     this.#sweeps = sweeps
@@ -1306,6 +1321,7 @@ class HolderEngine implements Engine {
     this.#alive = Object.freeze(alive)
     this.#heeds = Object.freeze(heeds)
     this.#changed = Object.freeze(changed)
+    this.#withholds = Object.freeze(withholds)
     this.#elsewhere = elsewhere
     this.#builtins = Object.freeze({ tick: this.#tickDef(), resume: this.#resumeDef(), report: this.#reportDef(), receive: this.#receiveDef() })
     this.registry = Object.freeze({
@@ -1505,6 +1521,9 @@ class HolderEngine implements Engine {
         return refusal
       }
       const drafts = r.outbound ?? []
+      // an opening step settles the state and nothing else: it writes no act into the journal and hands nothing
+      // over (checked here, before anything is written)
+      if (def.still === true && (r.state.acts !== state.acts || drafts.length > 0 || (r.emit ?? []).length > 0 || (r.release ?? []).length > 0)) throw new Error('engine: an opening step wrote the act journal or handed something over')
       // what the commit changes in what a module derives (HolderModule.changed), said with it
       const eventDrafts = [...(r.events ?? [])]
       if (r.state.own !== state.own || r.state.contacts !== state.contacts || r.state.relationships !== state.relationships || r.state.outbox !== state.outbox) for (const f of this.#changed) eventDrafts.push(...f(state, r.state))
@@ -2413,7 +2432,6 @@ class HolderEngine implements Engine {
       for (const [name, def] of this.#openings) {
         const o = await this.#run(def, { kind: 'act', command: name }, undefined, when)
         if (isHalt(o) || !o.ok) throw new Error(`engine: the opening step ${name} does not refuse`)
-        if (o.outbound.length) throw new Error(`engine: the opening step ${name} hands nothing over`)
         before.push(...o.events)
         if (o.nextDueAt !== undefined) due = due === undefined ? o.nextDueAt : Math.min(due, o.nextDueAt)
       }
@@ -2491,7 +2509,7 @@ class HolderEngine implements Engine {
       const { state } = await this.#read()
       // the holder's time never runs back: an earlier `when` reads at lastWhen
       const at = Math.max(when, state.lastWhen)
-      const entries = transportEntries(state, at, this.#policy.horizonMs).map((e) => {
+      const entries = transportEntries(state, at, this.#policy.horizonMs).filter((e) => !this.#withheld(state, e)).map((e) => {
         const f = freezeDeep(e)
         this.#issued.add(f)
         return f
@@ -2545,9 +2563,16 @@ class HolderEngine implements Engine {
   /** synchronous: open, resumed, the entry pending in `state` as issued,
    *  before its deadline at max(when, lastWhen) */
   #passes (state: Readonly<HolderState>, entry: TransportEntry, when: Millis): boolean {
-    if (this.#closed || !this.#resumed) return false
+    if (this.#closed || !this.#resumed || this.#withheld(state, entry)) return false
     const now = transportEntryOf(state, entry.kind, entry.digest, Math.max(when, state.lastWhen), this.#policy.horizonMs, entry.resend)
     return now !== null && now.resend === entry.resend && jcs(now.envelope) === jcs(entry.envelope)
+  }
+
+  /** a module withholds the outbox document of this entry on this state (HolderModule.withholds) */
+  #withheld (state: Readonly<HolderState>, entry: { kind: string, digest: string }): boolean {
+    if (entry.kind !== 'document' || !Object.hasOwn(state.outbox, entry.digest)) return false
+    const it = state.outbox[entry.digest]
+    return this.#withholds.some((f) => f(state, it))
   }
 
   close (): Promise<void> {

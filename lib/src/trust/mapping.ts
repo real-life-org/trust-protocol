@@ -625,6 +625,7 @@ export function trustModule (opts: TrustModuleOptions = {}): HolderModule {
     heedsAlive: cont.heedsAlive,
     released: cont.released,
     opening: cont.opening,
+    withholds: cont.withholds,
   })
 }
 

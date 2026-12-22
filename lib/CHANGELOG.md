@@ -11,16 +11,25 @@
   cannot be made (a port fails, a key does not answer for a kept probe or for a mapping to issue, the stock
   cannot be carried over, a duty of another library stands where the start needs one) the resume succeeds, what
   is due goes out, the phase stays `pending`, and the next resume tries again on the state it finds; where
-  waiting may help, the result's `nextDueAt` names a time (`START_RETRY_MS`, `START_UNREAD_MS`). A holder is
-  `active` only with the complete register. `prepareStart` and `applyStart` throw `StartBlocked` for what leaves
-  a start pending. No holder of an app is pending yet (`recognition.pend` is a testing command).
+  waiting may help, the result's `nextDueAt` names a time (`START_RETRY_MS`, `START_UNREAD_MS`). A key store
+  that never answers is given `START_WAIT_MS` (ten seconds of wall time) and the resume goes on without the
+  start. A holder is `active` only with the complete register. `prepareStart` and `applyStart` throw
+  `StartBlocked` for what leaves a start pending, `issuedFor` throws `KeyMissing` where a key of a pair is not
+  there; a port that fails reaches the step as the engine's `InfraError`; anything else is a fault and fails
+  the resume. No holder of an app is pending yet (`recognition.pend` is a testing command).
+- `HolderModule.withholds`: a document of the outbox a module withholds on a state. The transport view does not
+  offer it and no permission to hand it over holds, also one given before, whatever engine reads the state.
+  The continuity module withholds a mapping 0.1 once the earlier rule has ended.
 - `HolderModule.opening`: what a module settles before a resume, by name. The engine runs each step, in the
   order registered, as a commit of its own (an act under that name, not human, no input) before every resume;
   its events come first in the resume's result and the earliest time it names is the result's where the resume
-  names none earlier. A step that throws fails the resume. A step under the name of a command, or a human one,
-  is refused at registration.
+  names none earlier. A step that changes nothing commits nothing. A step that throws fails the resume. A step
+  writes no act into the journal and hands nothing over: the engine refuses that before anything is written. A
+  step under the name of a command or a gated act, whichever is registered first, or a human one, is refused
+  at registration.
 - The rules of the commit let a duty of the earlier rule's mapping leave, and a document of it under way end,
-  in any commit on a state where that rule has ended (until now: in the commit that ends it).
+  in the commit that ends that rule (as before) and in the two opening steps on a state whose start is pending,
+  and by no other act.
 - `RelationshipView.bindings` (`CarrierBindingView`): every carrier binding a relationship is reached on
   (trust-protocol#271, step 4c). Beside the relationship's own nonce (`sends: true`, as `carrierNonce` and
   `counterpartDeliveryHints` show it) the view lists the nonce a relationship united or chained into it was
