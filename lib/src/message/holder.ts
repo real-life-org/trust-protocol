@@ -97,7 +97,7 @@
 import type { PrepareCtx, CommandDef, HolderModule, OutboundDraft, Refusal, TaskHandler } from '../engine.js'
 import type { HolderState, InboxEntry, Millis, Rates, Relationship, Tuple } from '../state.js'
 import type { JsonObject } from '../core.js'
-import { activeTuple, entryOf, findContact, joinedSince, liveRel, needIfJoined, tupleByLabel } from '../trust/state.js'
+import { activeTuple, entryOf, findContact, joinedSince, liveRel, needIfJoined, tupleByLabel, tupleIndex } from '../trust/state.js'
 import { tupleByRkid } from '../receive.js'
 import type { Arrival, ReceivedDocument, TaskRefusal } from '../receive.js'
 import { calOK, iso } from '../core.js'
@@ -167,8 +167,12 @@ export function withoutRelationships (state: Readonly<HolderState>, relIds: read
 
 const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
-/** Whether the tuple is ready (5.1): a document of its counterpart was accepted on it. */
-export const tupleReady = (state: Readonly<HolderState>, label: string): boolean => state.messages.ready.includes(label)
+/** The ready tuples (5.1) as a set, for a caller that asks about many. */
+export const readySet = (state: Readonly<HolderState>): ReadonlySet<string> => new Set(state.messages.ready)
+
+/** Whether the tuple is ready (5.1): a document of its counterpart was accepted on it. `ready`: readySet of
+ *  `state`, when the caller asks about many. */
+export const tupleReady = (state: Readonly<HolderState>, label: string, ready: ReadonlySet<string> = readySet(state)): boolean => ready.has(label)
 
 /** The relationships a message to the entry may go on: live, their active
  *  head feeding the entry (5010), in the entry's order. */
@@ -186,14 +190,15 @@ function channelsOf (state: Readonly<HolderState>, contactId: string): Array<{ r
 }
 
 /** Where a message to the contact goes now, or why it cannot (5010–5030):
- *  the first unblocked, ready channel. */
-export function messageChannel (state: Readonly<HolderState>, contactId: string): { rel: Relationship, tuple: Tuple } | Refusal {
+ *  the first unblocked, ready channel. `ready`: readySet of `state`, when
+ *  the caller asks for many contacts. */
+export function messageChannel (state: Readonly<HolderState>, contactId: string, ready: ReadonlySet<string> = readySet(state)): { rel: Relationship, tuple: Tuple } | Refusal {
   const all = channelsOf(state, contactId)
   if (all === null) return no('unknown-contact')
   if (!all.length) return no('no-own-channel', 'RLTP-MSG-5010')
   const open = all.filter((x) => !blockedRel(state, x.rel.id))
   if (!open.length) return no('blocked', 'RLTP-MSG-5030')
-  return open.find((x) => tupleReady(state, x.tuple.ownPairLabel)) ?? no('not-ready', 'RLTP-MSG-5020')
+  return open.find((x) => tupleReady(state, x.tuple.ownPairLabel, ready)) ?? no('not-ready', 'RLTP-MSG-5020')
 }
 
 interface SendPrep { draft: OutboundDraft, mid: string, contactId: string }
@@ -248,8 +253,10 @@ const sendDef: CommandDef<SendInput, SendPrep | Refusal> = {
 // ── the message: reception (Section 4) ─────────────────────────────────
 
 /** The inbox entries of the relationship `relId` (through their tuples now). */
-const inboxCount = (state: Readonly<HolderState>, relId: string): number =>
-  Object.values(state.messages.inbox).filter((e) => tupleByLabel(state, e.tuple)?.rel.id === relId).length
+const inboxCount = (state: Readonly<HolderState>, relId: string): number => {
+  const tuples = tupleIndex(state)
+  return Object.values(state.messages.inbox).filter((e) => tupleByLabel(state, e.tuple, tuples)?.rel.id === relId).length
+}
 
 /** Why the MAC of a message does not hold under k_msg of the arrival tuple, issuer to recipient (4020, 3110,
  *  3120), or null where it holds. */
@@ -399,15 +406,16 @@ function markReady (state: Readonly<HolderState>, doc: ReceivedDocument, arr: Ar
  *  it took before must not be taken a second time within its lifetime. */
 function retainMessages (state: Readonly<HolderState>, when: Millis): HolderState {
   let changed = false
+  const tuples = tupleIndex(state)
   const records: HolderState['messages']['records'] = {}
   for (const [label, rec] of Object.entries(state.messages.records)) {
-    const t = tupleByLabel(state, label)
+    const t = tupleByLabel(state, label, tuples)
     if (!t) { changed = true; continue }
     const keep = Object.entries(rec).filter(([, e]) => !(e.sentAt + MESSAGE_LIFETIME_MS < when))
     if (keep.length !== Object.keys(rec).length) changed = true
     if (keep.length) records[label] = Object.fromEntries(keep)
   }
-  const ready = state.messages.ready.filter((l) => tupleByLabel(state, l) !== null)
+  const ready = state.messages.ready.filter((l) => tupleByLabel(state, l, tuples) !== null)
   if (ready.length !== state.messages.ready.length) changed = true
   return changed ? { ...state, messages: { ...state.messages, records, ready } } : state as HolderState
 }

@@ -54,6 +54,17 @@
   not by a scan of all effects per acknowledgement (acknowledgements times effects): at 3000 unsent
   acknowledgements about 50 ms a call instead of about 1.7 s. The entries, their order and the types are
   unchanged.
+- Three reads an app makes after every commit no longer scan the whole stock once per item. The contact view
+  reads each relationship's `chainedFrom` through a map of the relationships chained into each, built once per
+  view, instead of a scan of all relationships per relationship and again per husk (`husksOf`), and takes the
+  open anchor-mapping duties and the ready tuples as sets, once per view, instead of a scan per contact.
+  `deliveryStatus` finds the items of a digest or thread through an index of the outbox built once per committed
+  state and shared by a `views()` object and the holder's own `deliveryStatus`, instead of a filter over the
+  whole outbox per call. A report of an acknowledgement and the step after an answer's hand-over find the effect
+  through `ackEffects`, the rule `pendingTransport` and the gate use, built once per committed state, so the gate
+  over every entry of one transport view no longer builds it per entry. The inbox view and the message module's
+  retention and inbox bound place tuples through one label index per read (`tupleIndex`, which `tupleByLabel`
+  reads). The results, their order and the types are unchanged.
 - `RelationshipView.bindings` (`CarrierBindingView`): every carrier binding a relationship is reached on
   (trust-protocol#271, step 4c). Beside the relationship's own nonce (`sends: true`, as `carrierNonce` and
   `counterpartDeliveryHints` show it) the view lists the nonce a relationship united or chained into it was
