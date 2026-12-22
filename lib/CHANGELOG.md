@@ -83,7 +83,8 @@
   go on answering runs to its end however many tuples it reads (a bound on the attempt as a whole would leave
   a holder with a slow key store pending for good, every attempt beginning with the first key). A holder is `active` only with the complete register. `prepareStart` and `applyStart` throw
   `StartBlocked` for what leaves a start pending, `issuedFor` throws `KeyMissing` where a key of a pair is not
-  there; a port that fails reaches the step as the engine's `InfraError`; anything else is a fault and fails
+  there; a port that fails reaches the step as the engine's `InfraError`, and an operation of WebCrypto that
+  fails as an `OperationError` leaves the start pending in the same way; anything else is a fault and fails
   the resume. No holder of an app is pending yet (`recognition.pend` is a testing command).
 - `HolderModule.withholds`: a document of the outbox a module withholds on a state. The transport view does not
   offer it and no permission to hand it over holds, also one given before, whatever engine reads the state.

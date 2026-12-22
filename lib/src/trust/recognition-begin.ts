@@ -197,9 +197,10 @@ export const recognitionOpening = {
         // (an attempt that was given up ends here, whatever it met after that)
         if (over) return { kind: 'later', again: ctx.when + START_RETRY_MS }
         // what leaves a start pending is said where it arises (`StartBlocked`), and a port that fails is the
-        // engine's InfraError: for these the resume goes on. Anything else is a fault and fails the resume
+        // engine's InfraError, or WebCrypto's OperationError (the operation failed, not its arguments: those are
+        // a TypeError or a DataError): for these the resume goes on. Anything else is a fault and fails the resume
         if (e instanceof StartBlocked) return { kind: 'later', again: e.again }
-        if (e instanceof InfraError) return { kind: 'later', again: ctx.when + START_RETRY_MS }
+        if (e instanceof InfraError || (e as { name?: unknown } | null)?.name === 'OperationError') return { kind: 'later', again: ctx.when + START_RETRY_MS }
         throw e
       })
       try { return await Promise.race([made, late]) } finally { done = true; clearTimeout(timer) }
