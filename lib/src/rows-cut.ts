@@ -15,7 +15,9 @@
 //
 // Every object on the way to a row is a wrapper (the root, `register`, `messages`, `recognition.register`, …).
 // A wrapper has exactly the members the table names; a member is optional when every row below it is optional
-// and its wrapper is not optional as a whole (so `recognition` may be absent, and once present it is complete).
+// and its wrapper is not optional as a whole. The optional members of one wrapper stand together: all are there or
+// none is (so `recognition` always holds its phase, and its register and anchors are there together or not at
+// all; which phase holds them is the codec's to say).
 //
 // Presence. A map that is present and empty is a marker row: its path with no key segment and the text `{}`; a
 // non-empty map has none. In a map of maps an inner map that is present and empty is a marker row at [outer]
@@ -155,6 +157,8 @@ export const CUT: readonly CutPart[] = Object.freeze([
   part('own.envelopes', 'map'),
   part('own.acks', 'map'),
   part('own.legacy', 'value', ARRAY),
+  // the phase is always there; the register and the anchors only while it is `active`
+  part('recognition.phase', 'scalar'),
   part('recognition.anchors', 'map', OPT),
   part('recognition.register.pairs', 'map', OPT),
   part('recognition.register.facts', 'value', { ...RECORD, ...OPT }),
@@ -163,10 +167,19 @@ export const CUT: readonly CutPart[] = Object.freeze([
 ])
 
 /** A wrapper: an object that only holds members of the table. */
-interface Node { readonly at: readonly string[], readonly members: ReadonlyMap<string, Node | CutPart>, readonly mayLack: ReadonlySet<string> }
+export interface Node { readonly at: readonly string[], readonly members: ReadonlyMap<string, Node | CutPart>, readonly mayLack: ReadonlySet<string> }
 interface Table { readonly root: Node, readonly byTag: ReadonlyMap<string, CutPart> }
 
 const isPart = (m: Node | CutPart): m is CutPart => Object.hasOwn(m, 'kind')
+
+/** Whether the member `name` of the wrapper `node` may be lacking, where `has` says which of its members are
+ *  there: it is one of the wrapper's optional members and none of them is there. The optional members of one
+ *  wrapper stand together, all or none; `cut`, `join` and every other walk of the table ask here. */
+export const mayBeLacking = (node: Node, name: string, has: (member: string) => boolean): boolean => {
+  if (!node.mayLack.has(name)) return false
+  for (const other of node.mayLack) if (has(other)) return false
+  return true
+}
 
 function tableOf (parts: readonly CutPart[]): Table {
   const under = (at: readonly string[]): CutPart[] => parts.filter((p) => at.every((k, i) => p.at[i] === k))
@@ -390,7 +403,7 @@ export function cut (state: unknown, version: number = CUT_VERSION): Row[] {
     }
     for (const [name, m] of node.members) {
       if (!have.has(name)) {
-        if (node.mayLack.has(name)) continue
+        if (mayBeLacking(node, name, (k) => have.has(k))) continue
         throw new CutError('missing', show([...node.at, name]), 'a member the cut requires')
       }
       const v = have.get(name)
@@ -559,9 +572,10 @@ export function join (rows: readonly Row[], version: number = CUT_VERSION): Hold
   const present = (node: Node): boolean => [...node.members.values()].some((m) => (isPart(m) ? gathered.has(m) : present(m)))
   const build = (node: Node): Record<string, unknown> => {
     const out: Array<[string, unknown]> = []
+    const has = (m: Node | CutPart): boolean => (isPart(m) ? gathered.has(m) : present(m))
     for (const [name, m] of node.members) {
-      if (!(isPart(m) ? gathered.has(m) : present(m))) {
-        if (node.mayLack.has(name)) continue
+      if (!has(m)) {
+        if (mayBeLacking(node, name, (k) => has(node.members.get(k)!))) continue
         throw new CutError('missing', show([...node.at, name]), 'a part the cut requires has no row')
       }
       if (!isPart(m)) { out.push([name, build(m)]); continue }

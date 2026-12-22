@@ -43,21 +43,34 @@ export type OwnStoredMembersMatch = SameKeys<OwnStoredOf<HolderState>, OwnStored
 const stored: OwnStoredMembersMatch = true
 void stored
 
-// The members of the state itself, whose `recognition` (codec 12) is optional.
+// The members of the state itself, whose `recognition` is required from codec 16 on.
 export type HolderStateMembersMatch = SameKeys<HolderState, HolderStateV16>
 const top: HolderStateMembersMatch = true
 void top
 
-// The recognition register (codec 12) against the schema's: the register's
-// lists are readonly in pair-register.ts and recognition.ts and plain in the
-// generated type, so it is held without the readonly marks; that is the one
-// difference allowed. The members of a pair's record also by name.
+// The field `recognition` (codec 16: its phase, and the register where it is
+// active) against the schema's: the register's lists are readonly in
+// pair-register.ts and recognition.ts and plain in the generated type, so it
+// is held without the readonly marks; that is the one difference allowed. The
+// phases are held one by one, and the members of the active form and of a
+// pair's record also by name.
 type Writable<T> = T extends readonly (infer E)[] ? Array<Writable<E>> : T extends object ? { -readonly [K in keyof T]: Writable<T[K]> } : T
-type RecognitionOf<S> = S extends { recognition?: infer R } ? Exclude<R, undefined> : never
-export type RecognitionMatchesSchema = Both<Writable<RecognitionOf<HolderState>>, RecognitionOf<HolderStateV16>> extends [true, true] ? true : never
+type RecognitionOf<S> = S extends { recognition: infer R } ? R : never
+type PhaseOf<S, P> = Extract<RecognitionOf<S>, { phase: P }>
+export type RecognitionPhasesMatch = [RecognitionOf<HolderState>['phase'], RecognitionOf<HolderStateV16>['phase']] extends [infer A, infer B] ? Both<A, B> extends [true, true] ? true : never : never
+const phases: RecognitionPhasesMatch = true
+void phases
+export type RecognitionMatchesSchema = [
+  Both<Writable<PhaseOf<HolderState, 'off'>>, PhaseOf<HolderStateV16, 'off'>>,
+  Both<Writable<PhaseOf<HolderState, 'pending'>>, PhaseOf<HolderStateV16, 'pending'>>,
+  Both<Writable<PhaseOf<HolderState, 'active'>>, PhaseOf<HolderStateV16, 'active'>>,
+] extends [[true, true], [true, true], [true, true]] ? true : never
 const recognition: RecognitionMatchesSchema = true
 void recognition
-type PairRecordOf<S> = RecognitionOf<S> extends { register: { pairs: Readonly<Record<string, infer P>> } } ? P : never
+export type RecognitionMembersMatch = [SameKeys<PhaseOf<HolderState, 'off'>, PhaseOf<HolderStateV16, 'off'>>, SameKeys<PhaseOf<HolderState, 'pending'>, PhaseOf<HolderStateV16, 'pending'>>, SameKeys<PhaseOf<HolderState, 'active'>, PhaseOf<HolderStateV16, 'active'>>] extends [true, true, true] ? true : never
+const recognitionMembers: RecognitionMembersMatch = true
+void recognitionMembers
+type PairRecordOf<S> = PhaseOf<S, 'active'> extends { register: { pairs: Readonly<Record<string, infer P>> } } ? P : never
 export type PairRecordMembersMatch = SameKeys<PairRecordOf<HolderState>, PairRecordOf<HolderStateV16>>
 const pairRecords: PairRecordMembersMatch = true
 void pairRecords
