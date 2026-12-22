@@ -88,7 +88,8 @@ export async function prepareStart (ctx: PrepareCtx): Promise<StartPrep | null> 
     return { anchors, names, issued: await issuedFor(ctx, st, anchors, wants, ctx.when) }
   } catch (e) {
     // (the mapping over a chained pair needs both its keys: where one does not answer the start waits, as for a
-    // kept probe it cannot read)
+    // kept probe it cannot read. A mapping over a hit that could not be issued comes back as null, and the commit
+    // does not start on it: `applyStart`)
     if (e instanceof KeyMissing) throw new StartBlocked(e.message, ctx.when + START_UNREAD_MS)
     throw e
   }
@@ -196,6 +197,11 @@ export function applyStart (state: Readonly<HolderState>, prep: StartPrep | null
   if (prep === null) throw new Error('recognition: the start was prepared on another state')
   const reg = carriedRegister(state as HolderState, prep.names)
   if (reg === null) throw new Error('recognition: the names prepared are not those of the probes this state keeps')
+  // the start takes on every mapping it is to hand over, or it is not made: one that could not be issued (a key
+  // of its pair does not answer, or the probe does not carry the entry the register reads from it) leaves the
+  // start pending. A start that went on without it would be complete in name only: nothing reads the probe again
+  // for it, also once the key answers
+  if (prep.issued.some((i) => i.artifact === null)) throw new StartBlocked('recognition: a mapping the start is to take on could not be issued', when + START_UNREAD_MS)
   const out = commit(reg, { kind: 'upgraded' }, when, termsFor(state, prep.anchors), prep.issued)
   if (!out.ok) throw new Error('recognition: what the preparation issued is not what the start takes on')
   // 1, 2: the register; the duties of the earlier rule's mapping leave
