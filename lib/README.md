@@ -1141,14 +1141,15 @@ the state as opaque JSON and gives it back; the library decodes it
   duty whose probe goes out once more names the first sequence that
   fulfils it (`trust/recognition-begin.ts`); and the field `recognition`
   required, carrying its phase (`phaseOf`, `trust/recognition-holder.ts`):
-  `off`, the holder runs the earlier rule; `pending`, the start is pending
-  (the earlier rule has ended; only the testing command `recognition.pend` writes it); `active`, with
-  the register and the own anchors. A stored acknowledgement keeps the
+  `pending`, the start of the register is pending (a state written by a
+  version that kept none, until the resume that starts it); `active`, with
+  the register and the own anchors. A holder begins `active`, with the
+  empty register. A stored acknowledgement keeps the
   duplicates' answers that are due as a list (`StoredAck.due`, each under
   its number and, where the duplicate's arrival named one, for its own
   line, at most four) and may name the line its document arrived on
   (`StoredAck.via`, written where reception named one). Codec 15 is read through a migration that sets
-  the version, writes `off` for a state without the register and `active`
+  the version, writes `pending` for a state without the register and `active`
   for one with it, and turns an acknowledgement's `answerDue` into
   `due: [{ n: answers }]`.
 - **Codec 15**: codec 14, and the
@@ -1184,11 +1185,8 @@ the state as opaque JSON and gives it back; the library decodes it
   state may carry `recognition`, the pair register (`trust/pair-register.ts`)
   with the own pair anchor of each tuple it holds. It is the state of
   recognition as a rule over facts (trust-protocol#271); `recognitionOf` and
-  `withRecognition` (`./internal`) read and set it. No act of a holder
-  writes the field; a holder whose state carries it (the testing command
-  `recognition.begin`: the empty register on a fresh state, the start of the
-  state the earlier rule left on any other, `trust/recognition-begin.ts`)
-  enters the tuples it opens into the register, takes
+  `withRecognition` (`./internal`) read and set it. A holder whose state
+  carries it enters the tuples it opens into the register, takes
   no `continuity-mapping/0.1`, takes and hands over `continuity-mapping/0.2` and unites
   the relationships its register groups, and lets a relationship depart with its tuples
   (`trust/recognition-holder.ts`, `trust/recognition-wire.ts`). Codec 11 is read through a migration

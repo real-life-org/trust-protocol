@@ -3,6 +3,23 @@
 import { channelOf } from './shared-connect.js';
 /** The structural state as the opaque one, for the store and the facade. */
 export const toOpaque = (s) => s;
+/**
+ * The acknowledgement of a completed effect, sealed once inside the
+ * effect's transaction and re-sent byte-identical on every duplicate
+ * (Delivery 4.2, 6.2 stage 4). Acks are outbox-less: no trias. It is
+ * unsent until a service takes it (an `accepted` or `delivered` report on
+ * its digest), the adapter reports it failed, or its retries end at the
+ * horizon (at + horizonMs): `sent` with `sentBy` saying which (Delivery
+ * RLTP-DEL-6330). An awaiting-transport report keeps it unsent and records
+ * `held`: the adapter has it, resume does not re-offer it, and
+ * pendingTransport keeps offering it (RLTP-DEL-6120). Unsent and not held,
+ * resume re-offers it on the retry policy like an outbox item (attempt,
+ * nextAttemptAt, backoff). Sent or not, it stays retained with its effect
+ * until expiresAt, and a redelivery of the document still earns it
+ * (duplicate-known, RLTP-DEL-6335).
+ */
+/** How many lines a holder keeps an answer due for at once, for one document. */
+export const ANSWERS_DUE_MAX = 4;
 /** An outbox item's trias position (Delivery §6.1): its last step that is
  *  not pre-transport, `submitted` before any. */
 export function triasOf(item) {
@@ -66,6 +83,9 @@ export function emptyState(codec) {
         own: { records: {}, envelopes: {}, acks: {}, legacy: [] },
         joining: { preludes: {}, invites: {}, surfaced: [], declined: [] },
         messages: { blocked: [], rates: {}, ready: [], records: {}, inbox: {} },
+        // a holder keeps the recognition register from its first state on: the empty one (pair-register.ts
+        // `noRegister`, written out here: this module is below it)
+        recognition: { phase: 'active', register: { old: false, facts: { tuples: [], candidates: {}, probes: {}, united: [], owed: {}, acknowledged: [], chained: {}, chainHeads: [], gone: [] }, rest: { dormant: [], lapsed: [], awake: [] }, pairs: {} }, anchors: {} },
     };
 }
 const CHANNELS = ['scan', 'displayed', 'link', 'sent'];

@@ -2,17 +2,16 @@
 // `HolderState.recognition`), and what a holder that keeps it does
 // differently (trust-protocol#271, step 4b-3a-2b).
 //
-// The switch is the state's phase (codec 16): a holder whose state is
-// `active` keeps the register and follows the rule of trust/recognition.ts,
-// one whose state is `off` follows Trust 0.31 as before, one whose state
-// is `pending` waits for the start (`phaseOf` below; only the testing
-// command `recognition.pend` writes that phase), and nothing but the testing
-// command `recognition.begin` ever writes the register into a state: the empty one
-// on a fresh state, the start of the state the earlier rule left on any
-// other (trust/recognition-begin.ts). The acts of a holder do not create
-// it, so no state an app holds today is touched.
+// The state says the phase (codec 16): a holder whose state is `active`
+// keeps the register and follows the rule of trust/recognition.ts. A
+// holder begins so, with the empty register (state.ts `emptyState`). A
+// state written by a version that kept none is `pending` (the migration,
+// codec.ts): the holder waits for the start (`phaseOf` below), which the
+// resume makes from what that state holds (trust/recognition-begin.ts).
+// The rule of Trust 0.31 (the mapping 0.1, its choice, report and
+// alignment) runs on no state.
 //
-// What a holder with the register does, and what it does not yet:
+// What a holder with the register does:
 //   - a tuple it opens is entered into the register in the commit that
 //     opens it (trust/recognition-wire.ts `withOpened`, called by
 //     openTuple): its candidates are the heads the register has at that
@@ -56,13 +55,13 @@ import { noRegister } from './pair-register.js'
 export const RECOGNITION_RETENTION: Millis = 90 * 86_400_000
 export const RECOGNITION_GAP: Millis = 86_400_000
 
-/** The phase of recognition in the state (codec 16): `off` (the earlier rule), `pending` (the earlier rule has
- *  ended and the start is pending), or `active` (the holder keeps the register).
+/** The phase of recognition in the state (codec 16): `pending` (the state was written by a version that kept no
+ *  register, and the start is pending) or `active` (the holder keeps the register).
  *
  *  While the start is pending the holder waits for it and loses nothing the start reads:
  *    - no mapping is taken, 0.1 or 0.2, fresh or known (an unknown type; an acknowledgement earned before stays
  *      to be fetched), none is issued, and the documents of a mapping 0.1 that were under way ended with the
- *      earlier rule (trust/recognition-begin.ts `applyPending`);
+ *      earlier rule (trust/recognition-begin.ts `recognition.settle`);
  *    - a probe that completes is kept with its sequence and acknowledged, and nothing follows from it: the
  *      start reads it;
  *    - a tuple is opened as a holder with the register opens it (no prior candidates; its probe names the
@@ -75,9 +74,8 @@ export function phaseOf (state: Readonly<HolderState>): Recognition['phase'] {
   return state.recognition.phase
 }
 
-/** The earlier rule's machine runs on this state (the mapping 0.1, its choice, report and alignment): only while
- *  the phase is `off`. */
-export const earlierRule = (state: Readonly<HolderState>): boolean => phaseOf(state) === 'off'
+/** The earlier rule's machine (the mapping 0.1, its choice, report and alignment) runs on no state. */
+export const earlierRule = (_state: Readonly<HolderState>): boolean => false
 
 /** The register as the state stores it, with the own anchors of its tuples, where the phase is `active`, or null:
  *  without the phase and without the openings laid over. For the rules that compare what two states store. */

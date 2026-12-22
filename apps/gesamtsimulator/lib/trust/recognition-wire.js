@@ -173,7 +173,13 @@ export function projected(state, bound, opts = {}) {
  * (`entry`, hitEntry), and where that probe does not carry the entry, or a key of the pair is not there, the
  * want is answered with null: the register leaves the hit for the next reading. `blinded` gives the values of a
  * probe that is not the tuple's kept one yet (the probe completing in this very preparation).
+ * A caller that has no next reading (the start) takes a null for what it is: a mapping it could not take on.
  */
+/** A mapping the register asks for cannot be issued: a key of its pair is not there (it does not answer, or a
+ *  tuple or an anchor of the pair is not held). The caller says what follows. */
+export class KeyMissing extends Error {
+    constructor(message) { super(message); this.name = 'KeyMissing'; }
+}
 export async function issuedFor(ctx, st, anchors, wants, when, blinded = {}) {
     const held = tuplesByLabel(st), S = ctx.crypto.subtle;
     const secrets = new Map();
@@ -192,7 +198,7 @@ export async function issuedFor(ctx, st, anchors, wants, when, blinded = {}) {
         const ready = via !== undefined && other !== undefined && shVia !== null && shOther !== null && ownVia !== undefined && ownOther !== undefined;
         if (w.names === 'prior') {
             if (!ready)
-                throw new Error(`recognition: the answer over ${w.pair} cannot be issued, a key of it is not there`);
+                throw new KeyMissing(`recognition: the answer over ${w.pair} cannot be issued, a key of it is not there`);
             const m = await issueMapping({ type: 'continuity-mapping@2', prior: ownOther, next: ownVia, to: via.tuple.counterpartAnchor, revision: '1', issuedAt: iso(when) }, shOther, shVia, S);
             out.push({ ...w, artifact: jcs(m) });
             continue;

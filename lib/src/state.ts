@@ -85,16 +85,15 @@ export interface HolderState {
   logins: LoginsState
   /** the stock of the person's own devices' records (own/holder.ts; experimental) */
   own: OwnState
-  /** the recognition register and its phase (codec 16, trust/recognition-holder.ts): `off`, the holder runs the
-   *  earlier rule; `pending`, the earlier rule has ended and the start is pending (`phaseOf` says what a holder does meanwhile); `active`, the
-   *  holder keeps the register. Only the testing command `recognition.begin` makes a state `active`
-   *  (trust/recognition-begin.ts), so no holder an app runs is (trust-protocol#271) */
+  /** the recognition register and its phase (codec 16, trust/recognition-holder.ts): `pending`, the start is
+   *  pending (a state a version without the register wrote, until the resume that starts it; `phaseOf` says what a
+   *  holder does meanwhile); `active`, the holder keeps the register. A holder begins `active`, with the empty
+   *  register (trust-protocol#271) */
   recognition: Recognition
 }
 
 /** The phase of recognition in the holder's state (codec 16), with the register where it is kept. */
 export type Recognition =
-  | { phase: 'off' }
   | { phase: 'pending' }
   | ({ phase: 'active' } & RecognitionState)
 
@@ -1066,7 +1065,9 @@ export function emptyState (codec: number): HolderState {
     own: { records: {}, envelopes: {}, acks: {}, legacy: [] },
     joining: { preludes: {}, invites: {}, surfaced: [], declined: [] },
     messages: { blocked: [], rates: {}, ready: [], records: {}, inbox: {} },
-    recognition: { phase: 'off' },
+    // a holder keeps the recognition register from its first state on: the empty one (pair-register.ts
+    // `noRegister`, written out here: this module is below it)
+    recognition: { phase: 'active', register: { old: false, facts: { tuples: [], candidates: {}, probes: {}, united: [], owed: {}, acknowledged: [], chained: {}, chainHeads: [], gone: [] }, rest: { dormant: [], lapsed: [], awake: [] }, pairs: {} }, anchors: {} },
   }
 }
 

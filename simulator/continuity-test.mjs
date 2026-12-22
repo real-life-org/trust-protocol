@@ -6,7 +6,8 @@
 // relationship. The probes and mappings are the holders' own duties: they
 // go out on resume, as an app's timer would call it.
 import { createPerson, createNetwork, meet, at, decideAll, contactNamed, labeledContext, ecdh, xRawOfMk, seal, iso, TYPES } from './holder.mjs'
-import { assembleContinuityMapping, isRecordSide } from './lib/continuity.js'
+import { isRecordSide } from './lib/continuity.js'
+import { issueMapping } from './lib/continuity-mapping.js'
 
 let pass = 0, fail = 0
 const check = (c, m) => { if (c) { pass++; console.log(`  ok    ${m}`) } else { fail++; console.error(`  FAIL  ${m}`) } }
@@ -91,15 +92,15 @@ async function introduce (net, m, r, t, label, when) {
   const shNew = await ecdh(own.x.priv, xRawOfMk(rNew.counterpartKeyAgreement))
   const shOld = await ecdh(ownOld.x.priv, xRawOfMk(rOld.counterpartKeyAgreement))
   const send = async (prior, k1, k2, when) => {
-    const body = { type: 'continuity-mapping@1', prior, next: own.anchor, to: rNew.counterpartAnchor, revision: '1', issuedAt: iso(when) }
-    const m = await assembleContinuityMapping(body, k1, k2)
+    const body = { type: 'continuity-mapping@2', prior, next: own.anchor, to: rNew.counterpartAnchor, revision: '1', issuedAt: iso(when) }
+    const m = await issueMapping(body, k1, k2)
     const doc = { id: crypto.randomUUID(), type: TYPES.continuityMapping, issuer: own.anchor, recipient: rNew.counterpartAnchor, threadId: crypto.randomUUID(), issuedAt: iso(when), payload: m }
     return N.h.receive(await seal(doc, rNew.counterpartKeyAgreement), when)
   }
   const self = await send(own.anchor, shNew, shNew, T0 + 2 * MIN)
-  check(self.disposition === 'failed' && self.stage === 8 && self.ref === 'RLTP-TRU-6960', `the fresh tuple itself as prior: refused (${self.ref}) — never chained onto itself`)
+  check(self.disposition === 'failed' && self.stage === 8 && self.ref === 'RLTP-TRU-6945', `the fresh tuple itself as prior: refused (${self.ref}) — never chained onto itself`)
   const wrongKey = await send(ownOld.anchor, shNew, shNew, T0 + 2 * MIN + 1000)
-  check(wrongKey.disposition === 'failed' && wrongKey.stage === 8 && wrongKey.ref === 'RLTP-TRU-6970', `mac1 under the wrong key (the new relationship's instead of the old one's): refused (${wrongKey.ref}) — only the holder of BOTH relationships can make both MACs`)
+  check(wrongKey.disposition === 'failed' && wrongKey.stage === 8 && wrongKey.ref === 'RLTP-TRU-6945', `mac1 under the wrong key (the new relationship's instead of the old one's): refused (${wrongKey.ref}) — only the holder of BOTH relationships can make both MACs`)
   const right = await send(ownOld.anchor, shOld, shNew, T0 + 2 * MIN + 2000)
   check(right.disposition === 'unique', `the same body under both right keys is taken (${right.disposition} ${right.ref ?? ''})`)
   await N.refresh()

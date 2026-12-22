@@ -19,7 +19,7 @@
 // (rows-clear.ts).
 import { decodeState, encodeKeeping } from './codec.js';
 import { InMemoryRecordStore } from './record-store-memory.js';
-import { recordCommitRequest } from './record-store.js';
+import { recordCommitMeasure, recordCommitRequest } from './record-store.js';
 import { ROWS_LOCK, chunkKey, chunksOf, headOf, loadRows } from './rows-format.js';
 import { rows } from './engine-rows.js';
 import { moveRows } from './rows-move.js';
@@ -74,8 +74,9 @@ export function rowsStock() {
     STOCKS.set(handle, { root, calls, openings: 0 });
     return handle;
 }
-/** A connection that writes each call into the stock's log as it enters the adapter, and passes it on at once. */
-function logged(conn, calls, opening) {
+/** A connection that writes each call into the stock's log as it enters the adapter, and passes it on at once; a
+ *  commit with the bytes the port measures for it (absent where the request is malformed). For both row formats. */
+export function logged(conn, calls, opening) {
     const keysOf = (rs) => (Array.isArray(rs) ? rs.map((r) => (typeof r === 'string' ? r : String(r?.key))) : []);
     return Object.freeze({
         readHead() { calls.push({ opening, op: 'readHead' }); return conn.readHead(); },
@@ -86,7 +87,14 @@ function logged(conn, calls, opening) {
         },
         commit(expected, change) {
             const c = change;
-            calls.push({ opening, op: 'commit', kind: c.kind, put: keysOf(c.put), add: keysOf(c.add), del: keysOf(c.del) });
+            let bytes;
+            try {
+                bytes = recordCommitMeasure(expected, change).bytes;
+            }
+            catch {
+                bytes = undefined;
+            }
+            calls.push({ opening, op: 'commit', kind: c.kind, put: keysOf(c.put), add: keysOf(c.add), del: keysOf(c.del), ...(bytes === undefined ? {} : { bytes }) });
             return conn.commit(expected, change);
         },
     });

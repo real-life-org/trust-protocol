@@ -61,13 +61,12 @@ export type RecognitionPhasesMatch = [RecognitionOf<HolderState>['phase'], Recog
 const phases: RecognitionPhasesMatch = true
 void phases
 export type RecognitionMatchesSchema = [
-  Both<Writable<PhaseOf<HolderState, 'off'>>, PhaseOf<HolderStateV16, 'off'>>,
   Both<Writable<PhaseOf<HolderState, 'pending'>>, PhaseOf<HolderStateV16, 'pending'>>,
   Both<Writable<PhaseOf<HolderState, 'active'>>, PhaseOf<HolderStateV16, 'active'>>,
-] extends [[true, true], [true, true], [true, true]] ? true : never
+] extends [[true, true], [true, true]] ? true : never
 const recognition: RecognitionMatchesSchema = true
 void recognition
-export type RecognitionMembersMatch = [SameKeys<PhaseOf<HolderState, 'off'>, PhaseOf<HolderStateV16, 'off'>>, SameKeys<PhaseOf<HolderState, 'pending'>, PhaseOf<HolderStateV16, 'pending'>>, SameKeys<PhaseOf<HolderState, 'active'>, PhaseOf<HolderStateV16, 'active'>>] extends [true, true, true] ? true : never
+export type RecognitionMembersMatch = [SameKeys<PhaseOf<HolderState, 'pending'>, PhaseOf<HolderStateV16, 'pending'>>, SameKeys<PhaseOf<HolderState, 'active'>, PhaseOf<HolderStateV16, 'active'>>] extends [true, true] ? true : never
 const recognitionMembers: RecognitionMembersMatch = true
 void recognitionMembers
 type PairRecordOf<S> = PhaseOf<S, 'active'> extends { register: { pairs: Readonly<Record<string, infer P>> } } ? P : never

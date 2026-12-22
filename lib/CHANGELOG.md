@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- **Recognition is on** (trust-protocol#271, step 4c). A holder keeps the recognition register from its first
+  state: two encounters of the same two people become one contact on both sides by the continuity mapping 0.2,
+  in any order, and a message under way meanwhile is taken on any tuple of the relationship. The rule of Trust
+  0.31 (the continuity mapping 0.1 with its choice, report and alignment) runs on no holder; a mapping 0.1 that
+  arrives is an unknown type, and one a holder took before is answered from its cache as any known document.
+  - **A stock of 0.51.0** (codec 13) opens with the start pending (`recognition: { phase: 'pending' }`, written
+    by the migration). The next `resume` ends what the mapping 0.1 left (its duties leave, its documents under
+    way end, before the outbox tries anything again) and makes the start from what the state holds: the register
+    over the tuples as the relationships group them, a mapping 0.2 over every chained pair and every hit of a
+    kept probe, the probe once more on the heads that need it. No relationship, contact or head moves by the
+    start. Where it cannot be made the resume succeeds all the same, everything else runs, and the next resume
+    tries again.
+  - **Between versions.** A holder with the register and one of 0.51.0 lose nothing they hold and stay two
+    contacts to each other where they were two, until both have upgraded. One case costs a message: where the
+    side on 0.51.0 leads another tuple than the one a message is written on, it refuses the message
+    (`RLTP-TRU-6240`, as 0.51.0 does to 0.51.0); the sender keeps trying for the retry horizon (seven days),
+    the message arrives if the receiver upgrades in that time, and is `failed` (`expired-by-adapter-policy`)
+    at the sender otherwise.
+  - **Breaking:** the phase `off` is gone from `Recognition` and from codec 16 (unreleased; a codec-16 state
+    that names it is refused). `./testing` no longer exports `RECOGNITION_BEGIN` and `RECOGNITION_PEND`: a
+    fresh holder keeps the register, and a stock of the earlier rule starts in `resume`. `stateBuilder` builds
+    a state `active` with its register where that can be said without keys (every relationship one tuple, no
+    candidates, no kept probe) and `pending` otherwise.
 - `receive(env, when, { via })`: the app names the line an envelope arrived on (`Via`: the origin of the binding
   and its carrier nonce, as `RelationshipView.bindings` gives them), and the holder keeps it with what it owes
   for the document, in the commit of the reception (trust-protocol#271, step 4c). The acknowledgement names it

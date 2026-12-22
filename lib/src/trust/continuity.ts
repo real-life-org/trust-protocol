@@ -289,8 +289,7 @@ import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared }
 import { unite } from './unite.js'
 import { isKnownDuty } from '../codec.js'
 import { earlierRule, phaseOf, recognitionOf } from './recognition-holder.js'
-import { applyPending, applyStart, prepareStart, recognitionOpening } from './recognition-begin.js'
-import type { StartPrep } from './recognition-begin.js'
+import { recognitionOpening } from './recognition-begin.js'
 import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withAlive, withForgotten, withLife, withReleased, lifeMark, withOpened, written } from './recognition-wire.js'
 import type { RegisterPrep } from './recognition-wire.js'
 import { plan } from './pair-register.js'
@@ -307,10 +306,6 @@ export const KEPT_PROBE_MS = 90 * 86_400_000
 
 /** The testing module's command (./testing). */
 export const NEW_TUPLE = 'continuity.newTuple'
-/** The testing module's command that makes a holder keep the recognition register (./testing). */
-export const RECOGNITION_BEGIN = 'recognition.begin'
-/** The testing module's command that ends the earlier rule and leaves the start pending (./testing). */
-export const RECOGNITION_PEND = 'recognition.pend'
 
 const inc = (d: Dec): Dec => (BigInt(d) + 1n).toString()
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
@@ -1243,18 +1238,5 @@ export const continuityTestModule: HolderModule = Object.freeze({
       },
       apply: (state: Readonly<HolderState>, prepared: { value: string }, input: NewTupleInput, when: Millis) => openTuple(state, input, prepared.value, when),
     } satisfies CommandDef<NewTupleInput, string>,
-    // the holder begins to keep the recognition register (trust/recognition-begin.ts): the empty one on a fresh
-    // state, the one its state of the earlier rule starts with otherwise; a state that keeps one is left as it is
-    [RECOGNITION_BEGIN]: {
-      human: false,
-      prepare: (ctx: PrepareCtx) => prepareStart(ctx),
-      apply: (state: Readonly<HolderState>, prepared: { value: StartPrep | null }, _input: unknown, when: Millis): Applied => applyStart(state, prepared.value, when),
-    } satisfies CommandDef<unknown, StartPrep | null>,
-    // the earlier rule ends and the start is pending (trust/recognition-begin.ts `applyPending`); a state whose
-    // phase is not `off` is left as it is
-    [RECOGNITION_PEND]: {
-      human: false,
-      apply: (state: Readonly<HolderState>): Applied => applyPending(state),
-    } satisfies CommandDef<unknown, undefined>,
   }),
 })

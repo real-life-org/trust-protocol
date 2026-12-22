@@ -14,7 +14,14 @@
 // stored documents, outbound or acks.
 //
 // Codec 16 is codec 15 plus the optional `from` of a continuity duty (the probe that goes out once more,
-// trust/recognition-begin.ts). MIGRATIONS[15] only sets the version. Its fixtures are
+// trust/recognition-begin.ts), and `recognition` made a required field with a phase (trust/recognition-holder.ts):
+// `pending`, the start of the register is pending (what an absent field becomes: a state of a version that kept
+// none); `active` with the register and the anchors (what a present field meant).
+// A stored ack of codec 16 may name the line its document arrived on (`via`, written where reception named one), and the
+// duplicates' answers that are due are a list (`due`, each under its number and, where its arrival named one, for
+// its own line), which replaces the flag `answerDue` of codec 15.
+// MIGRATIONS[15] sets the version and the phase: `off` for a state without the field, `active` for one with it;
+// and an ack with `answerDue` gets `due: [{ n: answers }]` in its place. Its fixtures are
 // lib/test/fixtures/state-v16*.json (test/fixtures/gen-state-v16.mjs); those of codec 15 are kept as written and
 // decode through the migration.
 //
@@ -32,8 +39,7 @@
 //
 // Codec 12 is codec 11 plus the
 // optional `recognition` of the state (the pair register of trust/pair-register.ts and the own anchor of each
-// tuple it holds), its form checked closed here (`recognition`). Only the testing command `recognition.begin` writes
-// the field (trust/recognition-begin.ts); a holder whose state carries it opens the state and keeps the register
+// tuple it holds), its form checked closed here (`recognition`). A holder whose state carries it opens the state and keeps the register
 // (trust/recognition-holder.ts, trust-protocol#271).
 // MIGRATIONS[11] only sets the version. Its fixtures are lib/test/fixtures/state-v12*.json
 // (test/fixtures/gen-state-v12.mjs); those of codec 11 are kept as written and decode through the migration.
@@ -77,7 +83,7 @@
 // lib/test/fixtures/state-v3-lib-0.8.json).
 import { jcs } from './core.js';
 import { TASK_NAMESPACE } from './task-uri.js';
-import { adoptedStands, petnameOf } from './state.js';
+import { ANSWERS_DUE_MAX, adoptedStands, petnameOf } from './state.js';
 import { ackFactKey, ownRecordOf, uncheckedVersionOf } from './own/holder.js';
 import { OWN_LOG } from './own-log/record.js';
 import { serviceViolations } from './login/state.js';
@@ -102,7 +108,9 @@ export const CODEC = 16;
  * 13 → 14 sets the version and gives every pair record of the recognition register `sign`: codec 14 only widens what the stock and the journal may hold.
  * 14 → 15 adds the holder's openings (trust/openings.ts): every tuple held gets a number, and a stretch that is
  * open where it leads; the candidates a tuple keeps stay as the list they are.
- * 15 → 16 is the version alone: codec 16 only adds an optional field.
+ * 15 → 16 sets the version and gives `recognition` its phase: absent becomes `off`, present becomes `active` with the
+ * same register and anchors, and turns a stored ack's `answerDue` into `due: [{ n: answers }]` (codec 16 also adds
+ * the optional `from` of a continuity duty and the optional `via` of a stored ack).
  */
 export const MIGRATIONS = Object.freeze({
     3: (state) => ({ ...state, codec: 4 }),
@@ -151,8 +159,16 @@ export const MIGRATIONS = Object.freeze({
         tuples.forEach((t, i) => { Object.defineProperty(led, t.ownPairLabel, { value: t.deactivated ? [i + 1, i + 1] : [i + 1], enumerable: true, writable: true, configurable: true }); });
         return { ...state, codec: 15, openings: { count: tuples.length, led } };
     },
-    // codec 16: a continuity duty may carry `from`, the first sequence of a probe that goes out once more; the version alone
-    15: (state) => ({ ...state, codec: 16 }),
+    // codec 16: a continuity duty may carry `from`, the first sequence of a probe that goes out once more; and
+    // `recognition` is required and carries its phase: on a state without the register the start is pending (the
+    // resume makes it, trust/recognition-begin.ts), one with it keeps the register (active); a stored ack's one answer due (`answerDue`, under the number `answers`)
+    // becomes the list of the answers due (`due`)
+    15: (state) => ({
+        ...state,
+        codec: 16,
+        recognition: state.recognition === undefined ? { phase: 'pending' } : { phase: 'active', register: state.recognition.register, anchors: state.recognition.anchors },
+        effects: dueOf15(state.effects),
+    }),
     // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
     8: (state) => {
         // the labels of the held tuples by counterpart anchor, built once
@@ -170,6 +186,20 @@ export const MIGRATIONS = Object.freeze({
         };
     },
 });
+/** The effects of a codec-15 state with every stored ack's `answerDue` turned into `due` (MIGRATIONS[15]): the
+ *  same object where no ack has one; a digest is set as an own data property, whatever its name. */
+function dueOf15(effects) {
+    let out = effects;
+    for (const [d, e] of Object.entries(effects)) {
+        if (e.ack === null || e.ack.answerDue === undefined)
+            continue;
+        if (out === effects)
+            out = { ...effects };
+        const { answerDue: _d, ...ack } = e.ack;
+        Object.defineProperty(out, d, { value: { ...e, ack: { ...ack, due: [{ n: e.ack.answers }] } }, enumerable: true, writable: true, configurable: true });
+    }
+    return out;
+}
 /**
  * The candidates of a tuple opened before codec 9, read from what is left
  * of them: every tuple its prior-candidate set names today, and every held
@@ -409,16 +439,45 @@ const outboxItemOf = (n) => {
     };
 };
 const DUE = { dueAt: millis };
+/** a part of a line a document arrived on (state.ts Via): a non-empty string of at most 512 characters (code
+ *  points, as the schema counts them) */
+const lineStr = (x, p) => { str(x, p); const n = [...x].length; if (n === 0 || n > 512)
+    fail(p, 'a non-empty string of at most 512 characters expected'); };
+const via = obj({ domain: lineStr, nonce: lineStr });
+/** codec 16: the duplicates' answers due, never empty, numbers ascending and within `answers`, one per line (two
+ *  without a line count as the same) */
+const dueList = (answers) => (x, p) => {
+    arr(obj({ n: positive }, { via }))(x, p);
+    const due = x;
+    if (due.length < 1)
+        fail(p, 'at least one element expected');
+    if (due.length > ANSWERS_DUE_MAX)
+        fail(p, `at most ${ANSWERS_DUE_MAX} elements expected`);
+    const lines = new Set();
+    due.forEach((e, i) => {
+        if (i > 0 && !(due[i - 1].n < e.n))
+            fail(`${p}[${i}].n`, 'due: numbers strictly ascending');
+        if (answers !== undefined && e.n > answers)
+            fail(`${p}[${i}].n`, 'due: at most answers');
+        const line = e.via === undefined ? '' : JSON.stringify([e.via.domain, e.via.nonce]);
+        if (lines.has(line))
+            fail(`${p}[${i}]`, 'due: one answer due per line');
+        lines.add(line);
+    });
+};
 /** a retained ack: sealed to the counterpart key, like an outbox item */
-/** codec 3: sent exactly when it names why; held only while unsent */
-const storedAck = (x, p) => {
+/** codec 3: sent exactly when it names why; held only while unsent. Codec 16: `due` and `via` in the place of
+ *  `answerDue` */
+const storedAckOf = (n) => (x, p) => {
     obj({ digest: str, envelope, threadId: str, recipient, at: millis, attempt: positive, sent: bool }, {
         nextAttemptAt: millis, sentBy: lit('accepted', 'failed', 'horizon'), held: lit('offline', 'transport-unreachable', 'carrier-refused-retriable'),
-        answers: positive, answerDue: lit(true),
+        answers: positive, ...(n >= 16 ? { via, due: dueList(isObj(x) ? x.answers : undefined) } : { answerDue: lit(true) }),
     })(x, p);
     const a = x;
     if (a.answerDue !== undefined && a.answers === undefined)
         fail(`${p}.answers`, 'present with answerDue');
+    if (a.due !== undefined && a.answers === undefined)
+        fail(`${p}.answers`, 'present with due');
     if (a.envelope.rkid !== a.recipient.keyAgreement)
         fail(`${p}.envelope.rkid`, 'must equal recipient.keyAgreement');
     if (a.sent !== (a.sentBy !== undefined))
@@ -671,7 +730,8 @@ const recognitionShape = (n) => obj({
     }),
     anchors: rec(str),
 });
-/** The recognition register of codec 12: its shape, then what it says of itself. */
+/** The recognition register of codec 12: its shape, then what it says of itself. From codec 16 on, the register
+ *  and anchors of the phase `active` (`recognitionPhase`). */
 const recognition = (n) => (x, p) => {
     recognitionShape(n)(x, p);
     const { register: r, anchors } = x;
@@ -777,6 +837,24 @@ const recognition = (n) => (x, p) => {
             fail(`${at}.sign`, RG + 'only on a pair that was woken');
     }
 };
+/** The field `recognition` of codec 16: exactly one of two closed forms. `pending` carries nothing
+ *  else; `active` carries the register and the anchors, checked as the field of codecs 12 to 15 was. */
+const recognitionPhase = (n) => {
+    const bare = obj({ phase: str });
+    const active = recognition(n);
+    return (x, p) => {
+        if (!isObj(x))
+            fail(p, 'object expected');
+        if (!Object.hasOwn(x, 'phase'))
+            fail(`${p}.phase`, 'missing');
+        const { phase, ...rest } = x;
+        lit('pending', 'active')(phase, `${p}.phase`);
+        if (phase === 'active')
+            active(rest, p);
+        else
+            bare(x, p);
+    };
+};
 /** the HolderState of codec n (3 to 13): codec 4 adds `held` on an
  *  accepted outbox step and on its delivery.status event; the later
  *  codecs' additions are marked where they apply */
@@ -800,7 +878,7 @@ const codecShape = (n) => obj({
                 fail(p, 'the number of an opening expected'); }) }) } : {}),
     groups: keyed(n >= 5 ? group5 : group, 'id'),
     profile: obj({ body: json, revision: dec }),
-    effects: rec(obj({ ack: nullable(storedAck), expiresAt: millis })),
+    effects: rec(obj({ ack: nullable(storedAckOf(n)), expiresAt: millis })),
     outbox: rec(outboxItemOf(n)),
     duties: keyed(dutyOf(n), 'id'),
     rotations: keyed(obj({
@@ -841,7 +919,9 @@ const codecShape = (n) => obj({
             acks: rec(obj({ ref: str, threadId: str, rkid: str, issuer: str, keyAgreement: str, at: millis })),
             legacy: arr(str),
         }) } : {}),
-}, n >= 12 ? { recognition: recognition(n) } : {});
+    // codec 16: the phase of recognition, required
+    ...(n >= 16 ? { recognition: recognitionPhase(n) } : {}),
+}, n >= 12 && n < 16 ? { recognition: recognition(n) } : {});
 /** a non-empty array */
 const filled = (v) => (x, p) => {
     arr(v)(x, p);
@@ -1061,6 +1141,20 @@ export function decodeState(raw) {
 function admitEncoded(tree) {
     refuseEarlierTypeUris(tree, '$');
     return tree;
+}
+/**
+ * The checks `decodeState` applies to a state of the current codec, run on a tree that is already canonical JSON
+ * data (observably `JSON.parse(jcs(state))`: plain records and arrays, members in that enumeration order, nothing
+ * that is not JSON), without forming its text again: the current codec's validator, then the refusal of earlier
+ * Type URIs. Throws as `decodeState` does for the same state; a state of another codec is refused as
+ * `codec-unknown` (the caller migrates first). Internal: the logical rows test format (engine-logical.ts) admits
+ * its next snapshot and its cold load with it.
+ */
+export function admitCanonical(tree) {
+    if (!isObj(tree) || tree.codec !== CODEC)
+        throw new StateCodecError('codec-unknown', `admitCanonical takes a state of codec ${CODEC}`);
+    validatorOf(LIBRARY_CHAIN, CODEC)(tree);
+    return admitEncoded(tree);
 }
 /** The state `decodeState` returns for a state stored from `text`, the output of `encodeState`. */
 export function decodeEncoded(text) {

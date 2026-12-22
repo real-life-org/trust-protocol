@@ -89,10 +89,10 @@
 //   - a contact without a relationship breaks an invariant and throws
 import { freezeDeep } from './util-freeze.js';
 import { heldOf, triasOf, sharedConnectOriginOf, sharedConnectIndex } from './state.js';
-import { CLASSES, activeTuple, classOn, findContact, husksOf, joinedMark, lags, trusted as isTrusted, tupleByLabel } from './trust/state.js';
+import { CLASSES, activeTuple, chainIndex, classOn, findContact, husksOf, joinedMark, lags, trusted as isTrusted, tupleByLabel, tupleIndex } from './trust/state.js';
 import { sealedOn } from './trust/group-star.js';
 import { classOfDuty } from './trust/duties.js';
-import { messageChannel } from './message/holder.js';
+import { messageChannel, readySet } from './message/holder.js';
 import { canonicalCarrierNonce } from './identity-state.js';
 import { cardOfIssue } from './shared-connect.js';
 // ── helpers ────────────────────────────────────────────────────────────
@@ -126,6 +126,13 @@ const entryIndex = (state) => {
         }
     }
     return ix;
+};
+const contactReads = (state) => {
+    const owed = new Set();
+    for (const d of Object.values(state.duties))
+        if (classOfDuty(d) === 'anchorMapping')
+            owed.add(d.contactId);
+    return { ix: entryIndex(state), rix: recordIndex(state), scix: sharedConnectIndex(state), chains: chainIndex(state), owed, ready: readySet(state) };
 };
 /** The contact's own relationships, then those holding a tuple of its entry. */
 const relationshipsOf = (state, c, ids, ix) => {
@@ -206,18 +213,19 @@ const bindingsOf = (state, r, rix, scix) => {
         b.rkids.sort(cmp);
     return [...by.values()].sort((a, b) => (a.sends === b.sends ? cmp(a.domain, b.domain) : a.sends ? -1 : 1));
 };
-const relationshipView = (state, r, rix, scix) => {
+const relationshipView = (state, r, rix, scix, chains) => {
     const n = canonicalCarrierNonce(state.register, r.id);
     const hints = firstHints(r, rix, scix);
     return {
         id: r.id, tuples: r.tuples.length,
-        chainedFrom: husksOf(state, r.id).sort(cmp),
+        chainedFrom: husksOf(state, r.id, chains).sort(cmp),
         ...(n ? { carrierNonce: { nonce: n.nonce, generation: n.generation } } : {}),
         ...(hints ? { counterpartDeliveryHints: hints } : {}),
         bindings: bindingsOf(state, r, rix, scix),
     };
 };
-const project = (state, c, ix, rix, scix) => {
+const project = (state, c, reads) => {
+    const { ix, rix, scix } = reads;
     const ids = new Set([c.id, ...c.aliases]);
     const { own, all: rels } = relationshipsOf(state, c, ids, ix);
     const mine = (t) => ids.has(t.entryId);
@@ -247,7 +255,7 @@ const project = (state, c, ix, rix, scix) => {
     }
     // a class-on or re-issue of the anchor mapping, at a version this library
     // handles (classOfDuty: an unhandled version is opaque and owes nothing here)
-    const owed = Object.values(state.duties).some((d) => classOfDuty(d) === 'anchorMapping' && d.contactId === c.id);
+    const owed = reads.owed.has(c.id);
     const pending = trusted && (owed || heads.some((h) => h.t.mappingOut.body === null || h.lagging));
     let best;
     for (const { t, lagging } of heads) {
@@ -268,7 +276,7 @@ const project = (state, c, ix, rix, scix) => {
         id: c.id,
         aliases: [...c.aliases],
         joined: joinedMark(state, c),
-        relationships: own.map((r) => relationshipView(state, r, rix, scix)),
+        relationships: own.map((r) => relationshipView(state, r, rix, scix, reads.chains)),
         ...((c.petname ?? profile?.name ?? cardName) !== undefined ? { displayName: (c.petname ?? profile?.name ?? cardName) } : {}),
         ...(c.petname !== undefined ? { petname: c.petname } : {}),
         ...(profile?.name !== undefined ? { profileName: profile.name } : {}),
@@ -288,7 +296,7 @@ const project = (state, c, ix, rix, scix) => {
         ...(sharedContacts ? { sharedContacts } : {}),
         ...(profile ? { profile } : {}),
         blocked: own.some((r) => state.messages.blocked.includes(r.id)),
-        canMessage: !('ok' in messageChannel(state, c.id)),
+        canMessage: !('ok' in messageChannel(state, c.id, reads.ready)),
     };
 };
 const itemView = (digest, it) => {
@@ -329,15 +337,13 @@ export function contactsView(state) {
             return 1;
         return cmp(a.id, b.id);
     });
-    const ix = entryIndex(state);
-    const rix = recordIndex(state);
-    const scix = sharedConnectIndex(state);
-    return freezeDeep(order.map((c) => project(state, c, ix, rix, scix)));
+    const reads = contactReads(state);
+    return freezeDeep(order.map((c) => project(state, c, reads)));
 }
 /** One contact by entry id or alias; undefined if there is none. */
 export function contactView(state, id) {
     const c = findContact(state, id);
-    return c ? freezeDeep(project(state, c, entryIndex(state), recordIndex(state), sharedConnectIndex(state))) : undefined;
+    return c ? freezeDeep(project(state, c, contactReads(state))) : undefined;
 }
 /** The members of the holder's groups its contacts proved to be: per group
  *  and member anchor, the contact that proved it by the sealed pair of a
@@ -427,18 +433,34 @@ export function promptsView(state) {
         };
     }));
 }
-/** The sender status of the documents whose digest or threadId is `x`. */
-export function deliveryStatusView(state, x) {
-    const items = Object.entries(state.outbox)
-        .filter(([digest, it]) => digest === x || it.threadId === x)
-        .map(([digest, it]) => itemView(digest, it))
+/** The outbox items by digest and by threadId, each item once under a key (its digest may be its threadId):
+ *  one pass over the outbox. */
+export function deliveryIndex(state) {
+    const ix = new Map();
+    const add = (k, digest) => { const l = ix.get(k); if (l)
+        l.push(digest);
+    else
+        ix.set(k, [digest]); };
+    for (const [digest, it] of Object.entries(state.outbox)) {
+        add(digest, digest);
+        if (it.threadId !== digest)
+            add(it.threadId, digest);
+    }
+    return ix;
+}
+/** The sender status of the documents whose digest or threadId is `x`. `ix`: deliveryIndex of `state`, when
+ *  the caller asks for many. */
+export function deliveryStatusView(state, x, ix = deliveryIndex(state)) {
+    const items = (ix.get(x) ?? [])
+        .map((digest) => itemView(digest, state.outbox[digest]))
         .sort((a, b) => (a.submittedAt - b.submittedAt) || cmp(a.digest, b.digest));
     return freezeDeep({ commitSeq: state.commitSeq, items });
 }
 /** The inbox (Message Tasks 4.5), ordered by display time, then mid (4430). */
 export function inboxView(state) {
+    const tuples = tupleIndex(state);
     const out = Object.values(state.messages.inbox).map((e) => {
-        const t = tupleByLabel(state, e.tuple);
+        const t = tupleByLabel(state, e.tuple, tuples);
         const c = t ? (findContact(state, t.tuple.entryId) ?? findContact(state, t.rel.contactId)) : undefined;
         const b = e.body;
         return {

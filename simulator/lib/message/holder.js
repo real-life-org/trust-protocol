@@ -1,6 +1,6 @@
 // GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
-import { activeTuple, entryOf, findContact, joinedSince, liveRel, needIfJoined, tupleByLabel } from '../trust/state.js';
+import { activeTuple, entryOf, findContact, joinedSince, liveRel, needIfJoined, tupleByLabel, tupleIndex } from '../trust/state.js';
 import { tupleByRkid } from '../receive.js';
 import { calOK, iso } from '../core.js';
 import { digestDoc, xRawOfMk } from '../crypto.js';
@@ -45,8 +45,11 @@ export function withoutRelationships(state, relIds) {
 }
 // ── the message: sending (Section 5) ───────────────────────────────────
 const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-/** Whether the tuple is ready (5.1): a document of its counterpart was accepted on it. */
-export const tupleReady = (state, label) => state.messages.ready.includes(label);
+/** The ready tuples (5.1) as a set, for a caller that asks about many. */
+export const readySet = (state) => new Set(state.messages.ready);
+/** Whether the tuple is ready (5.1): a document of its counterpart was accepted on it. `ready`: readySet of
+ *  `state`, when the caller asks about many. */
+export const tupleReady = (state, label, ready = readySet(state)) => ready.has(label);
 /** The relationships a message to the entry may go on: live, their active
  *  head feeding the entry (5010), in the entry's order. */
 function channelsOf(state, contactId) {
@@ -64,8 +67,9 @@ function channelsOf(state, contactId) {
     return out;
 }
 /** Where a message to the contact goes now, or why it cannot (5010–5030):
- *  the first unblocked, ready channel. */
-export function messageChannel(state, contactId) {
+ *  the first unblocked, ready channel. `ready`: readySet of `state`, when
+ *  the caller asks for many contacts. */
+export function messageChannel(state, contactId, ready = readySet(state)) {
     const all = channelsOf(state, contactId);
     if (all === null)
         return no('unknown-contact');
@@ -74,7 +78,7 @@ export function messageChannel(state, contactId) {
     const open = all.filter((x) => !blockedRel(state, x.rel.id));
     if (!open.length)
         return no('blocked', 'RLTP-MSG-5030');
-    return open.find((x) => tupleReady(state, x.tuple.ownPairLabel)) ?? no('not-ready', 'RLTP-MSG-5020');
+    return open.find((x) => tupleReady(state, x.tuple.ownPairLabel, ready)) ?? no('not-ready', 'RLTP-MSG-5020');
 }
 const isRefusal = (x) => x?.ok === false;
 const sendDef = {
@@ -128,7 +132,10 @@ const sendDef = {
 };
 // ── the message: reception (Section 4) ─────────────────────────────────
 /** The inbox entries of the relationship `relId` (through their tuples now). */
-const inboxCount = (state, relId) => Object.values(state.messages.inbox).filter((e) => tupleByLabel(state, e.tuple)?.rel.id === relId).length;
+const inboxCount = (state, relId) => {
+    const tuples = tupleIndex(state);
+    return Object.values(state.messages.inbox).filter((e) => tupleByLabel(state, e.tuple, tuples)?.rel.id === relId).length;
+};
 /** Why the MAC of a message does not hold under k_msg of the arrival tuple, issuer to recipient (4020, 3110,
  *  3120), or null where it holds. */
 async function macRefusal(ctx, doc, rkid, counterpartKeyAgreement) {
@@ -297,9 +304,10 @@ function markReady(state, doc, arr) {
  *  it took before must not be taken a second time within its lifetime. */
 function retainMessages(state, when) {
     let changed = false;
+    const tuples = tupleIndex(state);
     const records = {};
     for (const [label, rec] of Object.entries(state.messages.records)) {
-        const t = tupleByLabel(state, label);
+        const t = tupleByLabel(state, label, tuples);
         if (!t) {
             changed = true;
             continue;
@@ -310,7 +318,7 @@ function retainMessages(state, when) {
         if (keep.length)
             records[label] = Object.fromEntries(keep);
     }
-    const ready = state.messages.ready.filter((l) => tupleByLabel(state, l) !== null);
+    const ready = state.messages.ready.filter((l) => tupleByLabel(state, l, tuples) !== null);
     if (ready.length !== state.messages.ready.length)
         changed = true;
     return changed ? { ...state, messages: { ...state.messages, records, ready } } : state;

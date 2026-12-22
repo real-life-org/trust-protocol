@@ -28,8 +28,17 @@
 //     .duty({ kind: 'class-on', … })           an open duty
 //     .with((s) => { … })                      anything else, on the draft
 //     .build()
+//
+// Recognition: the state built keeps the register a holder would keep for
+// its relationships (the phase `active`) where that can be said without
+// keys: every relationship holds one tuple, opened with no candidates and
+// keeping no probe. Any other stock (a chain, candidates, a kept probe) is
+// built `pending`, as an earlier version left it: the holder opened over
+// it makes the start with its keys in its first resume. A draft whose
+// `recognition` was set by `with` is left as set.
 import { CODEC, encodeState } from './codec.js';
 import { emptyState } from './state.js';
+import { carriedFacts } from './trust/recognition-start.js';
 const seqOut = () => ({ lastSalt: '0', exhausted: false, hwm: '0', snapshot: null, snapshotDigest: null, inflight: {} });
 const seqIn = () => ({ hwm: '0', lowerBound: '0', assembly: null, accepted: null });
 /** A tuple with every per-tuple scope empty (6250: nothing migrates into it). */
@@ -52,6 +61,7 @@ const DEFAULTS = { star: 'default', groupStar: 'default', anchorMapping: 'defaul
 export function stateBuilder(opts = {}) {
     const at = opts.at ?? 0;
     const s = emptyState(CODEC);
+    const fresh = JSON.stringify(s.recognition);
     const contactOf = (id) => {
         if (!Object.hasOwn(s.contacts, id)) {
             s.contacts[id] = { id, pos: null, status: 'none', aliases: [], relIds: [], anchorHead: null, settings: { ...DEFAULTS }, groupSettings: {} };
@@ -107,6 +117,15 @@ export function stateBuilder(opts = {}) {
             for (const [l, b] of Object.entries(s.openings.led))
                 if (!leading.has(l) && b.length === 1)
                     b.push(b[0]);
+            if (JSON.stringify(s.recognition) === fresh && Object.keys(s.relationships).length > 0) {
+                const facts = carriedFacts(s);
+                const plain = facts !== null && Object.keys(facts.chained).length === 0 && Object.keys(facts.probes).length === 0 && Object.values(facts.candidates).every((c) => c.length === 0);
+                if (plain) {
+                    const { openings: _, ...kept } = facts;
+                    return JSON.parse(encodeState({ ...s, recognition: { phase: 'active', register: { old: false, facts: kept, rest: { dormant: [], lapsed: [], awake: [] }, pairs: {} }, anchors: {} } }));
+                }
+                return JSON.parse(encodeState({ ...s, recognition: { phase: 'pending' } }));
+            }
             return JSON.parse(encodeState(s));
         },
     };

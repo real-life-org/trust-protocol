@@ -127,7 +127,7 @@
 //     when, start) is the same check with the deposit's start inside the
 //     queue: nothing of this engine runs between the check and the start.
 //     A duplicate makes an answer due, stored with the ack (answers,
-//     answerDue: kept across a lock): a `resend` entry numbered by it,
+//     due: kept across a lock): a `resend` entry numbered by it,
 //     beside the ack's retries and independent of their state, deadline the
 //     effect's retention; the begun hand-over ends it (a commit): it is one
 //     hand-over with no retries (Delivery 6330), so a deposit the wire
@@ -289,7 +289,7 @@
 //     queue. The check is this engine's, as with handOver: one opening per
 //     store at a time is the app's to keep
 import { jcs, b64uOf } from './core.js';
-import { heldOf, triasOf } from './state.js';
+import { ANSWERS_DUE_MAX, heldOf, triasOf } from './state.js';
 import { CryptoUnavailableError, InfraError } from './results.js';
 import { randomEntropy } from './entropy.js';
 import { ED_PKCS8, X_PKCS8 } from './keys-seed.js';
@@ -415,6 +415,28 @@ const dropUndefined = (x) => {
  *  keys (Object.keys) and JSON.parse defines own data properties, so it is
  *  hashed, journaled and handed to prepare/apply like any other key. */
 const bindInput = (x) => freezeDeep(JSON.parse(jcs(x === undefined ? null : dropUndefined(x))));
+/** As many duplicates' answers as a holder keeps due for one document at once, each for a line of its own. */
+export { ANSWERS_DUE_MAX };
+const sameLine = (x, y) => x === undefined ? y === undefined : y !== undefined && x.domain === y.domain && x.nonce === y.nonce;
+/** The line an app names at reception, read once into a value of the engine's own: two texts of 1 to 512
+ *  characters. Absent options, or none named: undefined. Anything else is the caller's fault and throws. */
+function viaOf(opts) {
+    if (opts === undefined)
+        return undefined;
+    if (opts === null || typeof opts !== 'object')
+        throw new TypeError('receive: opts is an object');
+    const v = opts.via;
+    if (v === undefined)
+        return undefined;
+    if (v === null || typeof v !== 'object')
+        throw new TypeError('receive: via is { domain, nonce }');
+    const { domain, nonce } = v;
+    // a text the codec can keep: a lone surrogate is none (it would be taken here and fail at the write)
+    const text = (x) => typeof x === 'string' && x.length > 0 && [...x].length <= 512 && !/\p{Surrogate}/u.test(x);
+    if (!text(domain) || !text(nonce))
+        throw new TypeError('receive: via names its domain and its nonce, each a text of 1 to 512 characters');
+    return Object.freeze({ domain, nonce });
+}
 /** when + ceil(delay), clamped to safe integer milliseconds. */
 const dueAt = (when, delay) => {
     const d = Number.isNaN(delay) ? 0 : Math.max(0, Math.ceil(delay));
@@ -502,6 +524,7 @@ class HolderEngine {
     #tasks;
     #duties;
     #sweeps;
+    #openings;
     #acks;
     #failures;
     #ownRetries;
@@ -512,6 +535,7 @@ class HolderEngine {
     #alive;
     #heeds;
     #changed;
+    #withholds;
     #elsewhere;
     #deadlines;
     #builtins;
@@ -621,6 +645,7 @@ class HolderEngine {
         const tasks = new Map();
         const duties = new Map();
         const sweeps = new Map();
+        const openings = [];
         const acks = new Map();
         const failures = new Map();
         const ownRetries = new Set();
@@ -631,6 +656,7 @@ class HolderEngine {
         const alive = [];
         const heeds = [];
         const changed = [];
+        const withholds = [];
         let elsewhere = null;
         const deadlines = [];
         const names = new Set();
@@ -678,6 +704,13 @@ class HolderEngine {
                 if (h.awaitHolds !== undefined && typeof h.awaitHolds !== 'function')
                     throw new TypeError(`duty ${kind} (module ${m.name}): awaitHolds must be a function`);
                 duties.set(kind, Object.freeze({ ...h }));
+            }
+            for (const [name, h] of Object.entries(m.opening ?? {})) {
+                if (openings.some(([n]) => n === name) || BUILTIN.includes(name))
+                    throw new Error(`duplicate opening step ${name} (module ${m.name})`);
+                if (typeof h?.apply !== 'function' || h.human !== false)
+                    throw new TypeError(`opening step ${name} (module ${m.name}) needs apply and is not human`);
+                openings.push([name, Object.freeze({ ...h, still: true })]);
             }
             for (const [name, h] of Object.entries(m.sweeps ?? {})) {
                 if (sweeps.has(name))
@@ -729,6 +762,11 @@ class HolderEngine {
                     throw new TypeError(`deadlines (module ${m.name}) must be a function`);
                 deadlines.push(m.deadlines);
             }
+            if (m.withholds !== undefined) {
+                if (typeof m.withholds !== 'function')
+                    throw new TypeError(`withholds (module ${m.name}) must be a function`);
+                withholds.push(m.withholds);
+            }
             if (m.changed !== undefined) {
                 if (typeof m.changed !== 'function')
                     throw new TypeError(`changed (module ${m.name}) must be a function`);
@@ -760,9 +798,16 @@ class HolderEngine {
             if (commands.has(name) || BUILTIN.includes(name))
                 throw new Error(`the gated act ${name} is also a command`);
         }
+        // an opening step commits as an act under its name: no command and no gated act shares it, whichever module
+        // was registered first
+        for (const [name] of openings) {
+            if (commands.has(name) || Object.hasOwn(this.#gate?.defs ?? {}, name))
+                throw new Error(`duplicate opening step ${name}: also a command or a gated act`);
+        }
         this.#tasks = tasks;
         this.#duties = duties;
         this.#sweeps = sweeps;
+        this.#openings = openings;
         this.#acks = acks;
         this.#failures = failures;
         this.#ownRetries = ownRetries;
@@ -774,6 +819,7 @@ class HolderEngine {
         this.#alive = Object.freeze(alive);
         this.#heeds = Object.freeze(heeds);
         this.#changed = Object.freeze(changed);
+        this.#withholds = Object.freeze(withholds);
         this.#elsewhere = elsewhere;
         this.#builtins = Object.freeze({ tick: this.#tickDef(), resume: this.#resumeDef(), report: this.#reportDef(), receive: this.#receiveDef() });
         this.registry = Object.freeze({
@@ -806,12 +852,20 @@ class HolderEngine {
         // the stored state as the persistence admits it: decoded, validated, deep-frozen (and refused as
         // "the store holds no state" where it is null)
         const state = got.admitted();
-        this.#decoded = got.version === null ? null : { version: got.version, state };
+        this.#keep(got.version, state);
         return { state, version: got.version };
     }
-    /** Initialise an empty store with the empty state, or check the stored one decodes. */
+    /** The one place a state read from the stock becomes the cache: by a read, or handed over by the opening. */
+    #keep(version, state) {
+        this.#decoded = version === null ? null : { version, state };
+    }
+    /** Initialise an empty store with the empty state, or check the stored one decodes. What the opening admitted
+     *  under the token it read it at becomes the cache, as a read would have made it: the first read under that
+     *  token is a hit, and a stock that moved meanwhile is loaded by its new token as for any read. */
     async load() {
-        await this.#persistence.open();
+        const opened = await this.#persistence.open();
+        if (opened !== null)
+            this.#keep(opened.version, opened.state);
     }
     // ── the queue ────────────────────────────────────────────────────────
     /** The error as it is; a `store-damaged` locks the engine first (#damaged). */
@@ -1011,6 +1065,10 @@ class HolderEngine {
                 return refusal;
             }
             const drafts = r.outbound ?? [];
+            // an opening step settles the state and nothing else: it writes no act into the journal and hands nothing
+            // over (checked here, before anything is written)
+            if (def.still === true && (r.state.acts !== state.acts || drafts.length > 0 || (r.emit ?? []).length > 0 || (r.release ?? []).length > 0))
+                throw new Error('engine: an opening step wrote the act journal or handed something over');
             // what the commit changes in what a module derives (HolderModule.changed), said with it
             const eventDrafts = [...(r.events ?? [])];
             if (r.state.own !== state.own || r.state.contacts !== state.contacts || r.state.relationships !== state.relationships || r.state.outbox !== state.outbox)
@@ -1034,7 +1092,7 @@ class HolderEngine {
             // (on the state with the documents closed: each has its retention deadline from this commit on)
             const wake = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, Object.keys(closed).length ? { ...r.state, outbox: { ...r.state.outbox, ...closed } } : r.state, newDuties, at));
             const extra = { ...(wake !== undefined ? { nextDueAt: wake } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) };
-            if (!def.human && r.state === state && !r.renames?.length && at === state.lastWhen && !drafts.length && !eventDrafts.length && !newDuties.length && !emit.length) {
+            if (!def.human && r.state === state && !r.renames?.length && (at === state.lastWhen || def.still === true) && !drafts.length && !eventDrafts.length && !newDuties.length && !emit.length) {
                 return { ok: true, outbound: [...release], events: [], ...extra };
             }
             const seq = inc(state.commitSeq);
@@ -1584,7 +1642,7 @@ class HolderEngine {
                     const nextAttemptAt = dueAt(when, p.backoff(attempt));
                     effects ??= { ...cur.effects };
                     effects[d] = { ...cur.effects[d], ack: { ...a, attempt, nextAttemptAt } };
-                    release.push(ackOutbound(a, attempt));
+                    release.push(ackOutbound(a, attempt, a.via));
                     due(nextAttemptAt);
                 }
                 if (effects)
@@ -1606,14 +1664,16 @@ class HolderEngine {
         return {
             human: false,
             apply(state, _p, input) {
-                const eff = Object.keys(state.effects).find((d) => state.effects[d].ack?.digest === input.digest);
+                const eff = ackEffects(state).get(input.digest);
                 if (eff === undefined)
                     return { state: state };
                 const a = state.effects[eff].ack;
-                if (a.answerDue !== true || a.answers !== input.n)
+                // the one answer under this number: its hand-over began, it is due no longer; the others stay
+                if (a.due === undefined || !a.due.some((d) => d.n === input.n))
                     return { state: state };
-                const { answerDue: _d, ...rest } = a;
-                return { state: { ...state, effects: { ...state.effects, [eff]: { ...state.effects[eff], ack: rest } } } };
+                const { due: _d, ...rest } = a;
+                const left = a.due.filter((d) => d.n !== input.n);
+                return { state: { ...state, effects: { ...state.effects, [eff]: { ...state.effects[eff], ack: left.length ? { ...rest, due: left } : rest } } } };
             },
         };
     }
@@ -1626,11 +1686,30 @@ class HolderEngine {
                     // an ack (outbox-less, no trias; Delivery RLTP-DEL-6330): sent once
                     // a service took it or the adapter gave it up; awaiting-transport
                     // records that the adapter holds it and ends nothing
-                    const eff = Object.keys(state.effects).find((d) => state.effects[d].ack?.digest === report.digest);
+                    const eff = ackEffects(state).get(report.digest);
                     if (eff === undefined)
                         return { ok: false, code: 'unknown-digest' };
                     const e = state.effects[eff];
                     const a = e.ack;
+                    // a report about the hand-over of a duplicate's answer says nothing of the acknowledgement's own
+                    // retries, which may be on another line and may not have begun. It ends that one answer where it is
+                    // still due (handed out by `receive` and sent by the app itself; through a transport entry its
+                    // hand-over ended it already): taken by a service or failed, it is due no longer; held, it stays
+                    if (report.resend !== undefined) {
+                        const n = report.resend;
+                        switch (report.status) {
+                            case 'awaiting-transport': return { state: state };
+                            case 'accepted':
+                            case 'delivered':
+                            case 'failed': break;
+                            default: throw new TypeError(`unknown report status ${String(report.status)}`);
+                        }
+                        if (a.due === undefined || !a.due.some((d) => d.n === n))
+                            return { state: state };
+                        const { due: _d, ...kept } = a;
+                        const left = a.due.filter((d) => d.n !== n);
+                        return { state: { ...state, effects: { ...state.effects, [eff]: { ...e, ack: left.length ? { ...kept, due: left } : kept } } } };
+                    }
                     if (a.sent)
                         return { state: state };
                     const { nextAttemptAt: _, held: _h, ...rest } = a;
@@ -1725,9 +1804,10 @@ class HolderEngine {
         const elsewhere = () => this.#elsewhere;
         return {
             human: false,
-            prepare: (ctx, env) => prepareReceive(ctx, env, tasks(), elsewhere() ? (s, ref) => elsewhere().admits(s, ref) : null, (s) => heeds().some((f) => f(s))),
-            apply(state, prepared, _env, when) {
+            prepare: (ctx, input) => prepareReceive(ctx, input.env, tasks(), elsewhere() ? (s, ref) => elsewhere().admits(s, ref) : null, (s) => heeds().some((f) => f(s))),
+            apply(state, prepared, input, when) {
                 const plan = prepared.value;
+                const via = input.via;
                 const cached = (ack) => ({ ack, expiresAt: Math.min(when + policy().retentionMs, Number.MAX_SAFE_INTEGER) });
                 switch (plan.kind) {
                     case 'failed': {
@@ -1750,11 +1830,26 @@ class HolderEngine {
                         // and an answer due (Delivery RLTP-DEL-6330): a hand-over of its
                         // own, kept across a lock until it begins; while one is due, a
                         // further duplicate is answered by it (the same bytes)
+                        // An answer is due per line: the duplicate's own (`via`), or the one for duplicates that named none.
+                        // One that is due for its line answers every further duplicate on that line; a duplicate on a line
+                        // that has none earns the next number. The acknowledgement's own retries, on the line of the
+                        // original, are apart from all of them.
                         const a = state.effects[plan.digest].ack;
-                        const next = a && a.answerDue === undefined
-                            ? { ...state, effects: { ...state.effects, [plan.digest]: { ...state.effects[plan.digest], ack: { ...a, answers: (a.answers ?? 0) + 1, answerDue: true } } } }
-                            : state;
-                        return { state: next, release: a ? [ackOutbound(a, a.attempt + 1)] : [], detail: { disposition: 'duplicate-known', digest: plan.digest } };
+                        if (!a)
+                            return { state: state, release: [], detail: { disposition: 'duplicate-known', digest: plan.digest } };
+                        const due = a.due ?? [];
+                        const has = due.find((d) => sameLine(d.via, via));
+                        if (has === undefined) {
+                            // as many lines as the holder keeps an answer for at once: a duplicate on a further one is turned
+                            // away for now, with no acknowledgement handed out, so that whoever fetched it keeps it and brings
+                            // it again; taken as known it would be answered from nowhere the holder remembers
+                            if (due.length >= ANSWERS_DUE_MAX)
+                                return { halt: true, detail: { disposition: 'failed', reason: 'rate-limited', stage: 9, digest: plan.digest } };
+                            const n = (a.answers ?? 0) + 1;
+                            const ack = { ...a, answers: n, due: [...due, { n, ...(via !== undefined ? { via } : {}) }] };
+                            return { state: { ...state, effects: { ...state.effects, [plan.digest]: { ...state.effects[plan.digest], ack } } }, release: [ackOutbound(a, a.attempt + 1, via, n)], detail: { disposition: 'duplicate-known', digest: plan.digest } };
+                        }
+                        return { state: state, release: [ackOutbound(a, a.attempt + 1, via, has.n)], detail: { disposition: 'duplicate-known', digest: plan.digest } };
                     }
                     case 'ack': {
                         if (plan.elsewhere !== undefined || !Object.hasOwn(state.outbox, plan.ref)) {
@@ -1835,12 +1930,12 @@ class HolderEngine {
                                 throw new Error('engine: an accepted hook wrote the effect cache');
                         }
                         return {
-                            state: { ...after, effects: { ...state.effects, [plan.digest]: cached({ ...plan.ack, at: when, attempt: 1, nextAttemptAt: dueAt(when, policy().backoff(1)), sent: false }) } },
+                            state: { ...after, effects: { ...state.effects, [plan.digest]: cached({ ...plan.ack, at: when, attempt: 1, nextAttemptAt: dueAt(when, policy().backoff(1)), sent: false, ...(via !== undefined ? { via } : {}) }) } },
                             ...(r.outbound ? { outbound: r.outbound } : {}),
                             ...(r.events ? { events: r.events } : {}),
                             ...(r.duties ? { duties: r.duties } : {}),
                             ...(r.renames ? { renames: r.renames } : {}),
-                            release: [ackOutbound(plan.ack, 1)],
+                            release: [ackOutbound(plan.ack, 1, via)],
                             detail: { disposition: 'unique', digest: plan.digest, type: plan.type, rkid: plan.arrival.rkid },
                         };
                     }
@@ -2073,11 +2168,23 @@ class HolderEngine {
         // earlier commit included — leaves nothing to go out until one completes
         return this.#enqueue(async () => {
             this.#resumed = false;
+            // what the modules settle first (HolderModule.opening), each in its own commit
+            const before = [];
+            let due;
+            for (const [name, def] of this.#openings) {
+                const o = await this.#run(def, { kind: 'act', command: name }, undefined, when);
+                if (isHalt(o) || !o.ok)
+                    throw new Error(`engine: the opening step ${name} does not refuse`);
+                before.push(...o.events);
+                if (o.nextDueAt !== undefined)
+                    due = due === undefined ? o.nextDueAt : Math.min(due, o.nextDueAt);
+            }
             const r = await this.#run(this.#builtins.resume, { kind: 'resume' }, null, when);
             if (isHalt(r) || !r.ok)
                 throw new Error('engine: resume does not refuse');
             this.#resumed = true;
-            return { outbound: r.outbound, events: r.events, ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}) };
+            const nextDueAt = r.nextDueAt === undefined ? due : due === undefined ? r.nextDueAt : Math.min(r.nextDueAt, due);
+            return { outbound: r.outbound, events: before.length ? freezeDeep([...before, ...r.events]) : r.events, ...(nextDueAt !== undefined ? { nextDueAt } : {}) };
         }).catch((e) => { this.#resumed = false; throw e; });
     }
     report(report, when) {
@@ -2093,21 +2200,25 @@ class HolderEngine {
             return actResult(await this.#run(this.#builtins.report, { kind: 'report', status: bound.status }, bound, when));
         });
     }
-    receive(env, when) {
+    receive(env, when, opts) {
+        // (the line is read here, once, into a value of its own: what the caller does to its object later reaches nothing)
+        let via;
         try {
             checkWhen(when);
+            via = viaOf(opts);
         }
         catch (e) {
             return Promise.reject(e);
         }
         // bound at the call like any input; what is not JSON is no envelope
-        let bound;
+        let env0;
         try {
-            bound = bindInput(env);
+            env0 = bindInput(env);
         }
         catch {
-            bound = null;
+            env0 = null;
         }
+        const bound = Object.freeze({ env: env0, via });
         return this.#enqueue(async () => {
             const r = await this.#run(this.#builtins.receive, { kind: 'receive' }, bound, when);
             if (isHalt(r))
@@ -2175,7 +2286,7 @@ class HolderEngine {
             const { state } = await this.#read();
             // the holder's time never runs back: an earlier `when` reads at lastWhen
             const at = Math.max(when, state.lastWhen);
-            const entries = transportEntries(state, at, this.#policy.horizonMs).map((e) => {
+            const entries = transportEntries(state, at, this.#policy.horizonMs).filter((e) => !this.#withheld(state, e)).map((e) => {
                 const f = freezeDeep(e);
                 this.#issued.add(f);
                 return f;
@@ -2247,10 +2358,17 @@ class HolderEngine {
     /** synchronous: open, resumed, the entry pending in `state` as issued,
      *  before its deadline at max(when, lastWhen) */
     #passes(state, entry, when) {
-        if (this.#closed || !this.#resumed)
+        if (this.#closed || !this.#resumed || this.#withheld(state, entry))
             return false;
         const now = transportEntryOf(state, entry.kind, entry.digest, Math.max(when, state.lastWhen), this.#policy.horizonMs, entry.resend);
         return now !== null && now.resend === entry.resend && jcs(now.envelope) === jcs(entry.envelope);
+    }
+    /** a module withholds the outbox document of this entry on this state (HolderModule.withholds) */
+    #withheld(state, entry) {
+        if (entry.kind !== 'document' || !Object.hasOwn(state.outbox, entry.digest))
+            return false;
+        const it = state.outbox[entry.digest];
+        return this.#withholds.some((f) => f(state, it));
     }
     close() {
         this.#closed = true;
@@ -2288,10 +2406,37 @@ const notAfterOf = (it, horizonMs) => {
     const expiry = Math.min(it.history[0].at + horizonMs, Number.MAX_SAFE_INTEGER);
     return it.expiresAt !== undefined ? Math.min(it.expiresAt, expiry) : expiry;
 };
+/** ackEffects of a committed state, kept while the state is: a frozen state never changes (the engine's
+ *  snapshots are deep-frozen), and a commit makes a new one, so nothing is kept across commits. */
+const ackEffectsKept = new WeakMap();
+/** The effect that answers for each ack digest: the first effect, in the
+ *  enumeration order of `state.effects`, whose ack has it (the engine makes
+ *  no two acks of one digest: an ack names the document it acknowledges,
+ *  and the effect is kept under that document's digest). The one rule for
+ *  the transport set, the gate, a report of an ack and the answered step.
+ *  One pass, once per frozen state: the reads on one committed state (a
+ *  pendingTransport and the gate for each of its entries) share it. */
+function ackEffects(state) {
+    // the state's own freeze only: Object.isFrozen of a map of thousands of entries reads every one
+    const frozen = Object.isFrozen(state);
+    const kept = frozen ? ackEffectsKept.get(state) : undefined;
+    if (kept)
+        return kept;
+    const of = new Map();
+    for (const d of Object.keys(state.effects)) {
+        const a = state.effects[d].ack;
+        if (a !== null && !of.has(a.digest))
+            of.set(a.digest, d);
+    }
+    if (frozen)
+        ackEffectsKept.set(state, of);
+    return of;
+}
 /** The transport entry of one pending document or ack at `when`, or null:
  *  terminal, accepted, sent, past its deadline, or absent (RLTP-DEL-6135:
- *  absent means stop). */
-function transportEntryOf(state, kind, digest, when, horizonMs, resend) {
+ *  absent means stop). `acks`: ackEffects of `state`, when the caller
+ *  looks up many. */
+function transportEntryOf(state, kind, digest, when, horizonMs, resend, acks) {
     if (kind === 'document') {
         if (!Object.hasOwn(state.outbox, digest))
             return null;
@@ -2311,29 +2456,29 @@ function transportEntryOf(state, kind, digest, when, horizonMs, resend) {
             ...(last.status === 'awaiting-transport' ? { held: last.reason } : it.nextAttemptAt !== undefined ? { nextAttemptAt: it.nextAttemptAt } : {}),
         });
     }
-    for (const d of Object.keys(state.effects)) {
-        const a = state.effects[d].ack;
-        if (a === null || a.digest !== digest)
-            continue;
-        if (resend !== undefined) {
-            // a duplicate's answer: its own hand-over, apart from the retries and
-            // whatever state they are in, while due and the effect keeps the ack (6335)
-            if (a.answerDue !== true || a.answers !== resend || when >= state.effects[d].expiresAt)
-                return null;
-            return structuredClone({
-                digest, kind, envelope: a.envelope, type: ACK_TYPE, threadId: a.threadId, recipient: a.recipient, attempt: a.attempt, since: a.at,
-                notAfter: state.effects[d].expiresAt, resend,
-            });
-        }
-        const notAfter = Math.min(a.at + horizonMs, Number.MAX_SAFE_INTEGER);
-        if (a.sent || when >= notAfter)
+    const d = (acks ?? ackEffects(state)).get(digest);
+    if (d === undefined)
+        return null;
+    const a = state.effects[d].ack;
+    if (resend !== undefined) {
+        // a duplicate's answer: its own hand-over, apart from the retries and
+        // whatever state they are in, while due and the effect keeps the ack (6335)
+        const owed = a.due?.find((x) => x.n === resend);
+        if (owed === undefined || when >= state.effects[d].expiresAt)
             return null;
         return structuredClone({
-            digest, kind, envelope: a.envelope, type: ACK_TYPE, threadId: a.threadId, recipient: a.recipient, attempt: a.attempt, since: a.at, notAfter,
-            ...(a.held !== undefined ? { held: a.held } : a.nextAttemptAt !== undefined ? { nextAttemptAt: a.nextAttemptAt } : {}),
+            digest, kind, envelope: a.envelope, type: ACK_TYPE, threadId: a.threadId, recipient: a.recipient, attempt: a.attempt, since: a.at,
+            notAfter: state.effects[d].expiresAt, resend, ...(owed.via !== undefined ? { via: owed.via } : {}),
         });
     }
-    return null;
+    const notAfter = Math.min(a.at + horizonMs, Number.MAX_SAFE_INTEGER);
+    if (a.sent || when >= notAfter)
+        return null;
+    return structuredClone({
+        digest, kind, envelope: a.envelope, type: ACK_TYPE, threadId: a.threadId, recipient: a.recipient, attempt: a.attempt, since: a.at, notAfter,
+        ...(a.held !== undefined ? { held: a.held } : a.nextAttemptAt !== undefined ? { nextAttemptAt: a.nextAttemptAt } : {}),
+        ...(a.via !== undefined ? { via: a.via } : {}),
+    });
 }
 /** Everything the holder keeps for transport at `when`: the outbox items
  *  by due time, then digest, then the unsent acks by effect digest. */
@@ -2357,22 +2502,26 @@ function transportEntries(state, when, horizonMs) {
         if (e)
             out.push(e);
     }
+    // the effect of each ack digest, found once: a lookup per ack, not a scan of all effects
+    const acks = ackEffects(state);
     for (const d of Object.keys(state.effects).sort()) {
         const a = state.effects[d].ack;
         if (a === null)
             continue;
-        const e = transportEntryOf(state, 'ack', a.digest, when, horizonMs);
+        const e = transportEntryOf(state, 'ack', a.digest, when, horizonMs, undefined, acks);
         if (e)
             out.push(e);
     }
     // the duplicates' answers due, each its own entry beside the retries
     for (const d of Object.keys(state.effects).sort()) {
         const a = state.effects[d].ack;
-        if (a === null || a.answerDue !== true)
+        if (a === null || a.due === undefined)
             continue;
-        const e = transportEntryOf(state, 'ack', a.digest, when, horizonMs, a.answers);
-        if (e)
-            out.push(e);
+        for (const owed of a.due) {
+            const e = transportEntryOf(state, 'ack', a.digest, when, horizonMs, owed.n, acks);
+            if (e)
+                out.push(e);
+        }
     }
     return out;
 }

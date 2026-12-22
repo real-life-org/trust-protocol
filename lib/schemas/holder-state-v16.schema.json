@@ -720,11 +720,8 @@
       "additionalProperties": false
     },
     "recognition": {
-      "description": "the phase of recognition and, where it is active, the register (codec 16, trust/recognition-holder.ts): off, the holder runs the earlier rule; pending, the earlier rule has ended and the start is pending; active, the holder keeps the register. Only the testing command recognition.begin makes a state active (trust/recognition-begin.ts), so no holder an app runs is",
+      "description": "the phase of recognition and, where it is active, the register (codec 16, trust/recognition-holder.ts): pending, the start of the register is pending (a state an earlier version wrote, until the resume that starts it); active, the holder keeps the register",
       "oneOf": [
-        {
-          "$ref": "#/$defs/RecognitionOff"
-        },
         {
           "$ref": "#/$defs/RecognitionPending"
         },
@@ -5863,21 +5860,8 @@
       ],
       "additionalProperties": false
     },
-    "RecognitionOff": {
-      "description": "the holder runs the earlier rule (codec 16)",
-      "type": "object",
-      "properties": {
-        "phase": {
-          "const": "off"
-        }
-      },
-      "required": [
-        "phase"
-      ],
-      "additionalProperties": false
-    },
     "RecognitionPending": {
-      "description": "the earlier rule has ended and the start of the register is pending (codec 16)",
+      "description": "the start of the register is pending: the state was written by a version that kept none (codec 16)",
       "type": "object",
       "properties": {
         "phase": {

@@ -10,7 +10,8 @@
 // The engine talks to the seam in five places:
 //   - read   (#read):   the stored token and, unless it is the one the engine holds the snapshot of, the stored
 //                       state admitted (decoded, validated, deep-frozen); the cache stays in the engine
-//   - open   (load):    initialise an empty stock or check an existing one, once, before the first operation
+//   - open   (load):    initialise an empty stock or check an existing one, once, before the first operation;
+//                       what it admitted, under the token it read it at, the engine keeps as its cache
 //   - admit  (#run):    the next state of an attempt validated and made into the candidate snapshot, where the
 //                       engine encoded it before: before the wake computation and the `check` hook
 //   - prepareWrite (#write): everything before the commit, everything that waits included; the engine then
@@ -77,24 +78,32 @@ class OneValue {
             },
         };
     }
+    /** The stored state as it was read, decoded once: the engine's first read under the same token decodes
+     *  nothing. An opening that created the stock hands over nothing (`Opened`). */
     async open() {
         const snap = await this.#readRaw();
-        if (snap.state !== null) {
-            decodeState(snap.state);
-            return;
-        }
+        const stored = snap.state; // looked at once: a store may form it on access (ports.ts)
+        if (stored !== null)
+            return OneValue.#opened(snap.version, stored);
         let cause;
         try {
             if ((await this.#store.commit(null, toOpaque(emptyState(CODEC)))).ok)
-                return;
+                return null;
         }
         catch (e) {
             cause = e;
         }
         const again = await this.#readRaw(); // conflict or unknown outcome: someone (maybe we) wrote
-        if (again.state === null)
+        const state = again.state;
+        if (state === null)
             throw new InfraError('store-commit', 'could not initialise the store', { cause });
-        decodeState(again.state);
+        return OneValue.#opened(again.version, state);
+    }
+    /** `stored` decoded and frozen under the token it was read at; a store that names no token for a state it
+     *  holds has nothing a later read could be compared with, so nothing is handed over (the decode is the check). */
+    static #opened(version, stored) {
+        const state = freezeDeep(decodeState(stored));
+        return version === null ? null : { version, state };
     }
     admit(_before, next) { return new Whole(next); }
     prepareWrite(version, candidate) {

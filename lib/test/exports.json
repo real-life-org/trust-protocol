@@ -795,8 +795,6 @@
   "InMemoryStore",
   "NEW_TUPLE",
   "OPEN_PROMPT",
-  "RECOGNITION_BEGIN",
-  "RECOGNITION_PEND",
   "SCHEMAS",
   "clearMove",
   "commitViolations",
