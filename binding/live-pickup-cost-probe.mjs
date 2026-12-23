@@ -61,8 +61,8 @@ import { authenticateToMediator, pack as didcommPack, unpack as didcommUnpack, j
 import { pack as tspPack, packRouted } from "@openvtc/vti-tsp-js";
 import { deriveWireIdentities, peerKeys } from "./vti-wire.mjs";
 import { setting } from "./observe.mjs";
-import { judgeFetch, judgeAbort, judgeAbortStep, tallyCarried, summarize, shuffled, depositSummary, setupEstablished } from "./pickup-cost.mjs";
-import { depositOne, fetchAll, firstSignIn, look, presence, watchAbort, socketControl } from "./pickup-cost-io.mjs";
+import { judgeFetch, judgeAbort, judgeAbortStep, tallyCarried, summarize, shuffled, depositSummary, setupEstablished, firstUnconfirmed } from "./pickup-cost.mjs";
+import { checkedFetch, depositOne, fetchAll, firstSignIn, look, presence, watchAbort, socketControl } from "./pickup-cost-io.mjs";
 
 const CHILD = process.env.PICKUP_CHILD === "1";
 if (process.env.RLTP_LIVE_MEDIATOR !== "1") {
@@ -135,7 +135,7 @@ function meter () {
 /** A fresh identity: a connection DID of a fresh root and carrier nonce at this mediator, as the app derives it. */
 async function identity () { return (await deriveWireIdentities(rand(32), MEDIATOR_DID, rand(32))).conn; }
 async function signIn (id, m) {
-  const a = await authenticateToMediator({ mediatorDid: MEDIATOR_DID, clientDid: id.did, clientX25519Private: id.xSecret, clientX25519Public: id.xPublic, fetch: m.fetch, netPolicy });
+  const a = await authenticateToMediator({ mediatorDid: MEDIATOR_DID, clientDid: id.did, clientX25519Private: id.xSecret, clientX25519Public: id.xPublic, fetch: checkedFetch(m), netPolicy });
   assertLocal(a.mediator.restEndpoint); if (a.mediator.wsEndpoint) assertLocal(a.mediator.wsEndpoint);
   return a;
 }
@@ -256,10 +256,10 @@ try {
       say(`  abort: the child was handed ${a.framesBeforeKill} frame(s); first stored test message ${fmt(a.firstFrameAt)} ms, kill sent ${fmt(a.killSentAt)} ms${a.gaveUpAt != null ? `, given up ${a.gaveUpAt} ms` : ""}, ended by ${a.exit.signal ?? `code ${a.exit.code}`} at ${a.exit.at} ms after it started: abort ${a.judged.state}${a.judged.why ? ` (${a.judged.why})` : ""}`);
       judged(`presence after the aborted look (${n})`, judgeAbortStep(a.judged, await presence(io, accounts)));
     }
-    const carried = { fetch: [], socket: [], status: [] };
+    const carried = { fetch: [], socket: [] };   // a status names no ids, so it shows neither "seen" nor "not seen"
     for (const method of METHODS) for (const auth of AUTHS) for (const par of PARALLEL) {
       const rows = await pass(method, accounts, auth, par);
-      carried[method].push(new Map(rows.map((r) => [r.acct, { outcome: r.outcome, carried: r.carried }])));
+      carried[method]?.push(new Map(rows.map((r) => [r.acct, { outcome: r.outcome, carried: r.carried }])));
       const sum = summarize(rows, BUDGET_MS);
       const whyNot = [...new Set(rows.filter((r) => !["mail", "empty"].includes(r.outcome)).map((r) => r.why))].slice(0, 3);
       run.passes.push({ method, auth, parallel: par, ...sum, mailFound: rows.filter((r) => r.outcome === "mail").length, mailExpected: accounts.filter((a) => a.stored.size).length, whyNot });
@@ -280,15 +280,15 @@ try {
     acct.med = s.a.mediator; acct.token = s.a.accessToken;
     await deposit(acct, c);
     const dep = depositSummary([acct]);
-    const firstNot = acct.deposits.find((d) => d.state !== "stored");
+    const firstNot = firstUnconfirmed(acct.deposits);
     const fm = meter(); const all = await fetchAll(io, fm, acct.med, acct.token); fm.close();
     const f = judgeFetch(sha(acct.id.did), acct.stored, all);
     const st = await look(io, "status", acct, "token", now());
     const so = await look(io, "socket", acct, "token", now());
-    const row = { count: c, ...dep, firstNotStored: firstNot ? { k: firstNot.k, state: firstNot.state, code: firstNot.code, httpStatus: firstNot.httpStatus, why: firstNot.why ?? firstNot.comment } : null, fetch: { outcome: f.outcome, own: f.own, why: f.why }, status: { outcome: st.outcome, named: st.own, why: st.why }, socket: { outcome: so.outcome, own: so.own, why: so.why } };
+    const row = { count: c, ...dep, firstUnconfirmed: firstNot, fetch: { outcome: f.outcome, own: f.own, why: f.why }, status: { outcome: st.outcome, named: st.own, why: st.why }, socket: { outcome: so.outcome, own: so.own, why: so.why } };
     (report.edge ??= []).push(row);
     const said = (x, what) => (["mail", "empty"].includes(x.outcome) ? `${x.own ?? x.named} ${what} (${x.outcome}: exactly the stored ones)` : `${x.outcome}${x.why ? ` (${x.why})` : ""}`);
-    say(`  edge ${c}: ${dep.stored} stored, ${dep.refused} refused, ${dep.undetermined} undetermined${firstNot ? ` (first not stored: #${firstNot.k}, ${firstNot.state}${firstNot.code ? ` ${firstNot.code}, HTTP ${firstNot.httpStatus}` : ""}${firstNot.why ? `: ${firstNot.why}` : ""})` : ""}; fetch (paged) ${said(row.fetch, "messages")}; status ${said(row.status, "named")}; socket ${said(row.socket, "frames")}`);
+    say(`  edge ${c}: ${dep.stored} stored, ${dep.refused} refused, ${dep.undetermined} undetermined${firstNot ? ` (${firstNot.text})` : ""}; fetch (paged) ${said(row.fetch, "messages")}; status ${said(row.status, "named")}; socket ${said(row.socket, "frames")}`);
   }
 
   // ── a status-request on a socket, without and with live delivery ──────────────────────────────────────────

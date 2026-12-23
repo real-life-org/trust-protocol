@@ -496,25 +496,46 @@ at a time, the accounts in a new order every pass:
   threaded to the request, for this recipient, with `message_count`, which
   counts waiting TSP frames). It names a count, no ids.
 
-One judge (`pickup-cost.mjs`, tested in `test/pickup-cost.test.mjs`)
-decides every verdict, and a verdict rests on shown evidence only. A look is
-`mail` or `empty` only where the mediator's complete answer matches exactly
-what was stored for that account: the different ids a fetch or a socket
-gave are the stored ones, a status's count is a non-negative integer as sent
-and equals the number stored. A complete answer that differs is `mismatch`;
-a missing, malformed or unthreaded answer, or one cut by the deadline, is
-`no-answer`; something addressed to another account is `foreign`. A
-presence step is `pass` only where every account's full fetch was read and
-holds every stored id under its own account; a fetch that could not be read
-makes it `open`, a missing id `fail` (also when two accounts' answers come
-crosswise). The steps: before the looks, after a child process that looks
-over the socket is killed, and after all passes. The step after the kill is
-`open` unless the first frame that is a stored test message, the SIGKILL
-sent 200 ms after it, and the child's end by that signal were all seen. `ACK=1` makes every
-look acknowledge what it found; the presence step after the first look then
-fails. Bytes are what the probe's own TCP sockets wrote and read (HTTP and
-WebSocket framing, no TCP/IP headers, no TLS); the mediator's side is not
-measured.
+One judge (`pickup-cost.mjs`, tested in `test/pickup-cost.test.mjs`) decides
+every verdict, and a verdict rests on shown evidence only. Every result has
+three ways out: observed yes, observed no, or undetermined with every reason
+that applies; silence, a deadline, a failed connection or an unreadable
+answer is never a yes or a no. Every HTTP answer (sign-in, `/inbound`,
+`/fetch`) goes through one reader, which counts neither the status nor the
+body alone: a success is HTTP 200 with a body that names 200 and `errorCode`
+0, an error is a 4xx or 5xx the body names too, anything else is unclear. A
+deposit is `stored` only on a success that names exactly the recipient and
+the id the probe computed, and no error. It is `refused` only on a
+`DIDCommProblemReport` with an `e.p.` code on a 4xx, or with one of the
+three `e.p.limits.queue.*` codes on 503: the mediator answers its queue
+gates with 503, and checks them before it stores (`queue_limits.rs`,
+`store_envelope`, tag v0.66.0). Every other deposit is `undetermined`, a 503
+of the store included, since the message may be there; the run is
+established only where every deposit was shown stored, and has no verdict
+(exit 2) otherwise. A socket look that did not end complete names each
+missing part (`socket`, `status`, `frames`), and the passes count them
+apart. What runs on the wire is in `pickup-cost-io.mjs`, with the wire
+handed in; `test/pickup-cost-io.test.mjs` runs those functions over a
+simulated mediator, with answers lost, late, unreadable or unthreaded,
+sockets refused or closed, and a child process that ends on its own or never
+gets a frame. A look is `mail` or `empty` only where the mediator's complete
+answer matches exactly what was stored for that account: the different ids a
+fetch or a socket gave are the stored ones, a status's count is a
+non-negative integer as sent and equals the number stored. A complete answer
+that differs is `mismatch`; a missing, malformed or unthreaded answer, or
+one cut by the deadline, is `no-answer`; something addressed to another
+account is `foreign`. A presence step is `pass` only where every account's
+full fetch was read and holds every stored id under its own account; a fetch
+that could not be read makes it `open`, a missing id `fail` (also when two
+accounts' answers come crosswise). The steps: before the looks, after a
+child process that looks over the socket is killed, and after all passes.
+The step after the kill is `open` unless the first frame that is a stored
+test message, the SIGKILL sent 200 ms after it, and the child's end by that
+signal were all seen; a child that ended on its own is told apart from one
+that never got a stored frame. `ACK=1` makes every look acknowledge what it
+found; the presence step after the first look then fails. Bytes are what the
+probe's own TCP sockets wrote and read (HTTP and WebSocket framing, no
+TCP/IP headers, no TLS); the mediator's side is not measured.
 
 ### Results
 
@@ -575,7 +596,7 @@ step after the passes failed (0 of 8), exit 1.
 
 One sender, one account, deposits over HTTP `/inbound`: 99 and 100 were
 all stored, and a fetch (paged), a `status` and a socket each named exactly
-those. The 101st was refused in the HTTP answer to its deposit with
+those. The 101st was refused in the HTTP answer to its deposit (503) with
 `e.p.limits.queue.peer` ("Too many messages already waiting for this
 recipient"); the account held 100. Over HTTP the refusal reaches the
 sender with the deposit it concerns; on the socket it does not

@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  readDeposit, depositSummary, setupEstablished, countOf, readFetch, judgeFetch, judgeSocket, judgeStatus, socketComplete, judgePresence, judgeAbort, judgeAbortStep,
+  readDeposit, firstUnconfirmed, depositSummary, setupEstablished, countOf, readFetch, judgeFetch, judgeSocket, judgeStatus, socketComplete, judgePresence, judgeAbort, judgeAbortStep,
   tallyCarried, judgeControl, summarize, shuffled, percentile,
 } from "../pickup-cost.mjs";
 
@@ -103,18 +103,49 @@ test("redelivery: per stored id and pass seen, not seen in a complete look, or u
 
 // ── the deposit and the setup ───────────────────────────────────────────────────────────────────────────────────
 const D = "did:key:zR", ID = "f".repeat(64);
-const refusal = JSON.stringify({ httpCode: 429, errorCodeStr: "DIDCommProblemReport", message: JSON.stringify({ code: "e.p.limits.queue.peer", comment: "Too many messages already waiting for this recipient" }) });
-test("deposit: stored only where the answer names this recipient and id; refused only by the mediator's problem report", () => {
-  assert.equal(readDeposit({ status: 200, text: JSON.stringify({ data: { Stored: { messages: [[D, ID]] } } }) }, D, ID).state, "stored");
-  const r = readDeposit({ status: 429, text: refusal }, D, ID);
-  assert.equal(r.state, "refused"); assert.equal(r.code, "e.p.limits.queue.peer");
+// bodies as recorded from the test mediator 0.66.0 on 23 December 2026 (ids shortened): the status is named again in `httpCode`
+const ok = (data, httpCode = 200) => JSON.stringify({ sessionId: "s", httpCode, errorCode: 0, errorCodeStr: "NA", message: "Success", data });
+const err = (httpCode, code, { errorCode = 95, type = "DIDCommProblemReport" } = {}) => JSON.stringify({ sessionId: "s", httpCode, errorCode, errorCodeStr: type, message: JSON.stringify({ code, comment: "Too many messages already waiting for this recipient" }) });
+const storedBody = (list = [[D, ID]], errors = [], httpCode = 200) => ok({ Stored: { messages: list, errors } }, httpCode);
+const read = (status, text) => readDeposit({ status, text }, D, ID);
+const undetermined = (r, re) => { assert.equal(r.state, "undetermined"); assert.match(r.why, re); };
+test("deposit: stored only on HTTP 200 with a success that names exactly this recipient and id", () => {
+  assert.equal(read(200, storedBody()).state, "stored");
+  undetermined(read(503, storedBody()), /HTTP status 503, but the body names 200/);              // the same body on 503
+  undetermined(read(503, storedBody(undefined, [], 503)), /neither a success nor an error/);     // and where the body says 503 too
+  undetermined(read(202, storedBody(undefined, [], 202)), /neither a success nor an error/);
+  undetermined(read(200, JSON.stringify({ data: { Stored: { messages: [[D, ID]], errors: [] } } })), /names none/);
+  undetermined(read(200, storedBody([[D, "0".repeat(64)]])), /not name exactly/);
+  undetermined(read(200, storedBody([["did:key:zOther", ID]])), /not name exactly/);
+  undetermined(read(200, storedBody([[D, ID]], [[D, "store failed"]])), /with 1 error/);
+  undetermined(read(200, ok({ Forwarded: null })), /without a Stored list/);
 });
-test("deposit: no answer, an unreadable one, or one naming another id is undetermined, never refused", () => {
-  assert.equal(readDeposit({ error: "no complete answer within 10000 ms" }, D, ID).state, "undetermined");
-  assert.equal(readDeposit({ status: 502, text: "<html>" }, D, ID).state, "undetermined");
-  assert.equal(readDeposit({ status: 200, text: JSON.stringify({ data: { Stored: { messages: [[D, "0".repeat(64)]] } } }) }, D, ID).state, "undetermined");
-  assert.equal(readDeposit({ status: 500, text: JSON.stringify({ message: "internal" }) }, D, ID).state, "undetermined");
-  assert.equal(readDeposit(undefined, D, ID).state, "undetermined");
+test("deposit: refused only by a DIDComm problem report whose code and status are a refusal", () => {
+  for (const code of ["e.p.limits.queue.peer", "e.p.limits.queue.sender", "e.p.limits.queue.recipient"]) {
+    const r = read(503, err(503, code)); assert.equal(r.state, "refused"); assert.equal(r.code, code);   // the status the mediator uses for its queue gates
+  }
+  assert.equal(read(403, err(403, "e.p.authorization.send")).state, "refused");
+  undetermined(read(503, err(503, "e.p.limits.queue.peer", { type: "ServiceUnavailable" })), /no refusal of this deposit \(status 503: ServiceUnavailable/);   // the wrong type
+  undetermined(read(403, err(403, "e.p.authorization.send", { type: "ACLDenied" })), /no refusal/);
+  undetermined(read(200, err(503, "e.p.limits.queue.peer")), /HTTP status 200, but the body names 503/);
+  undetermined(read(429, err(503, "e.p.limits.queue.peer")), /HTTP status 429, but the body names 503/);
+  undetermined(read(200, err(200, "e.p.limits.queue.peer")), /neither a success nor an error/);
+  undetermined(read(503, err(503, "e.p.me.res.storage.error")), /no refusal/);     // the store failed: the message may be there
+  undetermined(read(503, err(503, "e.p.authorization.send")), /no refusal/);       // a 4xx code on a 503
+  undetermined(read(500, err(500, "e.p.limits.queue.peer")), /no refusal/);
+  undetermined(read(400, err(400, "w.m.message.deserialize")), /no refusal/);
+});
+test("deposit: no answer or an unreadable one is undetermined, never refused", () => {
+  undetermined(readDeposit({ error: "no complete answer within 10000 ms" }, D, ID), /no answer read/);
+  undetermined(read(502, "<html>"), /unreadable/); undetermined(read(200, "null"), /unreadable/);
+  undetermined(readDeposit(undefined, D, ID), /no answer read/);
+});
+test("boundary row: a refused deposit is first not stored; an undetermined one only first not confirmed", () => {
+  const s = { k: 1, state: "stored" };
+  assert.match(firstUnconfirmed([s, { k: 2, state: "refused", code: "e.p.x", httpStatus: 503 }]).text, /^first not stored: #2, refused e\.p\.x, HTTP 503/);
+  const u = firstUnconfirmed([s, { k: 2, state: "undetermined", why: "no answer read (x)" }]).text;
+  assert.match(u, /^first not confirmed: #2, undetermined: no answer read/); assert.doesNotMatch(u, /not stored/);
+  assert.equal(firstUnconfirmed([s]), null);
 });
 test("setup: established only where every deposit is shown stored; refused and undetermined stay apart", () => {
   const acct = (...states) => ({ deposits: states.map((state) => ({ state, code: state === "refused" ? "e.p.x" : undefined, why: state === "undetermined" ? "timeout" : undefined })) });

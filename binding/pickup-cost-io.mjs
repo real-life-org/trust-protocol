@@ -13,7 +13,7 @@
 //   now(), checkMs, abortMs, ack                          the clock, the deadline of a look, the abort's delay,
 //                                                         and the counter-check's switch
 
-import { judgeFetch, judgeSocket, judgeStatus, judgePresence, judgeControl, readDeposit, socketComplete } from "./pickup-cost.mjs";
+import { judgeFetch, judgeSocket, judgeStatus, judgePresence, judgeControl, readAnswer, readDeposit, socketComplete } from "./pickup-cost.mjs";
 
 export const LIVE = "https://didcomm.org/messagepickup/3.0/live-delivery-change";
 export const STATUS_REQ = "https://didcomm.org/messagepickup/3.0/status-request";
@@ -22,13 +22,21 @@ export const RECEIVED = "https://didcomm.org/messagepickup/3.0/messages-received
 
 const restOf = (med) => med.restEndpoint.replace(/\/+$/, "");
 const asText = async (r) => (typeof r.text === "function" ? r.text() : "");
-const short = (text) => { try { const j = JSON.parse(text); return `${j.errorCodeStr ?? ""} ${String(j.message ?? "").slice(0, 160)}`.trim(); } catch { return String(text).slice(0, 160); } };
 const errText = (e) => String(e?.message ?? e).slice(0, 160);
 
 /** One HTTP request through the look's meter: what was read ({ status, text }) or why nothing was ({ error }). */
 async function request (m, url, init) {
   try { const r = await m.fetch(url, init); return { status: r.status, text: await asText(r) }; } catch (e) { return { error: errText(e) }; }
 }
+
+/** The look's `fetch` for the sign-in: hands an answer on only where it is a success of the mediator whose status
+ *  and body agree (readAnswer), so a token is never taken from an answer that says otherwise. */
+export const checkedFetch = (m) => async (url, init) => {
+  const r = await m.fetch(url, init);
+  const a = readAnswer({ status: r.status, text: await asText(r) });
+  if (a.kind !== "success") throw new Error(`sign-in answer: ${a.why}`);
+  return r;
+};
 
 /** One deposit over `/inbound` under the sender's session `sess` ({ mediator, accessToken }): the frame's bytes and
  *  the id the probe computed for it. What the answer shows is `readDeposit`'s. */
@@ -59,10 +67,12 @@ export async function session (io, acct, auth, m) {
 /** one `/fetch` (DoNotDelete) of up to `limit`, from `startId`: the items as the mediator named them */
 export async function fetchPage (io, m, med, token, limit = 100, startId) {
   const r = await request(m, `${restOf(med)}/fetch`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ limit, delete_policy: "DoNotDelete", ...(startId ? { start_id: startId } : {}) }) });
-  if (r.error !== undefined) return { ok: false, why: `no answer read (${r.error})` };
-  if (r.status !== 200) return { ok: false, why: `status ${r.status}: ${short(r.text)}` };
-  let got; try { got = JSON.parse(r.text)?.data?.success; } catch { /* not JSON */ }
-  if (!Array.isArray(got)) return { ok: false, why: `an answer without a list: ${r.text.slice(0, 80)}` };
+  const a = readAnswer(r);
+  if (a.kind !== "success") return { ok: false, why: a.why };
+  const got = a.data.success;
+  if (!Array.isArray(got)) return { ok: false, why: `a success without a list: ${r.text.slice(0, 80)}` };
+  const errors = ["get_errors", "delete_errors"].filter((k) => a.data[k]?.length);
+  if (errors.length) return { ok: false, why: `a list with ${errors.join(" and ")}: the page may not be whole` };
   return { ok: true, limit, items: got.map((x) => ({ id: x?.msg_id, to: x?.to_address, at: x?.receive_id, digestOk: typeof x?.msg === "string" && x.msg_id === io.sha(x.msg), bytes: String(x?.msg ?? "").length })) };
 }
 /** every page of an account's inbox, nothing released (pages of 100, `start_id` the last `receive_id`) */
@@ -98,9 +108,9 @@ export const LOOKS = {
     const s = await session(io, acct, auth, m);
     const q = await io.toMediator(acct.id, s.med, STATUS_REQ, {});
     const r = await request(m, `${restOf(s.med)}/inbound`, { method: "POST", headers: { authorization: `Bearer ${s.token}`, "content-type": "application/json" }, body: q.packed });
-    if (r.error !== undefined) return { ...judgeStatus(acct.id.did, acct.stored.size, null, `no answer read (${r.error})`), carried: [] };
-    if (r.status !== 200) return { ...judgeStatus(acct.id.did, acct.stored.size, null, `status ${r.status}: ${short(r.text)}`), carried: [] };
-    let eph; try { eph = JSON.parse(r.text)?.data?.Ephemeral; } catch { /* not JSON */ }
+    const a = readAnswer(r);
+    if (a.kind !== "success") return { ...judgeStatus(acct.id.did, acct.stored.size, null, a.why), carried: [] };
+    const eph = a.data.Ephemeral;
     const msg = typeof eph === "string" ? await io.fromMediator(acct.id, s.med, eph) : null;
     const st = msg?.type === STATUS && msg.thid === q.id ? msg.body : null;   // only the status threaded to this request
     return { ...judgeStatus(acct.id.did, acct.stored.size, st, msg ? `an answer of type ${msg.type}${msg.thid === q.id ? "" : " not threaded to the request"}` : "no readable status in the HTTP answer"), carried: [] };

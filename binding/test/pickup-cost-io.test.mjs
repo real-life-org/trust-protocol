@@ -6,14 +6,23 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
-import { depositOne, firstSignIn, look, presence, watchAbort, socketControl, LIVE, STATUS } from "../pickup-cost-io.mjs";
-import { judgeAbort, judgeAbortStep, readDeposit, tallyCarried } from "../pickup-cost.mjs";
+import { authenticateToMediator } from "@openvtc/vti-didcomm-js";
+import { checkedFetch, depositOne, firstSignIn, look, presence, watchAbort, socketControl, LIVE, STATUS } from "../pickup-cost-io.mjs";
+import { depositSummary, judgeAbort, judgeAbortStep, setupEstablished, tallyCarried } from "../pickup-cost.mjs";
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const MED = { did: "did:peer:med", restEndpoint: "http://127.0.0.1:1/mediator/v1", wsEndpoint: "ws://127.0.0.1:1/ws" };
 const DID = "did:key:zR";
+const pair = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+const raw = (x) => new Uint8Array(Buffer.from(x, "base64url"));
+const jwkOf = await crypto.subtle.exportKey("jwk", pair.privateKey);
+const KEY = { priv: raw(jwkOf.d), pub: raw(jwkOf.x) };
 const frame = (n) => `-EAB${"x".repeat(40)}${n}`;            // a TSP frame text (the test of `isTsp` below)
 const answer = (status, body) => ({ ok: status >= 200 && status < 300, status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
+/** the mediator's bodies, as recorded from the test mediator 0.66.0 on 23 December 2026: a success and a problem report */
+const ok = (data, httpCode = 200) => ({ sessionId: "s", httpCode, errorCode: 0, errorCodeStr: "NA", message: "Success", data });
+const REFUSAL = { sessionId: "s", httpCode: 503, errorCode: 95, errorCodeStr: "DIDCommProblemReport", message: "{\"code\":\"e.p.limits.queue.peer\",\"comment\":\"Too many messages already waiting for this recipient\"}" };
+const UNAUTHORIZED = { errorCode: 401, errorCodeStr: "401 Unauthorized", httpCode: 401, message: "Invalid token", sessionId: "UNAUTHORIZED" };
 const timeout = () => Promise.reject(new Error("no complete answer within 30 ms"));
 
 /** A scripted socket: `script(ws)` drives it once it exists; `ws.sent` holds what the code sent. */
@@ -43,18 +52,28 @@ const statusTo = (req, count, did = DID) => ({ type: STATUS, thid: req.id, body:
 // ── the deposit: the 101st once refused, once without an answer ──────────────────────────────────────────────────
 const EXPECTED = "e".repeat(64);
 const deposit = (fetch) => depositOne({ fetch }, { mediator: MED, accessToken: "t" }, DID, { bytes: new Uint8Array(4), expected: EXPECTED });
-test("deposit #101 with the mediator's refusal is refused, with its code", async () => {
-  const r = await deposit(async () => answer(429, { httpCode: 429, errorCodeStr: "DIDCommProblemReport", message: JSON.stringify({ code: "e.p.limits.queue.peer", comment: "Too many messages already waiting for this recipient" }) }));
-  assert.equal(r.state, "refused"); assert.equal(r.code, "e.p.limits.queue.peer"); assert.equal(r.httpStatus, 429);
+test("deposit #101 with the mediator's refusal (503 and a problem report, as recorded) is refused, with its code", async () => {
+  const r = await deposit(async () => answer(503, REFUSAL));
+  assert.equal(r.state, "refused"); assert.equal(r.code, "e.p.limits.queue.peer"); assert.equal(r.httpStatus, 503);
+});
+test("deposit #101: the refusal's body on another status, or under another error type, is undetermined", async () => {
+  for (const res of [answer(200, REFUSAL), answer(429, REFUSAL), answer(503, { ...REFUSAL, errorCodeStr: "ServiceUnavailable" })]) assert.equal((await deposit(async () => res)).state, "undetermined");
+});
+test("deposit: the same Stored body is stored on 200 and undetermined on 503, and the setup is then not established", async () => {
+  const body = ok({ Stored: { messages: [[DID, EXPECTED]], errors: [] } });
+  const at = async (status, b = body) => { const d = await deposit(async () => answer(status, b)); return [d.state, setupEstablished(depositSummary([{ deposits: [d] }])).established]; };
+  assert.deepEqual(await at(200), ["stored", true]);
+  assert.deepEqual(await at(503), ["undetermined", false]);
+  assert.deepEqual(await at(503, { ...body, httpCode: 503 }), ["undetermined", false]);
 });
 test("deposit #101 without an answer is undetermined (it may be stored), never refused", async () => {
   const r = await deposit(timeout);
   assert.equal(r.state, "undetermined"); assert.match(r.why, /no answer read \(no complete answer within 30 ms\)/);
 });
-test("deposit: an unreadable answer is undetermined; a Stored answer naming this recipient and id is stored", async () => {
+test("deposit: an unreadable answer, a Stored answer naming another id, or a 401 is undetermined", async () => {
   assert.equal((await deposit(async () => answer(502, "<html>bad gateway</html>"))).state, "undetermined");
-  assert.equal((await deposit(async () => answer(200, { data: { Stored: { messages: [[DID, "f".repeat(64)]] } } }))).state, "undetermined");
-  assert.equal((await deposit(async () => answer(200, { data: { Stored: { messages: [[DID, EXPECTED]] } } }))).state, "stored");
+  assert.equal((await deposit(async () => answer(200, ok({ Stored: { messages: [[DID, "f".repeat(64)]], errors: [] } })))).state, "undetermined");
+  assert.equal((await deposit(async () => answer(401, UNAUTHORIZED))).state, "undetermined");
 });
 
 // ── the setup's sign-in ──────────────────────────────────────────────────────────────────────────────────────────
@@ -62,6 +81,22 @@ test("setup sign-in: one that times out, or gives no token, is not shown to succ
   assert.match((await firstSignIn(fakeIo({ signIn: async () => { throw new Error("no complete answer within 30 ms"); } }), { did: DID })).why, /within 30 ms/);
   assert.equal((await firstSignIn(fakeIo({ signIn: async () => ({ mediator: MED }) }), { did: DID })).why, "a sign-in answer without a token");
   assert.ok((await firstSignIn(fakeIo(), { did: DID })).a);
+});
+
+const X = "z6LSbysY2xFMRpGMhb7tFTLMpeuPRaqaWM1yECx2AtzE3KCc";   // an X25519 key as multibase (did:key test vector)
+/** the library's own sign-in over `checkedFetch`, the mediator scripted: the challenge as `c`, the token answer as `t` */
+const signInWith = (c, t) => {
+  const id = `${MED.did}#k`;
+  const resolve = async () => ({ didDocument: { id: MED.did, verificationMethod: [{ id, type: "Multikey", controller: MED.did, publicKeyMultibase: X }], keyAgreement: [id], service: [{ id: "#s", type: "DIDCommMessaging", serviceEndpoint: [{ uri: MED.restEndpoint }] }] } });
+  return firstSignIn(fakeIo({ fetch: async (url) => (String(url).endsWith("/challenge") ? c : t), signIn: (_id, m) => authenticateToMediator({ mediatorDid: MED.did, clientDid: DID, clientX25519Private: KEY.priv, clientX25519Public: KEY.pub, fetch: checkedFetch(m), netPolicy: { allowInsecure: true, allowPrivate: true }, resolve }) }), { did: DID });
+};
+test("setup sign-in: a challenge or a token counts only on a success whose status and body agree", async () => {
+  const c = ok({ challenge: "c", session_id: "s" }), t = ok({ access_token: "tok" });
+  assert.equal((await signInWith(answer(200, c), answer(200, t))).a?.accessToken, "tok");
+  assert.match((await signInWith(answer(503, c), answer(200, t))).why, /HTTP status 503, but the body names 200/);
+  assert.match((await signInWith(answer(200, c), answer(503, t))).why, /HTTP status 503, but the body names 200/);
+  assert.match((await signInWith(answer(200, c), answer(200, { ...t, httpCode: 503 }))).why, /HTTP status 200, but the body names 503/);
+  assert.match((await signInWith(answer(200, c), answer(401, UNAUTHORIZED))).why, /status 401/);
 });
 
 // ── a look that throws ──────────────────────────────────────────────────────────────────────────────────────────
@@ -73,9 +108,11 @@ test("a look whose full sign-in throws is no-answer with kind error, for every m
 });
 
 // ── the fetch look and the status look ───────────────────────────────────────────────────────────────────────────
-const list = (...msgs) => ({ data: { success: msgs.map((m) => ({ msg_id: sha(m), to_address: sha(DID), receive_id: "1-0", msg: m })) } });
+const list = (...msgs) => ok({ success: msgs.map((m) => ({ msg_id: sha(m), to_address: sha(DID), receive_id: "1-0", msg: m })), get_errors: [], delete_errors: [] });
 test("fetch look: no answer, a 500 or an unreadable answer is no-answer with the reason; a list is read", async () => {
-  for (const [fetch, re] of [[timeout, /no answer read/], [async () => answer(500, { message: "x" }), /status 500/], [async () => answer(200, "nope"), /without a list/]]) {
+  for (const [fetch, re] of [[timeout, /no answer read/], [async () => answer(500, { message: "x" }), /status 500/], [async () => answer(200, "nope"), /unreadable/], [async () => answer(200, ok({})), /without a list/], [async () => answer(401, UNAUTHORIZED), /status 401/],
+    [async () => answer(503, list("m1")), /HTTP status 503, but the body names 200/], [async () => answer(503, { ...list("m1"), httpCode: 503 }), /neither a success nor an error/],
+    [async () => answer(200, ok({ ...list("m1").data, get_errors: [["x", "y"]] })), /may not be whole/]]) {
     const r = await look(fakeIo({ fetch }), "fetch", account([sha("m1")]), "token", 0);
     assert.equal(r.outcome, "no-answer"); assert.match(r.why, re); assert.deepEqual(r.kinds, ["fetch"]);
   }
@@ -86,9 +123,12 @@ test("status look: no answer, no Ephemeral, or a status not threaded to the requ
   let req;
   const io = (reply) => { const x = fakeIo({ fetch: async (_u, init) => { req = JSON.parse(init.body); return reply(); } }); return x; };
   assert.equal((await look(io(timeout), "status", account(), "token", 0)).outcome, "no-answer");
-  assert.equal((await look(io(async () => answer(200, { data: {} })), "status", account(), "token", 0)).outcome, "no-answer");
-  assert.equal((await look(io(async () => answer(200, { data: { Ephemeral: JSON.stringify({ type: STATUS, thid: "other", body: { recipient_did: DID, message_count: 0 } }) } })), "status", account(), "token", 0)).outcome, "no-answer");
-  assert.equal((await look(io(async () => answer(200, { data: { Ephemeral: JSON.stringify(statusTo(req, 0)) } })), "status", account(), "token", 0)).outcome, "empty");
+  assert.equal((await look(io(async () => answer(200, ok({}))), "status", account(), "token", 0)).outcome, "no-answer");
+  assert.equal((await look(io(async () => answer(200, ok({ Ephemeral: JSON.stringify({ type: STATUS, thid: "other", body: { recipient_did: DID, message_count: 0 } }) }))), "status", account(), "token", 0)).outcome, "no-answer");
+  for (const [status, httpCode] of [[503, 200], [503, 503], [200, 503]]) {   // the right status message, on an answer that is no success
+    assert.equal((await look(io(async () => answer(status, ok({ Ephemeral: JSON.stringify(statusTo(req, 0)) }, httpCode))), "status", account(), "token", 0)).outcome, "no-answer");
+  }
+  assert.equal((await look(io(async () => answer(200, ok({ Ephemeral: JSON.stringify(statusTo(req, 0)) }))), "status", account(), "token", 0)).outcome, "empty");
 });
 
 // ── the socket look: every reason that applies, none overwritten ─────────────────────────────────────────────────
@@ -186,8 +226,4 @@ test("control with live delivery: no status to the change is undetermined; a thr
   assert.equal((await socketControl(fakeIo({ WebSocket: noChange }), ctlAcct(), true, 30)).state, "undetermined");
   const answers = socketClass((ws) => { ws.on("sent", (m) => ws.deliver(statusTo(m, 1))); ws.open(); });
   assert.equal((await socketControl(fakeIo({ WebSocket: answers }), ctlAcct(), true, 30)).state, "answered");
-});
-
-test("readDeposit is the one reader of a deposit answer (depositOne goes through it)", () => {
-  assert.equal(readDeposit({ error: "x" }, DID, EXPECTED).state, "undetermined");
 });

@@ -212,21 +212,62 @@ export function judgeControl (obs, reqId, did, waitedMs) {
   return { state: "not answered", why: `no status threaded to the request within ${waitedMs} ms, the socket open throughout`, other };
 }
 
-/** What the mediator's answer to one deposit (`/inbound`) shows (`res`: { status, text } as read, or { error }).
- *  Three ways out: "stored" (the answer names this recipient and the id the probe computed), "refused" (the answer
- *  is the mediator's problem report, with its code), "undetermined" (no answer read, an unreadable one, or one that
- *  says neither). A deposit whose answer was lost may well be stored; it is never counted as refused. */
-export function readDeposit (res, did, expected) {
-  if (!res || res.error !== undefined) return { state: "undetermined", why: `no answer read (${res?.error ?? "none"})` };
-  let j; try { j = JSON.parse(res.text); } catch { return { state: "undetermined", why: `an unreadable answer (status ${res.status})` }; }
-  const named = j?.data?.Stored?.messages;
-  if (Array.isArray(named)) {
-    if (named.some((x) => Array.isArray(x) && x[0] === did && x[1] === expected)) return { state: "stored" };
-    return { state: "undetermined", why: "a Stored answer that does not name this recipient and id" };
+/** The one reader of an HTTP answer of the mediator (`res`: { status, text } as read, or { error }), for every
+ *  request of the probe: sign-in, `/inbound`, `/fetch`. The contract, as mediator 0.66.0 has it (tag v0.66.0,
+ *  `SuccessResponse` / `ErrorResponse` in affinidi-messaging-mediator-common/src/errors.rs, and as recorded from the
+ *  test mediator, test/pickup-cost-io.test.mjs): the body names the HTTP status again in `httpCode`; a success is
+ *  HTTP 200 with `errorCode` 0 and `data`; an error has a 4xx or 5xx status, an `errorCode` other than 0 and its
+ *  type in `errorCodeStr`. Ways out: "success" (`data`), "error" (`type`, `report` where the type is a DIDComm
+ *  problem report), and "unclear" with the reason: nothing read, unreadable, or a status and a body that do not
+ *  agree. Neither the status nor the body counts alone. */
+export function readAnswer (res) {
+  if (!res || res.error !== undefined) return { kind: "unclear", why: `no answer read (${res?.error ?? "none"})` };
+  const { status } = res;
+  let j; try { j = JSON.parse(res.text); } catch { return { kind: "unclear", why: `an unreadable answer (status ${status})` }; }
+  if (!j || typeof j !== "object") return { kind: "unclear", why: `an unreadable answer (status ${status})` };
+  if (j.httpCode !== status) return { kind: "unclear", why: `HTTP status ${status}, but the body names ${j.httpCode ?? "none"}` };
+  if (status === 200 && j.errorCode === 0 && j.data && typeof j.data === "object") return { kind: "success", status, data: j.data };
+  if (status >= 400 && status <= 599 && Number.isInteger(j.errorCode) && j.errorCode !== 0 && typeof j.errorCodeStr === "string" && !j.data) {
+    let report = null;
+    if (j.errorCodeStr === "DIDCommProblemReport") { try { report = JSON.parse(j.message); } catch { /* no report */ } }
+    return { kind: "error", status, type: j.errorCodeStr, report, why: `status ${status}: ${j.errorCodeStr} ${String(j.message ?? "").slice(0, 160)}`.trim() };
   }
-  let report = null; try { report = typeof j?.message === "string" ? JSON.parse(j.message) : null; } catch { /* not a report */ }
-  if (typeof report?.code === "string" && /^e\.p\./.test(report.code)) return { state: "refused", code: report.code, httpStatus: res.status, comment: typeof report.comment === "string" ? report.comment : undefined };
-  return { state: "undetermined", why: `an answer that names neither a stored id nor a refusal (status ${res.status})` };
+  return { kind: "unclear", why: `an answer that is neither a success nor an error of the mediator (status ${status})` };
+}
+
+/** The refusals the mediator answers with 503 although it decided them: its queue gates run before the store
+ *  (messages/queue_limits.rs and `store_envelope` in messages/store.rs, v0.66.0). Every other 503 (the store
+ *  failed, throttled or unreachable) leaves open whether the message is there. */
+const QUEUE_GATES = new Set(["e.p.limits.queue.peer", "e.p.limits.queue.sender", "e.p.limits.queue.recipient"]);
+
+/** What the mediator's answer to one deposit (`/inbound`) shows. Three ways out: "stored" (a success whose `Stored`
+ *  names exactly this recipient with the id the probe computed, and no error), "refused" (a DIDComm problem report
+ *  with an `e.p.` code, on a 4xx or, for a queue gate, on the 503 the mediator uses there), "undetermined" (every
+ *  other answer, with the reason). A deposit whose answer was lost or contradicts itself may well be stored; it is
+ *  never counted as refused. */
+export function readDeposit (res, did, expected) {
+  const a = readAnswer(res);
+  if (a.kind === "unclear") return { state: "undetermined", why: a.why };
+  if (a.kind === "success") {
+    const { messages, errors } = a.data.Stored ?? {};
+    if (!Array.isArray(messages) || !Array.isArray(errors)) return { state: "undetermined", why: "a success without a Stored list" };
+    if (errors.length) return { state: "undetermined", why: `a Stored answer with ${errors.length} error(s)` };
+    if (messages.length === 1 && messages[0]?.[0] === did && messages[0]?.[1] === expected) return { state: "stored" };
+    return { state: "undetermined", why: "a Stored answer that does not name exactly this recipient and id" };
+  }
+  const code = a.report?.code;
+  const decided = typeof code === "string" && (a.status < 500 ? /^e\.p\./.test(code) : a.status === 503 && QUEUE_GATES.has(code));
+  if (decided) return { state: "refused", code, comment: typeof a.report.comment === "string" ? a.report.comment : undefined };
+  return { state: "undetermined", why: `an error that is no refusal of this deposit (${a.why})` };
+}
+
+/** The first deposit of a row not shown stored, and what may be said of it: a refused one is not stored, an
+ *  undetermined one is only not confirmed (the message may be there). */
+export function firstUnconfirmed (deposits) {
+  const d = deposits.find((x) => x.state !== "stored");
+  if (!d) return null;
+  const said = d.state === "refused" ? "first not stored" : "first not confirmed";
+  return { said, k: d.k, state: d.state, code: d.code, httpStatus: d.httpStatus, why: d.why ?? d.comment, text: `${said}: #${d.k ?? "-"}, ${d.state}${d.code ? ` ${d.code}` : ""}${d.httpStatus ? `, HTTP ${d.httpStatus}` : ""}${d.why ? `: ${d.why}` : ""}` };
 }
 
 /** The deposits of a setup, counted by what the mediator's answers showed: stored, refused, undetermined. */
