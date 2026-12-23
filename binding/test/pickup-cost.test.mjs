@@ -138,6 +138,18 @@ test("verdict: a message gone, or with another account, fails; an unread inbox o
   assert.equal(v(box((x) => (x.acct === "0" ? { state: "no-answer", ids: [] } : {}))).verdict, "open");
   for (const state of ["undetermined", "refused"]) assert.equal(v([...green(), { kind: "deposit", n: 0, acct: "0", state }]).verdict, "open");
 });
+test("the most accounts the settings take, with every look of a run: the verdict and the sums are still drawn", () => {
+  const N = 9999, MEDIATOR_DID = "did:peer:2.V", l = openLog(), mail = (i) => i % 3 === 0, accts = [...Array(N).keys()];
+  assert.deepEqual(readSettings({ MEDIATOR_DID, COUNTS: String(N) }).settings.COUNTS, [N]); assert.ok(readSettings({ MEDIATOR_DID, COUNTS: String(N + 1) }).error);
+  const box = (step) => { for (const i of accts) l.add("inbox", { acct: `${i}`, step, state: "read", ids: mail(i) ? [`${i}a`, `${i}b`] : [] }); };
+  for (const i of accts) { l.add("signin", { acct: `${i}` }); if (mail(i)) for (const x of ["a", "b"]) l.add("deposit", { acct: `${i}`, state: "stored", id: `${i}${x}` }); }
+  box("before");
+  for (const method of M) for (let pass = 0; pass < 6; pass++) for (const i of accts) l.add("look", { acct: `${i}`, method, outcome: mail(i) ? "mail" : "empty", startedAt: i, ms: 1, out: 1, in: 1 });
+  box("after");
+  for (const step of ["before", "after"]) { const c = conclude(l.entries, step, M); assert.equal(c.verdict, "pass"); assert.equal(c.there, 6666); assert.equal(c.looks, step === "after" ? 119988 : 0); }
+  assert.equal(conclude(l.entries.filter((e) => !(e.kind === "inbox" && e.step === "after" && e.acct === "9996")), "after", M).verdict, "not run");
+  assert.equal(summarize(l.entries.filter((e) => e.kind === "look")).passMs, N);
+});
 test("settings: only a did:peer:2, and lists and numbers that make a run", () => {
   const D2 = "did:peer:2.V"; assert.deepEqual(readSettings({ MEDIATOR_DID: D2 }).settings, { MEDIATOR_DID: D2, COUNTS: [10, 300], CHECK_MS: 10000 });
   for (const env of [{}, { MEDIATOR_DID: "did:webvh:x" }, { MEDIATOR_DID: D2, COUNTS: "" }, { MEDIATOR_DID: D2, COUNTS: "0" }, { MEDIATOR_DID: D2, CHECK_MS: "0" }]) assert.ok(readSettings(env).error, JSON.stringify(env));

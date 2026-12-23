@@ -123,6 +123,9 @@ export function percentile (xs, p) {
   return s[Math.min(s.length - 1, Math.max(0, Math.ceil((p / 100) * s.length) - 1))];
 }
 
+/** The highest value of `f` over `xs`, one at a time: a long run has more entries than a call takes arguments. */
+const highest = (xs, f) => xs.reduce((top, x) => Math.max(top, f(x)), -Infinity);
+
 /** The entries of one pass (or of the first sign-ins), summed up: outcomes, times, mean bytes per account. */
 export function summarize (rows) {
   const mean = (of, k) => (of.length ? Math.round(of.reduce((a, r) => a + r[k], 0) / of.length) : null);
@@ -131,7 +134,7 @@ export function summarize (rows) {
   return {
     accounts: rows.length,
     ...Object.fromEntries(OUTCOMES.map((o) => [o, rows.filter((r) => r.outcome === o).length])),
-    passMs: rows.length ? Math.round(Math.max(...rows.map((r) => r.startedAt + r.ms)) - Math.min(...rows.map((r) => r.startedAt))) : null,
+    passMs: rows.length ? Math.round(highest(rows, (r) => r.startedAt + r.ms) + highest(rows, (r) => -r.startedAt)) : null,
     p95Ms: percentile(ms, 95), all: costs(rows),
     ofMail: costs(rows.filter((r) => r.outcome === "mail")), ofEmpty: costs(rows.filter((r) => r.outcome === "empty")),
   };
@@ -165,19 +168,22 @@ export function conclude (entries, step, methods) {
   if (!stored.length) absent.push("no deposit shown stored");
   const unsure = deposits.length - stored.length;
   if (unsure) open.push(`${unsure} deposit(s) not shown stored`);
-  if (step === "after") for (const m of methods) for (const acct of new Set(stored.map((d) => d.acct))) {
-    if (!looks.some((l) => l.method === m && l.acct === acct && l.outcome !== "no-answer")) absent.push(`no answered ${m} look at ${acct}`);
+  const own = Map.groupBy(stored, (d) => d.acct);
+  if (step === "after") for (const m of methods) {
+    const answered = new Set(looks.filter((l) => l.method === m && l.outcome !== "no-answer").map((l) => l.acct));
+    for (const acct of own.keys()) if (!answered.has(acct)) absent.push(`no answered ${m} look at ${acct}`);
   }
-  const last = Math.max(0, ...(step === "after" ? [...deposits, ...looks] : deposits).map((e) => e.n));
+  const last = Math.max(highest(deposits, (e) => e.n), step === "after" ? highest(looks, (e) => e.n) : 0);
+  const boxes = new Map(of("inbox").filter((e) => e.step === step && e.n > last).map((e) => [e.acct, e]));   // the last one of each account
   let there = 0;
   for (const acct of new Set([...of("signin"), ...stored].map((e) => e.acct))) {
-    const box = of("inbox").findLast((e) => e.acct === acct && e.step === step && e.n > last);
+    const box = boxes.get(acct);
     if (!box) { absent.push(`the mail of ${acct} was not fetched`); continue; }
     if (box.state === "foreign") { against.push(`${acct}: ${box.why}`); continue; }
     if (box.state !== "read") { open.push(`the mail of ${acct} could not be read (${box.why})`); continue; }
-    const own = stored.filter((d) => d.acct === acct), found = own.filter((d) => box.ids.includes(d.id)).length;
+    const mine = own.get(acct) ?? [], found = mine.filter((d) => box.ids.includes(d.id)).length;
     there += found;
-    if (found < own.length) against.push(`${own.length - found} stored message(s) not with ${acct}`);
+    if (found < mine.length) against.push(`${mine.length - found} stored message(s) not with ${acct}`);
   }
   const verdict = against.length ? "fail" : absent.length ? "not run" : open.length ? "open" : "pass";
   return { step, verdict, stored: stored.length, there, looks: step === "after" ? looks.length : 0, why: [...against, ...absent, ...open] };
