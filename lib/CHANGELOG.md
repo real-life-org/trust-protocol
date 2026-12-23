@@ -7,6 +7,14 @@
   piece. Every text is cut as before. Joining a stock of rows re-cuts every row text to check its fragments;
   measured in Node (`measure-open-logical.mjs`, twice in alternation), an opening at 300 contacts takes 346 and
   367 ms instead of 382 and 417 ms.
+- A commit on the logical rows test format (`createLogicalEngine`, `createLogicalHolder`) validates only what the
+  act changed: its admission (`admitFrozenCanonical` in `codec.ts`, internal) skips an object that already passed
+  the same validator inside an admission of a deep-frozen tree, which every subtree the diff did not touch did,
+  and runs a cross-check (`adoptedNotJournaled`, `ownStockReads`, the refusal of earlier Type URIs) only for slice
+  objects it has not passed on. The memo is kept per validator, records only objects frozen at every depth, each after it passed,
+  and only the containers of the cut (wrappers, maps, entries). The cold load freezes the joined state before it
+  admits it, so the first commit after an opening is as cheap. Every state is accepted or refused as before, with
+  the same error and path. `admitCanonical`, `decodeState` and `encodeState` validate everything, as before.
 - `fieldReport(state)`: a report on a holder's state with no contents, for a person to copy out of the app when
   something is wrong (trust-protocol#271). Fixed names and numbers only: the library's version (`LIBRARY_VERSION`,
   new), the state format the library writes and the one the state names, the phase of recognition, counts
@@ -59,11 +67,14 @@
   cannot be made (a port fails, a key does not answer for a kept probe or for a mapping to issue, the stock
   cannot be carried over, a duty of another library stands where the start needs one) the resume succeeds, what
   is due goes out, the phase stays `pending`, and the next resume tries again on the state it finds; where
-  waiting may help, the result's `nextDueAt` names a time (`START_RETRY_MS`, `START_UNREAD_MS`). A key store
-  that never answers is given `START_WAIT_MS` (ten seconds of wall time) and the resume goes on without the
-  start. A holder is `active` only with the complete register. `prepareStart` and `applyStart` throw
+  waiting may help, the result's `nextDueAt` names a time (`START_RETRY_MS`, `START_UNREAD_MS`). A port
+  of the start (the key store, the entropy, the crypto handle) is given `START_WAIT_MS` (ten seconds of wall
+  time) for each answer: where one does not come the resume goes on without the start, and a start whose ports
+  go on answering runs to its end however many tuples it reads (a bound on the attempt as a whole would leave
+  a holder with a slow key store pending for good, every attempt beginning with the first key). A holder is `active` only with the complete register. `prepareStart` and `applyStart` throw
   `StartBlocked` for what leaves a start pending, `issuedFor` throws `KeyMissing` where a key of a pair is not
-  there; a port that fails reaches the step as the engine's `InfraError`; anything else is a fault and fails
+  there; a port that fails reaches the step as the engine's `InfraError`, and an operation of WebCrypto that
+  fails as an `OperationError` leaves the start pending in the same way; anything else is a fault and fails
   the resume. No holder of an app is pending yet (`recognition.pend` is a testing command).
 - `HolderModule.withholds`: a document of the outbox a module withholds on a state. The transport view does not
   offer it and no permission to hand it over holds, also one given before, whatever engine reads the state.

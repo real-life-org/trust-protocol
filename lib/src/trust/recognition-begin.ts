@@ -118,7 +118,7 @@ export class StartBlocked extends Error {
 class StartOver extends Error {}
 /** `port` as an attempt at the start may use it: every call asks `ended` first, which throws once the attempt
  *  is over. What is no function is handed on as it is. */
-function untilOver<T extends object> (port: T, ended: () => void): T {
+function untilOver<T extends object> (port: T, ended: () => void, answered: () => void = () => {}): T {
   if (port === undefined || port === null) return port
   const out: Record<string, unknown> = {}
   // (own members and those of a class the port may be an instance of; a port is a plain bundle of functions)
@@ -126,7 +126,14 @@ function untilOver<T extends object> (port: T, ended: () => void): T {
     for (const name of Object.getOwnPropertyNames(o)) {
       if (name === 'constructor' || Object.hasOwn(out, name)) continue
       const v = (port as Record<string, unknown>)[name]
-      out[name] = typeof v !== 'function' ? v : (...args: unknown[]) => { ended(); return (v as (...a: unknown[]) => unknown).apply(port, args) }
+      out[name] = typeof v !== 'function' ? v : (...args: unknown[]) => {
+        ended()
+        const r = (v as (...a: unknown[]) => unknown).apply(port, args)
+        // (an answer, also a failing one, is the port answering: the attempt's time starts anew)
+        if (r !== null && typeof r === 'object' && typeof (r as PromiseLike<unknown>).then === 'function') (r as PromiseLike<unknown>).then(answered, answered)
+        else answered()
+        return r
+      }
     }
   }
   return out as T
@@ -135,7 +142,9 @@ function untilOver<T extends object> (port: T, ended: () => void): T {
 /** How long a holder waits before it tries the start again by itself: after a port failed, and after a key did
  *  not answer for a probe it keeps. Every resume tries anyway; these only name a time to come back at. */
 export const START_RETRY_MS: Millis = 10 * 60_000
-/** How long the start waits for the key store in one resume (wall time, not the holder's clock). */
+/** How long the start waits for one answer of the key store, the entropy or the crypto handle in a resume (wall
+ *  time, not the holder's clock). The time starts anew with every answer: a start whose ports go on answering
+ *  runs to its end however many tuples it reads, and one whose port stops answering is given up. */
 export const START_WAIT_MS = 10_000
 export const START_UNREAD_MS: Millis = 86_400_000
 
@@ -168,25 +177,35 @@ export const recognitionOpening = {
     human: false,
     async prepare (ctx: PrepareCtx): Promise<StartTry> {
       if (phaseOf(ctx.snapshot) !== 'pending') return { kind: 'none' }
-      // the key store is given no longer than START_WAIT_MS: one that never answers does not hold the resume up.
-      // When that time is over the attempt is over with it: it asks its ports nothing more, also where a call
-      // that was outstanding answers later (the ports it was handed refuse from then on), so nothing of an
-      // attempt runs on beside the resume that gave it up or beside a later attempt
+      // no port is given longer than START_WAIT_MS for an answer: one that never answers does not hold the resume
+      // up. The time is per answer, not for the attempt: the anchors are read one after another and every attempt
+      // begins with the first, so a bound on the whole would leave a holder with many tuples, or a slow key
+      // store, pending for good. When the time is over the attempt is over with it: it asks its ports nothing
+      // more, also where a call that was outstanding answers later (the ports it was handed refuse from then on),
+      // so nothing of an attempt runs on beside the resume that gave it up or beside a later attempt
       let over = false
       const ended = (): void => { if (over) throw new StartOver() }
-      const attempt: PrepareCtx = Object.freeze({ ...ctx, keys: untilOver(ctx.keys, ended), entropy: untilOver(ctx.entropy, ended) })
       let timer: ReturnType<typeof setTimeout> | undefined
-      const late = new Promise<StartTry>((resolve) => { timer = setTimeout(() => { over = true; resolve({ kind: 'later', again: ctx.when + START_RETRY_MS }) }, START_WAIT_MS) })
+      let done = false
+      let giveUp: (t: StartTry) => void = () => {}
+      const late = new Promise<StartTry>((resolve) => { giveUp = resolve })
+      const wait = (): void => {
+        clearTimeout(timer)
+        if (!over && !done) timer = setTimeout(() => { over = true; giveUp({ kind: 'later', again: ctx.when + START_RETRY_MS }) }, START_WAIT_MS)
+      }
+      const attempt: PrepareCtx = Object.freeze({ ...ctx, keys: untilOver(ctx.keys, ended, wait), entropy: untilOver(ctx.entropy, ended, wait), crypto: { ...ctx.crypto, subtle: untilOver(ctx.crypto.subtle, ended, wait) } })
+      wait()
       const made = prepareStart(attempt).then((prep): StartTry => ({ kind: 'ready', prep }), (e: unknown): StartTry => {
         // (an attempt that was given up ends here, whatever it met after that)
         if (over) return { kind: 'later', again: ctx.when + START_RETRY_MS }
         // what leaves a start pending is said where it arises (`StartBlocked`), and a port that fails is the
-        // engine's InfraError: for these the resume goes on. Anything else is a fault and fails the resume
+        // engine's InfraError, or WebCrypto's OperationError (the operation failed, not its arguments: those are
+        // a TypeError or a DataError): for these the resume goes on. Anything else is a fault and fails the resume
         if (e instanceof StartBlocked) return { kind: 'later', again: e.again }
-        if (e instanceof InfraError) return { kind: 'later', again: ctx.when + START_RETRY_MS }
+        if (e instanceof InfraError || (e as { name?: unknown } | null)?.name === 'OperationError') return { kind: 'later', again: ctx.when + START_RETRY_MS }
         throw e
       })
-      try { return await Promise.race([made, late]) } finally { clearTimeout(timer) }
+      try { return await Promise.race([made, late]) } finally { done = true; clearTimeout(timer) }
     },
     apply (state: Readonly<HolderState>, prepared: { value: StartTry }, _input: undefined, when: Millis): Applied {
       const p = prepared.value
