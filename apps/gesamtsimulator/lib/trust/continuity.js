@@ -11,6 +11,18 @@
 //
 // Rule numbers: bare four-digit numbers are RLTP-TRU (trust-layer.md).
 //
+// NOT RUN: no holder runs the chaining of 6a.4 described below (the record
+// side's choice, the match report, the alignment). Every holder keeps the
+// recognition register or has its start pending (`earlierRule` in
+// trust/recognition-holder.ts is false on every state), and two tuples
+// become one relationship by continuity-mapping/0.2
+// (trust/recognition.ts, trust/recognition-wire.ts). What still runs of
+// this module: the opening of a tuple, the probe (6a.2, 6a.3) and what the
+// register reads of it. A mapping 0.1 is a type no holder takes, its
+// documents are never handed over, and a mapping duty a state of 0.51.0
+// holds ends without a document. The paragraphs on the choice and the
+// chaining below describe code that no state reaches.
+//
 // Spec follow-up 14 (Trust 0.32): 6900 has the record side chain
 // "atomically with issuing its choice", and 6a.4 lets it choose freely
 // among its matches (a match report MAY inform the choice, 6910); this
