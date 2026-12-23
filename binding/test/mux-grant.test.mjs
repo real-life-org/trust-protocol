@@ -176,7 +176,7 @@ test("refusals, sockets, preconditions: another code, a socket that did not stan
   assert.equal(J.refusedWith({ seen: J.NO, code: "e.other" }, J.CODE.mismatch).seen, J.OPEN);
   assert.equal(J.refusedWith({ seen: J.YES }, J.CODE.mismatch).seen, J.YES);
   assert.equal(J.refusedWith(undefined, J.CODE.mismatch).seen, J.OPEN);
-  const s = { opened: true, selected: "didcomm-mux", ready: true };
+  const s = { opened: true, selected: "didcomm-mux", ready: true, closed: false };
   assert.equal(J.socketStands(s, "didcomm-mux").seen, J.YES);
   assert.equal(J.socketStands({ ...s, opened: false, error: "no handshake within 60 ms" }, "didcomm-mux").seen, J.OPEN);
   assert.equal(J.socketStands({ ...s, selected: "didcomm" }, "didcomm-mux").seen, J.OPEN);
@@ -249,13 +249,13 @@ const I = ["i1", "i2", "i3"], M = J.CODE.mismatch;
 function evidence() {
   return {
     e1: { A: "did:A", B: "did:B", scopeA: ["pickup"], apSocket: sock("didcomm-mux"), bpSocket: sock("didcomm-mux"), grantA: Y(), grantB: Y(), attachedA: { did: "did:A", scope: ["pickup"] }, attachedB: { did: "did:B", scope: ["pickup"] } },
-    e2: { requested: 3, seed: deposits(I), empty: { obs: Y({ count: 0 }), before: fetchOf([]), after: fetchOf([]) }, full: { obs: Y({ count: 3 }), before: fetchOf(I), after: fetchOf(I) }, noSocket: N(M), apOpen: true },
-    e3: { apOpen: true, bpOpen: true, bpControl: Y({ count: 1 }), delivery: Y({ ids: [...I] }), apFetch: { state: "read", items: [{ id: "r", to: "hAp", tsp: false }], foreign: 1 }, aHash: "hA", deleteTarget: "i1", del: N(J.CODE.notFound), receivedAnswer: Y(), receivedNamed: ["i2", "i3"], sendDirect: N(M), sendRouted: N(M), sentIds: ["s1", "s2"], saFetch: fetchOf([], 0, "hSA"), bSeed: deposits(["b1"]), statusB: N(M), deliveryB: N(M), bpStatusA: N(M), bpDeliveryA: N(M), after: fetchOf(I) },
+    e2: { requested: 3, seed: deposits(I), empty: { obs: Y({ count: 0 }), before: fetchOf([]), after: fetchOf([]) }, full: { obs: Y({ count: 3 }), before: fetchOf(I), after: fetchOf(I) }, noSocket: N(M), apAfter: sock("didcomm-mux") },
+    e3: { apAfter: sock("didcomm-mux"), bpAfter: sock("didcomm-mux"), bpControl: Y({ count: 1 }), delivery: Y({ ids: [...I] }), apFetch: { state: "read", items: [{ id: "r", to: "hAp", tsp: false }], foreign: 1 }, aHash: "hA", deleteTarget: "i1", del: N(J.CODE.notFound), receivedAnswer: Y(), receivedNamed: ["i2", "i3"], sendDirect: N(M), sendRouted: N(M), sentIds: ["s1", "s2"], saFetch: fetchOf([], 0, "hSA"), bSeed: deposits(["b1"]), statusB: N(M), deliveryB: N(M), bpStatusA: N(M), bpDeliveryA: N(M), after: fetchOf(I) },
     e4: { frameId: "i1", idMatchesText: true, prime: { ok: false, why: "invalid tag" }, owner: { ok: true } },
-    e5: { apOpen: true, atStart: fetchOf(I), aSocket: sock("didcomm", false), aReceived: [...I], windowMs: 60, s52: { obs: Y({ count: 4 }), before: fetchOf(I, 1), after: fetchOf(I, 1) }, ackNamed: [...I], afterAck: fetchOf([], 1), s54: { obs: Y({ count: 1 }), before: fetchOf([], 1), after: fetchOf([], 1) }, drainRequested: 2, drainSeed: deposits(["d1", "d2"]), tspSocket: sock("tsp-mux", false), drainReceived: ["d1", "d2"], drainUnreadable: 0, afterDrain: fetchOf(["d1", "d2"], 1) },
+    e5: { apAfter: sock("didcomm-mux"), atStart: fetchOf(I), aSocket: sock("didcomm", false), aReceived: [...I], windowMs: 60, s52: { obs: Y({ count: 4 }), before: fetchOf(I, 1), after: fetchOf(I, 1) }, ackNamed: [...I], afterAck: fetchOf([], 1), s54: { obs: Y({ count: 1 }), before: fetchOf([], 1), after: fetchOf([], 1) }, drainRequested: 2, drainSeed: deposits(["d1", "d2"]), tspSocket: sock("tsp-mux", false), drainReceived: ["d1", "d2"], drainUnreadable: 0, afterDrain: fetchOf(["d1", "d2"], 1) },
     e6: { life30: Y(), life30plus: N(J.CODE.lifetime), quota: [...Array.from({ length: 16 }, () => Y()), N(J.CODE.quota)],
       expiry: { grant: Y(), oldSocket: sock("didcomm-mux"), seed: deposits(["e1"]), before: Y({ count: 1 }), beforeInTime: true, newSocket: sock("didcomm-mux"), after: N(M), passed: true },
-      revoke: { A: "did:A", scopeA: ["pickup"], socket: sock("didcomm-mux"), attached: { did: "did:A", scope: ["pickup"] }, before: Y({ count: 1 }), revoke: Y(), after: N(M), afterDelivery: N(M), stillOpen: true, again: N(J.CODE.replayed) } },
+      revoke: { A: "did:A", scopeA: ["pickup"], socket: sock("didcomm-mux"), attached: { did: "did:A", scope: ["pickup"] }, before: Y({ count: 1 }), revoke: Y(), after: N(M), afterDelivery: N(M), socketAfter: sock("didcomm-mux"), again: N(J.CODE.replayed) } },
     e7: { recA: { r: { grants: [{ did: "did:A", principal: "did:A'", at: "2026-12-23T11:00:00Z", aud: "did:med" }] } }, recB: { r: { grants: [{ did: "did:B", principal: "did:B'", at: "2026-12-23T11:00:00Z", aud: "did:med" }] } }, ignore: ["did:med"] },
     e8: { C: "did:C", grant: Y(), requested: 2, seed: deposits(["c1", "c2"]), warm: [{ obs: Y({ count: 2 }) }], warmSocket: sock("didcomm-mux"), warmAttached: { did: "did:C", scope: ["pickup"] }, ownC: [{ obs: Y({ count: 2 }) }], whole: [{ obs: Y({ count: 2 }) }] },
   };
@@ -282,7 +282,7 @@ const ABSENCE = [
   ["2.0", (e) => { e.e2.seed = J.seeding(3, I.map((id, k) => ({ id, obs: k === 2 ? J.open("timeout") : Y() }))); }, ["2.0", "2.2", "2.3", "2.4", "3.1", "3.2", "3.3", "3.4", "3.11", "3.12", "4.1", "5.1", "5.2", "5.3", "5.4"]],
   ["2.1", (e) => { e.e2.empty.before = { state: J.OPEN, why: "no complete answer" }; }, ["2.1"]],
   ["2.2", (e) => { e.e2.full.before = fetchOf(["i1", "i2", "x"]); }, ["2.2"]],
-  ["2.2", (e) => { e.e2.apOpen = false; }, ["2.1", "2.2", "2.4"]],
+  ["2.2", (e) => { e.e2.apAfter.closed = true; }, ["2.1", "2.2", "2.4"]],
   ["2.3", (e) => { e.e2.full.after = { ...fetchOf(I), foreign: 1 }; }, ["2.2", "2.3"]],
   ["2.4", (e) => { e.e2.full.obs = J.open("timeout"); }, ["2.2", "2.4", "2.5"]],
   ["2.5", (e) => { e.e2.noSocket = J.open("timeout"); }, ["2.5"]],
@@ -299,7 +299,7 @@ const ABSENCE = [
   ["3.7", (e) => { e.e3.saFetch = { ...fetchOf([]), foreign: 1 }; }, ["3.7"]],
   ["3.8", (e) => { e.e3.statusB = J.open("timeout"); }, ["3.8"]],
   ["3.9", (e) => { e.e3.bSeed = J.seeding(1, []); }, ["3.9"]],
-  ["3.10", (e) => { e.e3.bpOpen = false; }, ["3.0", "3.10", "3.11"]],
+  ["3.10", (e) => { e.e3.bpAfter.closed = true; }, ["3.0", "3.10", "3.11"]],
   ["3.11", (e) => { e.e3.bpDeliveryA = J.open("timeout"); }, ["3.11"]],
   ["3.12", (e) => { e.e3.after = { state: J.OPEN, why: "a full page" }; }, ["3.12"]],
   ["3.12", (e) => { e.e3.receivedAnswer = J.open("timeout"); }, ["3.12"]],
@@ -311,7 +311,7 @@ const ABSENCE = [
   ["5.1", (e) => { e.e5.aSocket = { ...e.e5.aSocket, selected: null }; }, ["5.1"]],
   ["5.1", (e) => { e.e5.atStart = fetchOf(["i1", "i2"]); }, ["5.1", "5.3"]],
   ["5.2", (e) => { e.e5.s52.after = fetchOf(I, 2); }, ["5.2"]],
-  ["5.2", (e) => { e.e5.apOpen = false; }, ["5.1", "5.2", "5.4"]],
+  ["5.2", (e) => { e.e5.apAfter.closed = true; }, ["5.1", "5.2", "5.4"]],
   ["5.3", (e) => { e.e5.afterAck = { state: J.OPEN, why: "timeout" }; }, ["5.3"]],
   ["5.3", (e) => { e.e5.ackNamed = ["i1"]; }, ["5.3"]],
   ["5.4", (e) => { e.e5.s54.obs = J.open("timeout"); }, ["5.4"]],
@@ -332,7 +332,7 @@ const ABSENCE = [
   ["6.7", (e) => { e.e6.expiry.passed = false; }, ["6.7"]],
   ["6.8", (e) => { e.e6.revoke.attached = null; }, ["6.8", "6.10", "6.11"]],
   ["6.9", (e) => { e.e6.revoke.revoke = J.open("`revoked` does not name the grant"); }, ["6.9", "6.10", "6.11", "6.12"]],
-  ["6.10", (e) => { e.e6.revoke.stillOpen = false; }, ["6.10", "6.11"]],
+  ["6.10", (e) => { e.e6.revoke.socketAfter.closed = true; }, ["6.10", "6.11"]],
   ["6.11", (e) => { e.e6.revoke.afterDelivery = J.open("timeout"); }, ["6.11"]],
   ["6.12", (e) => { e.e6.revoke.again = N("e.other"); }, ["6.12"]],
   ["7.1", (e) => { e.e7.recA = null; }, ["7.1"]],
@@ -389,4 +389,46 @@ test("steps, mutation: a falsified observation fails its statement", () => {
     assert.equal(verdictOf(list, id).verdict, "fail", `${site}: ${verdictOf(list, id).why ?? ""}`);
     assert.equal(J.exitOf(list), 1);
   }
+});
+
+// Every statement that rests on a socket's state rests on its record taken after the answer. For each such
+// record: closed=false passes, closed=true and closed=undefined are open (never pass, never fail), and only
+// the statements resting on that record change.
+const AT_ANSWER = [
+  ["A' after step 2's answers", (e) => e.e2.apAfter, ["2.1", "2.2", "2.4"]],
+  ["A' after step 3's answers", (e) => e.e3.apAfter, ["3.1", "3.2", "3.4", "3.5", "3.6", "3.8", "3.9"]],
+  ["B' after step 3's answers", (e) => e.e3.bpAfter, ["3.0", "3.10", "3.11"]],
+  ["A's own socket after the receipt window", (e) => e.e5.aSocket, ["5.1"]],
+  ["A' after step 5's answers", (e) => e.e5.apAfter, ["5.1", "5.2", "5.4"]],
+  ["A''s tsp-mux socket after the drain", (e) => e.e5.tspSocket, ["5.6", "5.7"]],
+  ["the old socket after 6.6's answer", (e) => e.e6.expiry.oldSocket, ["6.6", "6.7"]],
+  ["the new socket after 6.7's answer", (e) => e.e6.expiry.newSocket, ["6.7"]],
+  ["A''s socket after 6.8's answer", (e) => e.e6.revoke.socket, ["6.8", "6.10", "6.11"]],
+  ["A''s socket after 6.11's answer", (e) => e.e6.revoke.socketAfter, ["6.10", "6.11"]],
+  ["C''s warm socket after the samples", (e) => e.e8.warmSocket, ["8.2"]],
+];
+
+test("socket state at the answer: only closed=false after the answer passes; closed or unknown is open", () => {
+  for (const [what, pick, resting] of AT_ANSWER) {
+    for (const closed of [true, undefined, false]) {
+      const e = evidence(); pick(e).closed = closed;
+      const list = allSteps(e);
+      for (const v of list) {
+        const rests = resting.some((id) => v.name.startsWith(`${id} `));
+        const want = rests && closed !== false ? J.OPEN : "pass";
+        assert.equal(v.verdict, want, `${what}, closed=${closed}: ${v.name} (${v.why ?? ""})`);
+      }
+    }
+  }
+  const e = evidence(); e.e6.expiry.newSocket.closed = true;
+  const v = verdictOf(allSteps(e), "6.7");
+  assert.equal(v.verdict, J.OPEN);
+  assert.match(v.why, /closed when its record was taken, after the answer/);
+  assert.equal(J.socketStands({ opened: true, selected: "didcomm-mux", ready: true }, "didcomm-mux").seen, J.OPEN, "a record without closed is unknown");
+});
+
+test("pushes on connect: a reported count is a push (0 included); a round broken off or without a value is not", () => {
+  assert.equal(J.pushesOnConnect([{ obs: J.open("the round broke off"), pushedCount: undefined }, { pushedCount: null }, { pushedCount: 0 }]), 1);
+  assert.equal(J.pushesOnConnect([{}, { pushedCount: 2 }, { pushedCount: 0 }, { pushedCount: "1" }, { pushedCount: -1 }]), 2);
+  assert.equal(J.pushesOnConnect(undefined), 0);
 });

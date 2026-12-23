@@ -1300,8 +1300,9 @@ evidence and hands it to the step's judge in `mux-grant.mjs` (`step1` to
 - A statement is open where one of its preconditions was not shown: the
   seeding (exactly the deposits asked for, each confirmed under its own
   id), the socket standing (opened, the subprotocol selected, `ready` for a
-  mux socket), the socket carrying the account and still open after the
-  looks, and the controls named at each statement. An open statement shows
+  mux socket, and not closed in a record taken after the answer the
+  statement rests on; closed or unknown is open), the socket carrying the
+  account, and the controls named at each statement. An open statement shows
   in the exit code (3).
 - Ids are compared as sets, with a duplicate check, never by counts. "Still
   there" means every confirmed id is in the owner's complete fetch; "gone"

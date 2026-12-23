@@ -276,7 +276,7 @@ try {
     const Ap2 = new Party("A' (second session)", Ap.id);
     await Ap2.login();
     const noSocket = (await J.lookStatus(Ap2.io(), Ap2.token, A.id.did)).obs;
-    ev2 = { requested: MAIL, seed, empty, full, noSocket, apOpen: !sockAp.closed };
+    ev2 = { requested: MAIL, seed, empty, full, noSocket, apAfter: rec(sockAp) };
     judged(J.step2(ev2, ev1));
     const pushed = sockAp.log.filter((e) => e.kind === "didcomm" && e.msg?.type === "https://didcomm.org/messagepickup/3.0/status");
     observed(`statuses the mediator pushed on A''s mux socket unasked so far: ${pushed.length} (${pushed.map((e) => `${e.msg.body?.recipient_did === A.id.did ? "A" : short(e.msg.body?.recipient_did ?? "?")}=${e.msg.body?.message_count}`).join(", ")})`);
@@ -315,7 +315,7 @@ try {
     const bpStatusA = (await J.lookStatus(Bp.io(), Bp.token, A.id.did)).obs;
     const bpDeliveryA = (await J.lookDelivery(Bp.io(), Bp.token, A.id.did)).obs;
     const after = await own(A);
-    judged(J.step3({ apOpen: !sockAp.closed, bpOpen: !sockBp.closed, bpControl, delivery, apFetch, aHash: A.hash, deleteTarget, del, receivedAnswer: rc.answer, receivedNamed, sendDirect, sendRouted, sentIds: [directId, innerId], saFetch, bSeed, statusB, deliveryB, bpStatusA, bpDeliveryA, after }, ev1, ev2));
+    judged(J.step3({ apAfter: rec(sockAp), bpAfter: rec(sockBp), bpControl, delivery, apFetch, aHash: A.hash, deleteTarget, del, receivedAnswer: rc.answer, receivedNamed, sendDirect, sendRouted, sentIds: [directId, innerId], saFetch, bSeed, statusB, deliveryB, bpStatusA, bpDeliveryA, after }, ev1, ev2));
   }
 
   // ── 4 open ──
@@ -350,20 +350,20 @@ try {
     await waitFor(() => confirmed.every((id) => tspOnA().includes(id)), ANSWER_MS);
     await sleep(300);
     const aReceived = tspOnA();
+    const aSocket = rec(sockA);
     const handings = sockA.log.filter((e) => e.kind === "tsp").map((e) => ({ id: e.id, live: e.at >= liveAt }));
     observed(`A's own socket was handed ${handings.length} TSP frame(s): ${confirmed.map((id) => `${id.slice(0, 8)}… ${handings.filter((h) => h.id === id).length}× (${handings.filter((h) => h.id === id && !h.live).length} before live-delivery-change)`).join(", ")}; ${handings.filter((h) => !confirmed.includes(h.id)).length} other`);
     const s52 = await statusWithOwn(Ap, A);
     const others = [];
     for (const it of s52.after?.items ?? []) if (!it.tsp) { const msg = await A.openMsg(it.text); others.push(msg?.body?.payload?.notice ?? msg?.body?.type ?? msg?.type ?? "unopened"); }
     observed(`A's inbox after its new sign-in: ${sizeOf(s52.after)}; the others: ${others.join(", ") || "none"}`);
-    const apOpen52 = !sockAp.closed;
     // A acknowledges its frames itself: the owner's acknowledgement removes them (the control of the presence check)
     if (sockA.opened) sockA.ws.send((await A.pack("https://didcomm.org/messagepickup/3.0/messages-received", { message_id_list: confirmed })).jwe);
     let afterAck = await own(A);
     const until = now() + ANSWER_MS;
     while (now() < until && J.idsGone(confirmed, afterAck).seen !== J.YES) { await sleep(100); afterAck = await own(A); }
     const s54 = await statusWithOwn(Ap, A);
-    const apOpen = apOpen52 && !sockAp.closed;
+    const apAfter = rec(sockAp);
     const closedAt = now();
     await sockA.close();
     await waitFor(() => events(sockAp).find((e) => e.at >= closedAt && e.event === "attached"), ANSWER_MS);
@@ -387,11 +387,12 @@ try {
     await waitFor(() => [...drainSeed.ids].every((id) => frames().some((f) => f.id === id)), ANSWER_MS);
     await sleep(500);
     const tspIn = frames();
+    const tspSocket = rec(sockT);
     const drainReceived = tspIn.filter((x) => x.receiver === A.id.did).map((x) => x.id);
     observed(`tsp-mux socket of A': opened ${sockT.opened}, subprotocol ${JSON.stringify(sockT.selected)}; ${tspIn.length} frame(s): ${drainReceived.length} addressed to A (of ${drainSeed.ids.size} confirmed waiting), ${tspIn.filter((x) => x.receiver === Ap.id.did).length} addressed to A', ${tspIn.filter((x) => x.sender === MED).length} from the mediator, ${tspIn.filter((x) => x.unreadable).length} unreadable`);
     await sockT.close();
     const afterDrain = await own(A);
-    judged(J.step5({ apOpen, atStart, aSocket: rec(sockA), aReceived, windowMs: ANSWER_MS, s52, ackNamed: confirmed, afterAck, s54, drainRequested: 2, drainSeed, tspSocket: rec(sockT), drainReceived, drainUnreadable: tspIn.filter((x) => x.unreadable).length, afterDrain }, ev1, ev2));
+    judged(J.step5({ apAfter, atStart, aSocket, aReceived, windowMs: ANSWER_MS, s52, ackNamed: confirmed, afterAck, s54, drainRequested: 2, drainSeed, tspSocket, drainReceived, drainUnreadable: tspIn.filter((x) => x.unreadable).length, afterDrain }, ev1, ev2));
     report.steps.together = { aReceived: aReceived.length, timeline, drain: { frames: tspIn.length, toA: drainReceived.length } };
   }
 
@@ -447,6 +448,7 @@ try {
     observed(`the short grant replaced the 30-day grant: ${(ge.doc?.payload?.results ?? []).find((r) => r.grantId === short_.grantId)?.replacedGrantId === okLife.grantId}`);
     const eSeed = await deposit(SA, A2, 1);
     const before = (await J.lookStatus(A2p.io(), A2p.token, A2.id.did)).obs;
+    const oldSock = rec(sockE);
     const beforeInTime = Date.now() < short_.exp * 1000;
     const waitMs = Math.max(0, short_.exp * 1000 - Date.now()) + 2000;
     observed(`waiting ${Math.round(waitMs / 1000)} s for the expiry`);
@@ -456,9 +458,9 @@ try {
     await sockE2.stand();
     await sleep(500);
     const after = (await J.lookStatus(A2p.io(), A2p.token, A2.id.did)).obs;
+    const newSock = rec(sockE2);
     const passed = Date.now() > short_.exp * 1000;
     observed(`detached on the old socket of A2' (open across the expiry): ${JSON.stringify(events(sockE).filter((e) => e.event === "detached").map((e) => e.dids?.map((d) => d.reason)))}; attached on the new one: ${JSON.stringify(events(sockE2).filter((e) => e.event === "attached").map((e) => e.dids?.map((d) => (d.did === A2.id.did ? "A2" : d.did))))}`);
-    const oldSock = rec(sockE), newSock = rec(sockE2);
     await sockE.close(); await sockE2.close();
     // revocation of A's grant by A, on a mux socket of A' of its own (A''s first socket closed)
     await sockAp.close();
@@ -466,17 +468,18 @@ try {
     await sock2.stand();
     const att2 = await attachedOn(sock2, A.id.did);
     const rBefore = (await J.lookStatus(Ap.io(), Ap.token, A.id.did)).obs;
+    const socketAtBefore = rec(sock2);
     const rv = await A.task(J.T.revoke, { as: "member", grantIds: [stA.grantId] });
     const detR = await waitFor(() => events(sock2).find((e) => e.event === "detached"), ANSWER_MS);
     observed(`detached on A''s socket after the revocation: ${detR ? JSON.stringify(detR.dids?.map((d) => d.reason)) : `none within ${ANSWER_MS} ms`}`);
     const rAfter = (await J.lookStatus(Ap.io(), Ap.token, A.id.did)).obs;
     const rDelivery = (await J.lookDelivery(Ap.io(), Ap.token, A.id.did)).obs;
-    const stillOpen = !sock2.closed;
+    const socketAfter = rec(sock2);
     const again = await Ap.task(J.T.grant, { grants: [stA] });
     judged(J.step6({
       life30: J.readGrant(g.doc, okLife.grantId), life30plus: J.readGrant(g.doc, longLife.grantId), quota,
       expiry: { grant: J.readGrant(ge.doc, short_.grantId), oldSocket: oldSock, seed: eSeed, before, beforeInTime, newSocket: newSock, after, passed },
-      revoke: { A: A.id.did, scopeA, socket: rec(sock2), attached: att2, before: rBefore, revoke: J.readRevoke(rv.doc, stA.grantId), after: rAfter, afterDelivery: rDelivery, stillOpen, again: J.readGrant(again.doc, stA.grantId) },
+      revoke: { A: A.id.did, scopeA, socket: socketAtBefore, attached: att2, before: rBefore, revoke: J.readRevoke(rv.doc, stA.grantId), after: rAfter, afterDelivery: rDelivery, socketAfter, again: J.readGrant(again.doc, stA.grantId) },
     }));
     await sock2.close();
   }
@@ -512,11 +515,13 @@ try {
         const att = stands.seen === J.YES ? await attachedOn(s, C.id.did) : null;
         const tAtt = now() - t0;
         const pushed = s.log.find((e) => e.kind === "didcomm" && e.msg?.type?.endsWith("/status") && e.msg.body?.recipient_did === C.id.did);
-        const r = att ? await J.lookStatus(Cp.io(m), tok, C.id.did) : { obs: stands.seen !== J.YES ? stands : J.open("no `attached` naming C within the wait") };
+        let r = att ? await J.lookStatus(Cp.io(m), tok, C.id.did) : { obs: stands.seen !== J.YES ? stands : J.open("no `attached` naming C within the wait") };
+        const atAnswer = J.socketStands(rec(s), "didcomm-mux");
+        if (att && atAnswer.seen !== J.YES) r = { obs: J.open(`the mux socket did not stand at the answer (${atAnswer.why})`) };
         const tStatus = now() - t0;
         await s.close();
         row = { ms: now() - t0, statusMs: tStatus, attachedMs: att ? tAtt : null, pushedCount: pushed?.msg.body.message_count ?? null, ...m.bytes(), obs: r.obs };
-      } catch (e) { row = { ms: now() - t0, ...m.bytes(), obs: J.open(`the round broke off: ${String(e?.message ?? e).slice(0, 120)}`) }; }
+      } catch (e) { row = { ms: now() - t0, pushedCount: null, ...m.bytes(), obs: J.open(`the round broke off: ${String(e?.message ?? e).slice(0, 120)}`) }; }
       whole.push(row); m.close();
     }
     judged(J.step8({ C: C.id.did, grant, requested: 2, seed, warm, warmSocket, warmAttached, ownC, whole }));
@@ -525,8 +530,8 @@ try {
     observed(`status over C' with a valid token and an open socket: ${fmt(w)} (HTTP only; the socket's keepalive not counted)`);
     observed(`control, C' asking its own status on the same session: ${fmt(oP)}`);
     observed(`control, C asking its own status with its token, no socket (#440's setting): ${fmt(oC)}`);
-    observed(`whole round (sign-in, mux socket until attached, status, close): ${fmt(h)}; attached after median ${h.attachedMs?.toFixed(1)} ms, status answered after median ${h.statusMs?.toFixed(1)} ms; a status pushed unasked on connect in ${whole.filter((r) => r.pushedCount !== null).length}/${h.n} rounds`);
-    report.steps.cost = { warm: w, ownPrincipal: oP, ownAccount: oC, whole: { ...h, pushedOnConnect: whole.filter((r) => r.pushedCount !== null).length } };
+    observed(`whole round (sign-in, mux socket until attached, status, close): ${fmt(h)}; attached after median ${h.attachedMs?.toFixed(1)} ms, status answered after median ${h.statusMs?.toFixed(1)} ms; a status pushed unasked on connect in ${J.pushesOnConnect(whole)}/${h.n} rounds`);
+    report.steps.cost = { warm: w, ownPrincipal: oP, ownAccount: oC, whole: { ...h, pushedOnConnect: J.pushesOnConnect(whole) } };
   }
 } catch (e) { broken(`the run broke off: ${String(e?.stack ?? e).slice(0, 400)}`); }
 for (const s of sockets) await s.close().catch(() => {});

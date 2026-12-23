@@ -277,11 +277,14 @@ export function refusedWith(obs, code) {
   return obs.code === code ? obs : open(`refused with ${obs.code ?? "no code"}, not ${code}`);
 }
 
-/** A socket stands: it opened, the server selected `protocol`, and (for a mux socket) the mediator's `ready`
- *  came; otherwise open with the reason. */
+/** A socket stands at the moment its record was taken: it opened, the server selected `protocol`, (for a mux
+ *  socket) the mediator's `ready` came, and it was not closed (`closed === false`). The probe takes the
+ *  record after the answer the statement rests on, so a socket that closed before or during the request
+ *  does not stand; a closed state or an unknown one is open with the reason. */
 export function socketStands(s, protocol, { needReady = true } = {}) {
   if (!s) return open("no socket");
   if (!s.opened) return open(`the socket did not open (${s.error ?? "no reason"})`);
+  if (s.closed !== false) return open(s.closed === true ? "the socket was closed when its record was taken, after the answer" : "the socket's state after the answer is unknown");
   if (s.selected !== protocol) return open(`the server selected ${JSON.stringify(s.selected)}, not ${protocol}`);
   if (needReady && !s.ready) return open("no `ready` event within the wait");
   return seen(YES);
@@ -506,18 +509,18 @@ export function step1(ev) {
   ];
 }
 
-/** The preconditions "the pickup key's mux socket stands, carries the account, and was still open when the
- *  step's looks were done", from step 1's evidence and the step's own `stillOpen` flag. */
-export function carries(ev1, who, stillOpen) {
+/** The preconditions "the pickup key's mux socket stands, carries the account, and still stands after the
+ *  step's last answer", from step 1's evidence and the socket's record taken after that answer (`after`). */
+export function carries(ev1, who, after) {
   const A = who === "A";
   const sock = A ? ev1?.apSocket : ev1?.bpSocket;
   const att = A ? attachedAs(ev1?.attachedA, ev1?.A, ev1?.scopeA ?? []) : attachedAs(ev1?.attachedB, ev1?.B, ["pickup"]);
   const p = A ? "A'" : "B'";
-  return [pre(`${p}'s mux socket stands`, socketStands(sock, "didcomm-mux")), pre(`${p}'s socket carries ${who}`, att), pre(`${p}'s mux socket still open after the looks`, flag(stillOpen, "the socket closed"))];
+  return [pre(`${p}'s mux socket stands`, socketStands(sock, "didcomm-mux")), pre(`${p}'s socket carries ${who}`, att), pre(`${p}'s mux socket still stands after the step's last answer`, socketStands(after, "didcomm-mux"))];
 }
 
 export function step2(ev, ev1) {
-  const c = carries(ev1, "A", ev.apOpen), seed = ev.seed ?? seeding(0, []), ps = pre("2.0 seeding", seed);
+  const c = carries(ev1, "A", ev.apAfter), seed = ev.seed ?? seeding(0, []), ps = pre("2.0 seeding", seed);
   const o = ownerRead(ev.full?.after);
   const tspIds = o.ok ? sameIds(ev.full.after.items.filter((x) => x.tsp).map((x) => x.id), seed.ids) : open(o.why);
   return [
@@ -531,7 +534,7 @@ export function step2(ev, ev1) {
 }
 
 export function step3(ev, ev1, ev2) {
-  const cA = carries(ev1, "A", ev.apOpen), cB = carries(ev1, "B", ev.bpOpen);
+  const cA = carries(ev1, "A", ev.apAfter), cB = carries(ev1, "B", ev.bpAfter);
   const seed = ev2?.seed ?? seeding(0, []), ps = pre("2.0 seeding", seed), d = ev.delivery;
   const fa = ev.apFetch;
   const apFetch = fa?.state === "read" ? seen(fa.items.some((x) => x.to === ev.aHash) ? YES : NO, { why: `${fa.items.length} item(s) in A''s own fetch` }) : open(fa?.why ?? "no fetch");
@@ -568,7 +571,7 @@ export function step4(ev, ev2) {
 }
 
 export function step5(ev, ev1, ev2) {
-  const c = carries(ev1, "A", ev.apOpen), seed = ev2?.seed ?? seeding(0, []), ps = pre("2.0 seeding", seed);
+  const c = carries(ev1, "A", ev.apAfter), seed = ev2?.seed ?? seeding(0, []), ps = pre("2.0 seeding", seed);
   const there = pre("every confirmed id of A is there at the start of the step", idsPresent(seed.ids, ev.atStart));
   const drain = ev.drainSeed ?? seeding(0, []), pd = pre("5.5 seeding", drain);
   const tStands = pre("A''s tsp-mux socket stands", socketStands(ev.tspSocket, "tsp-mux", { needReady: false }));
@@ -590,7 +593,7 @@ export function step6(ev) {
   const first = q.length === 17 ? allYes(q.slice(0, 16)) : open(`${q.length} results, 17 asked`);
   const e = ev.expiry ?? {}, r = ev.revoke ?? {};
   const st = [pre("A''s new mux socket stands", socketStands(r.socket, "didcomm-mux")), pre("it carries A", attachedAs(r.attached, r.A, r.scopeA ?? []))];
-  const after = [...st, pre("6.8", r.before), pre("6.9", r.revoke), pre("the socket still open after the looks", flag(r.stillOpen, "the socket closed"))];
+  const after = [...st, pre("6.8", r.before), pre("6.9", r.revoke), pre("the socket still stands after the answers", socketStands(r.socketAfter, "didcomm-mux"))];
   const v66 = judgeWith("6.6 status over the short grant before its expiry", YES, e.before, [pre("6.5", e.grant), pre("the mux socket before the expiry stands", socketStands(e.oldSocket, "didcomm-mux")), pre("its seeding", e.seed), pre("asked before the expiry", flag(e.beforeInTime, "asked after the expiry"))]);
   return [
     judge("6.1 a grant of exactly 30 days: stored", YES, ev.life30),
@@ -627,6 +630,10 @@ export function step8(ev) {
     judgeWith("8.4 every whole round answered with C's count", YES, samples(ev.whole, n), [ps, g]),
   ];
 }
+
+/** The whole rounds in which the mediator pushed a status on connect: a count it reported (0 included). A
+ *  round without a value (broken off, no push seen: undefined or null) is no push. */
+export const pushesOnConnect = (rows) => (rows ?? []).filter((r) => isCount(r?.pushedCount)).length;
 
 /** Medians of the samples answered with yes, and how many were not: a failed look never enters a figure. */
 export function figures(rows, keys = ["ms", "out", "in"]) {
