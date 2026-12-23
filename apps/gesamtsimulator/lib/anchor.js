@@ -54,7 +54,12 @@ const VAL = makeValidator(SCHEMAS);
 const schemaOk = (file, data) => VAL.validate(data, SCHEMAS[file], SCHEMAS[file]).length === 0;
 /** HMAC-SHA-256 over the UTF-8 bytes of msg, in the mac encoding (`u` + base64url). */
 export async function macU(keyBytes, msg, subtle = S()) {
-    const k = await subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return macUBy(await macKey(keyBytes, subtle), msg, subtle);
+}
+/** The key of `macU`, imported once for many messages under it. */
+export const macKey = (keyBytes, subtle = S()) => subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+/** `macU` under a key `macKey` imported. */
+export async function macUBy(k, msg, subtle = S()) {
     return 'u' + b64uOf(new Uint8Array(await subtle.sign('HMAC', k, te.encode(msg))));
 }
 /** Raw Ed25519 over JCS(body), `z` + base58btc — the abbreviated proof form of Trust §2.1 (no DI suite). */

@@ -66,10 +66,16 @@ shows what the stock says: one row per act of a device, whether it is bound
 and whether the counterpart acknowledged it, with the records under it. The
 event `own.assignment` says what a commit changed for one act, also where only
 the outbox changed (a delivery, a retention). The stock is part of the state
-from codec 13 on, and codec 14 holds records of both versions; codec 12 added
-the optional recognition register, which no act an app runs writes yet; a
-holder whose state carries it keeps it. The library still
+from codec 13 on, and codec 14 holds records of both versions. The library still
 exchanges nothing between the two holders: the app carries the records.
+
+Every state of codec 16 carries the phase of recognition. In the phase
+`active` the holder keeps the recognition register: two encounters of the
+same two people become one contact on both sides. A state written by 0.51.0
+is read through the migrations in the phase `pending`, without a register.
+Each `resume` tries the start of the register; where it cannot be made, the
+resume succeeds all the same and the next one tries again. The app does
+nothing for it.
 
 ```ts
 import { createHolder, seedKeys } from '@real-life/trust-protocol'
