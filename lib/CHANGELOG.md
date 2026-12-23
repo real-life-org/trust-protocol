@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Cutting a row text into fragments or chunks (`cutByBytes` in `rows-format.ts`, internal) no longer counts the
+  bytes of a text that cannot reach the limit: a text of at most a third of the limit in UTF-16 units is one
+  piece. Every text is cut as before. Joining a stock of rows re-cuts every row text to check its fragments;
+  measured in Node (`measure-open-logical.mjs`, twice in alternation), an opening at 300 contacts takes 346 and
+  367 ms instead of 382 and 417 ms.
 - A commit on the logical rows test format (`createLogicalEngine`, `createLogicalHolder`) validates only what the
   act changed: its admission (`admitFrozenCanonical` in `codec.ts`, internal) skips an object that already passed
   the same validator inside an admission of a deep-frozen tree, which every subtree the diff did not touch did,
