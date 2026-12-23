@@ -6,7 +6,7 @@
   state: two encounters of the same two people become one contact on both sides by the continuity mapping 0.2,
   in any order, and a message under way meanwhile is taken on any tuple of the relationship. The rule of Trust
   0.31 (the continuity mapping 0.1 with its choice, report and alignment) runs on no holder; a mapping 0.1 that
-  arrives is an unknown type, and one a holder took before is answered from its cache as any known document.
+  arrives is an unknown type, also one the holder took before: it is refused, not answered from its cache.
   - **A stock of 0.51.0** (codec 13) opens with the start pending (`recognition: { phase: 'pending' }`, written
     by the migration). The next `resume` ends what the mapping 0.1 left (its duties leave, its documents under
     way end, before the outbox tries anything again) and makes the start from what the state holds: the register
