@@ -467,6 +467,60 @@ The probes import `../lib/dist`; build the library first.
 - The wire forms no TSP relationship (`XRFI`/`XRFA`); incoming
   relationship frames are logged and dropped (profile Open Issues 9, 15).
 
+## Looking for mail without collecting it (dev only)
+
+`live-pickup-cost-probe.mjs` measures what it costs a device, per
+relationship account, to look over HTTP whether mail waits at the mediator,
+without collecting it and without opening a TSP envelope, and checks that the
+mail is still there afterwards. It runs against the local test mediator only.
+Every account has its own identity, sign-in, token and connections, and its
+own sender. The settings and exit codes are in the head of the file.
+
+- `fetch`: `POST /fetch` with `DoNotDelete`, limit 100. The answer carries
+  the messages; they are compared by id with what was stored.
+- `status`: a Message Pickup 3.0 `status-request` over `/inbound`. The answer
+  is a `status` threaded to it that names a count, no ids; the count is
+  compared with the number stored.
+
+Each is made with a full sign-in per look and with a valid token, 1, 8 and 32
+looks at a time. A look, a sign-in or a deposit counts only where all of it,
+unpacking included, ended within its deadline (10 s). A look without a
+complete answer is `no-answer`. A deposit counts as stored only where the
+mediator's answer (HTTP 200) names the recipient and the id the probe
+computed, and as refused only where it says so (a problem report with an
+`e.p.` code, on 503 for the queue limits); any other is undetermined.
+
+Before and after the looks all mail is fetched again. The run passes only
+where every message shown stored is in the mail of its own account both
+times, and every account with mail had an answered look by each method in
+between.
+
+### Results
+
+23 December 2026, test mediator 0.66.0 (`test-mediator/docker-compose.yml`),
+AMD Ryzen 7 PRO 6850U, Linux 6.14, Node 24.21.0, mediator and probe on the
+same machine, plain HTTP. 300 accounts, every third with two messages of
+1428-byte frames. Bytes per look (mean, out / in):
+
+| Look | nothing waits, B | two messages, B | median, one at a time | all 300 accounts, 1 / 8 / 32 at a time |
+|---|---|---|---|---|
+| `fetch`, full sign-in | 3556 / 1795 | 3556 / 6329 | 7 ms | 2.22 / 1.34 / 1.30 s |
+| `fetch`, valid token | 536 / 347 | 536 / 4881 | 1 ms | 0.43 / 0.13 / 0.12 s |
+| `status`, full sign-in | 6096 / 5413 | 6096 / 5541 | 15 ms | 4.52 / 3.02 / 2.87 s |
+| `status`, valid token | 3076 / 3965 | 3076 / 4093 | 8 ms | 2.55 / 1.91 / 1.85 s |
+
+- Bytes: the run at `06db21f1`; the same in every setting.
+- Times: a run of an earlier version at `d57089d6`, with the same requests, on
+  a quiet machine. The run at `06db21f1` had other load beside it (load average 12 to
+  18), so its times are not given.
+- At `06db21f1` all 3600 looks at the 300 accounts matched what was stored, and
+  all 200 messages were in their own accounts before and after them.
+
+What this does not show: radio, TLS, a phone, a mediator on another machine,
+its resource use, or accounts with more than two messages waiting. With 8 or
+32 looks at a time a look also waits for the probe's single JavaScript
+thread; there the time for all accounts is the figure to read.
+
 ## shared-connect (dev only)
 
 Two command lines for the shared connection ceremony across apps
