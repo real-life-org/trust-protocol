@@ -159,14 +159,15 @@ async function deposit (acct, count) {
       const outer = await packRouted(inner.bytes, [acct.id.did], acct.sender.did, a.mediator.did, { senderSigningKey: acct.sender.edSecret, receiverEncryptionKey: a.mediator.x25519Pub });
       await depositOne(io, m, a, acct, k, { bytes: outer.bytes, expected: sha(b64u(inner.bytes)) });
     }
-  } catch (e) { broken(`the deposits to ${acct.key} broke off (${String(e?.message ?? e).slice(0, 120)})`); }
-  m.close();
+  } catch (e) { broken(`the deposits to ${acct.key} broke off (${String(e?.message ?? e).slice(0, 120)})`); } finally { m.close(); }
 }
 /** The child of the abort step, over all accounts of a group. */
 async function child (group, accounts) {
   const c = spawn(process.execPath, [new URL(import.meta.url).pathname], { env: { ...process.env, PICKUP_CHILD: "1" }, stdio: ["pipe", "pipe", "inherit"] });
+  const stop = () => c.kill("SIGKILL"); process.once("exit", stop);   // a run that breaks off leaves no child behind
   const hex = (u) => Buffer.from(u).toString("hex");
   await watchChild(io, c, group, "abort", accounts, JSON.stringify(accounts.map((a) => ({ key: a.key, did: a.id.did, kid: a.id.kid, x: hex(a.id.xSecret), xp: hex(a.id.xPublic), token: a.token, med: { ...a.med, x25519Pub: hex(a.med.x25519Pub) }, stored: [...a.stored] }))));
+  process.off("exit", stop);
 }
 
 const fmt = (x) => (x === null || x === undefined ? "-" : String(x));
@@ -211,7 +212,7 @@ try {
   for (const c of claims.apart.filter((x) => x.kind === "boundary")) {
     const acct = await account(c.group);
     await deposit(acct, Number(c.group.split(" ")[1]));
-    const m = io.meter(); const all = await fetchAll(io, m, acct.med, acct.token); m.close();
+    const m = io.meter(); let all; try { all = await fetchAll(io, m, acct.med, acct.token); } finally { m.close(); }
     const { ids: _ids, ...f } = judgeFetch(sha(acct.id.did), acct.stored, all);
     log.add("look", { acct: acct.key, step: "boundary", method: "fetch", ...f });
     await look(io, "status", acct, "token", "boundary");

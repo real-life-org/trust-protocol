@@ -194,7 +194,7 @@ test("inbox: a fetch without an answer or a failed sign-in is written with its r
 function child (script) {
   const c = new EventEmitter();
   c.stdout = new EventEmitter(); c.stdin = { end () {} };
-  c.kill = (sig) => setImmediate(() => c.emit("exit", null, sig));
+  c.kill = (sig) => { c.killed = true; setImmediate(() => { c.emit("exit", null, sig); c.emit("close"); }); };
   c.line = (o) => c.stdout.emit("data", `${JSON.stringify(o)}\n`);
   setImmediate(() => script(c));
   return c;
@@ -228,6 +228,76 @@ test("acknowledgement: an entry only where it went out; a send that fails or a r
   assert.deepEqual(await over(Shows), own); assert.deepEqual(await over(Fails), []);
 });
 
+test("child: what it wrote before its end is read to the end; nothing enters the log once the watch is over", async () => {
+  let c0;
+  const e = await watch((c) => { c0 = c; c.emit("exit", 1, null); setImmediate(() => { c.line({ kind: "ack", acct: "g/0", id: sha("m1") }); c.emit("close"); }); });
+  assert.deepEqual(e.map((x) => x.kind), ["end", "ack"]);
+  c0.line({ kind: "ack", acct: "g/0", id: sha("m1") }); c0.emit("exit", 0, null); c0.emit("error", new Error("late")); assert.equal(e.length, 2);
+});
+test("child: one that cannot be started ends the watch; one whose end is never seen does too, without an end in the log", async () => {
+  const a = await watch((c) => c.emit("error", new Error("ENOENT"))); assert.deepEqual(a.map((x) => [x.kind, x.code]), [["end", "ENOENT"]]);
+  const b = await watch((c) => { c.kill = () => {}; }, { checkMs: 30 }); assert.deepEqual(b.map((x) => x.kind), ["kill"]);
+});
+test("child: input that cannot be handed over throws, and the child is killed", async () => {
+  const io = fakeIo(), c = child(() => {}); c.stdin.end = () => { throw new Error("EPIPE"); };
+  await assert.rejects(watchChild(io, c, "g", "abort", [], "[]"), /EPIPE/); assert.equal(c.killed, true);
+  await new Promise((r) => setTimeout(r, 10)); assert.equal(io.log.entries.length, 0);
+});
+
+// ── the acknowledgement stays within the look's deadline ─────────────────────────────────────────────────────────
+/** a socket that shows m1 and a status of 1; `write(cb)` decides what becomes of the acknowledgement's write */
+async function acked (write, checkMs = 60) {
+  let ws;
+  class Shows extends socketClass((x) => { ws = x; x.on("sent", (m) => { if (m.type === LIVE) { x.deliver(statusTo(m, 1)); x.emit("message", TSP_M1); } }); x.open(); }) { send (d, cb) { if (cb) write(cb); else super.send(d); } }
+  const io = { ...fakeIo({ WebSocket: Shows, checkMs }), ack: true }, t = performance.now();
+  const e = await look(io, "socket", account([sha(TSP_M1)]), "token", "matrix");
+  return { e, took: performance.now() - t, ws, acks: () => io.log.entries.filter((x) => x.kind === "ack").length };
+}
+test("acknowledgement: a write whose callback never comes ends at the look's deadline; the mail seen stays, the socket is cut", async () => {
+  const r = await acked(() => {});
+  assert.equal(r.e.outcome, "mail"); assert.match(r.e.ackWhy, /writing the acknowledgement had no end within the deadline of 60 ms/); assert.equal(r.e.acked, undefined);
+  assert.equal(r.acks(), 0); assert.equal(r.ws.terminated, true); assert.ok(r.took >= 60 && r.took < 140, `${r.took}`);
+});
+test("acknowledgement: a callback after the deadline writes no entry", async () => {
+  let called = false; const r = await acked((cb) => setTimeout(() => { called = true; cb(); }, 100));
+  assert.ok(r.took < 100, `${r.took}`); await new Promise((ok) => setTimeout(ok, 80));
+  assert.ok(called); assert.equal(r.acks(), 0); assert.equal(r.e.outcome, "mail");
+});
+test("acknowledgement: a callback that is late while the timer is later still writes no entry", async () => {
+  const r = await acked((cb) => setImmediate(() => { const t = performance.now(); while (performance.now() - t < 80); cb(); }));
+  assert.equal(r.acks(), 0); assert.match(r.e.ackWhy, /no end within the deadline/);
+});
+test("acknowledgement: a write that throws leaves no entry, the mail seen stays, and the socket is closed", async () => {
+  const r = await acked(() => { throw new Error("EPIPE"); });
+  assert.equal(r.e.outcome, "mail"); assert.equal(r.e.ackWhy, "EPIPE"); assert.equal(r.acks(), 0); assert.equal(r.ws.readyState, 3);
+});
+test("acknowledgement: the wait after it is cut to what is left of the deadline", async () => {
+  const r = await acked((cb) => cb(), 80); assert.equal(r.acks(), 1); assert.equal(r.e.acked, 1); assert.ok(r.took < 130, `${r.took}`);
+});
+test("acknowledgement over HTTP: one without an end is given up at the deadline and writes no entry", async () => {
+  const io = { ...fakeIo({ checkMs: 60, fetch: (url) => (url.endsWith("/fetch") ? Promise.resolve(answer(200, list("m1"))) : new Promise(() => {})) }), ack: true };
+  const e = await look(io, "fetch", account([sha("m1")]), "token", "matrix");
+  assert.equal(e.outcome, "mail"); assert.match(e.ackWhy, /no end within/); assert.ok(!io.log.entries.some((x) => x.kind === "ack"));
+});
+test("socket: a frame after the end of the look enters neither the log nor the look; a change packed after it is not sent", async () => {
+  let ws; const WebSocket = socketClass((x) => { ws = x; x.open(); });
+  const io = fakeIo({ WebSocket, checkMs: 40 }), pack = io.toMediator; io.toMediator = async (...a) => { await new Promise((r) => setTimeout(r, 80)); return pack(...a); };
+  const e = await look(io, "socket", account(), "token", "matrix"); const sent = ws.sent.length; ws.emit("message", TSP_M1);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(e.outcome, "no-answer"); assert.equal(sent, 0); assert.equal(ws.sent.length, 0); assert.deepEqual(io.log.entries.map((x) => x.kind), ["look"]);
+});
+test("status: packing or reading that has no end is given up at the look's deadline", async () => {
+  for (const k of ["toMediator", "fromMediator"]) {
+    const io = fakeIo({ checkMs: 40, fetch: async (_u, init) => answer(200, ok({ Ephemeral: JSON.stringify(statusTo(JSON.parse(init.body), 0)) })) }); io[k] = () => new Promise(() => {});
+    const e = await look(io, "status", account(), "token", "matrix"); assert.equal(e.outcome, "no-answer"); assert.match(e.why, /no end within the deadline/);
+  }
+});
+test("the probe's own HTTP: once a look's connections are closed, no further request goes out", async () => {
+  let asked = 0; const s = await serve("127.0.0.1", (_q, r) => { asked++; r.end("{}"); });
+  const m = httpMeter({ checkMs: 500, now: () => performance.now() }); m.close();
+  try { await assert.rejects(m.fetch(`http://127.0.0.1:${s.address().port}/`), /closed/); assert.equal(asked, 0); } finally { s.closeAllConnections(); s.close(); }
+});
+
 // ── the control on the socket ────────────────────────────────────────────────────────────────────────────────────
 const control = async (script, live) => { const io = fakeIo({ WebSocket: socketClass(script), checkMs: 60 }); await socketControl(io, account(), live, 30); return [io.log.entries, conclude(io.log.entries, { kind: "control", group: "g/0", live, waitMs: 30 })]; };
 test("control: a socket that does not open or closes during the wait shows nothing; open and silent for the whole wait does", async () => {
@@ -239,6 +309,12 @@ test("control: a socket that does not open or closes during the wait shows nothi
   assert.equal(d.verdict, "not run"); assert.ok(!f.some((x) => x.kind === "sent"));
   const [e, c] = await control((ws) => ws.open(), false);
   assert.equal(c.verdict, "pass"); assert.match(c.says, /no status threaded to it within 30 ms/); assert.ok(e.find((x) => x.kind === "waited").ms >= 30);
+});
+test("control: a write that throws, or whose callback comes after the end, is written as no request; the socket is closed", async () => {
+  let ws; const [f, a] = await control((x) => { ws = x; x.send = () => { throw new Error("EPIPE"); }; x.open(); }, false);
+  assert.equal(a.verdict, "not run"); assert.match(f.at(-1).why, /EPIPE/); assert.equal(ws.readyState, 3);
+  const [g] = await control((x) => { x.send = (_m, cb) => setTimeout(cb, 90); x.open(); }, false);
+  await new Promise((r) => setTimeout(r, 60)); assert.deepEqual(g.map((x) => x.kind), ["socket"]);
 });
 test("control with live delivery: without a status to the change it is not run; a threaded status to the request answers it", async () => {
   const [, a] = await control((ws) => ws.open(), true);

@@ -65,7 +65,7 @@ async function run (S, o = {}) {
     await readInboxes(io, accounts, "before");
     if (S.ACK === null || S.ACK === "child") {
       const c = new EventEmitter(); let dead = false; c.stdout = new EventEmitter();
-      c.kill = (sig) => { dead = true; setImmediate(() => c.emit("exit", null, sig)); };
+      c.kill = (sig) => { dead = true; setImmediate(() => { c.emit("exit", null, sig); c.emit("close"); }); };
       const cio = make({ add: (kind, f) => { if (!dead && (kind === "frame" || kind === "ack")) c.stdout.emit("data", `${JSON.stringify({ kind, acct: f.acct, id: f.id })}\n`); return f; } }, S.ACK === "child");
       c.stdin = { end: async () => { while (!dead) { for (const a of accounts) await look(cio, "socket", a, "token", "abort"); await new Promise((r) => setTimeout(r, 2)); } } };
       await watchChild(io, c, g, "abort", accounts, "");

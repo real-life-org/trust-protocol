@@ -529,7 +529,9 @@ complete answer that differs is `mismatch`; a missing, malformed or
 unthreaded answer, or one cut by the deadline, is `no-answer`, with each
 missing part named (`socket`, `status`, `frames`); something addressed to
 another account is `foreign`. One deadline (`CHECK_MS`, 10 s) covers a look
-from its start, the sign-in included; a socket still open then is cut.
+from its start, the sign-in and an acknowledgement included; the socket is
+closed however the look ends, and cut where the deadline has passed. What
+comes later enters neither the look nor the log.
 
 A presence check passes only where, after the step it names, every
 account's whole inbox was fetched again and holds every stored id under its
@@ -544,7 +546,9 @@ the control are reported apart.
 `ACK=child`, `ACK=fetch` or `ACK=socket` is the counter-run: that one look
 acknowledges what it found, and the presence check after it must fail. It is
 shown only where acknowledgements of stored messages were sent and these
-messages are gone; without one it is `not run`. It never exits 0: 1 where
+messages are gone; without one it is `not run`. An acknowledgement that
+fails or outlasts the deadline has no entry of its own; what the look had
+seen by then stays as it is. It never exits 0: 1 where
 the loss was shown, 3 where not. Settings that would leave a check empty, or
 that show nothing together, are refused at the start, as is a mediator DID
 other than a `did:peer:2`, before it is resolved.
@@ -570,7 +574,7 @@ above 30 % of a core, nor did it during the run, sampled every 5 s (`ps`
 averages over a process's lifetime, so a short burst would not show). At that
 commit a look had a deadline for each of its requests instead of one for all
 of it; no completed look came near either (the slowest in the latest run
-below took 0.7 s), so the figures of completed looks stand. With 8 or 32 looks at a time a look also waits for the
+below took 0.9 s), so the figures of completed looks stand. With 8 or 32 looks at a time a look also waits for the
 probe's single JavaScript thread, so there the time of the pass is the
 figure to read.
 
@@ -650,21 +654,22 @@ mediator sends such a `status` after it dropped a live notification
 not count it as the answer to the change; a client that waits for the
 threaded one alone can wait in vain.
 
-A third run, with the probe as it is now (verdicts drawn from the log, one
-deadline per look), ran beside heavier work (load average 9 to 19). Its passes
-took up to 78 % longer than the quiet run's and its times are not used
-either. The bytes per look are the same; only where a `status` without a
-`thid` came as well is the average higher (at 32 sockets at a time). Setup:
-208 of 208 deposits stored. All six presence checks passed; the kills went
-out 200 and 201 ms after the first stored test message. No look was
-`mismatch` or `foreign`. `socket` at 32 at a time: 291 and 297 of 300, the 12
-others without the threaded `status` alone; every other setting 300 of 300 in
-30 s. The 101st deposit was refused as before. The socket looks at 99 and 100
-waiting messages were again `no-answer` for want of the threaded `status`; at
-101 deposits the socket showed the 100 stored. The three counter-runs
-(`ACK=child`, `fetch`, `socket`) each sent an acknowledgement for all 8
-stored messages; all 8 were gone and the presence check failed (0 of 8),
-exit 1.
+Two more runs, with verdicts drawn from the log and one deadline per look,
+ran beside heavier work: at `5211d35c` (load average 9 to 19), and with the
+probe as it is now (7 to 11). Their passes took up to 78 % and 127 % longer
+than the quiet run's and their times are not used either. The bytes per look
+are the same; only where a `status` without a `thid` came as well is the
+average higher (at 32 sockets at a time). In both, all 208 deposits were
+stored, all six presence checks passed, the kills went out 200 and 201 ms
+after the first stored test message, no look was `mismatch` or `foreign`, and
+the 101st deposit was refused as before. `socket` at 32 at a time: 291 and 297
+of 300, then 300 and 299; the others lacked the threaded `status` alone.
+Every other setting: 300 of 300 in 30 s. The socket looks at 99 and 100
+waiting messages were `no-answer` for want of the threaded `status` in the
+first of the two runs and showed all of them in the second. In both, the
+three counter-runs (`ACK=child`, `fetch`, `socket`) each sent an
+acknowledgement for all 8 stored messages; all 8 were gone and the presence
+check failed (0 of 8), exit 1.
 
 Not measured: radio and TLS costs, a phone, a mediator on another machine,
 mailboxes with more than two messages per account outside the boundary
