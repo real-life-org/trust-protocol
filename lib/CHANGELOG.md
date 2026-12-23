@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.52.0
 
 - **Recognition is on** (trust-protocol#271, step 4c). A holder keeps the recognition register from its first
   state: two encounters of the same two people become one contact on both sides by the continuity mapping 0.2,
@@ -20,16 +20,24 @@
     (`RLTP-TRU-6240`, as 0.51.0 does to 0.51.0); the sender keeps trying for the retry horizon (seven days),
     the message arrives if the receiver upgrades in that time, and is `failed` (`expired-by-adapter-policy`)
     at the sender otherwise.
-  - **Breaking:** the phase `off` is gone from `Recognition` and from codec 16 (unreleased; a codec-16 state
-    that names it is refused). `./testing` no longer exports `RECOGNITION_BEGIN` and `RECOGNITION_PEND`: a
-    fresh holder keeps the register, and a stock of the earlier rule starts in `resume`. `stateBuilder` builds
-    a state `active` with its register where that can be said without keys (every relationship one tuple, no
-    candidates, no kept probe) and `pending` otherwise.
+  - **Breaking:** `./testing` no longer exports `RECOGNITION_BEGIN`, and the testing command
+    `recognition.begin` is gone: a fresh holder keeps the register, and a stock of 0.51.0 starts in `resume`.
+    `stateBuilder` builds a state `active` with its register where that can be said without keys (every
+    relationship one tuple, no candidates, no kept probe) and `pending` otherwise. The error
+    `recognition-held` is gone from `ActError` (`trust.depart`, below).
   - The code of the chaining of Trust §6a.4 is removed from `trust/continuity.ts`: the record side's choice, the
     match report, the alignment, the candidate substitution and the chain append. `./internal` no longer exports
     `chainTuple` and `substitutePrior`; two relationships become one by `unite` (`trust/unite.ts`), called by the
     register's projection. `continuity-mapping/0.1` stays a type no holder takes; the wire functions of the root
     module (`continuity.ts`) are unchanged.
+- The start of the register reads every kept probe against every tuple the holder holds (`keptNames` in
+  `continuity-mapping.ts`). It derived the probe key once per pair of them; the key is that of the arrival tuple
+  alone, so it is now derived and imported once per probe, and the MACs of one probe are computed together.
+  The names are the same. New beside `macU` in the `visibility` exports: `macKey` (its key, imported once) and
+  `macUBy` (the MAC under such a key). Measured in Node with keys from the seed (`test/measure-recognition-start.mjs`, new;
+  a stock of contacts met once each), the first `resume` of a stock whose start is pending takes 57 ms at 30
+  contacts, 364 ms at 100 and 1.5 s at 300 (before: 233 ms, 1.8 s, 13.3 s); the same resume of a stock that
+  keeps the register takes 27, 103 and 315 ms. The number of MACs still grows with the square of the tuples.
 - Cutting a row text into fragments or chunks (`cutByBytes` in `rows-format.ts`, internal) no longer counts the
   bytes of a text that cannot reach the limit: a text of at most a third of the limit in UTF-16 units is one
   piece. Every text is cut as before. Joining a stock of rows re-cuts every row text to check its fragments;
@@ -72,7 +80,7 @@
   entry that names a line (`TransportEntry.via`) is filed only by the adapter of that line; for any other adapter,
   and for one given no line, it stays with the holder, neither filed nor handed over. Entries that name no line
   are taken as before.
-- Codec 16 (unreleased, changed in place): `StoredAck.due` replaces `answerDue`. The duplicates' answers that are
+- Codec 16: `StoredAck.due` replaces `answerDue`. The duplicates' answers that are
   due are a list, each entry under its number (`n`, ascending, at most `answers`) and, where the duplicate's arrival
   named one, for its own line (`via`); never empty, at most four, no two entries for the same line. `StoredAck.via` (new, of the
   form `Via { domain, nonce }`) names the line the document arrived on. `MIGRATIONS[15]` turns
@@ -103,10 +111,10 @@
   `StartBlocked` for what leaves a start pending, `issuedFor` throws `KeyMissing` where a key of a pair is not
   there; a port that fails reaches the step as the engine's `InfraError`, and an operation of WebCrypto that
   fails as an `OperationError` leaves the start pending in the same way; anything else is a fault and fails
-  the resume. No holder of an app is pending yet (`recognition.pend` is a testing command).
+  the resume. A stock of 0.51.0 is pending when it is opened.
 - `HolderModule.withholds`: a document of the outbox a module withholds on a state. The transport view does not
   offer it and no permission to hand it over holds, also one given before, whatever engine reads the state.
-  The continuity module withholds a mapping 0.1 once the earlier rule has ended.
+  The continuity module withholds every mapping 0.1.
 - `HolderModule.opening`: what a module settles before a resume, by name. The engine runs each step, in the
   order registered, as a commit of its own (an act under that name, not human, no input) before every resume;
   its events come first in the resume's result and the earliest time it names is the result's where the resume
@@ -115,8 +123,7 @@
   step under the name of a command or a gated act, whichever is registered first, or a human one, is refused
   at registration.
 - The rules of the commit let a duty of the earlier rule's mapping leave, and a document of it under way end,
-  in the commit that ends that rule (as before) and in the two opening steps on a state whose start is pending,
-  and by no other act.
+  in the two opening steps on a state whose start is pending, and by no other act.
 - `pendingTransport` finds the effect of each acknowledgement's digest through a lookup built once per call,
   not by a scan of all effects per acknowledgement (acknowledgements times effects): at 3000 unsent
   acknowledgements about 50 ms a call instead of about 1.7 s. The entries, their order and the types are
@@ -150,7 +157,7 @@
   The message is booked at the tuple it arrived on; the bounds (rate, inbox), the block and the one effect per
   `mid` are the relationship's: the same message on another tuple of the relationship is taken with no second
   effect, another body under its `mid` is refused there too. A type that was refused on a tuple that
-  does not lead is refused there as before. For a holder with and without the recognition register. A message
+  does not lead is refused there as before. A message
   that is not taken on such a tuple (a full inbox, the rate, another body under a known `mid`), whose MAC holds
   and whose `sentAt` is inside the window a message is taken in, is a sign of life for the register, as the
   refused message was before. The event `message.received` names the contact
@@ -178,25 +185,19 @@
   (`codec-type-uri`, from `encodeState` and from the engine's commit path, at the path `decodeState` names). Until
   now such a state was committed and refused on every later read, so the holder could no longer open its own
   store. The act that would produce it is rejected, nothing is stored, and the holder goes on.
-- The field `recognition` of the holder's state at codec 16 (unreleased) is required and carries its phase
-  (trust-protocol#271, step 4c): `{ phase: 'off' }`, the holder runs the earlier rule (what an absent field meant);
-  `{ phase: 'pending' }`, the start of the register is pending; `{ phase: 'active', register, anchors }`, the holder
-  keeps the register (what a present field meant). A holder of an app is `off` or, by the testing command
-  `recognition.begin`, `active`: for it nothing behaves differently.
-  `MIGRATIONS[15]` writes `off` for a codec-15 state without the register and `active`, with the same register and
-  anchors, for one with it; a fresh state is `off`. `phaseOf` (`trust/recognition-holder.ts`) reads the phase;
+- The field `recognition` of the holder's state at codec 16 is required and carries its phase
+  (trust-protocol#271, step 4c): `{ phase: 'pending' }`, the start of the register is pending;
+  `{ phase: 'active', register, anchors }`, the holder keeps the register. `MIGRATIONS[15]` writes `pending` for a
+  codec-15 state without the register and `active`, with the same register and anchors, for one with it; a fresh
+  state is `active` with the empty register. `phaseOf` (`trust/recognition-holder.ts`) reads the phase;
   `recognitionOf` reads the register where the phase is `active`. The rules of the commit add that the phase never
-  goes back (off, pending, active).
-- The phase `pending` (testing command `recognition.pend`, `applyPending` in `trust/recognition-begin.ts`): the
-  earlier rule has ended and the start is pending. Entering it is the part of the start that needs no key: the
-  duties of a mapping 0.1 leave and the documents of one that are under way end (`failed(task-expired)`, as at the
-  start). While it lasts the holder loses nothing the start reads: no address key of a held tuple and no kept
-  probe is let go by a tick; a probe that completes is kept and acknowledged and nothing follows from it; a
-  tuple is opened without prior candidates and its probe names the candidates of the openings; no mapping is
-  taken, 0.1 or 0.2, fresh or known (an unknown type; an acknowledgement earned before is still handed over), and
-  none is issued. Messages, encounters, a relationship that departs and transport are as they were. The start
-  (`recognition.begin`) then runs on the state as it stands. The rules of the commit hold the entry: no
-  relationship or contact is written by it, no duty of a mapping 0.1 and no document of one stays.
+  goes back.
+- The phase `pending`: the earlier rule has ended and the start is pending. While it lasts the holder loses
+  nothing the start reads: no address key of a held tuple and no kept probe is let go by a tick; a probe that
+  completes is kept and acknowledged and nothing follows from it; a tuple is opened without prior candidates and
+  its probe names the candidates of the openings; no mapping is taken, 0.1 or 0.2, fresh or known (an unknown
+  type; an acknowledgement earned before is still handed over), and none is issued. Messages, encounters, a
+  relationship that departs and transport are as they were. The start then runs on the state as it stands.
 - A holder that keeps the recognition register lets a relationship depart (trust-protocol#271; R15). `trust.depart`
   is no longer refused there, and the error `recognition-held` is gone from `ActError`. In the commit of the
   departure the relationships the act selects leave with their tuples (a contact, an alias, or one relationship
@@ -208,45 +209,40 @@
   bind this to the act: only `trust.depart` takes a tuple from the register, the register after it is the one
   before without the tuples of the relationships that left, and the act ends only the documents of the pairs
   that went.
-- Fixed: a holder of the earlier rule that had let a contact go could not begin to keep the recognition register
-  where a tuple it still holds was opened with the departed one as a candidate: the start wrote that name into
-  the register and the codec refused the state. The register now holds, of what a tuple was opened with, the
-  candidates that are still held; the list at the tuple is history and stays as written. A probe sent once more
-  names only candidates that are held, and a head whose only candidate left sends none.
+- A stock whose holder had let a contact go starts as any other: the register holds, of what a tuple was opened
+  with, the candidates that are still held; the list at the tuple is history and stays as written. A probe sent
+  once more names only candidates that are held, and a head whose only candidate left sends none.
 - The rule of a departure for the recognition register (trust-protocol#271; R15 of the model, port-experimente
   `src/lab/wiedererkennung`): `withoutTuples` and `restWithout` (`trust/recognition.ts`), `departed`
   (`trust/pair-register.ts`) and `withDeparted` (`trust/recognition-wire.ts`). The tuples of whole relationships
   leave the register with everything that names one of them; what stays is exactly what it was, because a
   departure is no event of the register (no clock, no key, no reading). `departed` names the documents the pairs
-  that go had handed over. Nothing calls it yet: a holder that keeps the register still refuses `trust.depart`.
+  that go had handed over.
   The eight traces of the model with a departure are read by the rule and by the register
   (`test/fixtures/recognition`). A union of the facts of two holders carries no departure (`unionFacts`).
 - Internal: the engine's persistence seam admits states itself (validates a read or a next state and makes the
   engine's frozen snapshot), and a write's proof is a variant per format; nothing behaves differently
   (`test/engine-admit.test.mjs`).
 - Internal: the recognition register is tested against the published library (trust-protocol#271, step 4b-3c
-  c-3; `test/recognition-versions.test.mjs`, the dev dependency `rltp-0-51`: 0.51.0 as npm serves it). The nine
-  scenarios of the earlier rule end the same whether 0.51.0 or this library without the register runs either
-  side, and 0.51.0 against itself rests after a day as written (`test/recognition-legacy.test.mjs`). A holder
+  c-3; `test/recognition-versions.test.mjs`, the dev dependency `rltp-0-51`: 0.51.0 as npm serves it). 0.51.0
+  against itself rests after a day as written (`test/recognition-legacy.test.mjs`). A holder
   written by 0.51.0 is opened by this library over its store and begins while the other side stays on 0.51.0,
   for hours and days, with messages exchanged across the two rules; then the other follows, in both orders. A
   holder that keeps the register meets one of 0.51.0, either way round; a message under way and an open request
   cross the upgrade. The scenarios take a library per person (`test/fixtures/gen-recognition-legacy.mjs`).
-- A holder of the earlier rule can begin to keep the recognition register on the state it has
-  (trust-protocol#271, step 4b-3c c-2b; `trust/recognition-begin.ts`). The testing command `recognition.begin`
-  no longer needs a fresh state: on any other it carries the state over and upgrades it in one commit. The
+- The start of the register on a state that has none (trust-protocol#271, step 4b-3c c-2b;
+  `trust/recognition-begin.ts`) carries the state over in one commit. The
   register starts with the tuples as the relationships hold them, the own pair anchor of each, the names its
   kept probes list, and the `continuity-mapping/0.2` over every chained pair and every hit of a kept probe,
-  issued. The machine of the earlier rule ends in that commit: its mapping duties leave, and every
-  `continuity-mapping/0.1` of the holder still under way is failed by the engine (`failed(task-expired)`,
-  envelope and history kept, a `delivery.status` event). The probe goes out once more on every head opened with
+  issued. Every `continuity-mapping/0.1` of the holder still under way is failed by the engine
+  (`failed(task-expired)`, envelope and history kept, a `delivery.status` event) and its mapping duties leave, in
+  the opening step before the start. The probe goes out once more on every head opened with
   a candidate that keeps no probe of its counterpart, eight heads an hour. No relationship, contact or head moves
   by the start; two relationships with one person become one when a mapping is verified, without a new meeting.
   The start also takes a state without tuples that still holds what the earlier rule left after a departure.
-  Nothing an app runs calls the start yet.
 - `Applied.close`: a transition names documents of the holder that end with it, and the engine fails them in
-  the commit. Which transition may end what is a rule of the commit: an act ends only a mapping 0.1, and only
-  where the register begins.
+  the commit. Which transition may end what is a rule of the commit: an opening step ends only a mapping 0.1,
+  and `trust.depart` only the mappings 0.2 of the pairs that went.
 - `ContinuityDuty.from` (codec 16, optional): a probe duty whose probe goes out once more names the first
   sequence that fulfils it. The acknowledgement of a probe sent before is recorded and completes nothing; the
   duty stands on a tuple that completed a probe before, and the tuple's probe state is not reset. **Codec 16** is
@@ -261,9 +257,8 @@
   was: the acknowledgement and the failure of a probe, the projection of the relationships and the register's own
   duty neither read, rewrite nor remove one that stands under their id. The start leaves such a duty in the place
   of a mapping duty as it is; where one stands under an id the start needs (the probe duty of a head that is to
-  probe once more, the duty that hands the mappings over) the start fails and commits nothing, so the earlier
-  rule is not ended where what replaces it could not run. The rules of the commit refuse a start that rewrites
-  a duty the codec does not know.
+  probe once more, the duty that hands the mappings over) the start is not made and stays pending. The rules of
+  the commit refuse a start that rewrites a duty the codec does not know.
 - The time an act names to come back (`nextDueAt`) counts the retention of the documents it closed.
 - A holder that keeps the recognition register no longer runs what the earlier rule left behind
   (trust-protocol#271, step 4b-3c c-2a). A `continuity-mapping/0.1` it completed before and that is delivered
@@ -283,7 +278,7 @@
   closes (`probeIn.lowerBound`) so that no further chunk of it counts. `HolderModule.alive` takes the sign of life
   in the transaction of the refusal, and the refused result names the time to come back (`nextDueAt`). It may
   write the recognition register, the duties and the relationships and nothing else; where no module heeds a sign
-  of life on the state (`heedsAlive`: a holder without the register), the refused document is not proven at all.
+  of life on the state (`heedsAlive`: a holder whose start is pending), the refused document is not proven at all.
 - The freshness of a sign of life no longer reads a document's `issuedAt`, which the MAC of a body does not cover:
   a message taken counts by its `sentAt`, an acknowledgement by its `issuedAt` (its proof covers the document), and
   every other type counts where its handler took something new (`accepted` is told so: a handler may take the same
@@ -330,7 +325,7 @@
   acknowledgements cost nothing in the size of the stock.
 
 - A holder whose recognition register carries a chain of the earlier rule follows it (trust-protocol#271, step
-  4b-3c c-1a; no act brings a chain into a register yet, the step that takes old stock over does). The verified
+  4b-3c c-1a; the start brings such a chain into the register). The verified
   acknowledgement of the own mapping makes the relationships follow the register in its commit, as a mapping
   verified does: over a chained pair the two tuples become ends, and the one of the higher rank leads, with what a
   head that moves owes. Fixed: where the projection opened a duty (the probe of a tuple that comes to lead and never
@@ -346,11 +341,10 @@
 - A tuple no longer carries the list of its candidates (trust-protocol#271). The candidates of a tuple are the tuples
   that led the holder's relationships when it was opened; kept as a list in every tuple, and again in the
   recognition register, the stored state grew with the square of the number of contacts. They now follow from the
-  holder's openings (codec 15, below), read with `candidatesOf(state, tuple)`. A holder that keeps the recognition
-  register also writes no `priorCandidates` into a tuple it opens (that is the list of the earlier rule's flow,
-  which does not run on it), and its probe names the candidates by the openings: its state grows with the number of
-  contacts. A holder without the register still writes `priorCandidates` in full, so its state keeps growing with
-  the square until the register is the rule for every holder. A tuple opened before codec 15 keeps its list, and the
+  holder's openings (codec 15, below), read with `candidatesOf(state, tuple)`. A holder writes no
+  `priorCandidates` into a tuple it opens (that is the list of the earlier rule's flow, which does not run), and
+  its probe names the candidates by the openings: its state grows with the number of
+  contacts. A tuple opened before codec 15 keeps its list, and the
   list holds wherever one is there. New rules: the openings say who leads, an entry never leaves and its past never
   changes, and a tuple new in a commit has as candidates the tuples that led before it.
 
@@ -426,7 +420,7 @@
   it has. A kept probe let go after 90 days takes the register's names of it with it, in the same commit. The pair
   register has the event `read` for this: the names the holder gives for a tuple replace what the register held for it
   (also where it held none: a probe kept by 0.50.0 or 0.51.0, which named none), then it reads; no term begins anew
-  and no lapsed pair comes back. A holder without the register does what it did.
+  and no lapsed pair comes back.
 
 - A holder that keeps the recognition register takes `continuity-mapping/0.2` (`trust/recognition-wire.ts`;
   trust-protocol#271, step 4b-3a-3a). The mapping is checked by `checkMapping` against what the register holds; every
@@ -436,8 +430,8 @@
   proven pairs (the order of record anchors). The mapping may arrive on a tuple that does not lead. The answer is
   issued and kept. Such a holder keeps the address key of every tuple
   its register counts as there, and of the requests of one relationship only the newest can be confirmed
-  (`standingRequest`), on the tuple of its record, leading or not. A holder without the register answers
-  `unknown-type` as before.
+  (`standingRequest`), on the tuple of its record, leading or not. A holder whose start is pending answers
+  `unknown-type`.
 - **Codec 14:** the profile `x-own-log` has a version 0.2 beside 0.1, and the stock holds records of both. A record
   of 0.2 says the same two things as one of 0.1 in another encoding: other member names (`type`, `community`, `prev`,
   `by`, `claims`, `proof`), other kind names (`admit`, `sent`), the lifetime as `expiresAtMs`, and signed bytes that

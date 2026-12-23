@@ -24,7 +24,7 @@
 // edge by `prior` (6840).
 import { jcs, makeValidator, calOK } from './core.js';
 import { SCHEMAS } from './schemas.js';
-import { macU } from './anchor.js';
+import { macU, macKey, macUBy } from './anchor.js';
 import { probeKeyOf, blindPrior, continuityMacKeys } from './continuity.js';
 const VAL = makeValidator(SCHEMAS);
 const SCHEMA = 'visibility-continuity-mapping-2.schema.json';
@@ -92,6 +92,9 @@ export async function hitEntry(sharedArrival, arrival, matchedCounterpart, blind
  * The held tuples a kept probe names: those whose counterpart anchor the
  * probe on the arrival tuple blinds. The same test as `hitEntry`, for every
  * tuple at once: a tuple is named exactly where `hitEntry` gives its entry.
+ * The probe key is that of the arrival tuple alone, so it is derived and
+ * imported once, and each held tuple costs one MAC; a holder that starts
+ * its register reads every kept probe against every tuple it holds.
  * `held`: the other tuples the holder holds, each by its local identity and
  * the counterpart's anchor of it. Never throws; without a usable secret it
  * names nothing.
@@ -107,10 +110,12 @@ export async function keptNames(sharedArrival, arrival, held, blinded, subtle) {
             list.push({ id, counterpart });
     }
     const probe = [...(snapshot(blinded) ?? [])], shared = copySecret(sharedArrival), at = { own: arrival.own, counterpart: arrival.counterpart };
-    const out = [];
-    for (const h of list)
-        if ((await hitEntry(shared, at, h.counterpart, probe, subtle)) !== null)
-            out.push(h.id);
+    const kept = new Set(probe.filter((x) => typeof x === 'string'));
+    if (!secretOk(shared) || typeof at.own !== 'string' || typeof at.counterpart !== 'string' || kept.size === 0 || list.length === 0)
+        return [];
+    const k = await macKey(await probeKeyOf(shared, at.counterpart, at.own, subtle), subtle);
+    const entries = await Promise.all(list.map((h) => macUBy(k, h.counterpart, subtle)));
+    const out = list.filter((_, i) => kept.has(entries[i])).map((h) => h.id);
     return [...new Set(out)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 /** Every refusal of steps 1 to 6 is this one value (6945). */
