@@ -9,16 +9,20 @@
 // The seam, as it is used here:
 //   - admit (before, next): `diff(before, next)` (rows-diff.ts) gives the changes and the next snapshot in one walk;
 //     then the snapshot is admitted as today's formats admit a next state: the current codec's whole-state
-//     validator and the refusal of earlier Type URIs (codec.ts `admitCanonical`), on the snapshot itself, so no
-//     whole-state text is formed. Where the cut refuses `next`, `encodeKeeping(next)` runs to throw today's refusal
-//     (the codec's error and path); only where the codec would accept what the cut refuses is the CutError thrown.
+//     validator and the refusal of earlier Type URIs, on the snapshot itself, so no whole-state text is formed; in
+//     the memoising form (codec.ts `admitFrozenCanonical`): what the snapshot shares with `before` passed an
+//     earlier admission and is not validated again, the verdict is `admitCanonical`'s. Where the cut refuses
+//     `next`, `encodeKeeping(next)` runs to throw today's refusal (the codec's error and path); only where the
+//     codec would accept what the cut refuses is the CutError thrown.
 //     The candidate's `snapshot()` is the diff's state, so the engine's next `before` is the very tree the next
 //     diff starts from. An earlier Type URI is refused here, before the write, as `oneValue` refuses it.
 //   - prepareWrite: one `write` with the rows put, the stale and deleted rows and the settled attempt rows deleted,
 //     the attempt row added and the new head, under the head's token; a request over the port's limits is
 //     `store-capacity` before the store is asked anything (rows-logical.ts `logicalWrite`).
-//   - read / open: a cold load pages through every row, joins them and admits the result (the whole-state
-//     validator, as a load of the one value does); a read under the token this opening holds reads the head only.
+//   - read / open: a cold load pages through every row, joins them, freezes the result and admits it (the
+//     whole-state validator, as a load of the one value does, in the memoising form, so that the first commit
+//     after the opening validates only what it changed); a read under the token this opening holds reads the
+//     head only.
 //     The opening hands the state it admitted, under the token of its load, to the engine's cache, so the first
 //     read is a hit; after its own create it hands over nothing, and the first read loads.
 //     A stock of another codec is refused at `open` and at every read by the one rule of rows-logical.ts
@@ -26,7 +30,7 @@
 //   - settle, the attempts and their ownership: rows-attempts.ts, shared with the rows test format.
 //
 // Errors as in engine-rows.ts, under the label `logical`.
-import { CODEC, admitCanonical, encodeKeeping } from './codec.js';
+import { CODEC, admitFrozenCanonical, encodeKeeping } from './codec.js';
 import { emptyState } from './state.js';
 import { freezeDeep } from './util-freeze.js';
 import { InfraError } from './results.js';
@@ -59,11 +63,17 @@ export function admitLogical(before, next) {
             encodeKeeping(next);
         throw e;
     }
-    admitCanonical(d.state);
+    // the diff's state is deep frozen and shares every unchanged subtree with `before`, which an earlier admission
+    // (this one, or the cold load's) admitted: only what the act changed is validated again (codec.ts
+    // `admitFrozenCanonical`, the same verdict as `admitCanonical`)
+    admitFrozenCanonical(d.state);
     return new LogicalCandidate(before, d);
 }
-/** The admission of a joined state of the current codec (a cold load): the codec's checks, then frozen. */
-const admitJoined = (state) => freezeDeep(admitCanonical(state));
+/** The admission of a joined state of the current codec (a cold load): frozen, then the codec's checks in their
+ *  memoising form, so that the first commit after the opening validates only what it changed. Freezing first is
+ *  safe: the joined tree is this library's own (rows-logical.ts `join`), referenced by nothing else; a refused
+ *  load throws and the frozen tree is dropped, the engine as it was. */
+const admitJoined = (state) => admitFrozenCanonical(freezeDeep(state));
 /** The capacity refusals of a write, as the engine's error. */
 function capacityError(p) {
     return new InfraError('store-capacity', p.reason === 'capacity'
