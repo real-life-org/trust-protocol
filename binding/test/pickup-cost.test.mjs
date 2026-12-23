@@ -1,18 +1,17 @@
-// The judge of live-pickup-cost-probe.mjs (pickup-cost.mjs), without a mediator. Every result has three ways out:
-// each block passes real values, and a missing or malformed piece of evidence must end undetermined (no-answer,
-// open), never in a yes or a no. test/pickup-cost-io.test.mjs runs the same through the functions on the wire.
+// How live-pickup-cost-probe.mjs reads single answers and sums up (pickup-cost.mjs), without a mediator. Every result
+// has three ways out: each block passes real values, and a missing or malformed piece of evidence must end
+// undetermined (no-answer), never in a yes or a no. The verdicts of a run are tested in pickup-cost-log.test.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  readDeposit, firstUnconfirmed, depositSummary, setupEstablished, countOf, readFetch, judgeFetch, judgeSocket, judgeStatus, socketComplete, judgePresence, judgeAbort, judgeAbortStep,
-  tallyCarried, judgeControl, summarize, shuffled, percentile,
+  readDeposit, countOf, readFetch, judgeFetch, judgeSocket, judgeStatus, socketComplete,
+  tallyCarried, summarize, shuffled, percentile,
 } from "../pickup-cost.mjs";
 
 const A = "did:key:zA", B = "did:key:zB";
 const hA = "aaaa", hB = "bbbb";                       // the accounts' addresses as the mediator names them
 const item = (id, to, digestOk = true) => ({ id, to, digestOk });
 const page = (...items) => ({ ok: true, limit: 100, items });
-const all = (...items) => ({ ok: true, items });    // every page of an inbox: no limit
 const st = (count, did = A) => ({ recipient_did: did, message_count: count });
 const sock = (frames, status) => ({ opened: true, frames, status, unthreaded: 0 });
 const INVALID_COUNTS = [null, false, true, "", "2", [], [2], -1, 1.5, Number.NaN, Infinity, 2 ** 53, undefined];
@@ -39,30 +38,7 @@ test("socket: real 0 without frames is empty, 2 with both frames is mail; every 
   assert.equal(judgeSocket(A, new Set(), sock([], null)).outcome, "no-answer");
 });
 
-// ── 2. the abort: observed, seen not to happen, or undetermined ────────────────────────────────────────────────
-const shown = { firstFrameAt: 300, killSentAt: 500, gaveUpAt: null, exit: { code: null, signal: "SIGKILL", at: 502 } };
-test("abort: first frame, kill after the set time, end by SIGKILL is an observed abort", () => {
-  assert.equal(judgeAbort(shown, 200).state, "observed");
-});
-test("abort: a child seen to end on its own is not-aborted; a missing frame, kill or end is undetermined", () => {
-  assert.equal(judgeAbort({ firstFrameAt: null, killSentAt: null, gaveUpAt: null, exit: { code: 1, signal: null, at: 40 } }, 200).state, "not-aborted");
-  assert.equal(judgeAbort({ ...shown, exit: { code: 1, signal: null, at: 480 } }, 200).state, "not-aborted");
-  assert.equal(judgeAbort({ firstFrameAt: null, killSentAt: null, gaveUpAt: 20000, exit: { code: null, signal: "SIGKILL", at: 20001 } }, 200).state, "undetermined");
-  assert.equal(judgeAbort({ ...shown, killSentAt: null, gaveUpAt: 900 }, 200).state, "undetermined");
-  assert.match(judgeAbort({ firstFrameAt: null, killSentAt: 300, gaveUpAt: null, exit: { code: null, signal: "SIGKILL", at: 301 } }, 200).why, /no stored test message reached the child/);   // a kill without a frame is no abort
-  assert.equal(judgeAbort({ ...shown, killSentAt: 350 }, 200).state, "undetermined");
-  assert.equal(judgeAbort({ ...shown, exit: undefined }, 200).state, "undetermined");
-  assert.equal(judgeAbort(undefined, 200).state, "undetermined");
-});
-test("abort step: passes only after an observed abort; open after not-aborted or undetermined; a shown loss fails", () => {
-  const pass = { verdict: "pass", missing: [] }, fail = { verdict: "fail", missing: [{ acct: 0, id: "a" }] };
-  assert.equal(judgeAbortStep(judgeAbort(shown, 200), pass).verdict, "pass");
-  assert.equal(judgeAbortStep(judgeAbort({ firstFrameAt: null, killSentAt: null, gaveUpAt: null, exit: { code: 1, signal: null, at: 40 } }, 200), pass).verdict, "open");
-  assert.equal(judgeAbortStep(judgeAbort({ firstFrameAt: null, gaveUpAt: 20000, exit: { signal: "SIGKILL", at: 20001 } }, 200), pass).verdict, "open");
-  assert.equal(judgeAbortStep(judgeAbort(undefined, 200), fail).verdict, "fail");
-});
-
-// ── 3. socket counting, redelivery, status per account ─────────────────────────────────────────────────────────
+// ── 2. socket counting, redelivery, status per account ─────────────────────────────────────────────────────────
 test("socket: two frames a, a for stored a and b are no mail; a, b are", () => {
   const ab = new Set(["a", "b"]);
   assert.equal(judgeSocket(A, ab, sock(["a", "a"], st(2))).outcome, "no-answer");
@@ -101,7 +77,7 @@ test("redelivery: per stored id and pass seen, not seen in a complete look, or u
   assert.equal(t.transmissions, 9); assert.equal(t.repeatsWithinALook, 5); assert.equal(t.unknownTransmissions, 1); assert.equal(t.bytes, 90);
 });
 
-// ── the deposit and the setup ───────────────────────────────────────────────────────────────────────────────────
+// ── the deposit ───────────────────────────────────────────────────────────────────────────────────
 const D = "did:key:zR", ID = "f".repeat(64);
 // bodies as recorded from the test mediator 0.66.0 on 23 December 2026 (ids shortened): the status is named again in `httpCode`
 const ok = (data, httpCode = 200) => JSON.stringify({ sessionId: "s", httpCode, errorCode: 0, errorCodeStr: "NA", message: "Success", data });
@@ -140,23 +116,6 @@ test("deposit: no answer or an unreadable one is undetermined, never refused", (
   undetermined(read(502, "<html>"), /unreadable/); undetermined(read(200, "null"), /unreadable/);
   undetermined(readDeposit(undefined, D, ID), /no answer read/);
 });
-test("boundary row: a refused deposit is first not stored; an undetermined one only first not confirmed", () => {
-  const s = { k: 1, state: "stored" };
-  assert.match(firstUnconfirmed([s, { k: 2, state: "refused", code: "e.p.x", httpStatus: 503 }]).text, /^first not stored: #2, refused e\.p\.x, HTTP 503/);
-  const u = firstUnconfirmed([s, { k: 2, state: "undetermined", why: "no answer read (x)" }]).text;
-  assert.match(u, /^first not confirmed: #2, undetermined: no answer read/); assert.doesNotMatch(u, /not stored/);
-  assert.equal(firstUnconfirmed([s]), null);
-});
-test("setup: established only where every deposit is shown stored; refused and undetermined stay apart", () => {
-  const acct = (...states) => ({ deposits: states.map((state) => ({ state, code: state === "refused" ? "e.p.x" : undefined, why: state === "undetermined" ? "timeout" : undefined })) });
-  assert.equal(setupEstablished(depositSummary([acct("stored", "stored")])).established, true);
-  const d = depositSummary([acct("stored", "refused", "undetermined")]);
-  assert.deepEqual([d.stored, d.refused, d.undetermined], [1, 1, 1]);
-  assert.equal(setupEstablished(d).established, false);
-  assert.equal(setupEstablished(depositSummary([acct("stored", "undetermined")])).established, false);   // a lost answer is no storage
-  assert.equal(setupEstablished(depositSummary([])).established, false);
-});
-
 // ── the fetch, read in one place ────────────────────────────────────────────────────────────────────────────────
 test("fetch: exactly the stored ids is mail, an empty list with nothing stored is empty, a failure is no answer", () => {
   assert.equal(judgeFetch(hA, new Set(["1", "2"]), page(item("1", hA), item("2", hA))).outcome, "mail");
@@ -175,51 +134,6 @@ test("fetch: another account's message, an id that is not the digest, or an id n
   assert.equal(judgeFetch(hA, new Set(["1"]), page(item("1", hA, false))).outcome, "foreign");
   assert.equal(judgeFetch(hA, new Set(["1"]), page(item("1", hA), item("1", hA))).outcome, "foreign");
   assert.equal(readFetch(hA, page(item("1", hA, "yes"))).state, "foreign");
-});
-
-// ── the presence step ───────────────────────────────────────────────────────────────────────────────────────────
-const stored = () => new Map([[0, new Set(["a1", "a2"])], [1, new Set(["b1"])], [2, new Set()]]);
-const after = (over = {}) => new Map([
-  [0, { owner: hA, answer: all(item("a1", hA), item("a2", hA)) }],
-  [1, { owner: hB, answer: all(item("b1", hB)) }],
-  [2, { owner: "cccc", answer: all() }],
-  ...Object.entries(over).map(([k, v]) => [Number(k), v]),
-]);
-test("presence: every stored id under its own account passes", () => {
-  const r = judgePresence(stored(), after());
-  assert.equal(r.verdict, "pass"); assert.equal(r.present, 3); assert.equal(r.total, 3);
-});
-test("presence: one id gone fails and names it (the step an acknowledgement breaks)", () => {
-  const r = judgePresence(stored(), after({ 0: { owner: hA, answer: all(item("a1", hA)) } }));
-  assert.equal(r.verdict, "fail"); assert.deepEqual(r.missing, [{ acct: 0, id: "a2" }]);
-});
-test("presence: a failed fetch, one without a list, or a missing one leaves it open, never passed", () => {
-  assert.equal(judgePresence(stored(), after({ 1: { owner: hB, answer: { ok: false, why: "timeout" } } })).verdict, "open");
-  assert.equal(judgePresence(stored(), after({ 1: { owner: hB, answer: { ok: true } } })).verdict, "open");
-  const m = after(); m.delete(2);
-  assert.equal(judgePresence(stored(), m).verdict, "open");
-});
-test("presence: the two accounts' fetches delivered crosswise fail (rule 23), although the same ids were found", () => {
-  const r = judgePresence(stored(), after({
-    0: { owner: hA, answer: all(item("b1", hB)) },
-    1: { owner: hB, answer: all(item("a1", hA), item("a2", hA)) },
-  }));
-  assert.equal(r.verdict, "fail"); assert.equal(r.foreign.length, 2);
-});
-
-// ── 4. a control on the socket ──────────────────────────────────────────────────────────────────────────────────
-const status = (thid, did = A, count = 1) => ({ type: "https://didcomm.org/messagepickup/3.0/status", thid, body: { recipient_did: did, message_count: count } });
-const ctl = (o) => ({ live: false, connected: true, error: null, closedEarly: false, sent: true, changeAnswered: false, replies: [], ...o });
-test("control: answered only by a status for this account threaded to the request", () => {
-  assert.equal(judgeControl(ctl({ replies: [status("q")] }), "q", A, 2000).state, "answered");
-  for (const replies of [[status("other")], [status("q", B)], [status("q", A, "1")], [null]]) assert.equal(judgeControl(ctl({ replies }), "q", A, 2000).state, "not answered");
-});
-test("control: not answered only after the request went out on a socket open for the whole wait; else undetermined", () => {
-  assert.equal(judgeControl(ctl({}), "q", A, 2000).state, "not answered");
-  assert.equal(judgeControl(ctl({ connected: false, error: "ECONNREFUSED" }), "q", A, 2000).state, "undetermined");
-  assert.equal(judgeControl(ctl({ closedEarly: true, error: "closed" }), "q", A, 2000).state, "undetermined");
-  assert.equal(judgeControl(ctl({ sent: false }), "q", A, 2000).state, "undetermined");
-  assert.equal(judgeControl(ctl({ live: true, changeAnswered: false, sent: false }), "q", A, 2000).state, "undetermined");
 });
 
 // ── the sums ──────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -496,46 +496,66 @@ at a time, the accounts in a new order every pass:
   threaded to the request, for this recipient, with `message_count`, which
   counts waiting TSP frames). It names a count, no ids.
 
-One judge (`pickup-cost.mjs`, tested in `test/pickup-cost.test.mjs`) decides
-every verdict, and a verdict rests on shown evidence only. Every result has
-three ways out: observed yes, observed no, or undetermined with every reason
-that applies; silence, a deadline, a failed connection or an unreadable
-answer is never a yes or a no. Every HTTP answer (sign-in, `/inbound`,
-`/fetch`) goes through one reader, which counts neither the status nor the
-body alone: a success is HTTP 200 with a body that names 200 and `errorCode`
-0, an error is a 4xx or 5xx the body names too, anything else is unclear. A
-deposit is `stored` only on a success that names exactly the recipient and
-the id the probe computed, and no error. It is `refused` only on a
-`DIDCommProblemReport` with an `e.p.` code on a 4xx, or with one of the
-three `e.p.limits.queue.*` codes on 503: the mediator answers its queue
-gates with 503, and checks them before it stores (`queue_limits.rs`,
-`store_envelope`, tag v0.66.0). Every other deposit is `undetermined`, a 503
-of the store included, since the message may be there; the run is
-established only where every deposit was shown stored, and has no verdict
-(exit 2) otherwise. A socket look that did not end complete names each
-missing part (`socket`, `status`, `frames`), and the passes count them
-apart. What runs on the wire is in `pickup-cost-io.mjs`, with the wire
-handed in; `test/pickup-cost-io.test.mjs` runs those functions over a
-simulated mediator, with answers lost, late, unreadable or unthreaded,
-sockets refused or closed, and a child process that ends on its own or never
-gets a frame. A look is `mail` or `empty` only where the mediator's complete
-answer matches exactly what was stored for that account: the different ids a
-fetch or a socket gave are the stored ones, a status's count is a
-non-negative integer as sent and equals the number stored. A complete answer
-that differs is `mismatch`; a missing, malformed or unthreaded answer, or
-one cut by the deadline, is `no-answer`; something addressed to another
-account is `foreign`. A presence step is `pass` only where every account's
-full fetch was read and holds every stored id under its own account; a fetch
-that could not be read makes it `open`, a missing id `fail` (also when two
-accounts' answers come crosswise). The steps: before the looks, after a
-child process that looks over the socket is killed, and after all passes.
-The step after the kill is `open` unless the first frame that is a stored
-test message, the SIGKILL sent 200 ms after it, and the child's end by that
-signal were all seen; a child that ended on its own is told apart from one
-that never got a stored frame. `ACK=1` makes every look acknowledge what it
-found; the presence step after the first look then fails. Bytes are what the
-probe's own TCP sockets wrote and read (HTTP and WebSocket framing, no
-TCP/IP headers, no TLS); the mediator's side is not measured.
+Every step on the wire writes to a log what was sent, received or seen, by
+account and with its time: sign-ins, deposits and their answers, looks,
+frames, acknowledgements, the kill, inboxes read again. Every conclusion is
+drawn from that log in one place (`conclude` in `pickup-cost-log.mjs`) and
+names the entries it stands on. It is `fail` where an entry shows the
+opposite, `not run` where an entry it needs is missing, `open` where one
+leaves it undetermined, and `pass` otherwise; the settings of a run are no
+evidence. `test/pickup-cost-log.test.mjs` takes a log on which everything
+passes, removes one kind of entry at a time, and no check that stood on it
+may still pass.
+
+Every HTTP answer (sign-in, `/inbound`, `/fetch`) goes through one reader,
+which counts neither the status nor the body alone: a success is HTTP 200
+with a body that names 200 and `errorCode` 0, an error is a 4xx or 5xx the
+body names too, anything else is unclear. A deposit is `stored` only on a
+success that names exactly the recipient and the id the probe computed, and
+no error. It is `refused` only on a `DIDCommProblemReport` with an `e.p.`
+code on a 4xx, or with one of the three `e.p.limits.queue.*` codes on 503:
+the mediator answers its queue gates with 503, and checks them before it
+stores (`queue_limits.rs`, `store_envelope`, tag v0.66.0). Every other
+deposit is `undetermined`, a 503 of the store included, since the message
+may be there: how many wait is then open. The setup is established only
+where every deposit was shown stored; the run has no verdict (exit 2)
+otherwise.
+
+A look is `mail` or `empty` only where the mediator's complete answer
+matches what was stored for that account: for a fetch or a socket the
+different ids are the stored ones, for a status, which names no ids, the
+count is a non-negative integer as sent and equals the number stored. A
+complete answer that differs is `mismatch`; a missing, malformed or
+unthreaded answer, or one cut by the deadline, is `no-answer`, with each
+missing part named (`socket`, `status`, `frames`); something addressed to
+another account is `foreign`. One deadline (`CHECK_MS`, 10 s) covers a look
+from its start, the sign-in included; a socket still open then is cut.
+
+A presence check passes only where, after the step it names, every
+account's whole inbox was fetched again and holds every stored id under its
+own account. The checks: before the looks; after a child process that looks
+over the socket was killed; after the passes, each method having had a whole
+answer from every account with mail. The check after the kill needs the
+first frame that is a stored test message, the SIGKILL sent at least 200 ms
+after it, and the child's end by that signal. The closing message names
+these checks and speaks for them alone; the single looks, the boundary and
+the control are reported apart.
+
+`ACK=child`, `ACK=fetch` or `ACK=socket` is the counter-run: that one look
+acknowledges what it found, and the presence check after it must fail. It is
+shown only where acknowledgements of stored messages were sent and these
+messages are gone; without one it is `not run`. It never exits 0: 1 where
+the loss was shown, 3 where not. Settings that would leave a check empty, or
+that show nothing together, are refused at the start, as is a mediator DID
+other than a `did:peer:2`, before it is resolved.
+
+What runs on the wire is in `pickup-cost-io.mjs`, with the wire handed in;
+`test/pickup-cost-io.test.mjs` runs those functions over a simulated
+mediator, with answers lost, late, unreadable or unthreaded, sockets refused,
+closed or never closing, and a child process that ends on its own or never
+gets a frame. Bytes are what the probe's own TCP sockets wrote and read
+(HTTP and WebSocket framing, no TCP/IP headers, no TLS); the mediator's side
+is not measured.
 
 ### Results
 
@@ -547,8 +567,10 @@ probe on the same machine. One run of the whole matrix (10 and 300
 accounts; every third account holds two test messages of 1428-byte frames,
 the rest none), started after a minute in which `ps` showed no other process
 above 30 % of a core, nor did it during the run, sampled every 5 s (`ps`
-averages over a process's lifetime, so a short burst would not show). Two
-runs with `ACK=1`. With 8 or 32 looks at a time a look also waits for the
+averages over a process's lifetime, so a short burst would not show). At that
+commit a look had a deadline for each of its requests instead of one for all
+of it; no completed look came near either (the slowest in the latest run
+below took 0.7 s), so the figures of completed looks stand. With 8 or 32 looks at a time a look also waits for the
 probe's single JavaScript thread, so there the time of the pass is the
 figure to read.
 
@@ -591,14 +613,11 @@ Presence: every stored message was there under its own account before the
 looks, after the killed child, and after all passes. The abort was
 observed both times: the child's first frame that was a stored test message
 came 245 and 255 ms after its start, the SIGKILL went 200 ms later, and the
-child ended by it (it had been handed 19 and 18 frames). With `ACK=1` the
-step after the killed child failed (0 of 8 there; the abort observed, the
-child had acknowledged its frames), exit 1; with `ACK=1` and no child the
-step after the passes failed (0 of 8), exit 1.
+child ended by it (it had been handed 19 and 18 frames).
 
 One sender, one account, deposits over HTTP `/inbound`: 99 and 100 were
-all stored, and a fetch (paged), a `status` and a socket each named exactly
-those. The 101st was refused in the HTTP answer to its deposit (503) with
+all stored; a fetch (paged) and a socket each showed the ids of exactly
+those, and a `status` named their number. The 101st was refused in the HTTP answer to its deposit (503) with
 `e.p.limits.queue.peer` ("Too many messages already waiting for this
 recipient"); the account held 100. Over HTTP the refusal reaches the
 sender with the deposit it concerns; on the socket it does not
@@ -619,8 +638,7 @@ all six steps and both aborts were observed. No look was `mismatch` or
 answered in 30 s in every setting but `socket` at 32 at a time (290 and
 291); all 19 looks without an answer there lacked only the threaded
 `status`, none lacked frames. The 101st deposit was refused with
-`e.p.limits.queue.peer` on HTTP 503. Both `ACK=1` runs failed at the
-presence step they must fail at (0 of 8), exit 1.
+`e.p.limits.queue.peer` on HTTP 503.
 
 In that run the single socket looks at 99 and 100 waiting messages stayed
 `no-answer`: no `status` threaded to the change came within 10 s, but one
@@ -631,6 +649,22 @@ mediator sends such a `status` after it dropped a live notification
 (`resync` in `handlers/websocket/connection.rs`, v0.66.0). The probe does
 not count it as the answer to the change; a client that waits for the
 threaded one alone can wait in vain.
+
+A third run, with the probe as it is now (verdicts drawn from the log, one
+deadline per look), ran beside heavier work (load average 9 to 19). Its passes
+took up to 78 % longer than the quiet run's and its times are not used
+either. The bytes per look are the same; only where a `status` without a
+`thid` came as well is the average higher (at 32 sockets at a time). Setup:
+208 of 208 deposits stored. All six presence checks passed; the kills went
+out 200 and 201 ms after the first stored test message. No look was
+`mismatch` or `foreign`. `socket` at 32 at a time: 291 and 297 of 300, the 12
+others without the threaded `status` alone; every other setting 300 of 300 in
+30 s. The 101st deposit was refused as before. The socket looks at 99 and 100
+waiting messages were again `no-answer` for want of the threaded `status`; at
+101 deposits the socket showed the 100 stored. The three counter-runs
+(`ACK=child`, `fetch`, `socket`) each sent an acknowledgement for all 8
+stored messages; all 8 were gone and the presence check failed (0 of 8),
+exit 1.
 
 Not measured: radio and TLS costs, a phone, a mediator on another machine,
 mailboxes with more than two messages per account outside the boundary

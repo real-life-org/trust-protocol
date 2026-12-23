@@ -14,9 +14,8 @@
 //             routed form, as the app sends). The mediator's answer names the id it stored each under; the probe
 //             checks it is the SHA-256 of the inner frame's text it built.
 //   presence  (judged) every stored id is in a fetch (`DoNotDelete`) of its own account.
-//   abort     a child process looks over the socket (method b, 8 at a time) and is killed (SIGKILL) ABORT_MS
-//             after the first frame that is a stored test message; then presence (judged) again. The step is open
-//             unless that frame, the kill and the child's end by SIGKILL were all seen (judgeAbort).
+//   abort     a child process looks over the socket (8 at a time) and is killed (SIGKILL) at least 200 ms after the
+//             first frame that is a stored test message; then presence (judged) again.
 //   matrix    for N in COUNTS, each method x {full sign-in, valid token} x PARALLEL, one pass over all accounts
 //             in a new order: time, bytes, outcome per account; how many accounts had a confirmed answer within
 //             BUDGET_MS.
@@ -30,28 +29,27 @@
 //   redelivery  how often each stored message was carried again, by method, and its bytes.
 //   boundary  per C in EDGE: a fresh pair, C deposits of one sender to one account: what the mediator answered
 //             to each, what a fetch (paged), a status and a socket show.
-//   control   a status-request on a socket without and with live delivery: answered only by a status threaded to
-//             it; a socket that failed is kept apart from a wait that ran out.
+//   control   a status-request on a socket without and with live delivery.
 //
-// Every result has three ways out (pickup-cost.mjs): observed yes, observed no, or undetermined with every reason
-// that applies. A deposit is stored or refused only by the mediator's answer, a look is mail or empty only where
-// the mediator's complete answer matches exactly what was stored for that account, a step passes only on a fetch
-// of every account that was read. Silence, a deadline or a failed connection is never a yes or a no. What runs on
-// the wire is in pickup-cost-io.mjs, tested over a simulated mediator.
+// What was sent, received and seen goes into a log, by account and with its time. Every conclusion is drawn from
+// that log alone, in one place (`conclude` in pickup-cost-log.mjs), and names the entries it stands on; a check whose
+// entries are missing is "not run", whatever the settings asked for. A single answer is read in pickup-cost.mjs; what
+// runs on the wire is in pickup-cost-io.mjs, tested over a simulated mediator.
 //
 //   RLTP_LIVE_MEDIATOR=1 MEDIATOR_ALLOW_INSECURE=1 MEDIATOR_DID=... node live-pickup-cost-probe.mjs
+//   MEDIATOR_DID    the did:peer:2 of the local test mediator; its endpoints are checked before anything is sent
 //   COUNTS=10,300  PARALLEL=1,8,32  METHODS=fetch,socket,status  AUTH=full,token
-//   MAIL_EVERY=3 MAIL_PER=2 MSG_BYTES=1100  BUDGET_MS=30000  CHECK_MS=10000 (deadline of one look)
-//   ABORT_MS=200 (0: no abort step)  EDGE=99,100,101 (empty: none)  OUT=<file> (the JSON)
-//   ACK=1  the counter-check: every look acknowledges what it found (`messages-received`, on the socket or
-//          posted to `/inbound`). The presence step after the first look must then fail.
+//   MAIL_EVERY=3 MAIL_PER=2 MSG_BYTES=1100  BUDGET_MS=30000  EDGE=99,100,101 (empty: none)
+//   CHECK_MS=10000  the deadline of one look, its sign-in included (elsewhere: of one request)
+//   OUT=<file>      the JSON, the log included
+//   ACK=child|fetch|socket  the counter-run: that one look acknowledges what it found (`messages-received`), and the
+//          run ends with the presence check after it, which must then fail. With COUNTS only (default 10).
 //
-// Exit: 0 every judged step passed; 1 a judged step failed; 3 a judged step stayed open; 2 the setup could not be
-// established (a sign-in or a deposit not shown to be stored) or the run broke off: no verdict.
+// Exit: 0 every judged check passed; 1 one failed (a counter-run: the loss it provokes was shown); 3 one is open or
+// was not run (a counter-run: no loss shown); 2 bad settings, a setup not established, or the run broke off.
 // Bytes are what this process's TCP sockets wrote and read (HTTP and WebSocket framing included; no TCP/IP
 // headers, no TLS: the test mediator is plain HTTP). The mediator's side is not measured.
 
-import http from "node:http";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -60,36 +58,19 @@ import { WebSocket } from "ws";
 import { authenticateToMediator, pack as didcommPack, unpack as didcommUnpack, jwk, isTspFrameText } from "@openvtc/vti-didcomm-js";
 import { pack as tspPack, packRouted } from "@openvtc/vti-tsp-js";
 import { deriveWireIdentities, peerKeys } from "./vti-wire.mjs";
-import { setting } from "./observe.mjs";
-import { judgeFetch, judgeAbort, judgeAbortStep, tallyCarried, summarize, shuffled, depositSummary, setupEstablished, firstUnconfirmed } from "./pickup-cost.mjs";
-import { checkedFetch, depositOne, fetchAll, firstSignIn, look, presence, watchAbort, socketControl } from "./pickup-cost-io.mjs";
+import { judgeFetch, tallyCarried, summarize, shuffled } from "./pickup-cost.mjs";
+import { claimsOf, conclude, finish, lineOf, openLog, readSettings } from "./pickup-cost-log.mjs";
+import { assertLocal, checkedFetch, depositOne, fetchAll, firstSignIn, httpMeter, localMediator, look, readInboxes, watchChild, socketControl } from "./pickup-cost-io.mjs";
 
 const CHILD = process.env.PICKUP_CHILD === "1";
 if (process.env.RLTP_LIVE_MEDIATOR !== "1") {
   console.log("live-pickup-cost-probe: skipped (set RLTP_LIVE_MEDIATOR=1 to run against the local test mediator)");
   process.exit(0);
 }
-const MEDIATOR_DID = process.env.MEDIATOR_DID;
-if (!MEDIATOR_DID) { console.error("live-pickup-cost-probe: set MEDIATOR_DID to the local test mediator"); process.exit(2); }
-const num = (name, fallback) => {
-  const v = setting(process.env[name], fallback);
-  if (v === null) { console.error(`live-pickup-cost-probe: ${name} is a finite number not below 0, not "${process.env[name]}"`); process.exit(2); }
-  return v;
-};
-const list = (name, fallback, ok) => {
-  const v = (process.env[name] ?? fallback).split(",").map((s) => s.trim()).filter(Boolean);
-  if (!v.every(ok)) { console.error(`live-pickup-cost-probe: ${name} "${process.env[name]}" names something unknown`); process.exit(2); }
-  return v;
-};
-const isCount = (s) => /^[1-9][0-9]*$/.test(s);
-const COUNTS = list("COUNTS", "10,300", isCount).map(Number);
-const PARALLEL = list("PARALLEL", "1,8,32", isCount).map(Number);
-const METHODS = list("METHODS", "fetch,socket,status", (m) => ["fetch", "socket", "status"].includes(m));
-const AUTHS = list("AUTH", "full,token", (m) => ["full", "token"].includes(m));
-const EDGE = list("EDGE", "99,100,101", isCount).map(Number);
-const MAIL_EVERY = num("MAIL_EVERY", 3), MAIL_PER = num("MAIL_PER", 2), MSG_BYTES = num("MSG_BYTES", 1100);
-const BUDGET_MS = num("BUDGET_MS", 30000), CHECK_MS = num("CHECK_MS", 10000), ABORT_MS = num("ABORT_MS", 200);
-const ACK = process.env.ACK === "1";
+const { settings: S, error } = readSettings(process.env);
+if (error) { console.error(`live-pickup-cost-probe: ${error}`); process.exit(2); }
+const { MEDIATOR_DID, CHECK_MS, BUDGET_MS } = S;
+try { await localMediator(MEDIATOR_DID); } catch (e) { console.error(`live-pickup-cost-probe: ${e?.message ?? e}`); process.exit(2); }
 const netPolicy = { allowInsecure: true, allowPrivate: true };
 
 const say = (...a) => { if (!CHILD) console.log(...a); };
@@ -98,45 +79,11 @@ const rand = (n) => crypto.getRandomValues(new Uint8Array(n));
 const b64u = (b) => Buffer.from(b).toString("base64url");
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 
-/** The endpoints the probe may reach: the loopback address alone (an allow list, rule 8). */
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
-function assertLocal (url) {
-  const u = new URL(url);
-  if (!LOOPBACK.has(u.hostname) || !["http:", "ws:"].includes(u.protocol)) throw new Error(`live-pickup-cost-probe: ${u.origin} is not the local test mediator; the probe runs on the loopback address only`);
-}
-
-/** One look's own connections and what they carried: an HTTP agent of its own (never shared between accounts or
- *  looks) and the sockets it opened, WebSocket included. `fetch` is what authenticateToMediator takes. */
-function meter () {
-  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
-  const sockets = new Set();
-  const fetch = (url, init = {}) => new Promise((resolve, reject) => {
-    assertLocal(url);
-    const u = new URL(url);
-    const req = http.request({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, method: init.method ?? "GET", headers: init.headers, agent }, (res) => {
-      const chunks = [];
-      res.on("data", (c) => chunks.push(c));
-      res.on("end", () => { clearTimeout(timer); const text = Buffer.concat(chunks).toString("utf8"); resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, type: "basic", body: null, text: async () => text, json: async () => JSON.parse(text) }); });
-      res.on("error", (e) => { clearTimeout(timer); reject(e); });
-    });
-    const timer = setTimeout(() => req.destroy(new Error(`no complete answer within ${CHECK_MS} ms`)), CHECK_MS);
-    req.on("socket", (s) => sockets.add(s));
-    req.on("error", (e) => { clearTimeout(timer); reject(e); });
-    if (init.body !== undefined) req.write(typeof init.body === "string" ? init.body : Buffer.from(init.body));
-    req.end();
-  });
-  return {
-    fetch, add: (s) => s && sockets.add(s),
-    bytes: () => { let out = 0, inn = 0; for (const s of sockets) { out += s.bytesWritten ?? 0; inn += s.bytesRead ?? 0; } return { out, in: inn }; },
-    close: () => agent.destroy(),
-  };
-}
-
 /** A fresh identity: a connection DID of a fresh root and carrier nonce at this mediator, as the app derives it. */
 async function identity () { return (await deriveWireIdentities(rand(32), MEDIATOR_DID, rand(32))).conn; }
 async function signIn (id, m) {
   const a = await authenticateToMediator({ mediatorDid: MEDIATOR_DID, clientDid: id.did, clientX25519Private: id.xSecret, clientX25519Public: id.xPublic, fetch: checkedFetch(m), netPolicy });
-  assertLocal(a.mediator.restEndpoint); if (a.mediator.wsEndpoint) assertLocal(a.mediator.wsEndpoint);
+  assertLocal(a.mediator.restEndpoint); assertLocal(a.mediator.wsEndpoint);
   return a;
 }
 /** a DIDComm message of this account to the mediator, authcrypt-packed */
@@ -153,160 +100,137 @@ async function fromMediator (id, med, text) {
     return u.authenticated ? u.message : null;
   } catch { return null; }
 }
-const io = { WebSocket, toMediator, fromMediator, isTsp: isTspFrameText, sha, signIn, meter, now, checkMs: CHECK_MS, abortMs: ABORT_MS, ack: ACK };
+// the child's log goes to the parent, line by line: what came and what was acknowledged
+const log = CHILD ? { add: (kind, f) => { if (kind === "frame" || kind === "ack") process.stdout.write(`${JSON.stringify({ kind, acct: f.acct, id: f.id })}\n`); return { kind, ...f }; } } : openLog(now);
+const io = { WebSocket, toMediator, fromMediator, isTsp: isTspFrameText, sha, signIn, log, now, checkMs: CHECK_MS, abortMs: S.ABORT_MS, ack: CHILD ? S.ACK === "child" : S.ACK !== null, meter: (until) => httpMeter({ checkMs: CHECK_MS, now }, until) };
 
-/** One pass over all accounts in a new order, `par` looks at a time. */
-async function pass (method, accounts, auth, par) {
+/** One pass over all accounts in a new order, `par` looks at a time: the entries of its looks. */
+async function pass (method, group, accounts, auth, par) {
   const order = shuffled(accounts.length, Math.random);
-  const rows = new Array(accounts.length);
-  let next = 0; const t0 = now();
+  const rows = [];
+  let next = 0;
   await Promise.all(Array.from({ length: Math.min(par, accounts.length) }, async () => {
-    while (next < order.length) { const i = order[next++]; rows[i] = { acct: i, ...(await look(io, method, accounts[i], auth, t0)) }; }
+    while (next < order.length) rows.push(await look(io, method, accounts[order[next++]], auth, "matrix", { group, parallel: par }));
   }));
-  return rows;
+  const from = Math.min(...rows.map((r) => r.startedAt));
+  return rows.map((r) => ({ ...r, endedAt: Math.round(r.at - from) }));
 }
 
 // ── the child of the abort step ──────────────────────────────────────────────────────────────────────────────
 if (CHILD) {
   const input = JSON.parse(await new Promise((r) => { let s = ""; process.stdin.on("data", (c) => (s += c)); process.stdin.on("end", () => r(s)); }));
   const hexTo = (h) => new Uint8Array(Buffer.from(h, "hex"));
-  const accounts = input.map((a) => ({ id: { did: a.did, kid: a.kid, xSecret: hexTo(a.x), xPublic: hexTo(a.xp) }, token: a.token, med: { ...a.med, x25519Pub: hexTo(a.med.x25519Pub) }, stored: new Set(a.stored) }));
+  const accounts = input.map((a) => ({ key: a.key, id: { did: a.did, kid: a.kid, xSecret: hexTo(a.x), xPublic: hexTo(a.xp) }, token: a.token, med: { ...a.med, x25519Pub: hexTo(a.med.x25519Pub) }, stored: new Set(a.stored) }));
   for (;;) {
     let next = 0;
-    await Promise.all(Array.from({ length: 8 }, async () => { while (next < accounts.length) { const i = next++; await look(io, "socket", accounts[i], "token", now(), (id) => process.stdout.write(`frame ${i} ${id}\n`)); } }));
-    process.stdout.write("round\n");
+    await Promise.all(Array.from({ length: 8 }, async () => { while (next < accounts.length) await look(io, "socket", accounts[next++], "token", "abort"); }));
   }
 }
 
 // ── the run ──────────────────────────────────────────────────────────────────────────────────────────────────
-const report = { probe: "live-pickup-cost-probe", date: new Date().toISOString(), host: { cpus: os.cpus().length, cpu: os.cpus()[0]?.model, node: process.version, platform: `${os.type()} ${os.release()}` }, settings: { COUNTS, PARALLEL, METHODS, AUTH: AUTHS, MAIL_EVERY, MAIL_PER, MSG_BYTES, BUDGET_MS, CHECK_MS, ABORT_MS, EDGE, ACK }, steps: [], runs: [] };
-let worst = 0; // 0 pass, 3 open, 1 fail
-const judged = (name, res) => {
-  report.steps.push({ step: name, ...res, missing: res.missing.length, missingFirst: res.missing.slice(0, 3) });
-  const reasons = [res.why, ...(res.reasons ?? [])].filter(Boolean);
-  say(`  ${res.verdict === "pass" ? "PASS" : res.verdict === "fail" ? "FAIL" : "OPEN"} ${name}: ${res.present} of ${res.total} stored messages there under their own account${res.missing.length ? `, ${res.missing.length} missing` : ""}${res.undetermined.length ? `, ${res.undetermined.length} account(s) not determined` : ""}${res.foreign.length ? `, ${res.foreign.length} account(s) with a foreign answer` : ""}${reasons.length ? ` (${reasons.join("; ")})` : ""}`);
-  worst = res.verdict === "fail" ? 1 : res.verdict === "open" && worst !== 1 ? 3 : worst;
-};
+const report = { probe: "live-pickup-cost-probe", date: new Date().toISOString(), host: { cpus: os.cpus().length, cpu: os.cpus()[0]?.model, node: process.version, platform: `${os.type()} ${os.release()}` }, settings: S, conclusions: [], runs: [] };
+const write = (more = {}) => { if (process.env.OUT) writeFileSync(process.env.OUT, JSON.stringify({ ...report, ...more, log: log.entries })); };
 /** No verdict: the setup was not established, or the run broke off. Exit 2 with the reason. */
-const broken = (why) => { console.error(`live-pickup-cost-probe: no verdict: ${why}`); if (process.env.OUT) writeFileSync(process.env.OUT, JSON.stringify({ ...report, broken: why }, null, 2)); process.exit(2); };
-
-/** `count` test messages of the account's sender to the account, over HTTP `/inbound` in the routed form. Each
- *  deposit is stored, refused or undetermined, as the mediator's answer shows (readDeposit); only a stored one
- *  joins the account's stored ids. */
-async function deposit (acct, count) {
-  const m = meter();
-  try {
-    const a = await signIn(acct.sender, m);
-    const peer = peerKeys(acct.id.did);
-    for (let k = 0; k < count; k++) {
-      const inner = await tspPack(rand(MSG_BYTES), acct.sender.did, acct.id.did, { senderSigningKey: acct.sender.edSecret, receiverEncryptionKey: peer.encPub });
-      const outer = await packRouted(inner.bytes, [acct.id.did], acct.sender.did, a.mediator.did, { senderSigningKey: acct.sender.edSecret, receiverEncryptionKey: a.mediator.x25519Pub });
-      const expected = sha(b64u(inner.bytes));
-      const d = await depositOne(m, a, acct.id.did, { bytes: outer.bytes, expected });
-      if (d.state === "stored") acct.stored.add(expected);
-      acct.deposits.push({ k: k + 1, frameBytes: inner.bytes.length, ...d });
-    }
-  } catch (e) { acct.deposits.push({ k: null, state: "undetermined", why: `the sender's sign-in or packing failed (${String(e?.message ?? e).slice(0, 120)})` }); }
-  m.close();
-}
-
-/** N accounts, each with its sender; deposits; the setup cost of the recipients' first sign-in. */
-async function setup (n) {
-  const accounts = [];
-  const signInRows = [];
-  for (let i = 0; i < n; i++) {
-    const id = await identity(), sender = await identity();
-    const s = await firstSignIn(io, id);
-    if (!s.a) broken(`setup: the first sign-in of account ${i} was not shown to succeed (${s.why})`);
-    signInRows.push(s.row);
-    accounts.push({ id, sender, med: s.a.mediator, token: s.a.accessToken, stored: new Set(), deposits: [] });
-  }
-  for (let i = 0; i < n; i += MAIL_EVERY || n + 1) await deposit(accounts[i], MAIL_PER);
-  return { accounts, setupCost: summarize(signInRows, Infinity) };
-}
-
-/** The abort step: a child process looks over the socket; watchAbort records, judgeAbort reads. */
-async function abort (accounts) {
-  const child = spawn(process.execPath, [new URL(import.meta.url).pathname], { env: { ...process.env, PICKUP_CHILD: "1" }, stdio: ["pipe", "pipe", "inherit"] });
-  const hex = (u) => Buffer.from(u).toString("hex");
-  return watchAbort(io, child, accounts, JSON.stringify(accounts.map((a) => ({ did: a.id.did, kid: a.id.kid, x: hex(a.id.xSecret), xp: hex(a.id.xPublic), token: a.token, med: { ...a.med, x25519Pub: hex(a.med.x25519Pub) }, stored: [...a.stored] }))));
-}
-
+const broken = (why) => { console.error(`live-pickup-cost-probe: no verdict: ${why}`); write({ broken: why }); process.exit(2); };
 // An error nothing caught would end the process with code 1, which reads as FAIL: it is no verdict.
 process.on("unhandledRejection", (e) => broken(`an error nothing caught: ${String(e?.stack ?? e).slice(0, 300)}`));
 process.on("uncaughtException", (e) => broken(`an error nothing caught: ${String(e?.stack ?? e).slice(0, 300)}`));
+
+const claims = claimsOf(S);
+/** Draws a named conclusion from the log as it stands now, and says it. */
+const said = (c) => { const r = conclude(log.entries, c); say(`  ${lineOf(log.entries, r)}`); return r; };
+const claim = (group, step) => claims.judged.find((c) => c.group === group && c.step === step);
+
+/** A recipient with its sender, signed in once. */
+async function account (key) {
+  const id = await identity(), sender = await identity();
+  const s = await firstSignIn(io, id, key);
+  if (!s.a) broken(`the first sign-in of ${key} was not shown to succeed (${s.why})`);
+  return { key, id, sender, med: s.a.mediator, token: s.a.accessToken, stored: new Set() };
+}
+/** `count` test messages of the account's sender to the account, over HTTP `/inbound` in the routed form. */
+async function deposit (acct, count) {
+  const m = io.meter();
+  try {
+    const a = await signIn(acct.sender, m);
+    const peer = peerKeys(acct.id.did);
+    for (let k = 1; k <= count; k++) {
+      const inner = await tspPack(rand(S.MSG_BYTES), acct.sender.did, acct.id.did, { senderSigningKey: acct.sender.edSecret, receiverEncryptionKey: peer.encPub });
+      const outer = await packRouted(inner.bytes, [acct.id.did], acct.sender.did, a.mediator.did, { senderSigningKey: acct.sender.edSecret, receiverEncryptionKey: a.mediator.x25519Pub });
+      await depositOne(io, m, a, acct, k, { bytes: outer.bytes, expected: sha(b64u(inner.bytes)) });
+    }
+  } catch (e) { broken(`the deposits to ${acct.key} broke off (${String(e?.message ?? e).slice(0, 120)})`); }
+  m.close();
+}
+/** The child of the abort step, over all accounts of a group. */
+async function child (group, accounts) {
+  const c = spawn(process.execPath, [new URL(import.meta.url).pathname], { env: { ...process.env, PICKUP_CHILD: "1" }, stdio: ["pipe", "pipe", "inherit"] });
+  const hex = (u) => Buffer.from(u).toString("hex");
+  await watchChild(io, c, group, "abort", accounts, JSON.stringify(accounts.map((a) => ({ key: a.key, did: a.id.did, kid: a.id.kid, x: hex(a.id.xSecret), xp: hex(a.id.xPublic), token: a.token, med: { ...a.med, x25519Pub: hex(a.med.x25519Pub) }, stored: [...a.stored] }))));
+}
+
 const fmt = (x) => (x === null || x === undefined ? "-" : String(x));
 const reasonText = (r) => Object.entries(r ?? {}).map(([k, v]) => `${k} ${v}`).join(", ");
 try {
-  for (const n of COUNTS) {
+  for (const n of S.COUNTS) {
+    const group = String(n);
     say(`── ${n} accounts ──`);
     const run = { accounts: n, passes: [] };
     report.runs.push(run);
-    const { accounts, setupCost } = await setup(n);
-    const dep = depositSummary(accounts);
-    run.setup = { firstSignIn: setupCost, mailAccounts: accounts.filter((a) => a.deposits.length).length, ...dep, frameBytes: accounts.find((a) => a.deposits.length)?.deposits[0]?.frameBytes ?? null };
-    say(`  setup: first sign-in per account median ${setupCost.medianMs} ms, p95 ${setupCost.p95Ms} ms, ${setupCost.perAccountOut} B out / ${setupCost.perAccountIn} B in; of ${dep.deposited} deposits ${dep.stored} stored, ${dep.refused} refused, ${dep.undetermined} undetermined, for ${run.setup.mailAccounts} accounts (frame ${run.setup.frameBytes} B)`);
-    const est = setupEstablished(dep);
-    if (!est.established) broken(`setup: ${est.why}`);
-    judged(`presence before looking (${n})`, await presence(io, accounts));
-    if (ABORT_MS > 0) {
-      run.abort = await abort(accounts);
-      run.abort.judged = judgeAbort(run.abort, ABORT_MS);
-      const a = run.abort;
-      say(`  abort: the child was handed ${a.framesBeforeKill} frame(s); first stored test message ${fmt(a.firstFrameAt)} ms, kill sent ${fmt(a.killSentAt)} ms${a.gaveUpAt != null ? `, given up ${a.gaveUpAt} ms` : ""}, ended by ${a.exit.signal ?? `code ${a.exit.code}`} at ${a.exit.at} ms after it started: abort ${a.judged.state}${a.judged.why ? ` (${a.judged.why})` : ""}`);
-      judged(`presence after the aborted look (${n})`, judgeAbortStep(a.judged, await presence(io, accounts)));
+    const accounts = [];
+    for (let i = 0; i < n; i++) accounts.push(await account(`${group}/${i}`));
+    for (let i = 0; i < n; i += S.MAIL_EVERY) await deposit(accounts[i], S.MAIL_PER);
+    const setup = said({ kind: "setup", name: `setup (${n})`, group });
+    if (setup.verdict !== "pass") broken(`the setup is ${setup.verdict}: ${setup.why.join("; ")}`);
+    const first = run.firstSignIn = summarize(log.entries.filter((e) => e.kind === "signin" && e.acct.startsWith(`${group}/`)), Infinity);
+    say(`  first sign-in per account: median ${first.medianMs} ms, p95 ${first.p95Ms} ms, ${first.perAccountOut} B out / ${first.perAccountIn} B in`);
+    await readInboxes(io, accounts, "before");
+    said(claim(group, "before"));
+    if (S.ACK === null || S.ACK === "child") {
+      await child(group, accounts);
+      await readInboxes(io, accounts, "abort");
+      said(claim(group, "abort"));
     }
+    if (S.ACK === "child") continue;
     const carried = { fetch: [], socket: [] };   // a status names no ids, so it shows neither "seen" nor "not seen"
-    for (const method of METHODS) for (const auth of AUTHS) for (const par of PARALLEL) {
-      const rows = await pass(method, accounts, auth, par);
+    for (const method of S.METHODS) for (const auth of S.AUTH) for (const par of S.PARALLEL) {
+      const rows = await pass(method, group, accounts, auth, par);
       carried[method]?.push(new Map(rows.map((r) => [r.acct, { outcome: r.outcome, carried: r.carried }])));
-      const sum = summarize(rows, BUDGET_MS);
       const whyNot = [...new Set(rows.filter((r) => !["mail", "empty"].includes(r.outcome)).map((r) => r.why))].slice(0, 3);
-      run.passes.push({ method, auth, parallel: par, ...sum, mailFound: rows.filter((r) => r.outcome === "mail").length, mailExpected: accounts.filter((a) => a.stored.size).length, whyNot });
+      run.passes.push({ method, auth, parallel: par, ...summarize(rows, BUDGET_MS), mailExpected: accounts.filter((a) => a.stored.size).length, whyNot });
     }
-    judged(`presence after the matrix (${n})`, await presence(io, accounts));
-    const storedBy = new Map(accounts.map((a, i) => [i, a.stored]));
-    run.redelivery = Object.fromEntries(Object.entries(carried).filter(([, ps]) => ps.length).map(([k, ps]) => [k, tallyCarried(storedBy, ps)]));
-    say("  method  auth   par  accounts  mail/expected  empty  mismatch  no-answer  in " + BUDGET_MS / 1000 + " s  pass ms  median ms  p95 ms  B out/in empty acct  B out/in mail acct");
-    for (const p of run.passes) say(`  ${p.method.padEnd(7)} ${p.auth.padEnd(6)} ${String(p.parallel).padStart(3)}  ${String(p.accounts).padStart(8)}  ${`${p.mailFound}/${p.mailExpected}`.padStart(13)}  ${String(p.empty).padStart(5)}  ${String(p.mismatch).padStart(8)}  ${String(p["no-answer"] + p.foreign).padStart(9)}  ${String(p.inBudget).padStart(7)}  ${String(p.passMs).padStart(7)}  ${fmt(p.medianMs).padStart(9)}  ${fmt(p.p95Ms).padStart(6)}  ${`${fmt(p.emptyOut)}/${fmt(p.emptyIn)}`.padStart(19)}  ${`${fmt(p.mailOut)}/${fmt(p.mailIn)}`.padStart(18)}${p["no-answer"] + p.foreign ? `  (reasons: ${reasonText(p.reasons)}; ${p.whyNot.join(" | ")})` : ""}`);
+    await readInboxes(io, accounts, "matrix");
+    said(claim(group, "matrix"));
+    run.redelivery = Object.fromEntries(Object.entries(carried).filter(([, ps]) => ps.length).map(([k, ps]) => [k, tallyCarried(new Map(accounts.map((a) => [a.key, a.stored])), ps)]));
+    say("  the looks, each by its own answer (mail: the ids of exactly the stored messages; for status, which names no ids: as many as stored)");
+    say("  method  auth   par  accounts  mail/expected  empty  mismatch  no-answer  foreign  in " + BUDGET_MS / 1000 + " s  pass ms  median ms  p95 ms  B out/in empty acct  B out/in mail acct");
+    for (const p of run.passes) say(`  ${p.method.padEnd(7)} ${p.auth.padEnd(6)} ${String(p.parallel).padStart(3)}  ${String(p.accounts).padStart(8)}  ${`${p.mail}/${p.mailExpected}`.padStart(13)}  ${String(p.empty).padStart(5)}  ${String(p.mismatch).padStart(8)}  ${String(p["no-answer"]).padStart(9)}  ${String(p.foreign).padStart(7)}  ${String(p.inBudget).padStart(7)}  ${String(p.passMs).padStart(7)}  ${fmt(p.medianMs).padStart(9)}  ${fmt(p.p95Ms).padStart(6)}  ${`${fmt(p.emptyOut)}/${fmt(p.emptyIn)}`.padStart(19)}  ${`${fmt(p.mailOut)}/${fmt(p.mailIn)}`.padStart(18)}${p.whyNot.length ? `  (reasons: ${reasonText(p.reasons)}; ${p.whyNot.join(" | ")})` : ""}`);
     for (const [k, r] of Object.entries(run.redelivery)) say(`  carried by ${k}: ${r.messages} stored message(s) over ${r.passes} passes; each seen in ${r.seenInPassesMin}–${r.seenInPassesMax} passes (in every pass: ${r.seenInEveryPass}); not seen in a complete look: ${r.notSeenInACompleteLook}, undetermined: ${r.undeterminedIdPasses} (id x pass); ${r.transmissions} transmissions, ${r.repeatsWithinALook} repeated within a look, ${r.unknownTransmissions} unknown; ${r.bytes} B of message text`);
   }
 
-  // ── the boundary: C messages of one sender to one account ─────────────────────────────────────────────────
-  for (const c of EDGE) {
-    const acct = { id: await identity(), sender: await identity(), stored: new Set(), deposits: [] };
-    const s = await firstSignIn(io, acct.id);
-    if (!s.a) broken(`edge ${c}: the account's sign-in was not shown to succeed (${s.why})`);
-    acct.med = s.a.mediator; acct.token = s.a.accessToken;
-    await deposit(acct, c);
-    const dep = depositSummary([acct]);
-    const firstNot = firstUnconfirmed(acct.deposits);
-    const fm = meter(); const all = await fetchAll(io, fm, acct.med, acct.token); fm.close();
-    const f = judgeFetch(sha(acct.id.did), acct.stored, all);
-    const st = await look(io, "status", acct, "token", now());
-    const so = await look(io, "socket", acct, "token", now());
-    const row = { count: c, ...dep, firstUnconfirmed: firstNot, fetch: { outcome: f.outcome, own: f.own, why: f.why }, status: { outcome: st.outcome, named: st.own, why: st.why }, socket: { outcome: so.outcome, own: so.own, why: so.why } };
-    (report.edge ??= []).push(row);
-    const said = (x, what) => (["mail", "empty"].includes(x.outcome) ? `${x.own ?? x.named} ${what} (${x.outcome}: exactly the stored ones)` : `${x.outcome}${x.why ? ` (${x.why})` : ""}`);
-    say(`  edge ${c}: ${dep.stored} stored, ${dep.refused} refused, ${dep.undetermined} undetermined${firstNot ? ` (${firstNot.text})` : ""}; fetch (paged) ${said(row.fetch, "messages")}; status ${said(row.status, "named")}; socket ${said(row.socket, "frames")}`);
+  for (const c of claims.apart.filter((x) => x.kind === "boundary")) {
+    const acct = await account(c.group);
+    await deposit(acct, Number(c.group.split(" ")[1]));
+    const m = io.meter(); const all = await fetchAll(io, m, acct.med, acct.token); m.close();
+    const { ids: _ids, ...f } = judgeFetch(sha(acct.id.did), acct.stored, all);
+    log.add("look", { acct: acct.key, step: "boundary", method: "fetch", ...f });
+    await look(io, "status", acct, "token", "boundary");
+    await look(io, "socket", acct, "token", "boundary");
+    said(c);
   }
-
-  // ── a status-request on a socket, without and with live delivery ──────────────────────────────────────────
-  if (process.env.SOCKET_STATUS !== "0") {
-    report.socketStatus = {};
-    for (const live of [false, true]) {
-      const acct = { id: await identity(), sender: await identity(), stored: new Set(), deposits: [] };
-      const s = await firstSignIn(io, acct.id);
-      if (!s.a) broken(`control: the account's sign-in was not shown to succeed (${s.why})`);
-      acct.med = s.a.mediator; acct.token = s.a.accessToken;
-      await deposit(acct, 1);
-      const r = await socketControl(io, acct, live, 2000);
-      report.socketStatus[live ? "withLiveDelivery" : "withoutLiveDelivery"] = r;
-      say(`  a status-request on a socket ${live ? "with" : "without"} live delivery: ${r.state}${r.why ? ` (${r.why})` : ""}${r.other?.length ? ` (other messages: ${r.other.join(", ")})` : ""}`);
-    }
+  for (const c of claims.apart.filter((x) => x.kind === "control")) {
+    const acct = await account(c.group);
+    await deposit(acct, 1);
+    await socketControl(io, acct, c.live, c.waitMs);
+    said(c);
   }
 } catch (e) { broken(`the run broke off: ${String(e?.stack ?? e).slice(0, 300)}`); }
 
-if (process.env.OUT) writeFileSync(process.env.OUT, JSON.stringify(report, null, 2));
-say(worst === 0 ? "PICKUP-COST PASS — every stored test message was still there after every look" : worst === 1 ? "PICKUP-COST FAIL — a stored test message was gone after a look (see the step above)" : "PICKUP-COST OPEN — a presence step could not be determined");
-process.exit(worst);
+// the end is drawn from the whole log, for every check the run was to make
+const judged = claims.judged.map((c) => conclude(log.entries, c));
+report.conclusions = [...judged, ...claims.apart.map((c) => conclude(log.entries, c))];
+const end = finish(judged);
+report.end = end;
+write();
+say(end.text);
+process.exit(end.exit);

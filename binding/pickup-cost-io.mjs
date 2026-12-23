@@ -1,7 +1,7 @@
 // pickup-cost-io.mjs — what live-pickup-cost-probe.mjs does on the wire, with the wire handed in, so the tests run
-// these very functions over a simulated mediator (test/pickup-cost-io.test.mjs). Every function here records what
-// it saw and leaves the verdict to the judge (pickup-cost.mjs). Silence, a deadline, a failed connection or an
-// unreadable answer is recorded as such and never turned into a yes or a no.
+// these very functions over a simulated mediator (test/pickup-cost-io.test.mjs). Every function here writes to the
+// log what it sent, received or saw (the entries are listed in pickup-cost-log.mjs) and draws no verdict. Silence, a
+// deadline, a failed connection or an unreadable answer is written as such and never turned into a yes or a no.
 //
 // `io` is what the probe hands in:
 //   WebSocket                      the socket class (`ws`)
@@ -9,11 +9,14 @@
 //   fromMediator(id, med, text)     → message | null       a DIDComm message of the mediator, or null
 //   isTsp(text), sha(text)          the TSP frame test and SHA-256 (hex)
 //   signIn(id, m) → { mediator, accessToken }             ATM over the look's own meter
-//   meter() → { fetch, add, bytes, close }                one look's own connections
-//   now(), checkMs, abortMs, ack                          the clock, the deadline of a look, the abort's delay,
-//                                                         and the counter-check's switch
+//   meter(until?) → { fetch, add, bytes, close }          one look's own connections (httpMeter)
+//   log                                                   where the entries go (openLog)
+//   now(), checkMs, abortMs                               the clock, the deadline of a look, the abort's delay
+//   ack                                                   the counter-run's switch: a look acknowledges what it found
 
-import { judgeFetch, judgeSocket, judgeStatus, judgePresence, judgeControl, readAnswer, readDeposit, socketComplete } from "./pickup-cost.mjs";
+import http from "node:http";
+import { resolveMediator } from "@openvtc/vti-didcomm-js";
+import { judgeFetch, judgeSocket, judgeStatus, readAnswer, readDeposit, readFetch, socketComplete, countOf } from "./pickup-cost.mjs";
 
 export const LIVE = "https://didcomm.org/messagepickup/3.0/live-delivery-change";
 export const STATUS_REQ = "https://didcomm.org/messagepickup/3.0/status-request";
@@ -23,6 +26,69 @@ export const RECEIVED = "https://didcomm.org/messagepickup/3.0/messages-received
 const restOf = (med) => med.restEndpoint.replace(/\/+$/, "");
 const asText = async (r) => (typeof r.text === "function" ? r.text() : "");
 const errText = (e) => String(e?.message ?? e).slice(0, 160);
+
+/** The hosts the probe may reach: the loopback address alone (an allow list, rule 8). */
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+export function assertLocal (url) {
+  const u = new URL(url);
+  if (!LOOPBACK.has(u.hostname) || !["http:", "ws:"].includes(u.protocol)) throw new Error(`${u.origin} is not the local test mediator; the probe runs on the loopback address only`);
+}
+/** The mediator a DID names, read before anything is asked over the network: only a did:peer:2, which carries its
+ *  endpoints itself, and only with every endpoint on the loopback address. */
+export async function localMediator (did, resolve = resolveMediator) {
+  if (!/^did:peer:2\./.test(did)) throw new Error("the mediator's DID is no did:peer:2; it is not resolved");
+  const med = await resolve(did, { netPolicy: { allowInsecure: true, allowPrivate: true } });
+  for (const url of [med.restEndpoint, med.authEndpoint, med.wsEndpoint]) assertLocal(url);
+  return med;
+}
+
+/** Runs `fn` once at least `ms` have passed by `io.now` (a timer may fire a little early); gives the way to call it off. */
+function after (io, ms, fn) {
+  const t = io.now(); let h;
+  const tick = () => { const left = ms - (io.now() - t); if (left > 0) h = setTimeout(tick, Math.ceil(left)); else fn(); };
+  h = setTimeout(tick, Math.max(0, ms));
+  return () => clearTimeout(h);
+}
+
+/** Connections of its own and what they carried: an HTTP agent (never shared between accounts or looks) and the
+ *  sockets it opened, a WebSocket's included. `until`: the deadline all its requests share, by `now`; without one
+ *  each request has `checkMs`. */
+export function httpMeter ({ checkMs, now }, until) {
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  const sockets = new Set();
+  const fetch = (url, init = {}) => new Promise((resolve, reject) => {
+    assertLocal(url);
+    const u = new URL(url), left = until === undefined ? checkMs : until - now();
+    if (left <= 0) throw new Error(`the deadline of ${checkMs} ms had passed`);
+    const req = http.request({ hostname: u.hostname.replace(/^\[|\]$/g, ""), port: u.port, path: u.pathname + u.search, method: init.method ?? "GET", headers: init.headers, agent }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => { clearTimeout(timer); const text = Buffer.concat(chunks).toString("utf8"); resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, type: "basic", body: null, text: async () => text, json: async () => JSON.parse(text) }); });
+      res.on("error", (e) => { clearTimeout(timer); reject(e); });
+    });
+    const timer = setTimeout(() => req.destroy(new Error(`no complete answer within the deadline of ${checkMs} ms`)), left);
+    req.on("socket", (s) => sockets.add(s));
+    req.on("error", (e) => { clearTimeout(timer); reject(e); });
+    if (init.body !== undefined) req.write(typeof init.body === "string" ? init.body : Buffer.from(init.body));
+    req.end();
+  });
+  return {
+    fetch, add: (s) => s && sockets.add(s),
+    bytes: () => { let out = 0, inn = 0; for (const s of sockets) { out += s.bytesWritten ?? 0; inn += s.bytesRead ?? 0; } return { out, in: inn }; },
+    close: () => agent.destroy(),
+  };
+}
+
+/** Closes a socket: the closing handshake for `graceMs`, then the connection is cut. */
+function closeSocket (io, ws, graceMs) {
+  return new Promise((resolve) => {
+    if (ws.readyState === 3) return resolve();
+    if (graceMs <= 0) { ws.terminate(); return resolve(); }
+    const off = after(io, graceMs, () => { ws.terminate(); resolve(); });
+    ws.once("close", () => { off(); resolve(); });
+    ws.close();
+  });
+}
 
 /** One HTTP request through the look's meter: what was read ({ status, text }) or why nothing was ({ error }). */
 async function request (m, url, init) {
@@ -38,30 +104,36 @@ export const checkedFetch = (m) => async (url, init) => {
   return r;
 };
 
-/** One deposit over `/inbound` under the sender's session `sess` ({ mediator, accessToken }): the frame's bytes and
- *  the id the probe computed for it. What the answer shows is `readDeposit`'s. */
-export async function depositOne (m, sess, recipientDid, frame) {
+/** Deposit `k` for the account over `/inbound` under the sender's session `sess` ({ mediator, accessToken }): the
+ *  frame's bytes and the id the probe computed for it. What the answer shows is `readDeposit`'s. */
+export async function depositOne (io, m, sess, acct, k, frame) {
+  io.log.add("sent", { acct: acct.key, what: "deposit", k });
   const res = await request(m, `${restOf(sess.mediator)}/inbound`, { method: "POST", headers: { authorization: `Bearer ${sess.accessToken}`, "content-type": "application/octet-stream" }, body: frame.bytes });
-  return { ...readDeposit(res, recipientDid, frame.expected), httpStatus: res.status ?? null };
+  const d = readDeposit(res, acct.id.did, frame.expected);
+  if (d.state === "stored") acct.stored.add(frame.expected);
+  return io.log.add("deposit", { acct: acct.key, k, ...d, ...(d.state === "stored" ? { id: frame.expected } : {}), httpStatus: res.status ?? null });
 }
 
-/** A sign-in the setup needs: its time and bytes, or the reason it was not shown to succeed. Never a guess:
+/** An account's first sign-in, with its time and bytes in the log, or the reason it was not shown to succeed. Never a guess:
  *  a sign-in that threw, timed out or gave no token is `{ why }`, and the setup then has no verdict. */
-export async function firstSignIn (io, id) {
+export async function firstSignIn (io, id, acct) {
   const m = io.meter(); const t = io.now();
   try {
     const a = await io.signIn(id, m);
     if (typeof a?.accessToken !== "string" || !a.accessToken || !a.mediator) return { why: "a sign-in answer without a token" };
     const b = m.bytes();
-    return { a, row: { outcome: "sign-in", ms: Math.round(io.now() - t), endedAt: 0, out: b.out, in: b.in } };
+    io.log.add("signin", { acct, ms: Math.round(io.now() - t), out: b.out, in: b.in });
+    return { a };
   } catch (e) { return { why: errText(e) }; } finally { m.close(); }
 }
 
-/** The account's session for a look: a full sign-in, or the token of its first sign-in. */
-export async function session (io, acct, auth, m) {
+/** The account's session for a look: a full sign-in, given up at the look's deadline `until`, or the token of its
+ *  first sign-in. */
+export async function session (io, acct, auth, m, until) {
   if (auth === "token") return { med: acct.med, token: acct.token };
-  const a = await io.signIn(acct.id, m);
-  return { med: a.mediator, token: a.accessToken };
+  let off;
+  const late = new Promise((_, reject) => { if (until !== undefined) off = after(io, until - io.now(), () => reject(new Error(`the sign-in had no end within the deadline of ${io.checkMs} ms`))); });
+  try { const a = await Promise.race([io.signIn(acct.id, m), late]); return { med: a.mediator, token: a.accessToken }; } finally { off?.(); }
 }
 
 /** one `/fetch` (DoNotDelete) of up to `limit`, from `startId`: the items as the mediator named them */
@@ -88,24 +160,29 @@ export async function fetchAll (io, m, med, token) {
   return { ok: false, why: "more than 20 pages" };
 }
 
-/** The counter-check's switch, in this one place: with `io.ack` a look acknowledges what it found. */
-async function acknowledge (io, acct, med, token, m, ids, ws) {
+/** The counter-run's switch, in this one place: with `io.ack` a look acknowledges the messages it found. An entry is
+ *  written for each only once the acknowledgement is out: written to the socket, or answered with a success. */
+async function acknowledge (io, acct, step, med, token, m, ids, ws) {
   if (!io.ack || !ids.length) return;
   const { packed } = await io.toMediator(acct.id, med, RECEIVED, { message_id_list: ids.slice(0, 100) });
-  if (ws) { ws.send(packed); await new Promise((r) => setTimeout(r, 150)); return; }
-  await request(m, `${restOf(med)}/inbound`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: packed });
+  const out = ws
+    ? await new Promise((resolve) => ws.send(packed, (e) => resolve(!e)))
+    : readAnswer(await request(m, `${restOf(med)}/inbound`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: packed })).kind === "success";
+  if (!out) return;
+  for (const id of ids.slice(0, 100)) io.log.add("ack", { acct: acct.key, step, id });
+  if (ws) await new Promise((r) => setTimeout(r, 150));   // the mediator reads it before the socket closes
 }
 
 export const LOOKS = {
-  async fetch (io, acct, auth, m) {
-    const s = await session(io, acct, auth, m);
+  async fetch (io, acct, auth, m, step, until) {
+    const s = await session(io, acct, auth, m, until);
     const a = await fetchPage(io, m, s.med, s.token);
     const j = judgeFetch(io.sha(acct.id.did), acct.stored, a);
-    await acknowledge(io, acct, s.med, s.token, m, j.ids);
+    await acknowledge(io, acct, step, s.med, s.token, m, j.ids);
     return { ...j, carried: a.ok ? a.items.map((x) => [x.id, x.bytes]) : [] };
   },
-  async status (io, acct, auth, m) {
-    const s = await session(io, acct, auth, m);
+  async status (io, acct, auth, m, step, until) {
+    const s = await session(io, acct, auth, m, until);
     const q = await io.toMediator(acct.id, s.med, STATUS_REQ, {});
     const r = await request(m, `${restOf(s.med)}/inbound`, { method: "POST", headers: { authorization: `Bearer ${s.token}`, "content-type": "application/json" }, body: q.packed });
     const a = readAnswer(r);
@@ -115,17 +192,17 @@ export const LOOKS = {
     const st = msg?.type === STATUS && msg.thid === q.id ? msg.body : null;   // only the status threaded to this request
     return { ...judgeStatus(acct.id.did, acct.stored.size, st, msg ? `an answer of type ${msg.type}${msg.thid === q.id ? "" : " not threaded to the request"}` : "no readable status in the HTTP answer"), carried: [] };
   },
-  /** Records what the socket showed and nothing else: whether it opened, how it failed, the threaded status, the
+  /** Takes down what the socket showed and nothing else: whether it opened, how it failed, the threaded status, the
    *  frames, and whether the deadline ran out. The judge names every reason that applies. */
-  async socket (io, acct, auth, m, onFrame) {
-    const s = await session(io, acct, auth, m);
+  async socket (io, acct, auth, m, step, until) {
+    const s = await session(io, acct, auth, m, until);
     const obs = { opened: false, error: null, closedEarly: false, deadline: false, status: null, unthreaded: 0, frames: [] };
     const carried = [];
     let change, done = false;
     const ws = new io.WebSocket(s.med.wsEndpoint, [`bearer.${s.token}`, "didcomm"]);
     await new Promise((resolve) => {
-      const end = () => { if (!done) { done = true; clearTimeout(timer); resolve(); } };
-      const timer = setTimeout(() => { obs.deadline = true; end(); }, io.checkMs);
+      const end = () => { if (!done) { done = true; off(); resolve(); } };
+      const off = after(io, until - io.now(), () => { obs.deadline = true; end(); });
       const check = () => { if (socketComplete(obs.status, obs.frames)) end(); };
       ws.on("open", async () => {
         obs.opened = true; m.add(ws._socket);
@@ -134,7 +211,7 @@ export const LOOKS = {
       ws.on("message", async (data) => {
         if (done) return;
         const text = String(data);
-        if (io.isTsp(text)) { const id = io.sha(text); obs.frames.push(id); carried.push([id, text.length]); onFrame?.(id); check(); return; }
+        if (io.isTsp(text)) { const id = io.sha(text); obs.frames.push(id); carried.push([id, text.length]); io.log.add("frame", { acct: acct.key, step, id }); check(); return; }
         const msg = await io.fromMediator(acct.id, s.med, text);
         if (msg?.type !== STATUS) return;
         if (change && msg.thid === change.id) { obs.status = msg.body; check(); } else obs.unthreaded++;   // only the status threaded to this socket's change
@@ -144,92 +221,92 @@ export const LOOKS = {
       ws.on("close", () => { if (!done) { obs.closedEarly = true; obs.error ??= "closed"; } end(); });
     });
     const j = judgeSocket(acct.id.did, acct.stored, obs);
-    if (ws.readyState === 1) await acknowledge(io, acct, s.med, s.token, m, j.ids, ws);
-    await new Promise((r) => { if (ws.readyState === 3) return r(); ws.once("close", r); ws.close(); setTimeout(r, 1000); });
+    if (ws.readyState === 1) await acknowledge(io, acct, step, s.med, s.token, m, j.ids, ws);
+    await closeSocket(io, ws, Math.min(1000, until - io.now()));   // after the deadline: cut at once
     return { ...j, carried };
   },
 };
 
-/** One look, measured. Its own connections, closed afterwards. A look never throws: a failure is its outcome,
- *  with its reason. */
-export async function look (io, method, acct, auth, t0, onFrame) {
-  const m = io.meter(); const start = io.now();
+/** One look, measured, with its entry in the log. One deadline covers all of it, the sign-in included: `io.checkMs`
+ *  from its start. Its own connections, closed afterwards. A look never throws: a failure is its outcome, with its
+ *  reason. `tag`: what the entry carries besides (parallel, group). */
+export async function look (io, method, acct, auth, step, tag = {}) {
+  const startedAt = io.now(), until = startedAt + io.checkMs;
+  const m = io.meter(until);
   let r;
-  try { r = await LOOKS[method](io, acct, auth, m, onFrame); } catch (e) { r = { outcome: "no-answer", why: errText(e), kinds: ["error"], own: 0, unknown: 0, missing: acct.stored.size, ids: [], carried: [] }; }
+  try { r = await LOOKS[method](io, acct, auth, m, step, until); } catch (e) { r = { outcome: "no-answer", why: errText(e), kinds: ["error"], own: 0, unknown: 0, missing: acct.stored.size, carried: [] }; }
   m.close();
-  const b = m.bytes();
-  return { ...r, ms: Math.round(io.now() - start), endedAt: Math.round(io.now() - t0), out: b.out, in: b.in };
+  const b = m.bytes(), { ids: _ids, ...seen } = r;
+  return io.log.add("look", { acct: acct.key, step, method, auth, ...tag, ...seen, startedAt, ms: Math.round(io.now() - startedAt), out: b.out, in: b.in });
 }
 
-/** The presence step: every account's whole inbox under a full sign-in, read by the judge. A sign-in or a fetch
- *  that fails leaves that account undetermined, with its reason. */
-export async function presence (io, accounts) {
-  const stored = new Map(), after = new Map();
-  await Promise.all(accounts.map(async (acct, i) => {
-    stored.set(i, acct.stored);
+/** Reads every account's whole inbox again, under a full sign-in, and writes down which ids are there. A sign-in or
+ *  a fetch that fails is written with its reason. */
+export async function readInboxes (io, accounts, step) {
+  await Promise.all(accounts.map(async (acct) => {
     const m = io.meter();
     let answer;
     try { const s = await session(io, acct, "full", m); answer = await fetchAll(io, m, s.med, s.token); } catch (e) { answer = { ok: false, why: `sign-in failed (${errText(e)})` }; }
-    after.set(i, { owner: io.sha(acct.id.did), answer });
     m.close();
+    const f = readFetch(io.sha(acct.id.did), answer);
+    io.log.add("inbox", { acct: acct.key, step, state: f.state, ids: [...(f.ids ?? [])], ...(f.why ? { why: f.why } : {}) });
   }));
-  const r = judgePresence(stored, after);
-  return { ...r, reasons: [...new Set(r.undetermined.map((i) => after.get(i).answer.why))].slice(0, 3) };
 }
 
-/** The abort step's watch over a child that looks over the socket (`child`: stdin, stdout, kill, "exit"). It
- *  records the first frame that is a stored test message of the account it came for, sends SIGKILL `io.abortMs`
- *  later, and waits for the child's end. A child that brings no such frame is killed after 2 x `io.checkMs` as a
- *  give-up, which is recorded apart. The judge (`judgeAbort`) reads the record. */
-export async function watchAbort (io, child, accounts, input) {
-  const t0 = io.now();
-  const at = () => Math.round(io.now() - t0);
-  const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal, at: at() })));
+/** Watches a child that looks over the socket (`child`: stdin, stdout, kill, "exit"). The child writes its log's
+ *  frames and acknowledgements as lines of JSON; they enter this log when they are read. At least `io.abortMs` after
+ *  the first frame that is a stored test message of the account it came for, SIGKILL goes out. A child that brings
+ *  none is killed after 2 x `io.checkMs`, marked as given up. */
+export async function watchChild (io, child, group, step, accounts, input) {
+  const byKey = new Map(accounts.map((a) => [a.key, a]));
+  const exited = new Promise((resolve) => child.on("exit", (code, signal) => { io.log.add("end", { group, step, code, signal }); resolve(); }));
   child.stdin.end(input);
-  let frames = 0, firstFrameAt = null, killSentAt = null, gaveUpAt = null, rest = "", ended = false;
+  let rest = "", offKill = null, ended = false;
+  const kill = (more) => { if (ended) return; ended = true; io.log.add("kill", { group, step, ...more }); child.kill("SIGKILL"); };
+  const offGiveUp = after(io, io.checkMs * 2, () => { if (!offKill) kill({ gaveUp: true }); });
   child.stdout.on("data", (d) => {
     const lines = (rest + d).split("\n"); rest = lines.pop();
     for (const line of lines) {
-      const mm = /^frame (\d+) ([0-9a-f]{64})$/.exec(line);
-      if (!mm) continue;
-      frames++;
-      if (firstFrameAt === null && accounts[Number(mm[1])]?.stored.has(mm[2])) {
-        firstFrameAt = at();
-        setTimeout(() => { if (!ended && gaveUpAt === null) { killSentAt = at(); child.kill("SIGKILL"); } }, io.abortMs);
-      }
+      let e; try { e = JSON.parse(line); } catch { continue; }
+      const acct = byKey.get(e?.acct);
+      if (!acct || !["frame", "ack"].includes(e.kind) || !/^[0-9a-f]{64}$/.test(e.id)) continue;
+      io.log.add(e.kind, { acct: acct.key, step, id: e.id });
+      if (e.kind === "frame" && !offKill && acct.stored.has(e.id)) offKill = after(io, io.abortMs, () => kill({}));
     }
   });
-  const give = setTimeout(() => { if (!ended && killSentAt === null && firstFrameAt === null) { gaveUpAt = at(); child.kill("SIGKILL"); } }, io.checkMs * 2);
-  const exit = await exited;
-  ended = true;
-  clearTimeout(give);
-  return { framesBeforeKill: frames, firstFrameAt, killSentAt, gaveUpAt, exit };
+  await exited;
+  ended = true; offGiveUp(); offKill?.();
 }
 
-/** A status-request on a socket, with live delivery on (`live`, sent after the change's own status) or off. It
- *  records whether the socket opened, failed or closed during the wait, whether the request went out, and every
- *  reply; `judgeControl` reads it. */
+/** A status-request on a socket, with live delivery on (`live`, sent after the change's own status) or off, and a
+ *  wait of at least `waitMs` after it for a status threaded to it. */
 export async function socketControl (io, acct, live, waitMs) {
+  const note = (kind, fields) => io.log.add(kind, { acct: acct.key, step: "control", ...fields });
   const change = await io.toMediator(acct.id, acct.med, LIVE, { live_delivery: true });
   const q = await io.toMediator(acct.id, acct.med, STATUS_REQ, {});
-  const obs = { live, connected: false, error: null, closedEarly: false, sent: false, changeAnswered: false, replies: [] };
   const ws = new io.WebSocket(acct.med.wsEndpoint, [`bearer.${acct.token}`, "didcomm"]);
-  let sentAt = null, finished = false;
   await new Promise((resolve) => {
-    const finish = () => { if (!finished) { finished = true; resolve(); } };
-    const send = () => { ws.send(q.packed); obs.sent = true; sentAt = io.now(); setTimeout(finish, waitMs); };
-    ws.on("open", () => { obs.connected = true; if (live) ws.send(change.packed); else send(); });
+    let done = false, asked = false, changed = false, off = after(io, io.checkMs, () => finish());
+    const finish = (state, why) => { if (done) return; done = true; off(); if (state) note("socket", { state, why }); resolve(); };
+    const ask = () => ws.send(q.packed, (e) => {
+      if (e) return finish("failed", errText(e));
+      if (done) return;
+      note("sent", { what: "status-request" }); asked = true;
+      off(); const from = io.now(); off = after(io, waitMs, () => { if (!done) note("waited", { ms: io.now() - from }); finish(); });
+    });
+    ws.on("open", () => { note("socket", { state: "open" }); if (live) ws.send(change.packed); else ask(); });
     ws.on("message", async (d) => {
       const t = String(d); if (io.isTsp(t)) return;
       const msg = await io.fromMediator(acct.id, acct.med, t);
-      if (live && !obs.changeAnswered && msg?.type === STATUS && msg.thid === change.id) { obs.changeAnswered = true; return send(); }
-      if (!finished) obs.replies.push(msg);
+      if (done) return;
+      if (live && !changed && msg?.type === STATUS && msg.thid === change.id) { changed = true; note("change"); return ask(); }
+      const threaded = asked && msg?.type === STATUS && msg.thid === q.id && msg.body?.recipient_did === acct.id.did && countOf(msg.body) !== null;
+      note("reply", { type: msg?.type ?? "unreadable", threaded });
+      if (threaded) finish();
     });
-    ws.on("unexpected-response", (_q, res) => { obs.error ??= `upgrade refused (${res?.statusCode})`; finish(); });
-    ws.on("error", (e) => { obs.error ??= errText(e); finish(); });
-    ws.on("close", () => { if (!finished) { obs.closedEarly = true; obs.error ??= "closed"; } finish(); });
-    setTimeout(() => { if (!obs.sent) finish(); }, io.checkMs);
+    ws.on("unexpected-response", (_q, res) => finish("failed", `upgrade refused (${res?.statusCode})`));
+    ws.on("error", (e) => finish("failed", errText(e)));
+    ws.on("close", () => finish("closed", "closed during the wait"));
   });
-  try { ws.close(); } catch { /* already closed */ }
-  return { ...judgeControl(obs, q.id, acct.id.did, waitMs), waitedMs: waitMs, sentAfterMs: sentAt };
+  await closeSocket(io, ws, 1000);
 }

@@ -6,9 +6,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
+import http from "node:http";
 import { authenticateToMediator } from "@openvtc/vti-didcomm-js";
-import { checkedFetch, depositOne, firstSignIn, look, presence, watchAbort, socketControl, LIVE, STATUS } from "../pickup-cost-io.mjs";
-import { depositSummary, judgeAbort, judgeAbortStep, setupEstablished, tallyCarried } from "../pickup-cost.mjs";
+import { checkedFetch, depositOne, firstSignIn, httpMeter, localMediator, look, readInboxes, watchChild, socketControl, LIVE, STATUS } from "../pickup-cost-io.mjs";
+import { tallyCarried } from "../pickup-cost.mjs";
+import { conclude, openLog } from "../pickup-cost-log.mjs";
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const MED = { did: "did:peer:med", restEndpoint: "http://127.0.0.1:1/mediator/v1", wsEndpoint: "ws://127.0.0.1:1/ws" };
@@ -29,29 +31,32 @@ const timeout = () => Promise.reject(new Error("no complete answer within 30 ms"
 function socketClass (script) {
   return class FakeSocket extends EventEmitter {
     constructor (url, protocols) { super(); this.url = url; this.protocols = protocols; this.readyState = 0; this.sent = []; setImmediate(() => script(this)); }
-    send (d) { this.sent.push(d); this.emit("sent", JSON.parse(d)); }
+    send (d, cb) { this.sent.push(d); cb?.(); this.emit("sent", JSON.parse(d)); }
     open () { this.readyState = 1; this.emit("open"); }
     deliver (x) { this.emit("message", typeof x === "string" ? x : JSON.stringify(x)); }
     close () { if (this.readyState !== 3) { this.readyState = 3; setImmediate(() => this.emit("close")); } }
+    terminate () { this.terminated = true; this.close(); }
   };
 }
 /** the io the probe hands in, with the mediator simulated: DIDComm as plain JSON, a fixed sign-in */
 function fakeIo ({ fetch = timeout, WebSocket = socketClass(() => {}), signIn, checkMs = 250, abortMs = 20 } = {}) {
   let n = 0;
+  const now = () => performance.now();
   return {
-    WebSocket, sha, isTsp: (t) => t.startsWith("-E"), now: () => performance.now(), checkMs, abortMs, ack: false,
+    log: openLog(now), WebSocket, sha, isTsp: (t) => t.startsWith("-E"), now, checkMs, abortMs, ack: false,
     toMediator: async (_id, _med, type, body) => { const id = `q${++n}`; return { id, packed: JSON.stringify({ id, type, body }) }; },
     fromMediator: async (_id, _med, text) => { try { return JSON.parse(text); } catch { return null; } },
     signIn: signIn ?? (async () => ({ mediator: MED, accessToken: "token" })),
     meter: () => ({ fetch: (url, init) => fetch(url, init), add () {}, bytes: () => ({ out: 0, in: 0 }), close () {} }),
   };
 }
-const account = (stored = []) => ({ id: { did: DID }, med: MED, token: "token", stored: new Set(stored) });
+const account = (stored = []) => ({ key: "g/0", id: { did: DID }, med: MED, token: "token", stored: new Set(stored) });
+const TSP_M1 = "-Em1";
 const statusTo = (req, count, did = DID) => ({ type: STATUS, thid: req.id, body: { recipient_did: did, message_count: count } });
 
 // ── the deposit: the 101st once refused, once without an answer ──────────────────────────────────────────────────
 const EXPECTED = "e".repeat(64);
-const deposit = (fetch) => depositOne({ fetch }, { mediator: MED, accessToken: "t" }, DID, { bytes: new Uint8Array(4), expected: EXPECTED });
+const deposit = (fetch, io = fakeIo()) => depositOne(io, { fetch }, { mediator: MED, accessToken: "t" }, account(), 101, { bytes: new Uint8Array(4), expected: EXPECTED });
 test("deposit #101 with the mediator's refusal (503 and a problem report, as recorded) is refused, with its code", async () => {
   const r = await deposit(async () => answer(503, REFUSAL));
   assert.equal(r.state, "refused"); assert.equal(r.code, "e.p.limits.queue.peer"); assert.equal(r.httpStatus, 503);
@@ -61,10 +66,10 @@ test("deposit #101: the refusal's body on another status, or under another error
 });
 test("deposit: the same Stored body is stored on 200 and undetermined on 503, and the setup is then not established", async () => {
   const body = ok({ Stored: { messages: [[DID, EXPECTED]], errors: [] } });
-  const at = async (status, b = body) => { const d = await deposit(async () => answer(status, b)); return [d.state, setupEstablished(depositSummary([{ deposits: [d] }])).established]; };
-  assert.deepEqual(await at(200), ["stored", true]);
-  assert.deepEqual(await at(503), ["undetermined", false]);
-  assert.deepEqual(await at(503, { ...body, httpCode: 503 }), ["undetermined", false]);
+  const at = async (status, b = body) => { const io = fakeIo(); await firstSignIn(io, { did: DID }, "g/0"); const d = await deposit(async () => answer(status, b), io); return [d.state, conclude(io.log.entries, { kind: "setup", group: "g" }).verdict]; };
+  assert.deepEqual(await at(200), ["stored", "pass"]);
+  assert.deepEqual(await at(503), ["undetermined", "not run"]);
+  assert.deepEqual(await at(503, { ...body, httpCode: 503 }), ["undetermined", "not run"]);
 });
 test("deposit #101 without an answer is undetermined (it may be stored), never refused", async () => {
   const r = await deposit(timeout);
@@ -102,7 +107,7 @@ test("setup sign-in: a challenge or a token counts only on a success whose statu
 // ── a look that throws ──────────────────────────────────────────────────────────────────────────────────────────
 test("a look whose full sign-in throws is no-answer with kind error, for every method", async () => {
   for (const method of ["fetch", "status", "socket"]) {
-    const r = await look(fakeIo({ signIn: async () => { throw new Error("ECONNRESET"); } }), method, account([sha("m1")]), "full", 0);
+    const r = await look(fakeIo({ signIn: async () => { throw new Error("ECONNRESET"); } }), method, account([sha("m1")]), "full", "matrix");
     assert.equal(r.outcome, "no-answer"); assert.deepEqual(r.kinds, ["error"]); assert.match(r.why, /ECONNRESET/);
   }
 });
@@ -113,117 +118,182 @@ test("fetch look: no answer, a 500 or an unreadable answer is no-answer with the
   for (const [fetch, re] of [[timeout, /no answer read/], [async () => answer(500, { message: "x" }), /status 500/], [async () => answer(200, "nope"), /unreadable/], [async () => answer(200, ok({})), /without a list/], [async () => answer(401, UNAUTHORIZED), /status 401/],
     [async () => answer(503, list("m1")), /HTTP status 503, but the body names 200/], [async () => answer(503, { ...list("m1"), httpCode: 503 }), /neither a success nor an error/],
     [async () => answer(200, ok({ ...list("m1").data, get_errors: [["x", "y"]] })), /may not be whole/]]) {
-    const r = await look(fakeIo({ fetch }), "fetch", account([sha("m1")]), "token", 0);
+    const r = await look(fakeIo({ fetch }), "fetch", account([sha("m1")]), "token", "matrix");
     assert.equal(r.outcome, "no-answer"); assert.match(r.why, re); assert.deepEqual(r.kinds, ["fetch"]);
   }
-  assert.equal((await look(fakeIo({ fetch: async () => answer(200, list("m1")) }), "fetch", account([sha("m1")]), "token", 0)).outcome, "mail");
-  assert.equal((await look(fakeIo({ fetch: async () => answer(200, list()) }), "fetch", account(), "token", 0)).outcome, "empty");
+  assert.equal((await look(fakeIo({ fetch: async () => answer(200, list("m1")) }), "fetch", account([sha("m1")]), "token", "matrix")).outcome, "mail");
+  assert.equal((await look(fakeIo({ fetch: async () => answer(200, list()) }), "fetch", account(), "token", "matrix")).outcome, "empty");
 });
 test("status look: no answer, no Ephemeral, or a status not threaded to the request is no-answer; a threaded one is read", async () => {
   let req;
   const io = (reply) => { const x = fakeIo({ fetch: async (_u, init) => { req = JSON.parse(init.body); return reply(); } }); return x; };
-  assert.equal((await look(io(timeout), "status", account(), "token", 0)).outcome, "no-answer");
-  assert.equal((await look(io(async () => answer(200, ok({}))), "status", account(), "token", 0)).outcome, "no-answer");
-  assert.equal((await look(io(async () => answer(200, ok({ Ephemeral: JSON.stringify({ type: STATUS, thid: "other", body: { recipient_did: DID, message_count: 0 } }) }))), "status", account(), "token", 0)).outcome, "no-answer");
+  assert.equal((await look(io(timeout), "status", account(), "token", "matrix")).outcome, "no-answer");
+  assert.equal((await look(io(async () => answer(200, ok({}))), "status", account(), "token", "matrix")).outcome, "no-answer");
+  assert.equal((await look(io(async () => answer(200, ok({ Ephemeral: JSON.stringify({ type: STATUS, thid: "other", body: { recipient_did: DID, message_count: 0 } }) }))), "status", account(), "token", "matrix")).outcome, "no-answer");
   for (const [status, httpCode] of [[503, 200], [503, 503], [200, 503]]) {   // the right status message, on an answer that is no success
-    assert.equal((await look(io(async () => answer(status, ok({ Ephemeral: JSON.stringify(statusTo(req, 0)) }, httpCode))), "status", account(), "token", 0)).outcome, "no-answer");
+    assert.equal((await look(io(async () => answer(status, ok({ Ephemeral: JSON.stringify(statusTo(req, 0)) }, httpCode))), "status", account(), "token", "matrix")).outcome, "no-answer");
   }
-  assert.equal((await look(io(async () => answer(200, ok({ Ephemeral: JSON.stringify(statusTo(req, 0)) }))), "status", account(), "token", 0)).outcome, "empty");
+  assert.equal((await look(io(async () => answer(200, ok({ Ephemeral: JSON.stringify(statusTo(req, 0)) }))), "status", account(), "token", "matrix")).outcome, "empty");
 });
 
 // ── the socket look: every reason that applies, none overwritten ─────────────────────────────────────────────────
 /** a socket that opens and answers the change with `reply(change)`; frames as given */
 const liveSocket = (reply, frames = []) => socketClass((ws) => { ws.on("sent", (m) => { if (m.type === LIVE) { for (const f of frames) ws.deliver(f); const s = reply(m); if (s) ws.deliver(s); } }); ws.open(); });
 test("socket: a status naming 2 and no frame within the deadline is no-answer for the frames, not for the status", async () => {
-  const r = await look(fakeIo({ WebSocket: liveSocket((m) => statusTo(m, 2)) }), "socket", account([sha(frame(1)), sha(frame(2))]), "token", 0);
+  const r = await look(fakeIo({ WebSocket: liveSocket((m) => statusTo(m, 2)) }), "socket", account([sha(frame(1)), sha(frame(2))]), "token", "matrix");
   assert.equal(r.outcome, "no-answer"); assert.deepEqual(r.kinds, ["frames"]);
   assert.match(r.why, /deadline passed: 0 of the 2 frame\(s\) the status names came/); assert.doesNotMatch(r.why, /no status/);
 });
 test("socket: neither a status nor the frames: both reasons, counted apart", async () => {
-  const r = await look(fakeIo({ WebSocket: liveSocket(() => null) }), "socket", account([sha(frame(1)), sha(frame(2))]), "token", 0);
+  const r = await look(fakeIo({ WebSocket: liveSocket(() => null) }), "socket", account([sha(frame(1)), sha(frame(2))]), "token", "matrix");
   assert.equal(r.outcome, "no-answer"); assert.deepEqual(r.kinds, ["status", "frames"]);
   assert.match(r.why, /no status threaded to the change/); assert.match(r.why, /0 of the 2 frame\(s\) stored came/);
 });
 test("socket: a status not threaded to the change is not taken, and said", async () => {
-  const r = await look(fakeIo({ WebSocket: liveSocket(() => ({ type: STATUS, thid: "other", body: { recipient_did: DID, message_count: 0 } })) }), "socket", account(), "token", 0);
+  const r = await look(fakeIo({ WebSocket: liveSocket(() => ({ type: STATUS, thid: "other", body: { recipient_did: DID, message_count: 0 } })) }), "socket", account(), "token", "matrix");
   assert.equal(r.outcome, "no-answer"); assert.match(r.why, /1 not threaded to it/);
 });
 test("socket: one that does not open, or closes early, is no-answer with the socket's reason, never empty", async () => {
   const refused = socketClass((ws) => ws.emit("unexpected-response", {}, { statusCode: 401 }));
-  const r1 = await look(fakeIo({ WebSocket: refused }), "socket", account(), "token", 0);
+  const r1 = await look(fakeIo({ WebSocket: refused }), "socket", account(), "token", "matrix");
   assert.equal(r1.outcome, "no-answer"); assert.ok(r1.kinds.includes("socket")); assert.match(r1.why, /the socket did not open \(upgrade refused \(401\)\)/);
   const drops = socketClass((ws) => { ws.open(); setImmediate(() => { ws.readyState = 3; ws.emit("close"); }); });
-  const r2 = await look(fakeIo({ WebSocket: drops }), "socket", account(), "token", 0);
+  const r2 = await look(fakeIo({ WebSocket: drops }), "socket", account(), "token", "matrix");
   assert.equal(r2.outcome, "no-answer"); assert.ok(r2.kinds.includes("socket")); assert.match(r2.why, /closed before the answer was complete/);
 });
 test("socket: a change that cannot be sent ends the look as no-answer for the socket, with its reason, not a crash", async () => {
   const io = fakeIo({ WebSocket: socketClass((ws) => ws.open()) });
   io.toMediator = async () => { throw new Error("pack failed"); };
-  const r = await look(io, "socket", account(), "token", 0);
+  const r = await look(io, "socket", account(), "token", "matrix");
   assert.equal(r.outcome, "no-answer"); assert.ok(r.kinds.includes("socket")); assert.match(r.why, /the change did not go out \(pack failed\)/);
 });
 test("socket: the threaded status and all its frames give mail; a status naming 0 gives empty", async () => {
-  assert.equal((await look(fakeIo({ WebSocket: liveSocket((m) => statusTo(m, 2), [frame(1), frame(2)]) }), "socket", account([sha(frame(1)), sha(frame(2))]), "token", 0)).outcome, "mail");
-  assert.equal((await look(fakeIo({ WebSocket: liveSocket((m) => statusTo(m, 0)) }), "socket", account(), "token", 0)).outcome, "empty");
+  assert.equal((await look(fakeIo({ WebSocket: liveSocket((m) => statusTo(m, 2), [frame(1), frame(2)]) }), "socket", account([sha(frame(1)), sha(frame(2))]), "token", "matrix")).outcome, "mail");
+  assert.equal((await look(fakeIo({ WebSocket: liveSocket((m) => statusTo(m, 0)) }), "socket", account(), "token", "matrix")).outcome, "empty");
 });
 
 test("redelivery: a fetch look without an answer leaves its ids undetermined, never not seen", async () => {
   const a = account([sha("m1")]);
-  const seen = await look(fakeIo({ fetch: async () => answer(200, list("m1")) }), "fetch", a, "token", 0);
-  const lost = await look(fakeIo({ fetch: timeout }), "fetch", a, "token", 0);
+  const seen = await look(fakeIo({ fetch: async () => answer(200, list("m1")) }), "fetch", a, "token", "matrix");
+  const lost = await look(fakeIo({ fetch: timeout }), "fetch", a, "token", "matrix");
   const t = tallyCarried(new Map([[0, a.stored]]), [new Map([[0, seen]]), new Map([[0, lost]])]);
   assert.equal(t.seenInPassesMin, 1); assert.equal(t.notSeenInACompleteLook, 0); assert.equal(t.undeterminedIdPasses, 1);
 });
 
-// ── presence ─────────────────────────────────────────────────────────────────────────────────────────────────────
-test("presence: an account whose fetch gets no answer, or whose sign-in fails, leaves the step open with the reason", async () => {
-  const r1 = await presence(fakeIo({ fetch: timeout }), [account([sha("m1")])]);
-  assert.equal(r1.verdict, "open"); assert.match(r1.reasons[0], /no answer read/);
-  const r2 = await presence(fakeIo({ signIn: async () => { throw new Error("ECONNREFUSED"); } }), [account([sha("m1")])]);
-  assert.equal(r2.verdict, "open"); assert.match(r2.reasons[0], /sign-in failed \(ECONNREFUSED\)/);
-  assert.equal((await presence(fakeIo({ fetch: async () => answer(200, list("m1")) }), [account([sha("m1")])])).verdict, "pass");
-  assert.equal((await presence(fakeIo({ fetch: async () => answer(200, list()) }), [account([sha("m1")])])).verdict, "fail");
+// ── the inboxes read again ───────────────────────────────────────────────────────────────────────────────────────
+test("inbox: a fetch without an answer or a failed sign-in is written with its reason; a list with its ids", async () => {
+  const read = async (o) => { const io = fakeIo(o); await readInboxes(io, [account([sha("m1")])], "before"); return io.log.entries.at(-1); };
+  const a = await read({ fetch: timeout }); assert.equal(a.state, "no-answer"); assert.match(a.why, /no answer read/);
+  const b = await read({ signIn: async () => { throw new Error("ECONNREFUSED"); } }); assert.equal(b.state, "no-answer"); assert.match(b.why, /sign-in failed \(ECONNREFUSED\)/);
+  const c = await read({ fetch: async () => answer(200, list("m1")) }); assert.equal(c.state, "read"); assert.deepEqual(c.ids, [sha("m1")]);
+  const d = await read({ fetch: async () => answer(200, list()) }); assert.equal(d.state, "read"); assert.deepEqual(d.ids, []);
 });
 
-// ── the abort ────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── the child ────────────────────────────────────────────────────────────────────────────────────────────────────
 /** a scripted child process: `script(child)` runs once the watch has started */
 function child (script) {
   const c = new EventEmitter();
-  c.stdout = new EventEmitter(); c.stdin = { end () {} }; c.killed = [];
-  c.kill = (sig) => { c.killed.push(sig); setImmediate(() => c.emit("exit", null, sig)); };
+  c.stdout = new EventEmitter(); c.stdin = { end () {} };
+  c.kill = (sig) => setImmediate(() => c.emit("exit", null, sig));
+  c.line = (o) => c.stdout.emit("data", `${JSON.stringify(o)}\n`);
   setImmediate(() => script(c));
   return c;
 }
-const accts = [account([sha("m1")])];
-const step = async (ch, io = fakeIo()) => { const ev = await watchAbort(io, ch, accts, "[]"); const a = judgeAbort(ev, io.abortMs); return { ev, a, verdict: judgeAbortStep(a, { verdict: "pass", missing: [] }).verdict }; };
-test("abort: a child that ends with code 1 before any frame is not-aborted, and the step after it is open", async () => {
-  const r = await step(child((c) => c.emit("exit", 1, null)));
-  assert.equal(r.a.state, "not-aborted"); assert.equal(r.verdict, "open"); assert.deepEqual(r.ev.exit, { code: 1, signal: null, at: r.ev.exit.at });
+const watch = async (script, o = {}) => { const io = fakeIo(o); await watchChild(io, child(script), "g", "abort", [account([sha("m1")])], "[]"); return io.log.entries; };
+test("child: one that ends on its own is written as that, without a kill", async () => {
+  assert.deepEqual((await watch((c) => c.emit("exit", 1, null))).map((e) => [e.kind, e.code]), [["end", 1]]);
 });
-test("abort: a child that brings no stored test message is given up and undetermined, not an abort", async () => {
-  const r = await step(child((c) => c.stdout.emit("data", `frame 0 ${sha("other")}\n`)));
-  assert.equal(r.ev.killSentAt, null); assert.ok(r.ev.gaveUpAt >= 499);
-  assert.equal(r.a.state, "undetermined"); assert.equal(r.verdict, "open");
+test("child: one that brings no stored test message is killed as given up; unreadable or unknown lines are no entry", async () => {
+  const e = await watch((c) => { c.line({ kind: "frame", acct: "g/0", id: sha("other") }); c.line({ kind: "frame", acct: "g/9", id: sha("m1") }); c.line({ kind: "inbox", acct: "g/0", id: sha("m1") }); c.stdout.emit("data", "noise\n"); }, { checkMs: 30 });
+  assert.deepEqual(e.map((x) => x.kind), ["frame", "kill", "end"]); assert.equal(e[1].gaveUp, true);
 });
-test("abort: the first stored test message, the kill ABORT_MS later and the end by it are an observed abort", async () => {
-  const r = await step(child((c) => c.stdout.emit("data", `frame 0 ${sha("m1")}\n`)));
-  assert.equal(r.a.state, "observed"); assert.equal(r.verdict, "pass"); assert.ok(r.ev.killSentAt - r.ev.firstFrameAt >= 19);
+test("child: the kill goes out no earlier than the set time after the first stored test message, however the timer fires", async () => {
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...a) => real(fn, Math.max(0, ms - 3), ...a);   // timers 3 ms early
+  try {
+    const e = await watch((c) => c.line({ kind: "frame", acct: "g/0", id: sha("m1") }));
+    assert.deepEqual(e.map((x) => x.kind), ["frame", "kill", "end"]); assert.ok(e[1].at - e[0].at >= 20, `${e[1].at - e[0].at}`);
+  } finally { globalThis.setTimeout = real; }
+});
+
+// ── the acknowledgement of the counter-run ───────────────────────────────────────────────────────────────────────
+test("acknowledgement: an entry only where it went out; a send that fails or a refused request leaves none", async () => {
+  const acks = async (method, o) => { const io = { ...fakeIo(o), ack: true }; await look(io, method, account([sha("m1")]), "token", "matrix"); return io.log.entries.filter((e) => e.kind === "ack").map((e) => e.id); };
+  const http = (ack) => ({ fetch: async (url) => (url.endsWith("/fetch") ? answer(200, list("m1")) : ack) });
+  assert.deepEqual(await acks("fetch", http(answer(200, ok({})))), [sha("m1")]);
+  assert.deepEqual(await acks("fetch", http(answer(503, REFUSAL))), []);
+  const Shows = socketClass((ws) => { ws.on("sent", (m) => { if (m.type === LIVE) { ws.deliver(statusTo(m, 1)); ws.emit("message", TSP_M1); } }); ws.open(); });
+  class Fails extends Shows { send (d, cb) { if (cb) return cb(new Error("EPIPE")); super.send(d); } }
+  const own = [sha(TSP_M1)], over = async (WebSocket) => { const io = { ...fakeIo({ WebSocket, checkMs: 400 }), ack: true }; const e = await look(io, "socket", account(own), "token", "matrix"); assert.equal(e.outcome, "mail"); return io.log.entries.filter((x) => x.kind === "ack").map((x) => x.id); };
+  assert.deepEqual(await over(Shows), own); assert.deepEqual(await over(Fails), []);
 });
 
 // ── the control on the socket ────────────────────────────────────────────────────────────────────────────────────
-const ctlAcct = () => ({ ...account(), med: MED });
-test("control: a socket that does not open, or closes during the wait, is undetermined; open and silent is not answered", async () => {
-  const refused = socketClass((ws) => { ws.emit("error", new Error("ECONNREFUSED")); });
-  const r0 = await socketControl(fakeIo({ WebSocket: refused }), ctlAcct(), false, 30);
-  assert.equal(r0.state, "undetermined"); assert.match(r0.why, /the socket did not open \(ECONNREFUSED\)/);
-  const drops = socketClass((ws) => { ws.open(); setTimeout(() => { ws.readyState = 3; ws.emit("close"); }, 5); });
-  assert.equal((await socketControl(fakeIo({ WebSocket: drops }), ctlAcct(), false, 30)).state, "undetermined");
-  const silent = socketClass((ws) => ws.open());
-  assert.equal((await socketControl(fakeIo({ WebSocket: silent }), ctlAcct(), false, 30)).state, "not answered");
+const control = async (script, live) => { const io = fakeIo({ WebSocket: socketClass(script), checkMs: 60 }); await socketControl(io, account(), live, 30); return [io.log.entries, conclude(io.log.entries, { kind: "control", group: "g/0", live, waitMs: 30 })]; };
+test("control: a socket that does not open or closes during the wait shows nothing; open and silent for the whole wait does", async () => {
+  const [, a] = await control((ws) => ws.emit("error", new Error("ECONNREFUSED")), false);
+  assert.equal(a.verdict, "not run"); assert.match(a.why.join(), /ECONNREFUSED/);
+  const [, b] = await control((ws) => { ws.open(); setTimeout(() => { ws.readyState = 3; ws.emit("close"); }, 5); }, false);
+  assert.notEqual(b.verdict, "pass"); assert.match(b.why.join(), /closed during the wait/);
+  const [f, d] = await control((ws) => { ws.send = (_m, cb) => cb(new Error("EPIPE")); ws.open(); }, false);
+  assert.equal(d.verdict, "not run"); assert.ok(!f.some((x) => x.kind === "sent"));
+  const [e, c] = await control((ws) => ws.open(), false);
+  assert.equal(c.verdict, "pass"); assert.match(c.says, /no status threaded to it within 30 ms/); assert.ok(e.find((x) => x.kind === "waited").ms >= 30);
 });
-test("control with live delivery: no status to the change is undetermined; a threaded status to the request is answered", async () => {
-  const noChange = socketClass((ws) => ws.open());
-  assert.equal((await socketControl(fakeIo({ WebSocket: noChange }), ctlAcct(), true, 30)).state, "undetermined");
-  const answers = socketClass((ws) => { ws.on("sent", (m) => ws.deliver(statusTo(m, 1))); ws.open(); });
-  assert.equal((await socketControl(fakeIo({ WebSocket: answers }), ctlAcct(), true, 30)).state, "answered");
+test("control with live delivery: without a status to the change it is not run; a threaded status to the request answers it", async () => {
+  const [, a] = await control((ws) => ws.open(), true);
+  assert.equal(a.verdict, "not run"); assert.match(a.why.join(), /live-delivery-change/);
+  const [, b] = await control((ws) => { ws.on("sent", (m) => ws.deliver(statusTo(m, 1))); ws.open(); }, true);
+  assert.equal(b.verdict, "pass"); assert.match(b.says, /^answered/);
+  const [, c] = await control((ws) => { ws.on("sent", (m) => ws.deliver(m.type === LIVE ? statusTo(m, 1) : { type: STATUS, body: { recipient_did: DID, message_count: 1 } })); ws.open(); }, true);
+  assert.match(c.says, /^no status threaded/); assert.match(c.says, /other messages/);   // a status without a thid answers nothing
+});
+
+// ── one deadline for a look, and what is closed at its end ───────────────────────────────────────────────────────
+test("deadline: a sign-in that outlasts it ends the look at the deadline, for every method, without a socket being opened", async () => {
+  let opened = 0;
+  for (const method of ["fetch", "status", "socket"]) {
+    const io = fakeIo({ checkMs: 40, signIn: () => new Promise((r) => setTimeout(() => r({ mediator: MED, accessToken: "t" }), 200)), WebSocket: socketClass(() => { opened++; }) });
+    const e = await look(io, method, account(), "full", "matrix");
+    assert.equal(e.outcome, "no-answer"); assert.match(e.why, /no end within the deadline of 40 ms/); assert.ok(e.ms >= 40 && e.ms < 150, `${e.ms}`);
+  }
+  assert.equal(opened, 0);
+});
+test("deadline: the sign-in's time counts for the socket too, and a socket open at the deadline is cut, not only left", async () => {
+  let ws;
+  const io = fakeIo({ checkMs: 120, signIn: () => new Promise((r) => setTimeout(() => r({ mediator: MED, accessToken: "t" }), 80)), WebSocket: socketClass((x) => { ws = x; x.open(); }) });
+  const e = await look(io, "socket", account(), "full", "matrix");
+  assert.equal(e.outcome, "no-answer"); assert.match(e.why, /^deadline passed/); assert.ok(e.ms >= 120 && e.ms < 195, `${e.ms}`);
+  assert.equal(ws.terminated, true);
+});
+test("socket: one whose closing handshake gets no answer is cut when the wait for it ends", async () => {
+  let ws;
+  class Stuck extends socketClass((x) => { ws = x; x.on("sent", (m) => x.deliver(statusTo(m, 0))); x.open(); }) { close () {} terminate () { this.terminated = true; this.readyState = 3; } }
+  const e = await look(fakeIo({ WebSocket: Stuck, checkMs: 100 }), "socket", account(), "token", "matrix");
+  assert.equal(e.outcome, "empty"); assert.equal(ws.terminated, true); assert.ok(e.ms < 180);
+});
+const serve = async (host, handler) => { const s = http.createServer(handler); await new Promise((ok, no) => { s.once("error", no); s.listen(0, host, ok); }); return s; };
+test("the probe's own HTTP: requests of one look share its deadline; elsewhere each has its own", async () => {
+  const s = await serve("127.0.0.1", (_q, r) => setTimeout(() => r.end("{}"), 200));
+  const url = `http://127.0.0.1:${s.address().port}/`, now = () => performance.now();
+  try {
+    const t = now(), one = httpMeter({ checkMs: 320, now }, t + 320);
+    assert.equal((await one.fetch(url)).status, 200);
+    await assert.rejects(one.fetch(url), /deadline of 320 ms/);
+    await assert.rejects(one.fetch(url), /had passed/); one.close();
+    const each = httpMeter({ checkMs: 320, now }); await each.fetch(url); await each.fetch(url); each.close();
+  } finally { s.closeAllConnections(); s.close(); }
+});
+test("the probe's own HTTP reaches an IPv6 loopback address", async (t) => {
+  let s; try { s = await serve("::1", (_q, r) => r.end("six")); } catch (e) { return t.skip(`no IPv6 loopback here (${e.code})`); }
+  const m = httpMeter({ checkMs: 1000, now: () => performance.now() });
+  try { assert.equal(await (await m.fetch(`http://[::1]:${s.address().port}/`)).text(), "six"); } finally { m.close(); s.close(); }
+});
+test("the mediator's DID: only a did:peer:2 with loopback endpoints; any other is refused before it is resolved", async () => {
+  let asked = 0;
+  const med = (over = {}) => async () => { asked++; return { ...MED, authEndpoint: `${MED.restEndpoint}/authenticate`, ...over }; };
+  for (const did of ["did:webvh:abc:example.org", "did:web:localhost", "did:peer:4zQ", "did:key:z6Mk"]) await assert.rejects(localMediator(did, med()), /not resolved/);
+  assert.equal(asked, 0);
+  assert.equal((await localMediator("did:peer:2.V", med())).did, MED.did);
+  for (const k of ["restEndpoint", "authEndpoint", "wsEndpoint"]) await assert.rejects(localMediator("did:peer:2.V", med({ [k]: "https://mediator.example.org/x" })), /not the local test mediator/);
 });
