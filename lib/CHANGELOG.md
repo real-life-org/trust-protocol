@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- The pair register no longer serialises its facts where an event leaves them alone. Every document taken is a sign
+  of life of its counterpart, and each one had the whole register, with the candidates and the openings that grow
+  with the contacts, written as text eight times to find that nothing in the facts had changed. `advance` and
+  `commit` (`trust/pair-register.ts`, internal) hand on the very facts object an event does not touch and compare
+  the facts by value only where the object is another; `withLife` (`trust/recognition-wire.ts`) takes the `effect`
+  that `commit` states. Every answer is the value it was: `test/register-compare.test.mjs` holds the digests of
+  generated runs taken from the code before.
+
 ## 0.52.0
 
 - **Recognition is on** (trust-protocol#271, step 4c). A holder keeps the recognition register from its first
