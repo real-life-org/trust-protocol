@@ -141,6 +141,23 @@ test("id sets: present means all there, gone means not one there, same means equ
   assert.equal(J.receivedIds(["a", "a", "b"], ["a", "b"], 60).seen, J.OPEN);
 });
 
+test("at least once: every confirmed id at least once and nothing else passes; duplicates are counted, not judged", () => {
+  const ok = J.receivedAtLeastOnce(["a", "b", "a", "b", "b"], ["a", "b"], 60);
+  assert.equal(ok.seen, J.YES);
+  assert.deepEqual(ok.times, { a: 2, b: 3 });
+  assert.match(ok.why, /websocket_streaming\.rs/);
+  assert.equal(J.receivedAtLeastOnce(["a", "b"], ["a", "b"], 60).seen, J.YES);
+  assert.equal(J.receivedAtLeastOnce(["a", "a"], ["a", "b"], 60).seen, J.NO, "a confirmed id missing fails");
+  assert.equal(J.receivedAtLeastOnce(["a", "b", "x"], ["a", "b"], 60).seen, J.NO, "a foreign id fails");
+  assert.equal(J.receivedAtLeastOnce([], ["a", "b"], 60).seen, J.OPEN, "nothing at all is open");
+  assert.equal(J.receivedAtLeastOnce(undefined, ["a"], 60).seen, J.OPEN);
+  assert.equal(J.receivedAtLeastOnce(["a"], [], 60).seen, J.OPEN);
+  const e = evidence(); e.e5.aReceived = [...I, ...I];
+  const v = verdictOf(allSteps(e), "5.1");
+  assert.equal(v.verdict, "pass");
+  assert.match(v.why, /3 handed more than once \(2, 2, 2×\)/);
+});
+
 test("seeding: yes only for exactly the requested deposits, each confirmed under its own id", () => {
   const ok = (id) => ({ id, obs: { seen: J.YES } });
   assert.equal(J.seeding(2, [ok("a"), ok("b")]).seen, J.YES);
@@ -290,7 +307,7 @@ const ABSENCE = [
   ["4.1", (e) => { e.e4.owner = { ok: false, why: "truncated" }; }, ["4.1"]],
   ["4.1", (e) => { e.e4.frameId = "x"; }, ["4.1"]],
   ["4.1", (e) => { e.e4.idMatchesText = false; }, ["4.1"]],
-  ["5.1", (e) => { e.e5.aReceived = ["i1", "i2"]; }, ["5.1"]],
+  ["5.1", (e) => { e.e5.aReceived = []; }, ["5.1"]],
   ["5.1", (e) => { e.e5.aSocket = { ...e.e5.aSocket, selected: null }; }, ["5.1"]],
   ["5.1", (e) => { e.e5.atStart = fetchOf(["i1", "i2"]); }, ["5.1", "5.3"]],
   ["5.2", (e) => { e.e5.s52.after = fetchOf(I, 2); }, ["5.2"]],
@@ -354,6 +371,7 @@ const MUTATION = [
   ["3.12", (e) => { e.e3.after = fetchOf(["i2", "i3"]); }, "3.12"],
   ["4.1", (e) => { e.e4.prime = { ok: true }; }, "4.1"],
   ["5.1", (e) => { e.e5.aReceived = [...I, "x"]; }, "5.1"],
+  ["5.1", (e) => { e.e5.aReceived = ["i1", "i2", "i1", "i2"]; }, "5.1"],
   ["5.3", (e) => { e.e5.afterAck = fetchOf(["i3"], 1); }, "5.3"],
   ["5.6", (e) => { e.e5.drainReceived = ["d1", "d2", "x"]; }, "5.6"],
   ["5.7", (e) => { e.e5.afterDrain = fetchOf(["d1"], 1); }, "5.7"],

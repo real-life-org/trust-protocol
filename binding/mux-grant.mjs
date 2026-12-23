@@ -228,6 +228,24 @@ export function receivedIds(got, expected, windowMs) {
   return missing.length ? open(`${missing.length} of ${exp.size} expected id(s) not handed within ${windowMs} ms`) : seen(YES, { why: `all ${exp.size} expected id(s), once each` });
 }
 
+/** The ids a socket was handed under at-least-once delivery (the mediator redelivers what is stored when
+ *  live delivery is enabled, tasks/websocket_streaming.rs, module comment): yes where every expected id came
+ *  at least once and nothing else came; no where an id came that was not expected, or where ids came but an
+ *  expected one is missing; open where nothing came within the window. Duplicates do not decide; they are
+ *  counted per id and named in the reason. */
+export function receivedAtLeastOnce(got, expected, windowMs) {
+  const exp = setOf(expected);
+  if (!exp.size) return open("no confirmed id expected");
+  if (!Array.isArray(got) || !got.length) return open(`nothing handed within ${windowMs} ms`);
+  const extra = [...new Set(got.filter((id) => !exp.has(id)))];
+  if (extra.length) return seen(NO, { why: `${extra.length} id(s) handed that were not expected` });
+  const missing = [...exp].filter((id) => !got.includes(id));
+  if (missing.length) return seen(NO, { why: `${missing.length} of ${exp.size} expected id(s) not handed within ${windowMs} ms, while others were` });
+  const times = Object.fromEntries([...exp].map((id) => [id, got.filter((x) => x === id).length]));
+  const twice = Object.values(times).filter((n) => n > 1).length;
+  return seen(YES, { times, why: `all ${exp.size} expected id(s), at least once; ${twice ? `${twice} handed more than once (${Object.values(times).join(", ")}×), at-least-once delivery (tasks/websocket_streaming.rs)` : "each once"}` });
+}
+
 /** A seeding: `requested` deposits, each `{ id, obs }` (readSend of its own expected id). yes where exactly
  *  `requested` deposits were each confirmed under distinct ids; no where one was refused explicitly; open
  *  otherwise. `ids` holds the confirmed ids only when yes. */
@@ -557,7 +575,7 @@ export function step5(ev, ev1, ev2) {
   const readable = pre("every frame on the tsp-mux socket was readable", flag(ev.drainUnreadable === 0, `${ev.drainUnreadable ?? "?"} unreadable frame(s)`));
   const got = receivedIds(ev.drainReceived ?? [], drain.ids, ev.windowMs);
   return [
-    judgeWith("5.1 A's own socket is handed exactly the confirmed ids (A''s mux socket open meanwhile)", YES, receivedIds(ev.aReceived ?? [], seed.ids, ev.windowMs), [ps, there, pre("A's own socket stands", socketStands(ev.aSocket, "didcomm", { needReady: false })), ...c]),
+    judgeWith("5.1 A's own socket is handed every confirmed id at least once and nothing else (A''s mux socket open meanwhile)", YES, receivedAtLeastOnce(ev.aReceived ?? [], seed.ids, ev.windowMs), [ps, there, pre("A's own socket stands", socketStands(ev.aSocket, "didcomm", { needReady: false })), ...c]),
     judgeStatusCount("5.2 while A's own socket is online: status of A over A' = A's own count", ev.s52?.obs, ev.s52?.before, ev.s52?.after, [...c, ps]),
     judgeWith("5.3 control: after A's own acknowledgement none of the confirmed ids is there", YES, idsGone(seed.ids, ev.afterAck), [ps, there, pre("A's acknowledgement named exactly the confirmed ids", sameIds(ev.ackNamed ?? [], seed.ids))]),
     judgeStatusCount("5.4 status of A over A' after A's acknowledgement = A's own count", ev.s54?.obs, ev.s54?.before, ev.s54?.after, [...c, ps]),
