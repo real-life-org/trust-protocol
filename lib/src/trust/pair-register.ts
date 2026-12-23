@@ -295,6 +295,15 @@ function readEvent (e: unknown): RegisterEvent | null {
   }
 }
 
+/** Whether two facts say the same. The facts are the large part of a register (the candidates and the openings
+ *  grow with the contacts), and nothing here writes into them: a step that leaves them alone hands on the very
+ *  object, so the same object is the same value and is not read. Another object may still say the same (a probe
+ *  that names what it named before) and is compared by value. */
+const sameFacts = (a: RecognitionFacts, b: RecognitionFacts): boolean => a === b || jcs(a) === jcs(b)
+
+/** Whether two registers say the same: the facts as `sameFacts` says, everything beside them by value. */
+const sameRegister = (a: Register, b: Register): boolean => sameFacts(a.facts, b.facts) && jcs({ ...a, facts: null }) === jcs({ ...b, facts: null })
+
 interface Step {
   register: Register
   taken: Want[]
@@ -428,7 +437,7 @@ function advance (s: Register, given: unknown, now: number, terms: Terms): Step 
   // and when the holder says so (`read`) (R5, R10); what they hit is taken on. The clock alone, and an event that does not apply or
   // changes nothing, read nothing: a hit that was left out for want of its bytes waits for the next such
   // event, and no term begins with a tick
-  const reads = !old && applied && (e!.kind === 'probe' || e!.kind === 'read' || e!.kind === 'upgraded' || jcs(f) !== jcs(s.facts))
+  const reads = !old && applied && (e!.kind === 'probe' || e!.kind === 'read' || e!.kind === 'upgraded' || !sameFacts(f, s.facts))
   // a mapping the event itself took on (verified, or over a chained pair): it names `prior`
   for (const p of Object.keys(f.owed).sort()) {
     if (own(s.facts.owed, p)) continue
@@ -487,7 +496,8 @@ export function commit (s: Register, e: RegisterEvent, now: number, t: Terms, is
   const want = (w: Want): string => jcs([w.pair, w.via, w.other, w.names])
   if (given === null || jcs(given.map(want).sort()) !== jcs(step.taken.map(want).sort())) return { ok: false }
   const pairs: Record<Pair, PairRecord> = { ...step.register.pairs }
-  const owed: Record<Pair, readonly string[]> = { ...step.register.facts.owed }
+  // the pairs taken on here, each with the tuple its mapping travels on
+  const owed: Record<Pair, readonly string[]> = {}
   for (const w of step.taken) {
     if (own(pairs, w.pair)) continue
     const a = step.fresh[w.pair]!, artifact = given.find((i) => i.pair === w.pair && i.via === w.via)!.artifact
@@ -499,7 +509,9 @@ export function commit (s: Register, e: RegisterEvent, now: number, t: Terms, is
   }
   // a duty that ended for good (acknowledged, a path, a key gone) says when and why, once: nothing brings
   // it back, it rests no more and no later attempt stays noted. This is the one place a duty ends
-  const f = { ...step.register.facts, owed }, open = outstanding(f, f.tuples, noRest())
+  // (where nothing is taken on the facts stay the same object: `sameFacts` rests on it)
+  const was = step.register.facts
+  const f = Object.keys(owed).length ? { ...was, owed: { ...was.owed, ...owed } } : was, open = outstanding(f, f.tuples, noRest())
   let rest = step.register.rest
   for (const p of Object.keys(pairs)) {
     if (pairs[p]!.closed !== null || open.includes(p)) continue
@@ -508,7 +520,7 @@ export function commit (s: Register, e: RegisterEvent, now: number, t: Terms, is
     rest = back(rest, p)
   }
   const register: Register = { ...step.register, facts: f, rest, pairs }
-  return { ok: true, register, effect: jcs(register) !== jcs(s), ack: step.ack, redeliver: step.redeliver, reprobe: step.reprobe }
+  return { ok: true, register, effect: !sameRegister(register, s), ack: step.ack, redeliver: step.redeliver, reprobe: step.reprobe }
 }
 
 /** The own mappings to hand over now, each with the tuple it travels on

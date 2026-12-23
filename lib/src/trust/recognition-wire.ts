@@ -247,15 +247,16 @@ export function written (state: Readonly<HolderState>, p: Readonly<RegisterPrep>
  * An event of the register at a place without keys (a tuple opened, a kept probe let go): every mapping it asks
  * for names an entry and is answered with null, and where it asked for one a reading is owed (the duty, which
  * has the keys, reads again). An answer in clear cannot be asked for here: only a verified mapping and an
- * upgrade take one on, and both have a preparation.
+ * upgrade take one on, and both have a preparation. `effect`: whether the register is another than the one given
+ * (`commit` says it).
  */
-export function writtenWithoutKeys (state: Readonly<HolderState>, rec: Readonly<RecognitionState>, event: RegisterEvent, when: Millis, terms: Terms): { state: HolderState, register: Register } {
+export function writtenWithoutKeys (state: Readonly<HolderState>, rec: Readonly<RecognitionState>, event: RegisterEvent, when: Millis, terms: Terms): { state: HolderState, register: Register, effect: boolean } {
   const wants = plan(rec.register, event, when, terms)
   if (wants.some((w) => w.names !== 'entry')) throw new Error('recognition: an answer in clear was asked for at a place without keys')
   const out = commit(rec.register, event, when, terms, wants.map((w) => ({ ...w, artifact: null })))
   if (!out.ok) throw new Error('recognition: the register did not take its own plan')
   const next = withRecognition(state, { ...rec, register: out.register })
-  return { state: withDuty(wants.length ? readOwed(next) : next, when), register: out.register }
+  return { state: withDuty(wants.length ? readOwed(next) : next, when), register: out.register, effect: out.effect }
 }
 
 /** The state after the tuple `label`, just opened in it, is entered into the register (`opened`, R1), or the
@@ -562,7 +563,7 @@ export function withLife (state: Readonly<HolderState>, rkid: string, issued: nu
   // (a time the register cannot read is an event that does not apply)
   const event: RegisterEvent = issued === undefined ? { kind: 'life', on: at.tuple.ownPairLabel } : { kind: 'life', on: at.tuple.ownPairLabel, issued }
   const out = writtenWithoutKeys(state, rec, event, when, termsFor(state, rec.anchors))
-  return jcs(out.register as unknown as Json) === jcs(rec.register as unknown as Json) ? state as HolderState : out.state
+  return out.effect ? out.state : state as HolderState
 }
 
 /**
