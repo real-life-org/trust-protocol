@@ -71,8 +71,6 @@ export const RECOGNITION_GAP = 86_400_000;
 export function phaseOf(state) {
     return state.recognition.phase;
 }
-/** The earlier rule's machine (the mapping 0.1, its choice, report and alignment) runs on no state. */
-export const earlierRule = (_state) => false;
 /** The register as the state stores it, with the own anchors of its tuples, where the phase is `active`, or null:
  *  without the phase and without the openings laid over. For the rules that compare what two states store. */
 export function storedRecognitionOf(state) {

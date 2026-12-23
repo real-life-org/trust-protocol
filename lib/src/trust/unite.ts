@@ -5,10 +5,9 @@
 // is the caller's to know; nothing here verifies, chooses or sends.
 //
 // Each of the two may have grown: several tuples, the entries it stands
-// behind (2145), the relationships it took in before. Today's only caller
-// is the chain append of trust/continuity.ts (a fresh relationship of one
-// tuple onto a chain, the fresh tuple leading), whose result this
-// reproduces field by field.
+// behind (2145), the relationships it took in before. Its caller is the
+// projection of the recognition register onto the relationships
+// (trust/recognition-wire.ts).
 //
 // `lead`, at the end, is the other way a head changes: another tuple of
 // one relationship leads it, no relationship joining. Nothing calls it yet.

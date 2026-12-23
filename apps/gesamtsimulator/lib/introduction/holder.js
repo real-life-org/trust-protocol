@@ -727,8 +727,9 @@ function actDeadlines(state) {
     }
     return out;
 }
-/** The own rkids of every tuple a held act pinned (8270): a chaining
- *  during the act deactivates such a tuple, but the act's artifacts stay
+/** The own rkids of every tuple a held act pinned (8270): a union of two
+ *  relationships during the act may leave such a tuple no longer the one
+ *  that leads, but the act's artifacts stay
  *  on it and verify under its key until the absolute lifetime (8290), when
  *  retainActs discards the act and with it this claim. */
 function pinnedKeys(state) {

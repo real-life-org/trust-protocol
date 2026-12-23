@@ -25,6 +25,11 @@
     fresh holder keeps the register, and a stock of the earlier rule starts in `resume`. `stateBuilder` builds
     a state `active` with its register where that can be said without keys (every relationship one tuple, no
     candidates, no kept probe) and `pending` otherwise.
+  - The code of the chaining of Trust §6a.4 is removed from `trust/continuity.ts`: the record side's choice, the
+    match report, the alignment, the candidate substitution and the chain append. `./internal` no longer exports
+    `chainTuple` and `substitutePrior`; two relationships become one by `unite` (`trust/unite.ts`), called by the
+    register's projection. `continuity-mapping/0.1` stays a type no holder takes; the wire functions of the root
+    module (`continuity.ts`) are unchanged.
 - Cutting a row text into fragments or chunks (`cutByBytes` in `rows-format.ts`, internal) no longer counts the
   bytes of a text that cannot reach the limit: a text of at most a third of the limit in UTF-16 units is one
   piece. Every text is cut as before. Joining a stock of rows re-cuts every row text to check its fragments;
