@@ -2,8 +2,8 @@
 # An override of docker-compose.yml, run as a project of its own so that it never
 # shares a container, a network or a port with the plain test mediator:
 #
-#   docker compose -p mediator-test-mux -f docker-compose.yml -f mux.yml up -d
-#   docker compose -p mediator-test-mux -f docker-compose.yml -f mux.yml down -v
+#   docker compose -p mediator-test-mux --env-file .env-mux -f docker-compose.yml -f mux.yml up -d
+#   docker compose -p mediator-test-mux --env-file .env-mux -f docker-compose.yml -f mux.yml down -v
 #
 # The identity is set up as in binding/README.md ("A local test mediator"), with
 # --public-url "http://127.0.0.1:7041/mediator/v1", into setup-mux/, secrets-mux/

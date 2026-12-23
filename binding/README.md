@@ -1277,6 +1277,7 @@ docker compose -p mediator-test-mux --env-file .env-mux -f docker-compose.yml -f
 cd ..
 RLTP_LIVE_MEDIATOR=1 MEDIATOR_DID="$(sed -n 's/^MEDIATOR_DID=//p' test-mediator/.env-mux)" \
   node live-mux-grant-probe.mjs    # DOCKER names docker if needed; STEPS=1,…,8 selects; MUTATE=ack
+cd test-mediator
 docker compose -p mediator-test-mux --env-file .env-mux -f docker-compose.yml -f mux.yml down -v
 ```
 
@@ -1284,15 +1285,32 @@ docker compose -p mediator-test-mux --env-file .env-mux -f docker-compose.yml -f
 `LIMIT_MUX_ENABLED=true` (code default off). Multiplexing also needs live
 streaming, which is on as in production.
 
-Every observation is yes, no or open (`mux-grant.mjs`, tested offline in
-`test/mux-grant.test.mjs` through the same looks over a simulated mediator):
-yes where the mediator's complete answer shows it, no only where the
-mediator refused explicitly (a problem report with a 4xx status, a refusal
-code in a Trust Task answer) or a complete reading shows the absence; a
-timeout, a silence, a broken connection, a 5xx, an unreadable or unthreaded
-answer is open, with its reason. A judged statement passes where the
-expectation was seen, fails on the opposite, and is open otherwise. Counts
-are judged against A's own complete fetch at that moment.
+**How it judges.** The probe judges nothing itself. Each step collects its
+evidence and hands it to the step's judge in `mux-grant.mjs` (`step1` to
+`step8`), which `test/mux-grant.test.mjs` drives offline.
+- Every observation is yes, no or open. Yes: the mediator's complete answer
+  shows it. No: the mediator refused explicitly (a problem report with a 4xx
+  status, a refusal code in a Trust Task answer), or a complete reading
+  shows the absence. Open: anything else, with its reason (a timeout, a
+  silence, a broken connection, a 5xx, an unreadable or unthreaded answer).
+- A refusal counts only with the code the statement names; another code is
+  open.
+- Every HTTP request (the sign-in included) and every WebSocket handshake
+  has a deadline of `ANSWER_MS` (5 s).
+- A statement is open where one of its preconditions was not shown: the
+  seeding (exactly the deposits asked for, each confirmed under its own
+  id), the socket standing (opened, the subprotocol selected, `ready` for a
+  mux socket), the socket carrying the account and still open after the
+  looks, and the controls named at each statement. An open statement shows
+  in the exit code (3).
+- Ids are compared as sets, with a duplicate check, never by counts. "Still
+  there" means every confirmed id is in the owner's complete fetch; "gone"
+  means not one is; "handed" means the ids that came on that socket. A fetch
+  with an item addressed to anyone else is no reference.
+- The offline tests take each site's evidence away (it must turn open, and
+  only the statements resting on it) and falsify each site's observation (it
+  must fail).
+
 `MUTATE=ack` is the counter-run: A''s grant carries `delete` as well and A'
 acknowledges what it collected; the delete step and the presence step must
 then fail.
@@ -1301,36 +1319,39 @@ then fail.
 
 23 December 2026, local test mediator 0.66.0 (the image of
 `test-mediator/docker-compose.yml` with `mux.yml`), freshly started before
-each full run; two full runs, 38 of 38 judged statements passed in each; one
-counter-run `MUTATE=ack`, which failed at the two steps named (A' deleted
-A's message; 3 of 3 stored messages gone) and exited 1.
+each run. Full run: 49 statements judged, 48 passed, 1 open (5.1, below), 0
+failed. Counter-run `MUTATE=ack`: 3.4 and 3.12 failed (A' deleted the
+target; 3 of 3 confirmed ids missing), 5.1 and 5.3 open because their
+precondition, all confirmed ids there at the start of step 5, was not
+shown; exit 1.
 
 | Question | Result |
 |---|---|
-| Set up a pickup key | A signs `muxGrant` (issuer A, audience the mediator, principal A', scope `["pickup"]`, `iat`/`exp`, `eddsa-jcs-2022` proof with A's authentication key); A' opens a WebSocket with the subprotocol `didcomm-mux` (echoed), is sent `ready`, posts the grant as a Trust Task over HTTP and reads the answer (`stored`) from its own inbox; its socket is sent `attached` naming A, reason `grant`, scope `["pickup"]`. A's keys are used for the signature alone. |
-| Status of A over A' | Over HTTP with A''s token while A''s mux socket is open: a `status` for A, 0 on an empty inbox, 3 after 3 deposits, each equal to A's own fetch. In a second session of A' without a mux socket: refused, `e.p.authorization.did.session_mismatch`. On connect the mediator pushed a status for A unasked (in every round). |
-| Collect A's mail | Yes: a `delivery-request` naming A handed exactly the stored ids. A''s own `/fetch` held nothing addressed to A. |
-| Delete, acknowledge | `DELETE /delete` of A's id: named as failed (`w.m.database.message.delete.not_found`). `messages-received` naming A's ids: answered with a status of A' itself; afterwards every stored message of A was still there. |
-| Send in A's name | Frames signed by A (direct and routed) posted on A''s session: refused, `e.p.authorization.did.session_mismatch`; nothing reached the recipient. |
-| Another account | A' asking status or delivery for B, B' for A: refused, `e.p.authorization.did.session_mismatch`. |
-| Open the envelope | A frame A' collected (927 bytes, its receiver in the clear is A): A's key opened it (600 bytes of payload), A''s key failed (`invalid tag`). |
-| A at the same time | A signed in anew and opened its own socket: A' was sent `detached` (`superseded`) and still got A's status, equal to A's own count; A's socket was handed every stored message; nothing of A's was pushed to A' meanwhile. After A's socket closed, A' was sent `attached` (`reactivated`). A's new sign-in left one notice (`grantsPresent`) in A's inbox, which A''s status counts. After A's own acknowledgement the messages were gone (the presence check's control) and A''s status followed. The grant was not suspended by A's new sign-in. |
-| The `tsp-mux` drain | A' opening a `tsp-mux` socket (A offline, 2 waiting) was handed both of A's frames within 2 s unasked, besides 2 frames of the mediator; afterwards both were still there. |
-| Lifetime, quota | `ready` names `maxGrantLifetimeSeconds` 2592000 (30 days). 30 days: stored; one second more: refused, `messaging/mux:lifetimeTooLong`. 17 grants on one account in one request: 16 stored, the 17th refused, `messaging/mux/grant:didQuota`. A later grant to the same principal replaced the earlier one. |
-| Expiry | A grant of 70 s: status before, refused after the expiry (`session_mismatch`, in a new session). The socket open across the expiry was sent no `detached` within the probe's wait. |
-| Revocation by A | `messaging/mux/revoke` (`as: member`) named the grant; A' was sent `detached` (`revokedByMember`); status and delivery for A refused; the same statement presented again refused, `messaging/mux/grant:replayed`. |
-| What is stored | Redis keys `MUX_DID:<hash of member>` and `MUX_PRINCIPAL:<hash of principal>`. A grant record holds: grant id, member DID and hash, principal DID and hash, signing key id and fingerprint, epoch, scope, `iat`, `exp`, state, state change, the key agreement fingerprints, and the signed statement verbatim. The records of A and B shared no identifier; they shared the second the statements were signed (`proof.created`). |
+| Set up a pickup key | A signs `muxGrant` (issuer A, audience the mediator, principal A', scope `["pickup"]`, `iat`/`exp`, `eddsa-jcs-2022` proof with A's authentication key). A' opens a WebSocket with the subprotocol `didcomm-mux` (echoed) and is sent `ready`. It posts the grant as a Trust Task over HTTP and reads the answer (`stored`) from its own inbox. Its socket is then sent `attached` naming A, reason `grant`, scope exactly `["pickup"]`. A's keys are used for the signature alone. |
+| Status of A over A' | Over HTTP with A''s token while A''s mux socket is open: a `status` for A, 0 before any deposit, 3 after 3 confirmed deposits, each equal to A's own complete fetch around it. In a second session of A' without a mux socket: refused, `e.p.authorization.did.session_mismatch`. On connect the mediator pushed a status for A unasked, in 20 of 20 rounds. |
+| Collect A's mail | Yes: a `delivery-request` naming A handed exactly the 3 confirmed ids. A''s own `/fetch` held nothing addressed to A. |
+| Delete, acknowledge | `DELETE /delete` of a confirmed id of A: named as failed, `w.m.database.message.delete.not_found`. `messages-received` naming the other confirmed ids: answered with a status of A' itself. Afterwards all 3 confirmed ids were still in A's fetch. |
+| Send in A's name | Frames signed by A (direct and routed) posted on A''s session: refused, `e.p.authorization.did.session_mismatch`. Neither reached the recipient's inbox. |
+| Another account | A' asking status or delivery for B, and B' for A: refused, `e.p.authorization.did.session_mismatch`. The control, B' asking for B on the same session, was answered. |
+| Open the envelope | A frame A' collected (927 bytes, its receiver in the clear is A, its id the SHA-256 of its text): A's key opened it (600 bytes of payload), A''s key failed (`invalid tag`). |
+| A at the same time | A signed in anew and opened its own socket (`didcomm`). A' was sent `detached` (`superseded`) and still got A's status, equal to A's own count (3 frames and 1 notice). After A's socket closed, A' was sent `attached` (`reactivated`). Nothing of A's was pushed to A' while A was online. A's new sign-in left one notice in A's inbox (`grantsPresent`), which A''s status counts. After A's own acknowledgement none of the confirmed ids was there, and A''s status followed (1). |
+| A's own socket (5.1, open) | A's socket was handed each of the 3 confirmed ids twice, nothing else, all after its `live-delivery-change`. The duplicate check leaves the statement open. The source documents this as at-least-once: enabling live delivery redelivers what is stored (`tasks/websocket_streaming.rs`, module comment). |
+| The `tsp-mux` drain | A' opening a `tsp-mux` socket (A offline, its `didcomm-mux` socket closed, 2 confirmed deposits waiting) was handed exactly those 2 ids, once each, unasked. It was also handed 2 frames addressed to A' and from the mediator. None was unreadable. Afterwards both ids were still there. |
+| Lifetime, quota | `ready` names `maxGrantLifetimeSeconds` 2592000 (30 days). 30 days: stored; one second more: refused, `messaging/mux:lifetimeTooLong`. 17 grants on one account in one request: the first 16 stored, the 17th refused, `messaging/mux/grant:didQuota`. A later grant to the same principal replaced the earlier one. |
+| Expiry | A grant of 70 s: status answered before the expiry, refused after it (`session_mismatch`, on a new mux socket that stood). The socket open across the expiry was sent no `detached` within the probe's wait. |
+| Revocation by A | On a new mux socket of A' that stood and carried A: status answered; `messaging/mux/revoke` (`as: member`) named the grant; A' was sent `detached` (`revokedByMember`); status and delivery for A refused (`session_mismatch`) with the socket still open; the same statement presented again refused, `messaging/mux/grant:replayed`. |
+| What is stored | Redis hashes `MUX_DID:<hash of member>` and sorted sets `MUX_PRINCIPAL:<hash of principal>`. A grant record holds: grant id, member DID and hash, principal DID and hash, signing key id and fingerprint, epoch, scope, `iat`, `exp`, state, state change, and the signed statement. The records of A and B shared no identifier; they shared the second the statements were signed (`proof.created`). |
 
-Cost, second full run (the load of the machine was low; in the first run,
-under load, every time below was two to three and a half times as long), 20 each,
-median, bytes of the probe's own TCP sockets (HTTP and WebSocket framing, no
-TCP/IP, no TLS):
+Cost, same run, 20 each, median over the samples answered with the right
+count (all 20 in each row), bytes of the probe's own TCP sockets (HTTP and
+WebSocket framing, no TCP/IP, no TLS):
 
 | Look | Time | Bytes out / in |
 |---|---|---|
-| status of A over A', valid token, mux socket open | 11.7 ms | 3079 / 4072 |
-| control in the same run: an account's own status with its token | 10.6 ms | 3079 / 4072 |
-| whole round: sign-in of A', mux socket until `attached`, status, close | 50.2 ms (`attached` after 36.4 ms) | 6666 / 20867 |
+| status of A over A', valid token, mux socket open | 12.2 ms | 3079 / 4072 |
+| control: the pickup key's own status, same session | 12.2 ms | 3079 / 4072 |
+| control: an account's own status with its token, no socket (#440's setting) | 13.0 ms | 3079 / 4072 |
+| whole round: sign-in of A', mux socket until `attached`, status, close | 51.4 ms (`attached` after 36.9 ms, status after 50.3 ms) | 6666 / 20867 |
 
 The mediator here is a `did:peer:2` of 506 bytes, which every event names
 several times; the production mediator's DID is 81 bytes.

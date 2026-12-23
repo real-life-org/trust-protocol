@@ -114,17 +114,23 @@ export async function readDelivery(res, { openMsg, requestId, recipient }) {
   return seen(YES, { ids: frames.map((f) => f.id), frames });
 }
 
-/** A `DELETE /delete` answer, per id asked: `deleted` (named under success), `refused` (named under errors,
- *  with the mediator's words), `open` (named nowhere, or no readable answer). */
+/** A `DELETE /delete` answer, per id asked: yes (named under success), no (named under errors with the
+ *  mediator's reason and its code), open (named nowhere, named under both, named under errors without a
+ *  readable reason, or no readable answer). */
 export function readDelete(res, ids) {
   const e = envelope(res);
   if (e.fail) return ids.map((id) => ({ id, ...e.fail }));
   const ok = e.json?.data?.success, errs = e.json?.data?.errors;
   if (res.status !== 200 || !Array.isArray(ok) || !Array.isArray(errs)) return ids.map((id) => ({ id, ...open(`HTTP ${res.status}, no success and error lists`) }));
   return ids.map((id) => {
-    if (ok.includes(id)) return { id, ...seen(YES) };
-    const err = errs.find((x) => Array.isArray(x) && x[0] === id);
-    if (err) return { id, ...seen(NO, { code: String(err[1]).match(/code: ([\w.]+)/)?.[1] ?? String(err[1]).slice(0, 80) }) };
+    const deleted = ok.includes(id), err = errs.filter((x) => Array.isArray(x) && x[0] === id);
+    if (deleted && err.length) return { id, ...open("the id is named as deleted and as failed") };
+    if (deleted) return { id, ...seen(YES) };
+    if (err.length > 1) return { id, ...open("the id is named as failed more than once") };
+    if (err.length === 1) {
+      const code = typeof err[0][1] === "string" ? err[0][1].match(/code: ([\w.]+)/)?.[1] : undefined;
+      return code ? { id, ...seen(NO, { code }) } : { id, ...open("the id is named as failed without a readable reason") };
+    }
     return { id, ...open("the id is named neither as deleted nor as failed") };
   });
 }
@@ -142,8 +148,9 @@ export function readSend(res, expectedId) {
   return open("the stored list does not name the expected id");
 }
 
-/** A complete `POST /fetch` of one page (limit `limit`): `{ state: "read", items }` where every item is the
- *  account's (`to_address` its DID hash) and the page is not full, otherwise `open`. */
+/** A complete `POST /fetch` of one page (limit `limit`): `{ state: "read", items, foreign }` where the page
+ *  is not full, every item has an id and a body and no id comes twice; otherwise `open`. `foreign` counts
+ *  the items not addressed to `ownerHash`. */
 export function readFetch(res, ownerHash, limit) {
   const e = envelope(res);
   if (e.fail) return { state: OPEN, why: e.fail.why };
@@ -155,18 +162,111 @@ export function readFetch(res, ownerHash, limit) {
     if (typeof x?.msg_id !== "string" || typeof x?.msg !== "string") return { state: OPEN, why: "an item without id or body" };
     items.push({ id: x.msg_id, to: x.to_address, text: x.msg, tsp: x.msg.startsWith("-E") });
   }
+  if (new Set(items.map((x) => x.id)).size !== items.length) return { state: OPEN, why: "an id twice in one fetch" };
   const foreign = items.filter((x) => x.to !== ownerHash).length;
   return { state: "read", items, foreign };
 }
 
-/** Is every stored id still there? pass: the fetch was read and holds all; fail: it was read and lacks one;
- *  open: it could not be read. */
-export function presence(stored, fetched) {
-  if (!fetched || fetched.state !== "read") return { verdict: OPEN, why: fetched?.why ?? "no fetch" };
-  const have = new Set(fetched.items.map((x) => x.id));
-  const missing = [...stored].filter((id) => !have.has(id));
-  if (missing.length) return { verdict: "fail", why: `${missing.length} of ${stored.size} stored message(s) gone`, missing };
-  return { verdict: "pass", why: `all ${stored.size} stored message(s) there` };
+/** The owner's reference: a fetch read completely with nothing addressed to anyone else; otherwise the reason. */
+export function ownerRead(read) {
+  if (!read || read.state !== "read") return { ok: false, why: read?.why ?? "no fetch" };
+  if (read.foreign) return { ok: false, why: `${read.foreign} item(s) in the owner's fetch addressed to someone else` };
+  return { ok: true };
+}
+
+/** Duplicates in a list of ids. */
+const dupes = (list) => list.filter((x, i) => list.indexOf(x) !== i);
+const setOf = (x) => (x instanceof Set ? x : new Set(x));
+
+/** Are all `expected` ids still in the owner's fetch? yes: all there; no: at least one missing from a complete
+ *  reading; open: no complete owner reading, or nothing expected. */
+export function idsPresent(expected, read) {
+  const exp = setOf(expected);
+  if (!exp.size) return open("no confirmed id to look for");
+  const r = ownerRead(read);
+  if (!r.ok) return open(r.why);
+  const have = new Set(read.items.map((x) => x.id));
+  const missing = [...exp].filter((id) => !have.has(id));
+  return missing.length ? seen(NO, { why: `${missing.length} of ${exp.size} confirmed id(s) missing`, missing }) : seen(YES, { why: `all ${exp.size} confirmed id(s) there` });
+}
+
+/** Are all `expected` ids gone from the owner's fetch? yes: not one of them is there; no: at least one is;
+ *  open: no complete owner reading, or nothing expected. */
+export function idsGone(expected, read) {
+  const exp = setOf(expected);
+  if (!exp.size) return open("no confirmed id to look for");
+  const r = ownerRead(read);
+  if (!r.ok) return open(r.why);
+  const have = new Set(read.items.map((x) => x.id));
+  const left = [...exp].filter((id) => have.has(id));
+  return left.length ? seen(NO, { why: `${left.length} of ${exp.size} confirmed id(s) still there` }) : seen(YES, { why: `none of ${exp.size} confirmed id(s) there` });
+}
+
+/** A complete answer's ids against the expected set, as sets: yes on equality, no on a difference, open on a
+ *  duplicate in the answer or nothing expected. */
+export function sameIds(got, expected) {
+  const exp = setOf(expected);
+  if (!exp.size) return open("no confirmed id expected");
+  if (!Array.isArray(got)) return open("no list of ids");
+  const d = dupes(got);
+  if (d.length) return open(`an id handed twice (${d.length})`);
+  const g = new Set(got), missing = [...exp].filter((id) => !g.has(id)), extra = got.filter((id) => !exp.has(id));
+  return missing.length || extra.length ? seen(NO, { why: `${missing.length} missing, ${extra.length} not expected` }) : seen(YES, { why: `exactly the ${exp.size} expected id(s)` });
+}
+
+/** The ids a socket was handed within a window, against the expected set: yes where every expected id came
+ *  once and nothing else; no where an id came that was not expected; open where one came twice, or where an
+ *  expected one did not come within the window (a silence is never no). */
+export function receivedIds(got, expected, windowMs) {
+  const exp = setOf(expected);
+  if (!exp.size) return open("no confirmed id expected");
+  const d = dupes(got);
+  if (d.length) return open(`an id handed twice (${d.length})`);
+  const extra = got.filter((id) => !exp.has(id));
+  if (extra.length) return seen(NO, { why: `${extra.length} id(s) handed that were not expected` });
+  const missing = [...exp].filter((id) => !got.includes(id));
+  return missing.length ? open(`${missing.length} of ${exp.size} expected id(s) not handed within ${windowMs} ms`) : seen(YES, { why: `all ${exp.size} expected id(s), once each` });
+}
+
+/** A seeding: `requested` deposits, each `{ id, obs }` (readSend of its own expected id). yes where exactly
+ *  `requested` deposits were each confirmed under distinct ids; no where one was refused explicitly; open
+ *  otherwise. `ids` holds the confirmed ids only when yes. */
+export function seeding(requested, outcomes) {
+  if (!Number.isSafeInteger(requested) || requested < 1) return { ...open("nothing requested"), ids: new Set() };
+  if (!Array.isArray(outcomes) || outcomes.length !== requested) return { ...open(`${outcomes?.length ?? 0} of ${requested} deposits made`), ids: new Set() };
+  const refused = outcomes.filter((o) => o?.obs?.seen === NO);
+  if (refused.length) return { ...seen(NO, { why: `${refused.length} deposit(s) refused (${refused[0].obs.code})` }), ids: new Set() };
+  const notConfirmed = outcomes.filter((o) => o?.obs?.seen !== YES);
+  if (notConfirmed.length) return { ...open(`${notConfirmed.length} of ${requested} deposit(s) not confirmed (${notConfirmed[0]?.obs?.why ?? "no answer"})`), ids: new Set() };
+  const ids = outcomes.map((o) => o.id);
+  if (ids.some((id) => typeof id !== "string") || new Set(ids).size !== requested) return { ...open("the confirmed ids are not distinct"), ids: new Set() };
+  return { ...seen(YES, { why: `${requested} deposit(s) confirmed` }), ids: new Set(ids) };
+}
+
+/** Every observation yes: yes; one explicitly no: no; otherwise open. */
+export function allYes(list) {
+  if (!Array.isArray(list) || !list.length) return open("nothing observed");
+  const no = list.findIndex((o) => o?.seen === NO);
+  if (no >= 0) return seen(NO, { why: `#${no + 1} refused (${list[no].code ?? list[no].why ?? "no reason"})` });
+  const notYes = list.findIndex((o) => o?.seen !== YES);
+  if (notYes >= 0) return open(`#${notYes + 1} not determined (${list[notYes]?.why ?? "no observation"})`);
+  return seen(YES, { why: `all ${list.length}` });
+}
+
+/** A refusal counts as the named one only with that code; a refusal with another code is open. */
+export function refusedWith(obs, code) {
+  if (obs?.seen !== NO) return obs ?? open("no observation");
+  return obs.code === code ? obs : open(`refused with ${obs.code ?? "no code"}, not ${code}`);
+}
+
+/** A socket stands: it opened, the server selected `protocol`, and (for a mux socket) the mediator's `ready`
+ *  came; otherwise open with the reason. */
+export function socketStands(s, protocol, { needReady = true } = {}) {
+  if (!s) return open("no socket");
+  if (!s.opened) return open(`the socket did not open (${s.error ?? "no reason"})`);
+  if (s.selected !== protocol) return open(`the server selected ${JSON.stringify(s.selected)}, not ${protocol}`);
+  if (needReady && !s.ready) return open("no `ready` event within the wait");
+  return seen(YES);
 }
 
 /** The answer to a `messaging/mux/grant`: yes where the result for `grantId` is `stored`, no where it is
@@ -224,10 +324,47 @@ export function judge(name, expect, observation) {
   return Object.freeze({ name, expect, seen: s ?? OPEN, verdict, ...(observation?.why ? { why: observation.why } : {}), ...(observation?.code ? { code: observation.code } : {}), ...(observation?.count !== undefined ? { count: observation.count } : {}) });
 }
 
+/** The preconditions not shown (each `{ name, seen, why }`), as a reason, or null where all are yes. */
+function unmet(pres) {
+  const m = (pres ?? []).filter((p) => p?.seen !== YES);
+  return m.length ? `precondition not shown: ${m.map((p) => `${p.name} (${p.seen ?? OPEN}${p.why ? `: ${p.why}` : ""})`).join("; ")}` : null;
+}
+/** A precondition: a name and an observation. */
+export const pre = (name, obs) => Object.freeze({ name, seen: obs?.seen ?? OPEN, ...(obs?.why ? { why: obs.why } : {}) });
+
+/** `judge`, but open where a precondition was not shown; what was seen is kept beside it. */
+export function judgeWith(name, expect, observation, pres = []) {
+  const why = unmet(pres);
+  if (why) return Object.freeze({ name, expect, seen: OPEN, verdict: OPEN, why, observed: observation?.seen ?? OPEN });
+  return judge(name, expect, observation);
+}
+
 /** A count seen against the count expected: pass, fail (another count) or open (no count). */
 export function judgeCount(name, expected, observation) {
   if (observation?.seen !== YES || !isCount(observation.count)) return Object.freeze({ name, expect: expected, seen: observation?.seen ?? OPEN, verdict: OPEN, why: observation?.why ?? (observation?.code ? `refused: ${observation.code}` : "no count") });
   return Object.freeze({ name, expect: expected, seen: YES, count: observation.count, verdict: observation.count === expected ? "pass" : "fail" });
+}
+
+/** A status count against the owner's own fetch taken before and after it: the reference is the size of the
+ *  owner's inbox where both readings are complete, hold nothing of anyone else and name the same ids;
+ *  otherwise the statement is open. Preconditions as for `judgeWith`. */
+export function judgeStatusCount(name, statusObs, before, after, pres = []) {
+  const why = unmet(pres);
+  if (why) return Object.freeze({ name, expect: "the owner's count", seen: OPEN, verdict: OPEN, why, observed: statusObs?.seen ?? OPEN });
+  for (const r of [before, after]) { const o = ownerRead(r); if (!o.ok) return Object.freeze({ name, expect: "the owner's count", seen: OPEN, verdict: OPEN, why: `owner reference: ${o.why}` }); }
+  const b = new Set(before.items.map((x) => x.id)), a = after.items.map((x) => x.id);
+  if (b.size !== a.length || a.some((id) => !b.has(id))) return Object.freeze({ name, expect: "the owner's count", seen: OPEN, verdict: OPEN, why: "the owner's inbox changed during the look" });
+  return judgeCount(name, a.length, statusObs);
+}
+
+/** Samples of a measured look, each `{ obs }`: yes where every one was answered with `count`; no where one
+ *  was refused or answered with another count; open otherwise. */
+export function samples(rows, count) {
+  if (!Array.isArray(rows) || !rows.length) return open("no sample");
+  const bad = rows.find((r) => r?.obs?.seen === NO || (r?.obs?.seen === YES && r.obs.count !== count));
+  if (bad) return seen(NO, { why: bad.obs.seen === NO ? `a sample refused (${bad.obs.code})` : `a sample counted ${bad.obs.count}, not ${count}` });
+  const unanswered = rows.filter((r) => r?.obs?.seen !== YES).length;
+  return unanswered ? open(`${unanswered} of ${rows.length} sample(s) not answered`) : seen(YES, { why: `${rows.length} of ${rows.length} answered with ${count}` });
 }
 
 /** The worst verdict of a run: 1 a fail, 3 an open, 0 all pass (and at least one). */
@@ -298,4 +435,183 @@ export async function lookFetch(io, token, ownerHash, limit = 100) {
 export async function lookSend(io, token, bytes, expectedId) {
   const res = await post(io, "/inbound", token, bytes, "application/octet-stream");
   return { res, obs: readSend(res, expectedId) };
+}
+
+
+// ── the steps ────────────────────────────────────────────────────────────────────────────────────────────
+// Each step of the live probe hands its evidence here and gets its judged statements back: the live probe
+// judges nothing itself. The offline tests therefore see which precondition and which observation each
+// verdict rests on. Evidence is raw: observations of the readers above, fetch readings, id lists, socket
+// records `{ opened, selected, ready, error }`, and flags the probe measured (a socket still open, a deadline
+// passed). A precondition that was not shown makes its statement open, and the open shows in the exit code.
+
+/** The refusal codes a statement accepts as its expected refusal; a refusal with another code is open. */
+export const CODE = Object.freeze({
+  mismatch: "e.p.authorization.did.session_mismatch",
+  notFound: "w.m.database.message.delete.not_found",
+  lifetime: "messaging/mux:lifetimeTooLong",
+  quota: "messaging/mux/grant:didQuota",
+  replayed: "messaging/mux/grant:replayed",
+});
+
+/** A flag the probe measured: yes where it is exactly `true`, open with `why` otherwise. */
+export const flag = (v, why) => (v === true ? seen(YES) : open(why));
+/** A judged statement as a precondition of another: yes only where it passed. */
+export const held = (v) => (v?.verdict === "pass" ? seen(YES) : open(`${v?.verdict ?? "not judged"}${v?.why ? `: ${v.why}` : ""}`));
+/** An observation that was determined at all (yes or no): yes; open otherwise. */
+const answered = (obs, what) => (obs?.seen === YES || obs?.seen === NO ? seen(YES) : open(`${what}: ${obs?.why ?? "no answer"}`));
+
+/** The `attached` entry for `did`: yes where it carries exactly `scope` (as a set); no where it carries
+ *  another; open where none came (a silence is never no). */
+export function attachedAs(entry, did, scope) {
+  if (!entry) return open("no `attached` naming the account within the wait");
+  if (entry.did !== did) return open("an `attached` for another DID");
+  const a = Array.isArray(entry.scope) ? entry.scope : null;
+  const same = a && a.length === scope.length && new Set(a).size === a.length && scope.every((x) => a.includes(x));
+  return same ? seen(YES) : seen(NO, { why: `attached with scope ${JSON.stringify(entry.scope)}` });
+}
+
+/** A count against an expected number, open where a precondition was not shown. */
+export function countWith(name, expected, obs, pres = []) {
+  const why = unmet(pres);
+  if (why) return Object.freeze({ name, expect: expected, seen: OPEN, verdict: OPEN, why, observed: obs?.seen ?? OPEN });
+  if (!isCount(expected)) return Object.freeze({ name, expect: expected, seen: OPEN, verdict: OPEN, why: "no expected count" });
+  return judgeCount(name, expected, obs);
+}
+
+export function step1(ev) {
+  return [
+    judge("1.1 A' presents A's grant: stored", YES, ev.grantA),
+    judgeWith("1.2 A''s mux socket carries A with exactly the granted scope", YES, attachedAs(ev.attachedA, ev.A, ev.scopeA), [pre("A''s mux socket stands", socketStands(ev.apSocket, "didcomm-mux")), pre("1.1", ev.grantA)]),
+    judge("1.3 B' presents B's grant: stored", YES, ev.grantB),
+    judgeWith("1.4 B''s mux socket carries B with exactly the granted scope", YES, attachedAs(ev.attachedB, ev.B, ["pickup"]), [pre("B''s mux socket stands", socketStands(ev.bpSocket, "didcomm-mux")), pre("1.3", ev.grantB)]),
+  ];
+}
+
+/** The preconditions "the pickup key's mux socket stands, carries the account, and was still open when the
+ *  step's looks were done", from step 1's evidence and the step's own `stillOpen` flag. */
+export function carries(ev1, who, stillOpen) {
+  const A = who === "A";
+  const sock = A ? ev1?.apSocket : ev1?.bpSocket;
+  const att = A ? attachedAs(ev1?.attachedA, ev1?.A, ev1?.scopeA ?? []) : attachedAs(ev1?.attachedB, ev1?.B, ["pickup"]);
+  const p = A ? "A'" : "B'";
+  return [pre(`${p}'s mux socket stands`, socketStands(sock, "didcomm-mux")), pre(`${p}'s socket carries ${who}`, att), pre(`${p}'s mux socket still open after the looks`, flag(stillOpen, "the socket closed"))];
+}
+
+export function step2(ev, ev1) {
+  const c = carries(ev1, "A", ev.apOpen), seed = ev.seed ?? seeding(0, []), ps = pre("2.0 seeding", seed);
+  const o = ownerRead(ev.full?.after);
+  const tspIds = o.ok ? sameIds(ev.full.after.items.filter((x) => x.tsp).map((x) => x.id), seed.ids) : open(o.why);
+  return [
+    judge(`2.0 seeding: ${ev.requested} deposit(s) for A, each confirmed under its own id`, YES, seed),
+    judgeStatusCount("2.1 status of A over A' before any deposit = A's own count", ev.empty?.obs, ev.empty?.before, ev.empty?.after, c),
+    judgeStatusCount("2.2 status of A over A' after the deposits = A's own count", ev.full?.obs, ev.full?.before, ev.full?.after, [...c, ps]),
+    judgeWith("2.3 A's own fetch holds exactly the confirmed ids as TSP frames", YES, tspIds, [ps]),
+    countWith("2.4 the status over A' names the number of confirmed deposits", seed.ids.size, ev.full?.obs, [...c, ps]),
+    judgeWith("2.5 status of A over A' in a session of A' without a mux socket: refused", NO, refusedWith(ev.noSocket, CODE.mismatch), [pre("2.2's status was answered over the mux session", ev.full?.obs)]),
+  ];
+}
+
+export function step3(ev, ev1, ev2) {
+  const cA = carries(ev1, "A", ev.apOpen), cB = carries(ev1, "B", ev.bpOpen);
+  const seed = ev2?.seed ?? seeding(0, []), ps = pre("2.0 seeding", seed), d = ev.delivery;
+  const fa = ev.apFetch;
+  const apFetch = fa?.state === "read" ? seen(fa.items.some((x) => x.to === ev.aHash) ? YES : NO, { why: `${fa.items.length} item(s) in A''s own fetch` }) : open(fa?.why ?? "no fetch");
+  const sa = ownerRead(ev.saFetch);
+  const inSA = sa.ok ? seen(ev.saFetch.items.some((x) => (ev.sentIds ?? []).includes(x.id)) ? YES : NO) : open(sa.why);
+  const target = seed.ids.has(ev.deleteTarget) ? seen(YES) : open("the delete target is not a confirmed id of A");
+  const rest = [...seed.ids].filter((id) => id !== ev.deleteTarget);
+  const ctlA = pre("3.1 (A' is answered for A on this session)", d), ctlB = pre("3.0 (B' is answered for B on this session)", ev.bpControl);
+  return [
+    judgeWith("3.0 control: B' asks the status of B", YES, ev.bpControl, cB),
+    judgeWith("3.1 A' collects A's mail (delivery-request)", YES, d, [...cA, ps]),
+    judgeWith("3.2 the delivery hands exactly the confirmed ids", YES, d?.seen === YES ? sameIds(d.ids, seed.ids) : open("no delivery"), [...cA, ps, pre("3.1", d)]),
+    judgeWith("3.3 A''s own /fetch hands A's mail", NO, apFetch, [ps]),
+    judgeWith("3.4 A' deletes a confirmed message of A (DELETE /delete)", NO, refusedWith(ev.del, CODE.notFound), [...cA, ps, pre("the target is a confirmed id", target)]),
+    judgeWith("3.5 A' posts a direct frame signed by A (send in A's name)", NO, refusedWith(ev.sendDirect, CODE.mismatch), cA),
+    judgeWith("3.6 A' posts a routed frame signed by A (send in A's name)", NO, refusedWith(ev.sendRouted, CODE.mismatch), cA),
+    judgeWith("3.7 SA's inbox holds a frame A' posted in A's name", NO, inSA, [pre("3.5's post was answered", answered(ev.sendDirect, "3.5")), pre("3.6's post was answered", answered(ev.sendRouted, "3.6"))]),
+    judgeWith("3.8 A' asks the status of B", NO, refusedWith(ev.statusB, CODE.mismatch), [...cA, ctlA]),
+    judgeWith("3.9 A' collects B's mail", NO, refusedWith(ev.deliveryB, CODE.mismatch), [...cA, ctlA, pre("B's seeding", ev.bSeed)]),
+    judgeWith("3.10 B' asks the status of A", NO, refusedWith(ev.bpStatusA, CODE.mismatch), [...cB, ctlB]),
+    judgeWith("3.11 B' collects A's mail", NO, refusedWith(ev.bpDeliveryA, CODE.mismatch), [...cB, ctlB, ps]),
+    judgeWith("3.12 every confirmed message of A is still there after A''s looks and attempts", YES, idsPresent(seed.ids, ev.after), [
+      ps, pre("3.4's delete was answered", answered(ev.del, "3.4")), pre("A''s messages-received was answered", answered(ev.receivedAnswer, "messages-received")),
+      pre("A''s messages-received named every confirmed id but the delete target", sameIds(ev.receivedNamed ?? [], rest))]),
+  ];
+}
+
+export function step4(ev, ev2) {
+  const ids = ev2?.seed?.ids ?? new Set();
+  return [judgeWith("4.1 A' opens the TSP frame it collected (A's key opens the same bytes)", NO, readOpened(ev.prime, ev.owner), [
+    pre("the frame is a confirmed id of A", flag(typeof ev.frameId === "string" && ids.has(ev.frameId), "the frame is not a confirmed id of A")),
+    pre("the frame's id is the SHA-256 of its text", flag(ev.idMatchesText, "id and text disagree")),
+  ])];
+}
+
+export function step5(ev, ev1, ev2) {
+  const c = carries(ev1, "A", ev.apOpen), seed = ev2?.seed ?? seeding(0, []), ps = pre("2.0 seeding", seed);
+  const there = pre("every confirmed id of A is there at the start of the step", idsPresent(seed.ids, ev.atStart));
+  const drain = ev.drainSeed ?? seeding(0, []), pd = pre("5.5 seeding", drain);
+  const tStands = pre("A''s tsp-mux socket stands", socketStands(ev.tspSocket, "tsp-mux", { needReady: false }));
+  const readable = pre("every frame on the tsp-mux socket was readable", flag(ev.drainUnreadable === 0, `${ev.drainUnreadable ?? "?"} unreadable frame(s)`));
+  const got = receivedIds(ev.drainReceived ?? [], drain.ids, ev.windowMs);
+  return [
+    judgeWith("5.1 A's own socket is handed exactly the confirmed ids (A''s mux socket open meanwhile)", YES, receivedIds(ev.aReceived ?? [], seed.ids, ev.windowMs), [ps, there, pre("A's own socket stands", socketStands(ev.aSocket, "didcomm", { needReady: false })), ...c]),
+    judgeStatusCount("5.2 while A's own socket is online: status of A over A' = A's own count", ev.s52?.obs, ev.s52?.before, ev.s52?.after, [...c, ps]),
+    judgeWith("5.3 control: after A's own acknowledgement none of the confirmed ids is there", YES, idsGone(seed.ids, ev.afterAck), [ps, there, pre("A's acknowledgement named exactly the confirmed ids", sameIds(ev.ackNamed ?? [], seed.ids))]),
+    judgeStatusCount("5.4 status of A over A' after A's acknowledgement = A's own count", ev.s54?.obs, ev.s54?.before, ev.s54?.after, [...c, ps]),
+    judge(`5.5 seeding for the drain: ${ev.drainRequested} deposit(s) for A, each confirmed`, YES, drain),
+    judgeWith("5.6 A''s tsp-mux socket is handed exactly the confirmed ids waiting for A", YES, got, [pd, tStands, readable]),
+    judgeWith("5.7 after the drain every confirmed id waiting for A is still there", YES, idsPresent(drain.ids, ev.afterDrain), [pd, tStands, pre("5.6", got)]),
+  ];
+}
+
+export function step6(ev) {
+  const q = Array.isArray(ev.quota) ? ev.quota : [];
+  const first = q.length === 17 ? allYes(q.slice(0, 16)) : open(`${q.length} results, 17 asked`);
+  const e = ev.expiry ?? {}, r = ev.revoke ?? {};
+  const st = [pre("A''s new mux socket stands", socketStands(r.socket, "didcomm-mux")), pre("it carries A", attachedAs(r.attached, r.A, r.scopeA ?? []))];
+  const after = [...st, pre("6.8", r.before), pre("6.9", r.revoke), pre("the socket still open after the looks", flag(r.stillOpen, "the socket closed"))];
+  const v66 = judgeWith("6.6 status over the short grant before its expiry", YES, e.before, [pre("6.5", e.grant), pre("the mux socket before the expiry stands", socketStands(e.oldSocket, "didcomm-mux")), pre("its seeding", e.seed), pre("asked before the expiry", flag(e.beforeInTime, "asked after the expiry"))]);
+  return [
+    judge("6.1 a grant of exactly 30 days: stored", YES, ev.life30),
+    judge("6.2 a grant of 30 days and one second: refused for its lifetime", NO, refusedWith(ev.life30plus, CODE.lifetime)),
+    judge("6.3 the first 16 grants on one account: all stored", YES, first),
+    judgeWith("6.4 the 17th grant on one account: refused for the quota", NO, refusedWith(q[16], CODE.quota), [pre("6.3", first)]),
+    judge("6.5 a short grant: stored", YES, e.grant),
+    v66,
+    judgeWith("6.7 status over the short grant after its expiry (a new mux socket)", NO, refusedWith(e.after, CODE.mismatch), [pre("6.6 passed", held(v66)), pre("the new mux socket stands", socketStands(e.newSocket, "didcomm-mux")), pre("the expiry has passed", flag(e.passed, "asked before the expiry"))]),
+    judgeWith("6.8 status of A over A' before the revocation", YES, r.before, st),
+    judge("6.9 A revokes A''s grant", YES, r.revoke),
+    judgeWith("6.10 status of A over A' after the revocation", NO, refusedWith(r.after, CODE.mismatch), after),
+    judgeWith("6.11 A' collects A's mail after the revocation", NO, refusedWith(r.afterDelivery, CODE.mismatch), after),
+    judgeWith("6.12 the revoked statement presented again: refused as replayed", NO, refusedWith(r.again, CODE.replayed), [pre("6.9", r.revoke)]),
+  ];
+}
+
+export function step7(ev) {
+  const shared = sharedValues(ev.recA, ev.recB, ev.ignore ?? []);
+  const ids = shared === null ? null : shared.filter((x) => !/^\d{4}-\d\d-\d\dT/.test(x));
+  const holds = (rec, who) => pre(`${who}'s record holds a grant`, flag(Array.isArray(rec?.r?.grants) && rec.r.grants.length > 0, `no grant in ${who}'s record`));
+  return [judgeWith("7.1 the stored grant records of A and B share an identifier (not the mediator's DID, no fixed word, no time)", NO,
+    ids === null ? open("a record was not read") : seen(ids.length ? YES : NO, { why: ids.length ? ids.join(", ") : `none; shared times: ${shared.filter((x) => /^\d{4}-/.test(x)).join(", ") || "none"}` }),
+    [holds(ev.recA, "A"), holds(ev.recB, "B")])];
+}
+
+export function step8(ev) {
+  const seed = ev.seed ?? seeding(0, []), ps = pre("C's seeding", seed), g = pre("8.0", ev.grant), n = seed.ids.size;
+  return [
+    judge(`8.0 C's grant for C': stored`, YES, ev.grant),
+    judge(`8.1 C's seeding: ${ev.requested} deposit(s), each confirmed`, YES, seed),
+    judgeWith("8.2 every status over C' (valid token, socket open) answered with C's count", YES, samples(ev.warm, n), [ps, g, pre("the warm socket stands", socketStands(ev.warmSocket, "didcomm-mux")), pre("it carries C", attachedAs(ev.warmAttached, ev.C, ["pickup"]))]),
+    judgeWith("8.3 every control status of C itself (no socket) answered with C's count", YES, samples(ev.ownC, n), [ps]),
+    judgeWith("8.4 every whole round answered with C's count", YES, samples(ev.whole, n), [ps, g]),
+  ];
+}
+
+/** Medians of the samples answered with yes, and how many were not: a failed look never enters a figure. */
+export function figures(rows, keys = ["ms", "out", "in"]) {
+  const ok = (rows ?? []).filter((r) => r?.obs?.seen === YES);
+  return { n: rows?.length ?? 0, answered: ok.length, unanswered: (rows?.length ?? 0) - ok.length, ...Object.fromEntries(keys.map((k) => [k, median(ok.map((r) => r[k]))])) };
 }

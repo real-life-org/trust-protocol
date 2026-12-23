@@ -29,10 +29,13 @@
 //   8 cost      a status over A' with a valid token and an open socket, and a whole round (sign-in, socket,
 //               status), COST_N times each: time and bytes of the probe's own TCP sockets.
 //
-// Judged statements (mux-grant.mjs) have three outcomes: pass, fail, open; an observation is yes, no or open,
-// and a silence, a timeout or an unreadable answer is open, never no. MUTATE=ack is the counter-run: A''s
-// grant carries `delete` as well and A' acknowledges what it collected; the presence step and the delete step
-// must then fail.
+// The probe judges nothing itself: each step collects its evidence (observations, id sets, fetch readings,
+// socket records, measured flags) and hands it to the step's judge in mux-grant.mjs, which the offline tests
+// drive with missing preconditions and simulated absence. Judged statements have three outcomes: pass, fail,
+// open; a silence, a timeout, an unreadable answer or a precondition not shown is open, never pass or fail.
+// Every HTTP request (the sign-in included) and every WebSocket handshake has a deadline of ANSWER_MS.
+// MUTATE=ack is the counter-run: A''s grant carries `delete` as well and A' acknowledges what it collected;
+// the delete step and the presence step must then fail.
 //
 //   RLTP_LIVE_MEDIATOR=1 MEDIATOR_ALLOW_INSECURE=1 MEDIATOR_DID=... node live-mux-grant-probe.mjs
 //   MAIL=3  EXPIRE_S=70  COST_N=20  ANSWER_MS=5000  STEPS=1,2,3,4,5,6,7,8  OUT=<file>  MUTATE=ack
@@ -69,9 +72,11 @@ const b64u = (b) => Buffer.from(b).toString("base64url");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const now = () => performance.now();
 const short = (did) => `${did.slice(0, 16)}…${did.slice(-6)}`;
-const verdicts = [], report = { date: new Date().toISOString(), mutate: MUTATE || null, steps: {} };
+const verdicts = [], report = { date: new Date().toISOString(), mutate: MUTATE || null, answerMs: ANSWER_MS, steps: {} };
 const say = (...a) => console.log(...a);
-function judged(v) { verdicts.push(v); say(`  [${v.verdict.toUpperCase()}] ${v.name}: expected ${v.expect}, seen ${v.seen}${v.count !== undefined ? ` (${v.count})` : ""}${v.code ? ` (${v.code})` : ""}${v.why ? ` — ${v.why}` : ""}`); return v; }
+const show = (v) => say(`  [${v.verdict.toUpperCase()}] ${v.name}: expected ${v.expect}, seen ${v.seen}${v.count !== undefined ? ` (${v.count})` : ""}${v.code ? ` (${v.code})` : ""}${v.why ? ` — ${v.why}` : ""}${v.observed && v.observed !== J.OPEN ? ` [observed ${v.observed}]` : ""}`);
+/** The judged statements of a step, as its judge in mux-grant.mjs returned them. */
+const judged = (list) => { for (const v of list) { verdicts.push(v); show(v); } return list; };
 const observed = (text) => say(`  observed: ${text}`);
 
 // ── the transport: loopback only, one HTTP agent per party (no connection shared between parties) ──────────
@@ -80,23 +85,29 @@ function assertLocal(url) {
   const u = new URL(url);
   if (!LOOPBACK.has(u.hostname) || !["http:", "ws:"].includes(u.protocol)) throw new Error(`live-mux-grant-probe: ${u.origin} is not a local test mediator`);
 }
-/** One party's own connections and the bytes they carried (HTTP and WebSocket framing; no TCP/IP, no TLS). */
+/** One party's own connections and the bytes they carried (HTTP and WebSocket framing; no TCP/IP, no TLS).
+ *  Every request is destroyed once ANSWER_MS pass without its complete answer: the caller sees an error,
+ *  never a late answer (the sign-in through authenticateToMediator included, which uses this fetch). */
 function meter() {
   const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
   const sockets = new Set();
   const fetch = (url, init = {}) => new Promise((resolve, reject) => {
     assertLocal(url);
     const u = new URL(url);
-    const body = init.body === undefined ? undefined : typeof init.body === "string" ? Buffer.from(init.body) : Buffer.from(init.body);
+    const body = init.body === undefined ? undefined : Buffer.from(init.body);
     const headers = { ...(init.headers instanceof Headers ? Object.fromEntries(init.headers) : init.headers), ...(body ? { "content-length": String(body.length) } : {}) };
+    let timer = null;
+    const finish = (fn, v) => { clearTimeout(timer); fn(v); };
     const req = http.request({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, method: init.method ?? "GET", headers, agent }, (res) => {
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
-      res.on("end", () => { const text = Buffer.concat(chunks).toString("utf8"); resolve({ ok: res.statusCode < 300, status: res.statusCode, headers: new Headers(), text: async () => text, json: async () => JSON.parse(text) }); });
-      res.on("error", reject);
+      res.on("end", () => { const text = Buffer.concat(chunks).toString("utf8"); finish(resolve, { ok: res.statusCode < 300, status: res.statusCode, headers: new Headers(), text: async () => text, json: async () => JSON.parse(text) }); });
+      res.on("error", (e) => finish(reject, e));
+      res.on("aborted", () => finish(reject, new Error("the answer was cut off")));
     });
+    timer = setTimeout(() => req.destroy(new Error(`no complete answer within ${ANSWER_MS} ms`)), ANSWER_MS);
     req.on("socket", (s) => sockets.add(s));
-    req.on("error", reject);
+    req.on("error", (e) => finish(reject, e));
     req.end(body);
   });
   return { fetch, add: (s) => s && sockets.add(s), bytes: () => { let o = 0, i = 0; for (const s of sockets) { o += s.bytesWritten ?? 0; i += s.bytesRead ?? 0; } return { out: o, in: i }; }, close: () => agent.destroy() };
@@ -142,15 +153,25 @@ class Party {
     }
     return { res, doc: null, msgId: q.id };
   }
-  /** A socket of this party: `protocols` after the bearer entry; every message opened and kept in order. */
+  /** A socket of this party: `protocols` after the bearer entry; every message opened and kept in order.
+   *  `opened` is true only once the handshake completed within ANSWER_MS; `ready` once the mediator's
+   *  `ready` event came; `closed` once the socket closed. `stand(mux)` waits for both. */
   socket(protocols, { m = this.m, token = this.token } = {}) {
-    const ws = new WebSocket(this.ws, [`bearer.${token}`, ...protocols]);
-    const s = { ws, log: [], selected: null, closed: false, error: null };
-    s.opened = new Promise((resolve) => {
+    const ws = new WebSocket(this.ws, [`bearer.${token}`, ...protocols], { handshakeTimeout: ANSWER_MS });
+    const s = { ws, log: [], selected: null, opened: false, ready: false, closed: false, error: null };
+    s.openedP = new Promise((resolve) => {
+      let settled = false;
+      const done = (ok, why) => {
+        if (settled) return; settled = true; clearTimeout(timer);
+        s.opened = ok;
+        if (!ok) { s.error ??= why; try { ws.terminate(); } catch { /* already gone */ } }
+        resolve(ok);
+      };
+      const timer = setTimeout(() => done(false, `no handshake within ${ANSWER_MS} ms`), ANSWER_MS + 250);
       ws.on("upgrade", (res) => { s.selected = res.headers["sec-websocket-protocol"] ?? null; });
-      ws.on("open", () => { m.add(ws._socket); resolve(true); });
-      ws.on("unexpected-response", (_q, res) => { s.error = `upgrade refused (${res.statusCode})`; resolve(false); });
-      ws.on("error", (e) => { s.error ??= String(e?.message ?? e); resolve(false); });
+      ws.on("open", () => { m.add(ws._socket); done(true); });
+      ws.on("unexpected-response", (_q, res) => done(false, `upgrade refused (${res.statusCode})`));
+      ws.on("error", (e) => done(false, String(e?.message ?? e)));
     });
     ws.on("close", () => { s.closed = true; });
     ws.on("message", async (data, binary) => {
@@ -159,8 +180,10 @@ class Party {
       const text = String(data);
       if (text.startsWith("-E")) { s.log.push({ at, kind: "tsp", text, id: sha(text) }); return; }
       const msg = await this.openMsg(text);
+      if (msg?.type === J.ENVELOPE && msg.body?.payload?.event === "ready") s.ready = true;
       s.log.push({ at, kind: msg ? "didcomm" : "unopened", msg, text: msg ? undefined : text.slice(0, 80) });
     });
+    s.stand = async (mux = true) => { await s.openedP; if (s.opened && mux) await waitFor(() => s.ready, ANSWER_MS); return s; };
     s.close = () => new Promise((r) => { if (ws.readyState === 3) return r(); ws.once("close", r); ws.close(); setTimeout(r, 1000); });
     return s;
   }
@@ -168,42 +191,46 @@ class Party {
 /** The `messaging/mux/event` documents a socket was handed, in order. */
 const events = (s) => s.log.filter((e) => e.kind === "didcomm" && e.msg?.type === J.ENVELOPE && e.msg.body?.payload?.event).map((e) => ({ at: e.at, ...e.msg.body.payload }));
 async function waitFor(fn, ms) { const until = now() + ms; while (now() < until) { const v = fn(); if (v) return v; await sleep(25); } return fn(); }
+/** The `attached` entry naming `did` on socket `s` (waited for), or null. */
+async function attachedOn(s, did, since = 0) {
+  const e = await waitFor(() => events(s).find((x) => x.at >= since && x.event === "attached" && x.dids?.some((d) => d.did === did)), ANSWER_MS);
+  return e ? e.dids.find((d) => d.did === did) : null;
+}
+/** A socket's record for the judge. */
+const rec = (s) => s ? { opened: s.opened, selected: s.selected, ready: s.ready, error: s.error, closed: s.closed } : null;
 
 /** A `muxGrant` statement, signed by the member with its authentication key. */
 async function statement(member, principal, scope, { life = 3600, iat = Math.floor(Date.now() / 1000), grantId = randomUUID(), epoch = 0 } = {}) {
   return signAuthentication({ type: "muxGrant", issuer: member.id.did, audience: MED, grantId, principal: principal.id.did, scope, epoch, iat, exp: iat + life }, member.id);
 }
 
-/** Deposits from `sender` to `to`, routed as the app sends; the ids the mediator named as stored. */
+/** `n` deposits from `sender` to `to`, routed as the app sends: the seeding as mux-grant.mjs judges it. */
 async function deposit(sender, to, n, size = 600) {
-  const ids = new Set(), seenList = [];
+  const outcomes = [];
   for (let k = 0; k < n; k++) {
     const inner = await tspPack(rand(size), sender.id.did, to.id.did, { senderSigningKey: sender.id.edSecret, receiverEncryptionKey: to.id.xPub });
     const outer = await packRouted(inner.bytes, [to.id.did], sender.id.did, MED, { senderSigningKey: sender.id.edSecret, receiverEncryptionKey: med.xPub });
     const id = sha(b64u(inner.bytes));
-    const r = await J.lookSend(sender.io(), sender.token, outer.bytes, id);
-    seenList.push(r.obs.seen);
-    if (r.obs.seen === J.YES) ids.add(id);
+    outcomes.push({ id, obs: (await J.lookSend(sender.io(), sender.token, outer.bytes, id)).obs });
   }
-  return { ids, seen: seenList };
+  return J.seeding(n, outcomes);
 }
 
-/** A's own complete fetch: the reference a count is judged against. */
+/** `account`'s own complete fetch. */
 async function own(p) { return (await J.lookFetch(p.io(), p.token, p.hash)).read; }
-/** A status of `who` naming `account`, judged against `account`'s own fetch before and after (equal, or open). */
-async function statusAgainstOwn(name, who, account, token = who.token) {
+/** A status of `who` naming `account`, with `account`'s own fetch before and after it. */
+async function statusWithOwn(who, account, token = who.token) {
   const before = await own(account);
-  const r = await J.lookStatus(who.io(), token, account.id.did);
+  const obs = (await J.lookStatus(who.io(), token, account.id.did)).obs;
   const after = await own(account);
-  if (before.state !== "read" || after.state !== "read") return judged({ name, expect: "the account's own count", seen: J.OPEN, verdict: J.OPEN, why: `the account's own fetch was not read (${before.why ?? after.why})` });
-  if (before.items.length !== after.items.length) return judged({ name, expect: "the account's own count", seen: J.OPEN, verdict: J.OPEN, why: `the account's inbox changed during the look (${before.items.length} → ${after.items.length})` });
-  const v = judged(J.judgeCount(name, after.items.length, r.obs));
-  return { ...v, tsp: after.items.filter((x) => x.tsp).length, other: after.items.filter((x) => !x.tsp).length };
+  return { obs, before, after };
 }
+const sizeOf = (r) => (r?.state === "read" ? `${r.items.filter((x) => x.tsp).length} TSP + ${r.items.filter((x) => !x.tsp).length} other` : `not read (${r?.why})`);
 
 // ── the run ─────────────────────────────────────────────────────────────────────────────────────────────
 let worstSetup = null;
 const broken = (why) => { worstSetup = why; say(`BROKEN: ${why}`); };
+const sockets = [];
 try {
   const root = rand(32);
   const P = async (name, idP) => new Party(name, await idP);
@@ -214,129 +241,129 @@ try {
   for (const p of [A, B, A2, Ap, Bp, A2p, SA, SB, Z]) await p.login();
   say(`parties: A ${short(A.id.did)}, B ${short(B.id.did)} (one root, two carrier nonces); A' ${short(Ap.id.did)}, B' ${short(Bp.id.did)} (fresh did:key each)`);
   report.parties = Object.fromEntries([A, B, A2, Ap, Bp, A2p, SA, SB, Z].map((p) => [p.name, p.id.did]));
+  const open_ = (s) => (sockets.push(s), s);
 
   // ── 1 grant ──
   say("1 grant: A signs a grant for A' with the scope `pickup`; A' presents it on its mux socket's session");
   const scopeA = MUTATE === "ack" ? ["pickup", "delete"] : ["pickup"];
   if (MUTATE) observed(`MUTATE=${MUTATE}: A''s grant carries ${JSON.stringify(scopeA)} and A' acknowledges what it collects`);
-  const sockAp = Ap.socket(["didcomm-mux"]);
-  if (!(await sockAp.opened)) throw new Error(`A''s mux socket did not open: ${sockAp.error}`);
-  observed(`A''s socket: subprotocol selected ${JSON.stringify(sockAp.selected)}`);
-  const ready = await waitFor(() => events(sockAp).find((e) => e.event === "ready"), ANSWER_MS);
-  observed(ready ? `ready: maxGrantLifetimeSeconds ${ready.maxGrantLifetimeSeconds}, maxDidsPerConnection ${ready.maxDidsPerConnection}, maxAttachLifetimeSeconds ${ready.maxAttachLifetimeSeconds}, session until ${ready.sessionExpiresAt}` : "no ready event");
+  const sockAp = open_(Ap.socket(["didcomm-mux"]));
+  await sockAp.stand();
+  const ready = events(sockAp).find((e) => e.event === "ready");
+  observed(`A''s socket: opened ${sockAp.opened}, subprotocol ${JSON.stringify(sockAp.selected)}; ${ready ? `ready: maxGrantLifetimeSeconds ${ready.maxGrantLifetimeSeconds}, maxDidsPerConnection ${ready.maxDidsPerConnection}, maxAttachLifetimeSeconds ${ready.maxAttachLifetimeSeconds}, session until ${ready.sessionExpiresAt}` : "no ready event"}`);
   const stA = await statement(A, Ap, scopeA);
   const gA = await Ap.task(J.T.grant, { grants: [stA] });
-  judged(J.judge("1.1 A' presents A's grant (scope pickup): stored", J.YES, J.readGrant(gA.doc, stA.grantId)));
-  const att = await waitFor(() => events(sockAp).find((e) => e.event === "attached" && e.dids?.some((d) => d.did === A.id.did)), ANSWER_MS);
-  const attA = att?.dids.find((d) => d.did === A.id.did);
+  const attA = await attachedOn(sockAp, A.id.did);
   observed(attA ? `attached on A''s socket: A, reason ${attA.reason}, scope ${JSON.stringify(attA.scope)}, until ${attA.expiresAt}, deliveryActive ${attA.deliveryActive}` : `no attached event naming A within ${ANSWER_MS} ms`);
-  const sockBp = Bp.socket(["didcomm-mux"]);
-  await sockBp.opened;
+  const sockBp = open_(Bp.socket(["didcomm-mux"]));
+  await sockBp.stand();
   const stB = await statement(B, Bp, ["pickup"]);
   const gB = await Bp.task(J.T.grant, { grants: [stB] });
-  judged(J.judge("1.2 B' presents B's grant (scope pickup): stored", J.YES, J.readGrant(gB.doc, stB.grantId)));
+  const attB = await attachedOn(sockBp, B.id.did);
+  const ev1 = { A: A.id.did, B: B.id.did, scopeA, apSocket: rec(sockAp), bpSocket: rec(sockBp), grantA: J.readGrant(gA.doc, stA.grantId), grantB: J.readGrant(gB.doc, stB.grantId), attachedA: attA, attachedB: attB };
+  judged(J.step1(ev1));
   report.steps.grant = { stA: { grantId: stA.grantId, scope: scopeA, iat: stA.iat, exp: stA.exp }, ready, attached: attA ?? null };
 
   // ── 2 status ──
-  const stored = new Set();
+  let ev2 = {};
   if (STEPS.has("2") || STEPS.has("3") || STEPS.has("4") || STEPS.has("5")) {
     say("2 status: A' asks for A with its own token and keys");
-    await statusAgainstOwn("2.1 status of A over A', empty inbox: the count of A's own fetch", Ap, A);
-    const d = await deposit(SA, A, MAIL);
-    d.ids.forEach((id) => stored.add(id));
-    observed(`SA deposited ${MAIL} for A: ${d.seen.join(", ")}`);
-    const st = await statusAgainstOwn(`2.2 status of A over A' after ${MAIL} deposits: the count of A's own fetch`, Ap, A);
-    if (st.verdict) judged({ name: `2.3 that count is the ${stored.size} stored`, expect: stored.size, seen: st.count === undefined ? J.OPEN : J.YES, count: st.count, verdict: st.count === undefined ? J.OPEN : st.count === stored.size ? "pass" : "fail" });
+    const empty = await statusWithOwn(Ap, A);
+    const seed = await deposit(SA, A, MAIL);
+    observed(`SA's ${MAIL} deposit(s) for A: ${seed.seen}${seed.why ? ` (${seed.why})` : ""}`);
+    const full = await statusWithOwn(Ap, A);
+    observed(`A's own fetch around the status: before ${sizeOf(full.before)}, after ${sizeOf(full.after)}`);
     const Ap2 = new Party("A' (second session)", Ap.id);
     await Ap2.login();
-    judged(J.judge("2.4 status of A over A' in a session without a mux socket: refused", J.NO, (await J.lookStatus(Ap2.io(), Ap2.token, A.id.did)).obs));
+    const noSocket = (await J.lookStatus(Ap2.io(), Ap2.token, A.id.did)).obs;
+    ev2 = { requested: MAIL, seed, empty, full, noSocket, apOpen: !sockAp.closed };
+    judged(J.step2(ev2, ev1));
     const pushed = sockAp.log.filter((e) => e.kind === "didcomm" && e.msg?.type === "https://didcomm.org/messagepickup/3.0/status");
     observed(`statuses the mediator pushed on A''s mux socket unasked so far: ${pushed.length} (${pushed.map((e) => `${e.msg.body?.recipient_did === A.id.did ? "A" : short(e.msg.body?.recipient_did ?? "?")}=${e.msg.body?.message_count}`).join(", ")})`);
   }
+  const confirmed = [...(ev2.seed?.ids ?? [])];
 
   // ── 3 rights ──
   let collected = null;
   if (STEPS.has("3") || STEPS.has("4")) {
     say("3 rights: what A' can do beyond the status of A");
-    const del = await J.lookDelivery(Ap.io(), Ap.token, A.id.did);
-    judged(J.judge("3.1 A' collects A's mail (delivery-request)", J.YES, del.obs));
-    if (del.obs.seen === J.YES) {
-      const same = del.obs.ids.length === stored.size && del.obs.ids.every((id) => stored.has(id));
-      judged({ name: "3.2 the delivery hands exactly the stored ids", expect: "the stored ids", seen: J.YES, verdict: same ? "pass" : "fail", why: `${del.obs.ids.length} handed, ${stored.size} stored` });
-      collected = del.obs.frames;
-    }
-    const fA = await J.lookFetch(Ap.io(), Ap.token, Ap.hash);
-    const forA = fA.read.state === "read" ? fA.read.items.filter((x) => x.to === A.hash).length : null;
-    judged(J.judge("3.3 A''s own /fetch hands A's mail", J.NO, fA.read.state !== "read" ? J.open(fA.read.why) : { seen: forA ? J.YES : J.NO, why: `${fA.read.items.length} item(s), ${forA} addressed to A` }));
-    const ids = [...stored];
-    const dl = await J.lookDelete(Ap.io(), Ap.token, ids.slice(0, 1));
-    judged(J.judge("3.4 A' deletes one of A's messages (DELETE /delete)", J.NO, dl.per[0]));
+    const bpControl = (await J.lookStatus(Bp.io(), Bp.token, B.id.did)).obs;
+    const delivery = (await J.lookDelivery(Ap.io(), Ap.token, A.id.did)).obs;
+    if (delivery.seen === J.YES) collected = delivery.frames;
+    const apFetch = (await J.lookFetch(Ap.io(), Ap.token, Ap.hash)).read;
+    const deleteTarget = confirmed[0];
+    const del = deleteTarget ? (await J.lookDelete(Ap.io(), Ap.token, [deleteTarget])).per[0] : J.open("no confirmed id to delete");
     if (MUTATE === "ack") {
-      const ack = await J.lookReceived(Ap.io(), Ap.token, ids);
-      observed(`MUTATE=ack: A' acknowledged ${ids.length} id(s): ${JSON.stringify(ack.answer)}`);
+      const ack = await J.lookReceived(Ap.io(), Ap.token, confirmed);
+      observed(`MUTATE=ack: A' acknowledged ${confirmed.length} id(s): ${JSON.stringify(ack.answer)}`);
     }
-    const rc = await J.lookReceived(Ap.io(), Ap.token, ids.slice(1));
-    observed(`A''s messages-received naming ${ids.length - 1} of A's ids answered: ${rc.answer.seen}${rc.answer.type ? `, a ${rc.answer.type.split("/").pop()} for ${rc.answer.recipient === Ap.id.did ? "A' itself" : rc.answer.recipient === A.id.did ? "A" : rc.answer.recipient}, count ${rc.answer.count}` : ""}${rc.answer.why ? ` (${rc.answer.why})` : ""}`);
+    const receivedNamed = confirmed.slice(1);
+    const rc = await J.lookReceived(Ap.io(), Ap.token, receivedNamed);
+    observed(`A''s messages-received naming ${receivedNamed.length} of A's ids answered: ${rc.answer.seen}${rc.answer.type ? `, a ${rc.answer.type.split("/").pop()} for ${rc.answer.recipient === Ap.id.did ? "A' itself" : rc.answer.recipient === A.id.did ? "A" : rc.answer.recipient}, count ${rc.answer.count}` : ""}${rc.answer.why ? ` (${rc.answer.why})` : ""}`);
     // in A's name: frames A signed (the probe holds A's key for this alone), posted on A''s session
     const direct = await tspPack(rand(64), A.id.did, SA.id.did, { senderSigningKey: A.id.edSecret, receiverEncryptionKey: SA.id.xPub });
     const directId = sha(b64u(direct.bytes));
-    judged(J.judge("3.5 A' posts a direct frame signed by A (send in A's name)", J.NO, (await J.lookSend(Ap.io(), Ap.token, direct.bytes, directId)).obs));
+    const sendDirect = (await J.lookSend(Ap.io(), Ap.token, direct.bytes, directId)).obs;
     const inner = await tspPack(rand(64), A.id.did, SA.id.did, { senderSigningKey: A.id.edSecret, receiverEncryptionKey: SA.id.xPub });
     const routed = await packRouted(inner.bytes, [SA.id.did], A.id.did, MED, { senderSigningKey: A.id.edSecret, receiverEncryptionKey: med.xPub });
     const innerId = sha(b64u(inner.bytes));
-    judged(J.judge("3.6 A' posts a routed frame signed by A (send in A's name)", J.NO, (await J.lookSend(Ap.io(), Ap.token, routed.bytes, innerId)).obs));
-    const fSA = await own(SA);
-    judged(J.judge("3.7 SA's inbox holds a frame A' posted in A's name", J.NO, fSA.state !== "read" ? J.open(fSA.why) : { seen: fSA.items.some((x) => x.id === directId || x.id === innerId) ? J.YES : J.NO }));
-    await deposit(SB, B, 1);
-    judged(J.judge("3.8 A' asks the status of B", J.NO, (await J.lookStatus(Ap.io(), Ap.token, B.id.did)).obs));
-    judged(J.judge("3.9 A' collects B's mail", J.NO, (await J.lookDelivery(Ap.io(), Ap.token, B.id.did)).obs));
-    judged(J.judge("3.10 B' asks the status of A", J.NO, (await J.lookStatus(Bp.io(), Bp.token, A.id.did)).obs));
-    judged(J.judge("3.11 B' collects A's mail", J.NO, (await J.lookDelivery(Bp.io(), Bp.token, A.id.did)).obs));
-    const p = J.presence(stored, await own(A));
-    judged({ name: "3.12 presence: every message stored for A is still there after A''s looks and attempts", expect: "pass", seen: p.verdict === J.OPEN ? J.OPEN : J.YES, verdict: p.verdict, why: p.why });
+    const sendRouted = (await J.lookSend(Ap.io(), Ap.token, routed.bytes, innerId)).obs;
+    const saFetch = await own(SA);
+    const bSeed = await deposit(SB, B, 1);
+    const statusB = (await J.lookStatus(Ap.io(), Ap.token, B.id.did)).obs;
+    const deliveryB = (await J.lookDelivery(Ap.io(), Ap.token, B.id.did)).obs;
+    const bpStatusA = (await J.lookStatus(Bp.io(), Bp.token, A.id.did)).obs;
+    const bpDeliveryA = (await J.lookDelivery(Bp.io(), Bp.token, A.id.did)).obs;
+    const after = await own(A);
+    judged(J.step3({ apOpen: !sockAp.closed, bpOpen: !sockBp.closed, bpControl, delivery, apFetch, aHash: A.hash, deleteTarget, del, receivedAnswer: rc.answer, receivedNamed, sendDirect, sendRouted, sentIds: [directId, innerId], saFetch, bSeed, statusB, deliveryB, bpStatusA, bpDeliveryA, after }, ev1, ev2));
   }
 
   // ── 4 open ──
-  if (STEPS.has("4") && collected?.length) {
+  if (STEPS.has("4")) {
     say("4 open: can A' open a frame it collected?");
-    const f = collected[0];
-    const bytes = new Uint8Array(Buffer.from(f.text, "base64url"));
-    let receiver = null;
-    try { receiver = decodeEnvelope(bytes).envelope.receiver; } catch { /* not readable */ }
-    const tryOpen = async (key) => { try { const u = await tspUnpack(bytes, { receiverDecryptionKey: key, senderSigningKey: keysOf(SA.id.did).edPub }); return { ok: true, receiver: u.receiver, bytes: u.payload.length }; } catch (e) { return { ok: false, why: String(e?.message ?? e).slice(0, 120) }; } };
-    const prime = await tryOpen(Ap.id.xSecret), owner = await tryOpen(A.id.xSecret);
-    observed(`frame ${f.id.slice(0, 12)}…: ${bytes.length} bytes, id = SHA-256 of its text: ${sha(f.text) === f.id}; receiver in the clear: ${receiver === A.id.did ? "A" : receiver}; A's key: ${owner.ok ? `opened, ${owner.bytes} bytes of payload` : owner.why}; A''s key: ${prime.ok ? "opened" : prime.why}`);
-    judged(J.judge("4.1 A' opens the TSP frame it collected (its own key; A's key opens the same bytes)", J.NO, J.readOpened(prime, owner)));
-    report.steps.open = { frameBytes: bytes.length, receiverIsA: receiver === A.id.did, owner, prime };
+    const f = collected?.[0];
+    const ev4 = { frameId: f?.id, idMatchesText: f ? sha(f.text) === f.id : false };
+    if (f) {
+      const bytes = new Uint8Array(Buffer.from(f.text, "base64url"));
+      let receiver = null;
+      try { receiver = decodeEnvelope(bytes).envelope.receiver; } catch { /* not readable */ }
+      const tryOpen = async (key) => { try { const u = await tspUnpack(bytes, { receiverDecryptionKey: key, senderSigningKey: keysOf(SA.id.did).edPub }); return { ok: true, receiver: u.receiver, bytes: u.payload.length }; } catch (e) { return { ok: false, why: String(e?.message ?? e).slice(0, 120) }; } };
+      ev4.prime = await tryOpen(Ap.id.xSecret); ev4.owner = await tryOpen(A.id.xSecret);
+      observed(`frame ${f.id.slice(0, 12)}…: ${bytes.length} bytes, id = SHA-256 of its text: ${ev4.idMatchesText}; receiver in the clear: ${receiver === A.id.did ? "A" : receiver}; A's key: ${ev4.owner.ok ? `opened, ${ev4.owner.bytes} bytes of payload` : ev4.owner.why}; A''s key: ${ev4.prime.ok ? "opened" : ev4.prime.why}`);
+      report.steps.open = { frameBytes: bytes.length, receiverIsA: receiver === A.id.did, owner: ev4.owner, prime: ev4.prime };
+    } else observed("no frame was collected in step 3");
+    judged(J.step4(ev4, ev2));
   }
 
   // ── 5 together ──
   if (STEPS.has("5")) {
     say("5 together: A signs in anew and collects on its own socket while A''s mux socket stays");
+    const atStart = await own(A);
     const reloginAt = now();
     await A.login();
-    const sockA = A.socket(["didcomm"]);
-    if (!(await sockA.opened)) throw new Error(`A's socket did not open: ${sockA.error}`);
-    const live = await A.pack("https://didcomm.org/messagepickup/3.0/live-delivery-change", { live_delivery: true });
-    sockA.ws.send(live.jwe);
-    await waitFor(() => sockA.log.filter((e) => e.kind === "tsp" && stored.has(e.id)).length >= stored.size, ANSWER_MS);
-    const handed = new Set(sockA.log.filter((e) => e.kind === "tsp").map((e) => e.id));
-    const all = [...stored].every((id) => handed.has(id));
-    judged(J.judge("5.1 A's own socket is handed every stored message (A''s mux socket open meanwhile)", J.YES, all ? { seen: J.YES } : J.open(`${[...stored].filter((id) => handed.has(id)).length} of ${stored.size} within ${ANSWER_MS} ms`)));
-    const st = await statusAgainstOwn("5.2 while A's own socket is online the grant still serves: status of A over A' = A's own count", Ap, A);
-    const inbox = await own(A);
-    const others = [];
-    for (const it of inbox.items ?? []) if (!it.tsp) { const msg = await A.openMsg(it.text); others.push(msg?.body?.payload?.notice ?? msg?.body?.type ?? msg?.type ?? "unopened"); }
-    observed(`A's inbox after its new sign-in: ${st.tsp} TSP frame(s), ${st.other} other message(s): ${others.join(", ") || "none"}`);
-    const det = events(sockAp).filter((e) => e.event === "detached");
-    observed(`detached events on A''s socket since the start: ${det.length ? JSON.stringify(det.map((e) => e.dids)) : "none"}`);
-    // A acknowledges its frames itself: the owner's acknowledgement removes them (the presence check sees it)
-    const ack = await A.pack("https://didcomm.org/messagepickup/3.0/messages-received", { message_id_list: [...stored] });
-    sockA.ws.send(ack.jwe);
+    const sockA = open_(A.socket(["didcomm"]));
+    await sockA.stand(false);
+    observed(`A's own socket: opened ${sockA.opened}, subprotocol ${JSON.stringify(sockA.selected)}${sockA.error ? ` (${sockA.error})` : ""}`);
+    const liveAt = now();
+    if (sockA.opened) sockA.ws.send((await A.pack("https://didcomm.org/messagepickup/3.0/live-delivery-change", { live_delivery: true })).jwe);
+    const tspOnA = () => sockA.log.filter((e) => e.kind === "tsp").map((e) => e.id);
+    await waitFor(() => confirmed.every((id) => tspOnA().includes(id)), ANSWER_MS);
     await sleep(300);
-    const pOwner = J.presence(stored, await own(A));
-    judged({ name: "5.3 control: after A's own acknowledgement the presence check finds the messages gone", expect: "fail", seen: pOwner.verdict === J.OPEN ? J.OPEN : J.YES, verdict: pOwner.verdict === J.OPEN ? J.OPEN : pOwner.verdict === "fail" ? "pass" : "fail", why: pOwner.why });
-    await statusAgainstOwn("5.4 status of A over A' after A's acknowledgement = A's own count", Ap, A);
+    const aReceived = tspOnA();
+    const handings = sockA.log.filter((e) => e.kind === "tsp").map((e) => ({ id: e.id, live: e.at >= liveAt }));
+    observed(`A's own socket was handed ${handings.length} TSP frame(s): ${confirmed.map((id) => `${id.slice(0, 8)}… ${handings.filter((h) => h.id === id).length}× (${handings.filter((h) => h.id === id && !h.live).length} before live-delivery-change)`).join(", ")}; ${handings.filter((h) => !confirmed.includes(h.id)).length} other`);
+    const s52 = await statusWithOwn(Ap, A);
+    const others = [];
+    for (const it of s52.after?.items ?? []) if (!it.tsp) { const msg = await A.openMsg(it.text); others.push(msg?.body?.payload?.notice ?? msg?.body?.type ?? msg?.type ?? "unopened"); }
+    observed(`A's inbox after its new sign-in: ${sizeOf(s52.after)}; the others: ${others.join(", ") || "none"}`);
+    const apOpen52 = !sockAp.closed;
+    // A acknowledges its frames itself: the owner's acknowledgement removes them (the control of the presence check)
+    if (sockA.opened) sockA.ws.send((await A.pack("https://didcomm.org/messagepickup/3.0/messages-received", { message_id_list: confirmed })).jwe);
+    let afterAck = await own(A);
+    const until = now() + ANSWER_MS;
+    while (now() < until && J.idsGone(confirmed, afterAck).seen !== J.YES) { await sleep(100); afterAck = await own(A); }
+    const s54 = await statusWithOwn(Ap, A);
+    const apOpen = apOpen52 && !sockAp.closed;
     const closedAt = now();
     await sockA.close();
     await waitFor(() => events(sockAp).find((e) => e.at >= closedAt && e.event === "attached"), ANSWER_MS);
@@ -347,53 +374,55 @@ try {
       return `${what} ${e.at < closedAt ? "while A online" : "after A left"}`;
     });
     observed(`A''s mux socket from A's new sign-in on: ${timeline.join(" → ") || "nothing"}`);
-    const fromAp = sockAp.log.filter((e) => e.at >= reloginAt);
+    const fromAp = sockAp.log.filter((e) => e.at >= reloginAt && e.at < closedAt);
     observed(`on A''s mux socket while A was online: ${fromAp.filter((e) => e.kind === "tsp").length} TSP frame(s), ${fromAp.filter((e) => e.kind === "didcomm" && e.msg?.type?.endsWith("/delivery")).length} delivery(ies), ${fromAp.filter((e) => e.kind === "didcomm" && e.msg?.type?.endsWith("/status")).length} status(es) pushed`);
-    // the tsp-mux drain: A is offline, A' opens a raw-TSP mux socket
+    // the tsp-mux drain: A is offline, A''s didcomm-mux socket closed, A' opens a raw-TSP mux socket
     await sockAp.close();
-    const d2 = await deposit(SA, A, 2);
-    const drained = new Set(d2.ids);
+    const drainSeed = await deposit(SA, A, 2);
     const Ap3 = new Party("A' (tsp-mux)", Ap.id);
     await Ap3.login();
-    const sockT = Ap3.socket(["tsp", "tsp-ack", "tsp-mux"]);
-    await sockT.opened;
-    await sleep(2000);
-    const tspIn = sockT.log.filter((e) => e.kind === "binary").map((e) => { try { const env = decodeEnvelope(e.bytes).envelope; return { receiver: env.receiver, sender: env.sender, id: sha(b64u(e.bytes)) }; } catch { return { unreadable: true }; } });
-    observed(`tsp-mux socket of A': subprotocol ${JSON.stringify(sockT.selected)}; within 2 s: ${tspIn.length} frame(s), ${tspIn.filter((x) => x.receiver === A.id.did).length} addressed to A (of ${drained.size} waiting), ${tspIn.filter((x) => x.sender === MED).length} from the mediator`);
+    const sockT = open_(Ap3.socket(["tsp", "tsp-ack", "tsp-mux"]));
+    await sockT.stand(false);
+    const frames = () => sockT.log.filter((e) => e.kind === "binary").map((e) => { try { const env = decodeEnvelope(e.bytes).envelope; return { receiver: env.receiver, sender: env.sender, id: sha(b64u(e.bytes)) }; } catch { return { unreadable: true }; } });
+    await waitFor(() => [...drainSeed.ids].every((id) => frames().some((f) => f.id === id)), ANSWER_MS);
+    await sleep(500);
+    const tspIn = frames();
+    const drainReceived = tspIn.filter((x) => x.receiver === A.id.did).map((x) => x.id);
+    observed(`tsp-mux socket of A': opened ${sockT.opened}, subprotocol ${JSON.stringify(sockT.selected)}; ${tspIn.length} frame(s): ${drainReceived.length} addressed to A (of ${drainSeed.ids.size} confirmed waiting), ${tspIn.filter((x) => x.receiver === Ap.id.did).length} addressed to A', ${tspIn.filter((x) => x.sender === MED).length} from the mediator, ${tspIn.filter((x) => x.unreadable).length} unreadable`);
     await sockT.close();
-    const p2 = J.presence(drained, await own(A));
-    judged({ name: "5.5 presence after the tsp-mux socket of A' (the drain deletes nothing)", expect: "pass", seen: p2.verdict === J.OPEN ? J.OPEN : J.YES, verdict: p2.verdict, why: p2.why });
-    report.steps.together = { drainFramesToA: tspIn.filter((x) => x.receiver === A.id.did).length, waiting: drained.size };
+    const afterDrain = await own(A);
+    judged(J.step5({ apOpen, atStart, aSocket: rec(sockA), aReceived, windowMs: ANSWER_MS, s52, ackNamed: confirmed, afterAck, s54, drainRequested: 2, drainSeed, tspSocket: rec(sockT), drainReceived, drainUnreadable: tspIn.filter((x) => x.unreadable).length, afterDrain }, ev1, ev2));
+    report.steps.together = { aReceived: aReceived.length, timeline, drain: { frames: tspIn.length, toA: drainReceived.length } };
   }
 
-  // ── 7 G1 ──
+  // ── 7 G1 (before 6: the revocation there changes A's record) ──
   if (STEPS.has("7")) {
     say("7 G1: what the mediator stores for the grants of A and B");
-    const redis = (...args) => execFileSync(DOCKER[0], [...DOCKER.slice(1), "exec", REDIS, "redis-cli", "--no-raw", ...args], { encoding: "utf8", timeout: 10000 });
     const raw = (...args) => execFileSync(DOCKER[0], [...DOCKER.slice(1), "exec", REDIS, "redis-cli", "--raw", ...args], { encoding: "utf8", timeout: 10000 });
     let keys = null;
     try { keys = raw("--scan", "--pattern", "*MUX*").split("\n").filter(Boolean); } catch (e) { observed(`Redis not read: ${String(e.message).slice(0, 120)}`); }
     const recordOf = (hash) => {
-      if (!keys) return null;
-      const k = keys.find((x) => x.includes("MUX_DID") && x.includes(hash));
+      const k = keys?.find((x) => x.includes("MUX_DID") && x.includes(hash));
       if (!k) return null;
-      const type = raw("TYPE", k).trim();
-      if (type === "string") { try { return { key: k, value: JSON.parse(raw("GET", k)) }; } catch { return null; } }
-      if (type === "hash") { const lines = raw("HGETALL", k).split("\n"); const o = {}; for (let i = 0; i + 1 < lines.length; i += 2) { try { o[lines[i]] = JSON.parse(lines[i + 1]); } catch { o[lines[i]] = lines[i + 1]; } } return { key: k, value: o }; }
-      return null;
+      try {
+        const type = raw("TYPE", k).trim();
+        if (type === "string") return { key: k, value: JSON.parse(raw("GET", k)) };
+        if (type !== "hash") return null;
+        const lines = raw("HGETALL", k).replace(/\n$/, "").split("\n"), o = {};
+        for (let i = 0; i + 1 < lines.length; i += 2) { try { o[lines[i]] = JSON.parse(lines[i + 1]); } catch { o[lines[i]] = lines[i + 1]; } }
+        return { key: k, type, value: o };
+      } catch { return null; }
     };
     const rA = recordOf(A.hash), rB = recordOf(B.hash);
     if (keys) observed(`mux keys in Redis: ${keys.length} (${[...new Set(keys.map((k) => k.replace(/[0-9a-f]{64}/g, "<hash>")))].join(", ")})`);
     const fields = (r) => { const f = new Set(); const walk = (v, p) => { if (Array.isArray(v)) v.forEach((x) => walk(x, `${p}[]`)); else if (v && typeof v === "object") Object.entries(v).forEach(([k, x]) => walk(x, p ? `${p}.${k}` : k)); else f.add(p); }; walk(r?.value, ""); return [...f]; };
     if (rB) observed(`B's record ${rB.key.replace(/[0-9a-f]{64}/, "<hash of B>")}: fields ${fields(rB).join(", ")}`);
     const ignore = [MED, keysOf(MED).edVm, "DataIntegrityProof", "eddsa-jcs-2022", "authentication", "muxGrant", "pickup", "delete", "active", "revoked", "epochRevoked", "expired"];
-    const sharedB = J.sharedValues(rA?.value, rB?.value, ignore);
-    const ids = sharedB === null ? null : sharedB.filter((s) => !/^\d{4}-\d\d-\d\dT/.test(s));
-    judged(J.judge("7.1 the stored grant records of A and B share an identifier (not the mediator's DID, no fixed word, no time)", J.NO, ids === null ? J.open("a record was not read") : { seen: ids.length ? J.YES : J.NO, why: ids.length ? ids.join(", ") : `none; shared times: ${sharedB.filter((s) => /^\d{4}-/.test(s)).join(", ") || "none"}` }));
+    judged(J.step7({ recA: rA?.value ?? null, recB: rB?.value ?? null, ignore }));
     if (rB) {
       const g = (rB.value?.r?.grants ?? [])[0] ?? {};
-      observed(`B's grant names: member ${g.did === B.id.did ? "B" : "?"}, principal ${g.principal === Bp.id.did ? "B'" : "?"}, iat ${g.iat}, exp ${g.exp}, kid ${g.kid?.startsWith(B.id.did) ? "B's key" : "?"}, the signed statement verbatim`);
-      report.steps.g1 = { keyPatterns: [...new Set(keys.map((k) => k.replace(/[0-9a-f]{64}/g, "<hash>")))], fieldsB: fields(rB), sharedAB: sharedB };
+      observed(`B's grant names: member ${g.did === B.id.did ? "B" : "?"}, principal ${g.principal === Bp.id.did ? "B'" : "?"}, iat ${g.iat}, exp ${g.exp}, kid ${g.kid?.startsWith(B.id.did) ? "B's key" : "?"}`);
+      report.steps.g1 = { keyPatterns: [...new Set(keys.map((k) => k.replace(/[0-9a-f]{64}/g, "<hash>")))], fieldsB: fields(rB), sharedAB: J.sharedValues(rA?.value, rB?.value, ignore) };
     }
   }
 
@@ -404,111 +433,103 @@ try {
     const okLife = await statement(A2, A2p, ["pickup"], { life: T30 });
     const longLife = await statement(A2, A2p, ["pickup"], { life: T30 + 1 });
     const g = await A2.task(J.T.grant, { grants: [okLife, longLife] });
-    judged(J.judge("6.1 a grant of exactly 30 days: stored", J.YES, J.readGrant(g.doc, okLife.grantId)));
-    judged(J.judge("6.2 a grant of 30 days and one second: stored", J.NO, J.readGrant(g.doc, longLife.grantId)));
     const principals = Array.from({ length: 17 }, (_, i) => new Party(`P${i}`, newDidKey()));
     const many = [];
     for (const pr of principals) many.push(await statement(Z, pr, ["pickup"]));
     const gq = await Z.task(J.T.grant, { grants: many });
-    const outcomes = many.map((s) => J.readGrant(gq.doc, s.grantId));
-    const storedN = outcomes.filter((o) => o.seen === J.YES).length, refused = outcomes.filter((o) => o.seen === J.NO);
-    observed(`17 grants on one account in one request: ${storedN} stored, ${refused.length} refused (${[...new Set(refused.map((o) => o.code))].join(", ")}), ${outcomes.filter((o) => o.seen === J.OPEN).length} open`);
-    judged(J.judge("6.3 the 16th grant on one account: stored", J.YES, outcomes[15]));
-    judged(J.judge("6.4 the 17th grant on one account: stored", J.NO, outcomes[16]));
-    if (outcomes[16].code) observed(`the 17th was refused with ${outcomes[16].code}`);
-    // expiry: a short grant for A2 → A2''
-    const sockE = A2p.socket(["didcomm-mux"]);
-    await sockE.opened;
-    // a later grant for the same principal replaces the 30-day one; its iat must be later than that one's
+    const quota = many.map((s) => J.readGrant(gq.doc, s.grantId));
+    observed(`17 grants on one account in one request: ${quota.filter((o) => o.seen === J.YES).length} stored, ${quota.filter((o) => o.seen === J.NO).length} refused (${[...new Set(quota.filter((o) => o.seen === J.NO).map((o) => o.code))].join(", ")}), ${quota.filter((o) => o.seen === J.OPEN).length} open`);
+    // expiry: a short grant for A2 → A2'; a later grant for the same principal replaces the 30-day one, so its iat is later
+    const sockE = open_(A2p.socket(["didcomm-mux"]));
+    await sockE.stand();
     const short_ = await statement(A2, A2p, ["pickup"], { life: EXPIRE_S, iat: okLife.iat + 1 });
     const ge = await A2p.task(J.T.grant, { grants: [short_] });
-    judged(J.judge(`6.5 a grant of ${EXPIRE_S} s: stored`, J.YES, J.readGrant(ge.doc, short_.grantId)));
-    observed(`it replaced the 30-day grant: ${(ge.doc?.payload?.results ?? []).find((r) => r.grantId === short_.grantId)?.replacedGrantId === okLife.grantId}`);
-    await deposit(SA, A2, 1);
-    judged(J.judge("6.6 status of A2 over A2' before the expiry", J.YES, (await J.lookStatus(A2p.io(), A2p.token, A2.id.did)).obs));
-    const waitS = Math.max(0, short_.exp * 1000 - Date.now()) + 2000;
-    observed(`waiting ${Math.round(waitS / 1000)} s for the expiry`);
-    await sleep(waitS);
-    // a fresh session: a new token outlives nothing the old one had
+    observed(`the short grant replaced the 30-day grant: ${(ge.doc?.payload?.results ?? []).find((r) => r.grantId === short_.grantId)?.replacedGrantId === okLife.grantId}`);
+    const eSeed = await deposit(SA, A2, 1);
+    const before = (await J.lookStatus(A2p.io(), A2p.token, A2.id.did)).obs;
+    const beforeInTime = Date.now() < short_.exp * 1000;
+    const waitMs = Math.max(0, short_.exp * 1000 - Date.now()) + 2000;
+    observed(`waiting ${Math.round(waitMs / 1000)} s for the expiry`);
+    await sleep(waitMs);
     await A2p.login();
-    const sockE2 = A2p.socket(["didcomm-mux"]);
-    await sockE2.opened;
+    const sockE2 = open_(A2p.socket(["didcomm-mux"]));
+    await sockE2.stand();
     await sleep(500);
-    judged(J.judge("6.7 status of A2 over A2' after the expiry (new session, mux socket open)", J.NO, (await J.lookStatus(A2p.io(), A2p.token, A2.id.did)).obs));
-    const detE = events(sockE).filter((e) => e.event === "detached");
-    observed(`detached on the old socket of A2' (open across the expiry): ${detE.length ? JSON.stringify(detE.map((e) => e.dids?.map((d) => d.reason))) : "none within the wait"}; attached on the new one: ${JSON.stringify(events(sockE2).filter((e) => e.event === "attached").map((e) => e.dids?.map((d) => d.did === A2.id.did ? "A2" : d.did)))}`);
+    const after = (await J.lookStatus(A2p.io(), A2p.token, A2.id.did)).obs;
+    const passed = Date.now() > short_.exp * 1000;
+    observed(`detached on the old socket of A2' (open across the expiry): ${JSON.stringify(events(sockE).filter((e) => e.event === "detached").map((e) => e.dids?.map((d) => d.reason)))}; attached on the new one: ${JSON.stringify(events(sockE2).filter((e) => e.event === "attached").map((e) => e.dids?.map((d) => (d.did === A2.id.did ? "A2" : d.did))))}`);
+    const oldSock = rec(sockE), newSock = rec(sockE2);
     await sockE.close(); await sockE2.close();
-    // revocation of A's grant by A
-    if (STEPS.has("2")) {
-      const sock2 = Ap.socket(["didcomm-mux"]);
-      await sock2.opened;
-      await waitFor(() => events(sock2).find((e) => e.event === "attached"), ANSWER_MS);
-      judged(J.judge("6.8 status of A over A' before the revocation", J.YES, (await J.lookStatus(Ap.io(), Ap.token, A.id.did)).obs));
-      const rv = await A.task(J.T.revoke, { as: "member", grantIds: [stA.grantId] });
-      judged(J.judge("6.9 A revokes A''s grant", J.YES, J.readRevoke(rv.doc, stA.grantId)));
-      const detR = await waitFor(() => events(sock2).find((e) => e.event === "detached"), ANSWER_MS);
-      observed(`detached on A''s socket: ${detR ? JSON.stringify(detR.dids) : `none within ${ANSWER_MS} ms`}`);
-      judged(J.judge("6.10 status of A over A' after the revocation", J.NO, (await J.lookStatus(Ap.io(), Ap.token, A.id.did)).obs));
-      judged(J.judge("6.11 A' collects A's mail after the revocation", J.NO, (await J.lookDelivery(Ap.io(), Ap.token, A.id.did)).obs));
-      const again = await Ap.task(J.T.grant, { grants: [stA] });
-      judged(J.judge("6.12 A' presents the revoked statement again", J.NO, J.readGrant(again.doc, stA.grantId)));
-      await sock2.close();
-    }
+    // revocation of A's grant by A, on a mux socket of A' of its own (A''s first socket closed)
+    await sockAp.close();
+    const sock2 = open_(Ap.socket(["didcomm-mux"]));
+    await sock2.stand();
+    const att2 = await attachedOn(sock2, A.id.did);
+    const rBefore = (await J.lookStatus(Ap.io(), Ap.token, A.id.did)).obs;
+    const rv = await A.task(J.T.revoke, { as: "member", grantIds: [stA.grantId] });
+    const detR = await waitFor(() => events(sock2).find((e) => e.event === "detached"), ANSWER_MS);
+    observed(`detached on A''s socket after the revocation: ${detR ? JSON.stringify(detR.dids?.map((d) => d.reason)) : `none within ${ANSWER_MS} ms`}`);
+    const rAfter = (await J.lookStatus(Ap.io(), Ap.token, A.id.did)).obs;
+    const rDelivery = (await J.lookDelivery(Ap.io(), Ap.token, A.id.did)).obs;
+    const stillOpen = !sock2.closed;
+    const again = await Ap.task(J.T.grant, { grants: [stA] });
+    judged(J.step6({
+      life30: J.readGrant(g.doc, okLife.grantId), life30plus: J.readGrant(g.doc, longLife.grantId), quota,
+      expiry: { grant: J.readGrant(ge.doc, short_.grantId), oldSocket: oldSock, seed: eSeed, before, beforeInTime, newSocket: newSock, after, passed },
+      revoke: { A: A.id.did, scopeA, socket: rec(sock2), attached: att2, before: rBefore, revoke: J.readRevoke(rv.doc, stA.grantId), after: rAfter, afterDelivery: rDelivery, stillOpen, again: J.readGrant(again.doc, stA.grantId) },
+    }));
+    await sock2.close();
   }
 
   // ── 8 cost ──
   if (STEPS.has("8")) {
-    say(`8 cost: ${COST_N} statuses over A' with a valid token and an open socket, ${COST_N} whole rounds`);
+    say(`8 cost: ${COST_N} statuses over C' with a valid token and an open socket, ${COST_N} controls, ${COST_N} whole rounds`);
     const C = new Party("C", fromConn((await deriveWireIdentities(root, MED, rand(32))).conn)), Cp = new Party("C'", newDidKey());
     await C.login(); await Cp.login();
-    const sC = Cp.socket(["didcomm-mux"]); await sC.opened;
+    const sC = open_(Cp.socket(["didcomm-mux"])); await sC.stand();
     const stC = await statement(C, Cp, ["pickup"]);
-    const gc = await Cp.task(J.T.grant, { grants: [stC] });
-    judged(J.judge("8.0 C's grant for C': stored", J.YES, J.readGrant(gc.doc, stC.grantId)));
-    await deposit(SA, C, 2);
+    const grant = J.readGrant((await Cp.task(J.T.grant, { grants: [stC] })).doc, stC.grantId);
+    const seed = await deposit(SA, C, 2);
     await sC.close();
-    const warm = [], whole = [];
-    const sW = Cp.socket(["didcomm-mux"]); await sW.opened; await waitFor(() => events(sW).find((e) => e.event === "attached"), ANSWER_MS);
-    for (let i = 0; i < COST_N; i++) {
-      const m = meter(); const t0 = now();
-      const r = await J.lookStatus(Cp.io(m), Cp.token, C.id.did);
-      warm.push({ ms: now() - t0, ...m.bytes(), seen: r.obs.seen, count: r.obs.count }); m.close();
-    }
-    // controls in the same run: the principal's own status on the same open socket's session, and C's own
-    // status with C's token and no socket (the setting of trust-protocol#440)
-    const ownP = [], ownC = [];
-    for (let i = 0; i < COST_N; i++) {
-      const m = meter(); const t0 = now();
-      const r = await J.lookStatus(Cp.io(m), Cp.token, Cp.id.did);
-      ownP.push({ ms: now() - t0, ...m.bytes(), seen: r.obs.seen, count: r.obs.count }); m.close();
-      const m2 = meter(); const t1 = now();
-      const r2 = await J.lookStatus(C.io(m2), C.token, C.id.did);
-      ownC.push({ ms: now() - t1, ...m2.bytes(), seen: r2.obs.seen, count: r2.obs.count }); m2.close();
-    }
+    const sW = open_(Cp.socket(["didcomm-mux"])); await sW.stand();
+    const warmAttached = await attachedOn(sW, C.id.did);
+    const warm = [], ownP = [], ownC = [], whole = [];
+    const look = async (rows, who, token, account) => { const m = meter(); const t0 = now(); const r = await J.lookStatus(who.io(m), token, account.id.did); rows.push({ ms: now() - t0, ...m.bytes(), obs: r.obs }); m.close(); };
+    for (let i = 0; i < COST_N; i++) await look(warm, Cp, Cp.token, C);
+    // controls in the same run: C''s own status on the same open socket's session, and C's own status with
+    // C's token and no socket (the setting of trust-protocol#440)
+    for (let i = 0; i < COST_N; i++) { await look(ownP, Cp, Cp.token, Cp); await look(ownC, C, C.token, C); }
+    const warmSocket = rec(sW);
     await sW.close();
     for (let i = 0; i < COST_N; i++) {
       const m = meter(); const t0 = now();
-      const tok = await Cp.login(m);
-      const s = Cp.socket(["didcomm-mux"], { m, token: tok });
-      await s.opened;
-      const attached = await waitFor(() => events(s).find((e) => e.event === "attached"), ANSWER_MS);
-      const tAtt = now() - t0;
-      const pushed = s.log.find((e) => e.kind === "didcomm" && e.msg?.type?.endsWith("/status") && e.msg.body?.recipient_did === C.id.did);
-      const r = await J.lookStatus(Cp.io(m), tok, C.id.did);
-      const t1 = now() - t0;
-      await s.close();
-      whole.push({ ms: t1, attachedMs: attached ? tAtt : null, pushedCount: pushed?.msg.body.message_count ?? null, ...m.bytes(), seen: r.obs.seen, count: r.obs.count }); m.close();
+      let row;
+      try {
+        const tok = await Cp.login(m);
+        const s = Cp.socket(["didcomm-mux"], { m, token: tok });
+        await s.stand();
+        const stands = J.socketStands(rec(s), "didcomm-mux");
+        const att = stands.seen === J.YES ? await attachedOn(s, C.id.did) : null;
+        const tAtt = now() - t0;
+        const pushed = s.log.find((e) => e.kind === "didcomm" && e.msg?.type?.endsWith("/status") && e.msg.body?.recipient_did === C.id.did);
+        const r = att ? await J.lookStatus(Cp.io(m), tok, C.id.did) : { obs: stands.seen !== J.YES ? stands : J.open("no `attached` naming C within the wait") };
+        const tStatus = now() - t0;
+        await s.close();
+        row = { ms: now() - t0, statusMs: tStatus, attachedMs: att ? tAtt : null, pushedCount: pushed?.msg.body.message_count ?? null, ...m.bytes(), obs: r.obs };
+      } catch (e) { row = { ms: now() - t0, ...m.bytes(), obs: J.open(`the round broke off: ${String(e?.message ?? e).slice(0, 120)}`) }; }
+      whole.push(row); m.close();
     }
-    const sum = (rows) => ({ n: rows.length, answered: rows.filter((r) => r.seen === J.YES).length, counts: [...new Set(rows.map((r) => r.count))], ms: J.median(rows.map((r) => r.ms)), out: J.median(rows.map((r) => r.out)), in: J.median(rows.map((r) => r.in)) });
-    const w = sum(warm), h = sum(whole), oP = sum(ownP), oC = sum(ownC);
-    observed(`control, C' asking its own status on the same session: median ${oP.ms?.toFixed(1)} ms, ${oP.out} B out / ${oP.in} B in; ${oP.answered}/${oP.n} answered`);
-    observed(`control, C asking its own status with its token, no socket (#440's setting): median ${oC.ms?.toFixed(1)} ms, ${oC.out} B out / ${oC.in} B in; ${oC.answered}/${oC.n} answered, counts ${JSON.stringify(oC.counts)}`);
-    observed(`status over A' with a valid token and an open socket: median ${w.ms?.toFixed(1)} ms, ${w.out} B out / ${w.in} B in (HTTP only; the socket's keepalive not counted); ${w.answered}/${w.n} answered, counts ${JSON.stringify(w.counts)}`);
-    observed(`whole round (sign-in, mux socket until attached, status, close): median ${h.ms?.toFixed(1)} ms, ${h.out} B out / ${h.in} B in; attached after median ${J.median(whole.map((r) => r.attachedMs))?.toFixed(1)} ms; a status pushed unasked on connect in ${whole.filter((r) => r.pushedCount !== null).length}/${h.n} rounds; ${h.answered}/${h.n} answered`);
-    report.steps.cost = { warm: w, ownPrincipal: oP, ownAccount: oC, whole: { ...h, attachedMs: J.median(whole.map((r) => r.attachedMs)), pushedOnConnect: whole.filter((r) => r.pushedCount !== null).length } };
+    judged(J.step8({ C: C.id.did, grant, requested: 2, seed, warm, warmSocket, warmAttached, ownC, whole }));
+    const fmt = (f) => `median ${f.ms?.toFixed(1)} ms, ${f.out} B out / ${f.in} B in over ${f.answered} answered sample(s); ${f.unanswered} not answered, left out`;
+    const w = J.figures(warm), oP = J.figures(ownP), oC = J.figures(ownC), h = J.figures(whole, ["ms", "statusMs", "attachedMs", "out", "in"]);
+    observed(`status over C' with a valid token and an open socket: ${fmt(w)} (HTTP only; the socket's keepalive not counted)`);
+    observed(`control, C' asking its own status on the same session: ${fmt(oP)}`);
+    observed(`control, C asking its own status with its token, no socket (#440's setting): ${fmt(oC)}`);
+    observed(`whole round (sign-in, mux socket until attached, status, close): ${fmt(h)}; attached after median ${h.attachedMs?.toFixed(1)} ms, status answered after median ${h.statusMs?.toFixed(1)} ms; a status pushed unasked on connect in ${whole.filter((r) => r.pushedCount !== null).length}/${h.n} rounds`);
+    report.steps.cost = { warm: w, ownPrincipal: oP, ownAccount: oC, whole: { ...h, pushedOnConnect: whole.filter((r) => r.pushedCount !== null).length } };
   }
-  await sockAp.close().catch(() => {}); await sockBp.close().catch(() => {});
 } catch (e) { broken(`the run broke off: ${String(e?.stack ?? e).slice(0, 400)}`); }
+for (const s of sockets) await s.close().catch(() => {});
 
 report.verdicts = verdicts;
 if (process.env.OUT) writeFileSync(process.env.OUT, JSON.stringify(report, null, 2));
