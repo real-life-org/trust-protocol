@@ -104,8 +104,9 @@ export async function hitEntry (
  * probe on the arrival tuple blinds. The same test as `hitEntry`, for every
  * tuple at once: a tuple is named exactly where `hitEntry` gives its entry.
  * The probe key is that of the arrival tuple alone, so it is derived and
- * imported once, and each held tuple costs one MAC; a holder that starts
- * its register reads every kept probe against every tuple it holds.
+ * imported once, and each held tuple costs one MAC, one after the other; a
+ * holder that starts its register reads every kept probe against every
+ * tuple it holds.
  * `held`: the other tuples the holder holds, each by its local identity and
  * the counterpart's anchor of it. Never throws; without a usable secret it
  * names nothing.
@@ -128,8 +129,10 @@ export async function keptNames (
   const kept = new Set(probe.filter((x) => typeof x === 'string'))
   if (!secretOk(shared) || typeof at.own !== 'string' || typeof at.counterpart !== 'string' || kept.size === 0 || list.length === 0) return []
   const k = await macKey(await probeKeyOf(shared, at.counterpart, at.own, subtle), subtle)
-  const entries = await Promise.all(list.map((h) => macUBy(k, h.counterpart, subtle)))
-  const out = list.filter((_, i) => kept.has(entries[i]!)).map((h) => h.id)
+  // one MAC at a time: a crypto provider that carries few operations at once must not see them all together,
+  // or a start would fail on the same load at every attempt
+  const out: string[] = []
+  for (const h of list) if (kept.has(await macUBy(k, h.counterpart, subtle))) out.push(h.id)
   return [...new Set(out)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 }
 

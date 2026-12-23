@@ -32,12 +32,13 @@
     module (`continuity.ts`) are unchanged.
 - The start of the register reads every kept probe against every tuple the holder holds (`keptNames` in
   `continuity-mapping.ts`). It derived the probe key once per pair of them; the key is that of the arrival tuple
-  alone, so it is now derived and imported once per probe, and the MACs of one probe are computed together.
+  alone, so it is now derived and imported once per probe; the MACs of a probe are computed one after the other,
+  so that a crypto provider that carries few operations at a time is never asked for more than one.
   The names are the same. New beside `macU` in the `visibility` exports: `macKey` (its key, imported once) and
   `macUBy` (the MAC under such a key). Measured in Node with keys from the seed (`test/measure-recognition-start.mjs`, new;
-  a stock of contacts met once each), the first `resume` of a stock whose start is pending takes 57 ms at 30
-  contacts, 364 ms at 100 and 1.5 s at 300 (before: 233 ms, 1.8 s, 13.3 s); the same resume of a stock that
-  keeps the register takes 27, 103 and 315 ms. The number of MACs still grows with the square of the tuples.
+  a stock of contacts met once each), the first `resume` of a stock whose start is pending takes 115 ms at 30
+  contacts, 569 ms at 100 and 4.4 s at 300 (before: 233 ms, 1.8 s, 13.3 s); the same resume of a stock that
+  keeps the register takes 35, 82 and 323 ms. The number of MACs still grows with the square of the tuples.
 - Cutting a row text into fragments or chunks (`cutByBytes` in `rows-format.ts`, internal) no longer counts the
   bytes of a text that cannot reach the limit: a text of at most a third of the limit in UTF-16 units is one
   piece. Every text is cut as before. Joining a stock of rows re-cuts every row text to check its fragments;

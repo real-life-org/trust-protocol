@@ -69,10 +69,13 @@ the outbox changed (a delivery, a retention). The stock is part of the state
 from codec 13 on, and codec 14 holds records of both versions. The library still
 exchanges nothing between the two holders: the app carries the records.
 
-Codec 16 carries the recognition register in every state: two encounters of
-the same two people become one contact on both sides. A state written by
-0.51.0 is read through the migrations and starts its register at the first
-`resume`; the app does nothing for it.
+Every state of codec 16 carries the phase of recognition. In the phase
+`active` the holder keeps the recognition register: two encounters of the
+same two people become one contact on both sides. A state written by 0.51.0
+is read through the migrations in the phase `pending`, without a register.
+Each `resume` tries the start of the register; where it cannot be made, the
+resume succeeds all the same and the next one tries again. The app does
+nothing for it.
 
 ```ts
 import { createHolder, seedKeys } from '@real-life/trust-protocol'
