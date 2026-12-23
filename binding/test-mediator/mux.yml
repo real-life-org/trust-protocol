@@ -1,0 +1,32 @@
+# The test mediator with DID multiplexing switched on, for live-mux-grant-probe.mjs.
+# An override of docker-compose.yml, run as a project of its own so that it never
+# shares a container, a network or a port with the plain test mediator:
+#
+#   docker compose -p mediator-test-mux --env-file .env-mux -f docker-compose.yml -f mux.yml up -d
+#   docker compose -p mediator-test-mux --env-file .env-mux -f docker-compose.yml -f mux.yml down -v
+#
+# The identity is set up as in binding/README.md ("A local test mediator"), with
+# --public-url "http://127.0.0.1:7041/mediator/v1", into setup-mux/, secrets-mux/
+# and .env-mux (all git-ignored). The only setting changed from the production
+# profile is LIMIT_MUX_ENABLED (code default off, docs/multiplexing.md of
+# mediator 0.66.0); mux also needs live streaming, which stays on as in production.
+name: mediator-test-mux
+
+services:
+  redis:
+    container_name: mediator-test-mux-redis
+  mediator:
+    container_name: mediator-test-mux
+    ports: !override
+      - "127.0.0.1:7041:7037"
+    volumes: !override
+      - ./secrets-mux/secrets.json:/etc/mediator/secrets.json:ro
+    environment:
+      LOCAL_ENDPOINTS: http://127.0.0.1:7041
+      LIMIT_MUX_ENABLED: "true"
+
+networks:
+  edge:
+    name: mediator-test-mux-edge
+  internal:
+    name: mediator-test-mux-internal

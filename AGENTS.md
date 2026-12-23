@@ -35,7 +35,9 @@ bench (`binding/live-wake-probe.mjs`, `binding/live-wake-gateway-probe.mjs`)
 runs only against local instances of that mediator
 (`binding/test-mediator/`, `binding/test-mediator-2/`) and of the OpenVTC
 push gateway beside one of them (`binding/test-gateway/`), with no
-platform push credentials.
+platform push credentials. So does the pickup-key probe
+(`binding/live-mux-grant-probe.mjs`), against the local test mediator with
+multiplexing switched on (`binding/test-mediator/mux.yml`).
 
 Consequently, the following are **normal, expected, defensive
 specification work** in this repository, on the authors' own protocol:
@@ -124,7 +126,11 @@ binding/       dev-only wire binding of the VTI mediator adapter
                (binding/live-wake-probe.mjs,
                binding/live-wake-gateway-probe.mjs, binding/wake-kit.mjs,
                binding/wake-check.mjs, binding/wake-judge.mjs, and the
-               fixed registry and mediator schemas in binding/wake-schemas/)
+               fixed registry and mediator schemas in binding/wake-schemas/),
+               and the probe of a pickup key per account over DID
+               multiplexing (binding/live-mux-grant-probe.mjs,
+               binding/mux-grant.mjs, against binding/test-mediator/ with
+               binding/test-mediator/mux.yml)
 scripts/       publication checks, vector generators, and the build scripts
                for the simulator freeze and the generated types
 ```
