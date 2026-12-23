@@ -88,6 +88,8 @@ import { OWN_LOG } from './own-log/record.js'
 import { serviceViolations } from './login/state.js'
 import type { HolderEventType } from './events.js'
 import { pairOf, tuplesOf } from './trust/recognition.js'
+import { CUT } from './rows-cut.js'
+import type { CutPart } from './rows-cut.js'
 
 /** The codec this library writes. */
 export const CODEC = 16
@@ -256,6 +258,107 @@ type V = (x: unknown, path: string) => void
 const fail = (path: string, msg: string): never => { throw new StateCodecError('shape', msg, path) }
 const isObj = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === 'object' && !Array.isArray(x)
 
+// ── admission by identity ──────────────────────────────────────────────
+// An object that already passed a validator as part of a deep-frozen tree is not validated again by that
+// validator (`admitFrozenCanonical`). Sound because every validator here is a pure function of the value it is
+// given (its `path` only names the place in an error) and a frozen object cannot change; so a skipped subtree
+// is one that would pass, and the first violation in traversal order stays the one reported. The memo is kept
+// per validator closure: the same object under another validator proves nothing.
+//
+// Granularity, from the cut (rows-cut.ts `CUT`), where the diff (rows-diff.ts) shares objects with the snapshot
+// before: the wrappers on the way to a row, every map (and the inner maps of a map of maps), and every logical
+// entry (an entry of a map, a value part). Nothing inside an entry is recorded or looked up: the diff replaces an
+// entry whole, so an unchanged entry costs one lookup and a changed one is validated whole. That keeps the memo at
+// about one object per row of the cut. A container combinator (`obj`, `rec`, `arr`) visits each child through
+// `visit`, which carries the position in this tree in `position` while a memoising admission runs (null
+// otherwise, and below an entry).
+
+/** A position in the cut's tree: the wrapper's members by name, or any key of a map. A leaf has neither. */
+interface MemoNode { readonly members?: ReadonlyMap<string, MemoNode>, readonly any?: MemoNode }
+const MEMO_LEAF: MemoNode = Object.freeze({})
+const MEMO_ROOT: MemoNode = (() => {
+  const nodeOf = (p: CutPart): MemoNode => p.kind === 'map' ? { any: MEMO_LEAF } : p.kind === 'map2' ? { any: { any: MEMO_LEAF } } : MEMO_LEAF
+  const build = (at: readonly string[]): MemoNode => {
+    const members = new Map<string, MemoNode>()
+    for (const p of CUT) {
+      if (p.at.length <= at.length || !at.every((k, i) => p.at[i] === k)) continue
+      const name = p.at[at.length]
+      if (!members.has(name)) members.set(name, p.at.length === at.length + 1 ? nodeOf(p) : build([...at, name]))
+    }
+    return { members }
+  }
+  return build([])
+})()
+
+/** per validator, the frozen objects that passed it inside a memoising admission */
+const PASSED = new WeakMap<V, WeakSet<object>>()
+/** the position of the value being validated, while a memoising admission runs; null otherwise */
+let position: MemoNode | null = null
+
+/** the objects at a position found deep frozen: a container's check stops at them */
+const FROZEN_DEEP = new WeakSet<object>()
+/** `e` and everything below it is frozen, so nothing of it can change after it passed. The trees are JSON data
+ *  (own enumerable string keys alone). Each object below is looked at once per check; what was found deep frozen
+ *  at a position is remembered, so the check of a map costs one lookup per entry that passed before. */
+function frozenDeep (e: object, top = true): boolean {
+  if (FROZEN_DEEP.has(e)) return true
+  if (!Object.isFrozen(e)) return false
+  for (const k of Object.keys(e)) {
+    const c = (e as Record<string, unknown>)[k]
+    if (c !== null && typeof c === 'object' && !frozenDeep(c, false)) return false
+  }
+  if (top) FROZEN_DEEP.add(e)
+  return true
+}
+
+/** Internal, for the tests of the cost (admit-what-changed.test.mjs): `runs` counts the child validations the
+ *  container combinators ran, `hits` those a memoising admission skipped because the object had passed. */
+export const admitTally = { runs: 0, hits: 0 }
+
+/** Validate the child `e` (at `key` of its container) with `v`: looked up and recorded where the position says. */
+function visit (v: V, e: unknown, key: string, p: string): void {
+  const at = position
+  if (at === null) { admitTally.runs++; v(e, p); return }
+  const next = at.any ?? at.members?.get(key) ?? null
+  if (next === null || e === null || typeof e !== 'object') {
+    position = null
+    admitTally.runs++
+    try { v(e, p) } finally { position = at }
+    return
+  }
+  const seen = PASSED.get(v)
+  if (seen !== undefined && seen.has(e)) { admitTally.hits++; return }
+  position = next
+  admitTally.runs++
+  try { v(e, p) } finally { position = at }
+  // reached only when `v` returned: recorded after it passed, and only what cannot change, at any depth (a
+  // frozen entry over an object that is not frozen could change after it passed)
+  if (frozenDeep(e)) {
+    if (seen === undefined) PASSED.set(v, new WeakSet([e]))
+    else seen.add(e)
+  }
+}
+
+/** A check over two slices, run at most once per pair of frozen slice objects inside memoising admissions. */
+function oncePerPair (memo: WeakMap<object, WeakSet<object>> | null, a: unknown, b: unknown, check: () => void): void {
+  const pair = memo !== null && a !== null && typeof a === 'object' && b !== null && typeof b === 'object' && frozenDeep(a) && frozenDeep(b)
+  if (pair && memo.get(a)?.has(b) === true) { admitTally.hits++; return }
+  check()
+  if (pair) {
+    const seen = memo.get(a)
+    if (seen === undefined) memo.set(a, new WeakSet([b]))
+    else seen.add(b)
+  }
+}
+
+/** A check over one slice, run at most once per frozen slice object inside memoising admissions. */
+function oncePer (memo: WeakSet<object> | null, a: unknown, check: () => void): void {
+  const one = memo !== null && a !== null && typeof a === 'object' && frozenDeep(a)
+  if (one && memo.has(a)) { admitTally.hits++; return }
+  check()
+  if (one) memo.add(a)
+}
+
 const str: V = (x, p) => { if (typeof x !== 'string') fail(p, 'string expected') }
 const bool: V = (x, p) => { if (typeof x !== 'boolean') fail(p, 'boolean expected') }
 const json: V = () => {}                                     // JSON purity is checked once, up front
@@ -267,7 +370,7 @@ const lit = (...vals: unknown[]): V => (x, p) => { if (!vals.includes(x)) fail(p
 const nullable = (v: V): V => (x, p) => { if (x !== null) v(x, p) }
 const arr = (v: V): V => (x, p) => {
   if (!Array.isArray(x)) fail(p, 'array expected')
-  ;(x as unknown[]).forEach((e, i) => v(e, `${p}[${i}]`))
+  ;(x as unknown[]).forEach((e, i) => visit(v, e, String(i), `${p}[${i}]`))
 }
 /** an array used as a set: no duplicates */
 const set = (v: V): V => (x, p) => {
@@ -276,7 +379,7 @@ const set = (v: V): V => (x, p) => {
 }
 const rec = (v: V): V => (x, p) => {
   if (!isObj(x)) fail(p, 'object expected')
-  for (const [k, e] of Object.entries(x as Record<string, unknown>)) v(e, `${p}.${k}`)
+  for (const [k, e] of Object.entries(x as Record<string, unknown>)) visit(v, e, k, `${p}.${k}`)
 }
 /** a closed object: required fields, optional fields, nothing else */
 const obj = (req: Record<string, V>, opt: Record<string, V> = {}): V => (x, p) => {
@@ -284,12 +387,12 @@ const obj = (req: Record<string, V>, opt: Record<string, V> = {}): V => (x, p) =
   const o = x as Record<string, unknown>
   for (const k of Object.keys(req)) {
     if (!Object.hasOwn(o, k)) fail(`${p}.${k}`, 'missing')
-    req[k](o[k], `${p}.${k}`)
+    visit(req[k], o[k], k, `${p}.${k}`)
   }
   for (const k of Object.keys(o)) {
     if (Object.hasOwn(req, k)) continue
     if (!Object.hasOwn(opt, k)) fail(`${p}.${k}`, 'unknown field')
-    opt[k](o[k], `${p}.${k}`)
+    visit(opt[k], o[k], k, `${p}.${k}`)
   }
 }
 /** a record whose values carry their own key in `idField` */
@@ -710,8 +813,13 @@ const recognitionShape = (n: number): V => obj({
 
 /** The recognition register of codec 12: its shape, then what it says of itself. From codec 16 on, the register
  *  and anchors of the phase `active` (`recognitionPhase`). */
-const recognition = (n: number): V => (x, p) => {
-  recognitionShape(n)(x, p)
+const recognition = (n: number): V => {
+  // built once per codec: the memo of a memoising admission is kept per validator closure
+  const shape = recognitionShape(n)
+  return (x, p) => recognitionOf(n, shape, x, p)
+}
+function recognitionOf (n: number, shape: V, x: unknown, p: string): void {
+  shape(x, p)
   const { register: r, anchors } = x as RecognitionState
   const f = r.facts, fp = `${p}.register.facts`, rp = `${p}.register.rest`, pp = `${p}.register.pairs`
   const own = (o: object, k: string): boolean => Object.hasOwn(o, k)
@@ -963,8 +1071,24 @@ export const VALIDATORS: Readonly<Record<number, StateValidator>> = Object.freez
   13: (raw: unknown) => { codec13(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 13) },
   14: (raw: unknown) => { codec14(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 14) },
   15: (raw: unknown) => { codec15(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 15) },
-  16: (raw: unknown) => { codec16(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 16) },
+  16: (raw: unknown) => { codec16Whole(raw, false) },
 })
+
+/** per pair (acts, outbox) and (own, outbox) of frozen slices, the pairs that passed the cross-check */
+const ADOPTED_PASSED = new WeakMap<object, WeakSet<object>>()
+const OWN_PASSED = new WeakMap<object, WeakSet<object>>()
+/** a compile-time guard: codec16Whole and the memo's tree (the cut of codec 15 and 16) are of the codec this
+ *  library writes; a new codec gives its own whole-state validator to VALIDATORS and to admitFrozenCanonical */
+const WHOLE_CODEC: 16 = CODEC
+/** The whole-state validator of codec 16: the shape, then the cross-checks. `memo`: inside a memoising
+ *  admission (`admitFrozenCanonical`), a cross-check is skipped for a pair of slice objects that already passed
+ *  it: `adoptedNotJournaled` reads `acts` and `outbox` alone, `ownStockReads` `own` and `outbox` alone. */
+function codec16Whole (raw: unknown, memo: boolean): void {
+  codec16(raw, '$')
+  const s = raw as { acts: unknown, outbox: unknown, own: unknown }
+  oncePerPair(memo ? ADOPTED_PASSED : null, s.acts, s.outbox, () => adoptedNotJournaled(raw, '$'))
+  oncePerPair(memo ? OWN_PASSED : null, s.own, s.outbox, () => ownStockReads(raw, '$', 16))
+}
 
 // ── the codec ──────────────────────────────────────────────────────────
 
@@ -1019,7 +1143,7 @@ const TASK_ROOT = TASK_NAMESPACE.slice(0, -'spec/'.length)
  *  invite and accept of buffered evidence). Text a person wrote — a
  *  message, a profile, a group's name — is never read as a type: anyone
  *  could otherwise make a holder's state unreadable by writing it. */
-function refuseEarlierTypeUris (state: unknown, path: string): void {
+function refuseEarlierTypeUris (state: unknown, path: string, memo = false): void {
   const earlier = (t: unknown): boolean => typeof t === 'string' && t.startsWith(TASK_ROOT) && !t.startsWith(TASK_NAMESPACE)
   const check = (t: unknown, at: string): void => {
     if (earlier(t)) throw new StateCodecError('codec-type-uri', 'a Type URI in the form before Delivery 0.84 (lib 0.8); this library does not load such a state', at)
@@ -1027,18 +1151,28 @@ function refuseEarlierTypeUris (state: unknown, path: string): void {
   const entries = (o: unknown): Array<[string, unknown]> => (isObj(o) ? Object.entries(o) : [])
   const typeOf = (doc: unknown): unknown => (isObj(doc) ? doc.type : undefined)
   const s = isObj(state) ? state : {}
-  for (const [k, item] of entries(s.outbox)) check(typeOf(item), `${path}.outbox.${k}.type`)
-  for (const [k, inv] of entries(isObj(s.joining) ? s.joining.invites : undefined)) check(typeOf(isObj(inv) ? inv.invite : undefined), `${path}.joining.invites.${k}.invite.type`)
-  for (const [g, group] of entries(s.groups)) {
-    const gr = isObj(group) ? group : {}
-    for (const [k, inv] of entries(gr.invitations)) check(typeOf(isObj(inv) ? inv.invite : undefined), `${path}.groups.${g}.invitations.${k}.invite.type`)
-    for (const [k, ev] of entries(gr.evidence)) {
-      const e = isObj(ev) ? ev : {}
-      check(typeOf(e.invite), `${path}.groups.${g}.evidence.${k}.invite.type`)
-      check(typeOf(e.accept), `${path}.groups.${g}.evidence.${k}.accept.type`)
+  const invites = isObj(s.joining) ? s.joining.invites : undefined
+  // in a memoising admission, a slice object that passed is not read again (TYPES_PASSED)
+  oncePer(memo ? TYPES_PASSED.outbox : null, s.outbox, () => {
+    for (const [k, item] of entries(s.outbox)) check(typeOf(item), `${path}.outbox.${k}.type`)
+  })
+  oncePer(memo ? TYPES_PASSED.invites : null, invites, () => {
+    for (const [k, inv] of entries(invites)) check(typeOf(isObj(inv) ? inv.invite : undefined), `${path}.joining.invites.${k}.invite.type`)
+  })
+  oncePer(memo ? TYPES_PASSED.groups : null, s.groups, () => {
+    for (const [g, group] of entries(s.groups)) {
+      const gr = isObj(group) ? group : {}
+      for (const [k, inv] of entries(gr.invitations)) check(typeOf(isObj(inv) ? inv.invite : undefined), `${path}.groups.${g}.invitations.${k}.invite.type`)
+      for (const [k, ev] of entries(gr.evidence)) {
+        const e = isObj(ev) ? ev : {}
+        check(typeOf(e.invite), `${path}.groups.${g}.evidence.${k}.invite.type`)
+        check(typeOf(e.accept), `${path}.groups.${g}.evidence.${k}.accept.type`)
+      }
     }
-  }
+  })
 }
+/** per slice the Type-URI refusal reads, the frozen slice objects that passed it */
+const TYPES_PASSED = { outbox: new WeakSet<object>(), invites: new WeakSet<object>(), groups: new WeakSet<object>() }
 
 const LIBRARY_CHAIN: CodecChain = { codec: CODEC, migrations: MIGRATIONS, validators: VALIDATORS }
 
@@ -1076,6 +1210,25 @@ export function admitCanonical (tree: unknown): HolderState {
   if (!isObj(tree) || tree.codec !== CODEC) throw new StateCodecError('codec-unknown', `admitCanonical takes a state of codec ${CODEC}`)
   validatorOf(LIBRARY_CHAIN, CODEC)(tree)
   return admitEncoded(tree)
+}
+
+/**
+ * `admitCanonical` over a tree the caller declares deep frozen (the logical rows test format: the diff's next
+ * snapshot, and a cold load frozen before it is admitted): the same checks and the same verdict, error and path,
+ * but an object that already passed a validator inside such an admission is not validated by it again (see
+ * "admission by identity" above), and a cross-check is not run again for the slice objects that passed it. A
+ * root that is not frozen is admitted by `admitCanonical`, and nothing is recorded: a tree that is not frozen
+ * may change after it passed. Only objects frozen at every depth are recorded, each after its validator returned. Internal:
+ * engine-logical.ts.
+ */
+export function admitFrozenCanonical (tree: unknown): HolderState {
+  if (!isObj(tree) || tree.codec !== CODEC) throw new StateCodecError('codec-unknown', `admitCanonical takes a state of codec ${CODEC}`)
+  if (!Object.isFrozen(tree)) return admitCanonical(tree)
+  // the validators are synchronous: the position is set for this call alone, and reset however it ends
+  position = MEMO_ROOT
+  try { codec16Whole(tree, true) } finally { position = null }
+  refuseEarlierTypeUris(tree, '$', true)
+  return tree as unknown as HolderState
 }
 
 /** The state `decodeState` returns for a state stored from `text`, the output of `encodeState`. */
