@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "probe": "node live-probe.mjs",
-    "test": "node --test test/wire-demux.test.mjs test/shared-connect-stdio.test.mjs test/wake-kit.test.mjs test/wake-schemas.test.mjs test/wake-check.test.mjs test/wake-judge.test.mjs test/paging.test.mjs test/observe.test.mjs test/wake-gateway.test.mjs test/wake-return.test.mjs test/wake-life.test.mjs test/wake-c3.test.mjs"
+    "test": "node --test test/wire-demux.test.mjs test/shared-connect-stdio.test.mjs test/wake-kit.test.mjs test/wake-schemas.test.mjs test/wake-check.test.mjs test/wake-judge.test.mjs test/paging.test.mjs test/observe.test.mjs test/wake-gateway.test.mjs test/wake-return.test.mjs test/wake-life.test.mjs test/wake-c3.test.mjs test/pickup-cost.test.mjs"
   },
   "dependencies": {
     "@noble/curves": "^2.0.1",

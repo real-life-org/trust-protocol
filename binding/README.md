@@ -467,6 +467,114 @@ The probes import `../lib/dist`; build the library first.
 - The wire forms no TSP relationship (`XRFI`/`XRFA`); incoming
   relationship frames are logged and dropped (profile Open Issues 9, 15).
 
+## Looking for mail without collecting it (dev only)
+
+`live-pickup-cost-probe.mjs` measures what it costs a device to look, for N
+relationship accounts, whether mail waits at the mediator, without
+acknowledging anything and without opening a TSP envelope. It runs against
+the local test mediator only and refuses endpoints off the loopback address.
+Every recipient account has its own identity (fresh root and carrier nonce),
+its own authentication, token and connections; every account has its own
+sender, also a fresh identity. Nothing is shared towards the mediator.
+
+Three ways to look, each with a full authentication per look (`full`) and
+with the token of the account's first sign-in (`token`), 1, 8 and 32 looks
+at a time, the accounts in a new order every pass:
+
+- `fetch`: `POST /fetch`, `DoNotDelete`, limit 100. A message counts as the
+  account's only where its `to_address` is the SHA-256 of the account's DID,
+  its id is the SHA-256 of its text, and that id is one the mediator named
+  as stored when the account's sender deposited it.
+- `socket`: a WebSocket with `live-delivery-change`; TSP frames are counted
+  by id (SHA-256 of the frame text), never opened or acknowledged. The
+  mediator answers the change with a Message Pickup 3.0 `status`; "empty"
+  is that status naming 0, never a quiet socket.
+- `status`: a Message Pickup 3.0 `status-request` posted to `/inbound`. The
+  mediator answers in the HTTP answer (`data.Ephemeral`, a DIDComm `status`
+  for this recipient with `message_count`, which counts waiting TSP frames).
+  It names a count, no ids.
+
+One judge (`pickup-cost.mjs`, tested in `test/pickup-cost.test.mjs`, where
+two accounts' answers delivered crosswise fail) decides per look `mail`,
+`empty`, `no-answer` or `foreign`, and per presence step `pass`, `fail` or
+`open`: every stored id in a full fetch of its own account, before the
+looks, after a child process that looks over the socket is killed (SIGKILL)
+200 ms after its first frame, and after all passes. `ACK=1` makes every
+look acknowledge what it found; the presence step after the first look then
+fails. Bytes are what the probe's own TCP sockets wrote and read (HTTP and
+WebSocket framing, no TCP/IP headers, no TLS); the mediator's side is not
+measured.
+
+### Results
+
+23 December 2026, local test mediator 0.66.0 (the image of
+`test-mediator/docker-compose.yml`), on a laptop (AMD Ryzen 7 PRO 6850U,
+16 threads, Linux 6.14, Node 24.21.0), mediator and probe on the same
+machine. Two runs of the whole matrix (10 and 300 accounts; every third
+account holds two test messages of 1428-byte frames, the rest none), and
+two runs with `ACK=1`. A third run was discarded: it ran beside a CPU-heavy
+build and its times are not comparable. Times are what one look took, as
+the two runs gave them; with 8 or 32 looks at a time a look also waits for
+the probe's single JavaScript thread, so there the time of the pass is the
+figure to read.
+
+Per account, 300 accounts, one look at a time (median; bytes out / in):
+
+| Look | full sign-in | valid token |
+|---|---|---|
+| `fetch`, empty | 8–13 ms; 3556 / 1795 B | 1–2 ms; 536 / 347 B |
+| `fetch`, two messages | 3556 / 6329 B | 536 / 4881 B |
+| `socket`, empty | 18–27 ms; 6229 / 5336 B | 11 ms; 3209 / 3888 B |
+| `socket`, two messages | 6229 / 9301 B | 3209 / 7853 B |
+| `status`, empty or not | 16–17 ms; 6096 / 5413–5541 B | 9–10 ms; 3076 / 3965–4093 B |
+
+The first sign-in of an account (setup) took 8–12 ms (median) and
+3020 / 1448 B. A full sign-in costs about the same in every look.
+
+All 300 accounts in 30 s: yes for `fetch` and `status` in every setting
+(slowest pass: 5.0 s, `status`, full sign-in, one at a time; fastest:
+0.11–0.17 s, `fetch` with token, 32 at a time). For `socket` yes at 1 and
+8 at a time (slowest 8.3 s). At 32 at a time one pass in each run fell
+short: 293 (token) and 292 (full sign-in) of 300 accounts had a confirmed
+answer; the others had an open socket, the change sent, and no `status`
+within the 10 s deadline (some had their frames); the other pass at 32 of
+each run reached all 300. The mediator
+logged `Streaming subscriber lagged, dropped N live notifications` in those
+passes. In earlier runs of that step alone: 297 and 299 of 300 at 32, 262
+and 267 at 64.
+
+`empty` was always the mediator's own answer (an empty list, a `status`
+naming 0); no look stayed `no-answer` outside the socket passes above.
+
+Carried again: each stored message was carried on every `fetch` and every
+`socket` look of its account (6 passes each, 6 times each, 1904 bytes of
+frame text every time, 2 284 800 bytes per method for the 200 messages of
+the 300 accounts); nothing removes it, so the cost per look grows with
+what waits. `status` carries none.
+
+Presence: in both runs every stored message was there under its own account
+before the looks, after the killed child (it had been handed 14 and 22
+frames, 12 and 18 at 300 accounts), and after all passes. With `ACK=1` the
+step after the killed child failed (0 of 8 there, the child had
+acknowledged its frames); with `ACK=1` and no child the step after the
+passes failed (0 of 8).
+
+One sender, one account, deposits over HTTP `/inbound`: 99 and 100 were
+all stored, and a fetch (paged), a `status` and a socket each gave 99 and
+100. The 101st was refused in the HTTP answer to its deposit with
+`e.p.limits.queue.peer` ("Too many messages already waiting for this
+recipient"); the account held 100. Over HTTP the refusal reaches the
+sender with the deposit it concerns; on the socket it does not
+(`live-device-leg-probe.mjs` above).
+
+A `status-request` on a socket without live delivery was not answered
+within 2 s; with live delivery on it was.
+
+Not measured: radio and TLS costs, a phone, a mediator on another machine,
+mailboxes with more than two messages per account outside the boundary
+case, the mediator's resource use, and when a `status` lost in the socket
+passes would have come.
+
 ## shared-connect (dev only)
 
 Two command lines for the shared connection ceremony across apps
