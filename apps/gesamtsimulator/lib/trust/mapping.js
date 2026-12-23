@@ -603,5 +603,7 @@ export function trustModule(opts = {}) {
         alive: cont.alive,
         heedsAlive: cont.heedsAlive,
         released: cont.released,
+        opening: cont.opening,
+        withholds: cont.withholds,
     });
 }

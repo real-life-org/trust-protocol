@@ -14,7 +14,14 @@
 // stored documents, outbound or acks.
 //
 // Codec 16 is codec 15 plus the optional `from` of a continuity duty (the probe that goes out once more,
-// trust/recognition-begin.ts). MIGRATIONS[15] only sets the version. Its fixtures are
+// trust/recognition-begin.ts), and `recognition` made a required field with a phase (trust/recognition-holder.ts):
+// `pending`, the start of the register is pending (what an absent field becomes: a state of a version that kept
+// none); `active` with the register and the anchors (what a present field meant).
+// A stored ack of codec 16 may name the line its document arrived on (`via`, written where reception named one), and the
+// duplicates' answers that are due are a list (`due`, each under its number and, where its arrival named one, for
+// its own line), which replaces the flag `answerDue` of codec 15.
+// MIGRATIONS[15] sets the version and the phase: `off` for a state without the field, `active` for one with it;
+// and an ack with `answerDue` gets `due: [{ n: answers }]` in its place. Its fixtures are
 // lib/test/fixtures/state-v16*.json (test/fixtures/gen-state-v16.mjs); those of codec 15 are kept as written and
 // decode through the migration.
 //
@@ -32,8 +39,7 @@
 //
 // Codec 12 is codec 11 plus the
 // optional `recognition` of the state (the pair register of trust/pair-register.ts and the own anchor of each
-// tuple it holds), its form checked closed here (`recognition`). Only the testing command `recognition.begin` writes
-// the field (trust/recognition-begin.ts); a holder whose state carries it opens the state and keeps the register
+// tuple it holds), its form checked closed here (`recognition`). A holder whose state carries it opens the state and keeps the register
 // (trust/recognition-holder.ts, trust-protocol#271).
 // MIGRATIONS[11] only sets the version. Its fixtures are lib/test/fixtures/state-v12*.json
 // (test/fixtures/gen-state-v12.mjs); those of codec 11 are kept as written and decode through the migration.
@@ -77,11 +83,12 @@
 // lib/test/fixtures/state-v3-lib-0.8.json).
 import { jcs } from './core.js';
 import { TASK_NAMESPACE } from './task-uri.js';
-import { adoptedStands, petnameOf } from './state.js';
+import { ANSWERS_DUE_MAX, adoptedStands, petnameOf } from './state.js';
 import { ackFactKey, ownRecordOf, uncheckedVersionOf } from './own/holder.js';
 import { OWN_LOG } from './own-log/record.js';
 import { serviceViolations } from './login/state.js';
 import { pairOf, tuplesOf } from './trust/recognition.js';
+import { CUT } from './rows-cut.js';
 /** The codec this library writes. */
 export const CODEC = 16;
 /**
@@ -102,7 +109,9 @@ export const CODEC = 16;
  * 13 → 14 sets the version and gives every pair record of the recognition register `sign`: codec 14 only widens what the stock and the journal may hold.
  * 14 → 15 adds the holder's openings (trust/openings.ts): every tuple held gets a number, and a stretch that is
  * open where it leads; the candidates a tuple keeps stay as the list they are.
- * 15 → 16 is the version alone: codec 16 only adds an optional field.
+ * 15 → 16 sets the version and gives `recognition` its phase: absent becomes `off`, present becomes `active` with the
+ * same register and anchors, and turns a stored ack's `answerDue` into `due: [{ n: answers }]` (codec 16 also adds
+ * the optional `from` of a continuity duty and the optional `via` of a stored ack).
  */
 export const MIGRATIONS = Object.freeze({
     3: (state) => ({ ...state, codec: 4 }),
@@ -151,8 +160,16 @@ export const MIGRATIONS = Object.freeze({
         tuples.forEach((t, i) => { Object.defineProperty(led, t.ownPairLabel, { value: t.deactivated ? [i + 1, i + 1] : [i + 1], enumerable: true, writable: true, configurable: true }); });
         return { ...state, codec: 15, openings: { count: tuples.length, led } };
     },
-    // codec 16: a continuity duty may carry `from`, the first sequence of a probe that goes out once more; the version alone
-    15: (state) => ({ ...state, codec: 16 }),
+    // codec 16: a continuity duty may carry `from`, the first sequence of a probe that goes out once more; and
+    // `recognition` is required and carries its phase: on a state without the register the start is pending (the
+    // resume makes it, trust/recognition-begin.ts), one with it keeps the register (active); a stored ack's one answer due (`answerDue`, under the number `answers`)
+    // becomes the list of the answers due (`due`)
+    15: (state) => ({
+        ...state,
+        codec: 16,
+        recognition: state.recognition === undefined ? { phase: 'pending' } : { phase: 'active', register: state.recognition.register, anchors: state.recognition.anchors },
+        effects: dueOf15(state.effects),
+    }),
     // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
     8: (state) => {
         // the labels of the held tuples by counterpart anchor, built once
@@ -170,6 +187,20 @@ export const MIGRATIONS = Object.freeze({
         };
     },
 });
+/** The effects of a codec-15 state with every stored ack's `answerDue` turned into `due` (MIGRATIONS[15]): the
+ *  same object where no ack has one; a digest is set as an own data property, whatever its name. */
+function dueOf15(effects) {
+    let out = effects;
+    for (const [d, e] of Object.entries(effects)) {
+        if (e.ack === null || e.ack.answerDue === undefined)
+            continue;
+        if (out === effects)
+            out = { ...effects };
+        const { answerDue: _d, ...ack } = e.ack;
+        Object.defineProperty(out, d, { value: { ...e, ack: { ...ack, due: [{ n: e.ack.answers }] } }, enumerable: true, writable: true, configurable: true });
+    }
+    return out;
+}
 /**
  * The candidates of a tuple opened before codec 9, read from what is left
  * of them: every tuple its prior-candidate set names today, and every held
@@ -209,6 +240,117 @@ export class StateCodecError extends Error {
 }
 const fail = (path, msg) => { throw new StateCodecError('shape', msg, path); };
 const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+const MEMO_LEAF = Object.freeze({});
+const MEMO_ROOT = (() => {
+    const nodeOf = (p) => p.kind === 'map' ? { any: MEMO_LEAF } : p.kind === 'map2' ? { any: { any: MEMO_LEAF } } : MEMO_LEAF;
+    const build = (at) => {
+        const members = new Map();
+        for (const p of CUT) {
+            if (p.at.length <= at.length || !at.every((k, i) => p.at[i] === k))
+                continue;
+            const name = p.at[at.length];
+            if (!members.has(name))
+                members.set(name, p.at.length === at.length + 1 ? nodeOf(p) : build([...at, name]));
+        }
+        return { members };
+    };
+    return build([]);
+})();
+/** per validator, the frozen objects that passed it inside a memoising admission */
+const PASSED = new WeakMap();
+/** the position of the value being validated, while a memoising admission runs; null otherwise */
+let position = null;
+/** the objects at a position found deep frozen: a container's check stops at them */
+const FROZEN_DEEP = new WeakSet();
+/** `e` and everything below it is frozen, so nothing of it can change after it passed. The trees are JSON data
+ *  (own enumerable string keys alone). Each object below is looked at once per check; what was found deep frozen
+ *  at a position is remembered, so the check of a map costs one lookup per entry that passed before. */
+function frozenDeep(e, top = true) {
+    if (FROZEN_DEEP.has(e))
+        return true;
+    if (!Object.isFrozen(e))
+        return false;
+    for (const k of Object.keys(e)) {
+        const c = e[k];
+        if (c !== null && typeof c === 'object' && !frozenDeep(c, false))
+            return false;
+    }
+    if (top)
+        FROZEN_DEEP.add(e);
+    return true;
+}
+/** Internal, for the tests of the cost (admit-what-changed.test.mjs): `runs` counts the child validations the
+ *  container combinators ran, `hits` those a memoising admission skipped because the object had passed. */
+export const admitTally = { runs: 0, hits: 0 };
+/** Validate the child `e` (at `key` of its container) with `v`: looked up and recorded where the position says. */
+function visit(v, e, key, p) {
+    const at = position;
+    if (at === null) {
+        admitTally.runs++;
+        v(e, p);
+        return;
+    }
+    const next = at.any ?? at.members?.get(key) ?? null;
+    if (next === null || e === null || typeof e !== 'object') {
+        position = null;
+        admitTally.runs++;
+        try {
+            v(e, p);
+        }
+        finally {
+            position = at;
+        }
+        return;
+    }
+    const seen = PASSED.get(v);
+    if (seen !== undefined && seen.has(e)) {
+        admitTally.hits++;
+        return;
+    }
+    position = next;
+    admitTally.runs++;
+    try {
+        v(e, p);
+    }
+    finally {
+        position = at;
+    }
+    // reached only when `v` returned: recorded after it passed, and only what cannot change, at any depth (a
+    // frozen entry over an object that is not frozen could change after it passed)
+    if (frozenDeep(e)) {
+        if (seen === undefined)
+            PASSED.set(v, new WeakSet([e]));
+        else
+            seen.add(e);
+    }
+}
+/** A check over two slices, run at most once per pair of frozen slice objects inside memoising admissions. */
+function oncePerPair(memo, a, b, check) {
+    const pair = memo !== null && a !== null && typeof a === 'object' && b !== null && typeof b === 'object' && frozenDeep(a) && frozenDeep(b);
+    if (pair && memo.get(a)?.has(b) === true) {
+        admitTally.hits++;
+        return;
+    }
+    check();
+    if (pair) {
+        const seen = memo.get(a);
+        if (seen === undefined)
+            memo.set(a, new WeakSet([b]));
+        else
+            seen.add(b);
+    }
+}
+/** A check over one slice, run at most once per frozen slice object inside memoising admissions. */
+function oncePer(memo, a, check) {
+    const one = memo !== null && a !== null && typeof a === 'object' && frozenDeep(a);
+    if (one && memo.has(a)) {
+        admitTally.hits++;
+        return;
+    }
+    check();
+    if (one)
+        memo.add(a);
+}
 const str = (x, p) => { if (typeof x !== 'string')
     fail(p, 'string expected'); };
 const bool = (x, p) => { if (typeof x !== 'boolean')
@@ -229,7 +371,7 @@ const nullable = (v) => (x, p) => { if (x !== null)
 const arr = (v) => (x, p) => {
     if (!Array.isArray(x))
         fail(p, 'array expected');
-    x.forEach((e, i) => v(e, `${p}[${i}]`));
+    x.forEach((e, i) => visit(v, e, String(i), `${p}[${i}]`));
 };
 /** an array used as a set: no duplicates */
 const set = (v) => (x, p) => {
@@ -241,7 +383,7 @@ const rec = (v) => (x, p) => {
     if (!isObj(x))
         fail(p, 'object expected');
     for (const [k, e] of Object.entries(x))
-        v(e, `${p}.${k}`);
+        visit(v, e, k, `${p}.${k}`);
 };
 /** a closed object: required fields, optional fields, nothing else */
 const obj = (req, opt = {}) => (x, p) => {
@@ -251,14 +393,14 @@ const obj = (req, opt = {}) => (x, p) => {
     for (const k of Object.keys(req)) {
         if (!Object.hasOwn(o, k))
             fail(`${p}.${k}`, 'missing');
-        req[k](o[k], `${p}.${k}`);
+        visit(req[k], o[k], k, `${p}.${k}`);
     }
     for (const k of Object.keys(o)) {
         if (Object.hasOwn(req, k))
             continue;
         if (!Object.hasOwn(opt, k))
             fail(`${p}.${k}`, 'unknown field');
-        opt[k](o[k], `${p}.${k}`);
+        visit(opt[k], o[k], k, `${p}.${k}`);
     }
 };
 /** a record whose values carry their own key in `idField` */
@@ -409,16 +551,45 @@ const outboxItemOf = (n) => {
     };
 };
 const DUE = { dueAt: millis };
+/** a part of a line a document arrived on (state.ts Via): a non-empty string of at most 512 characters (code
+ *  points, as the schema counts them) */
+const lineStr = (x, p) => { str(x, p); const n = [...x].length; if (n === 0 || n > 512)
+    fail(p, 'a non-empty string of at most 512 characters expected'); };
+const via = obj({ domain: lineStr, nonce: lineStr });
+/** codec 16: the duplicates' answers due, never empty, numbers ascending and within `answers`, one per line (two
+ *  without a line count as the same) */
+const dueList = (answers) => (x, p) => {
+    arr(obj({ n: positive }, { via }))(x, p);
+    const due = x;
+    if (due.length < 1)
+        fail(p, 'at least one element expected');
+    if (due.length > ANSWERS_DUE_MAX)
+        fail(p, `at most ${ANSWERS_DUE_MAX} elements expected`);
+    const lines = new Set();
+    due.forEach((e, i) => {
+        if (i > 0 && !(due[i - 1].n < e.n))
+            fail(`${p}[${i}].n`, 'due: numbers strictly ascending');
+        if (answers !== undefined && e.n > answers)
+            fail(`${p}[${i}].n`, 'due: at most answers');
+        const line = e.via === undefined ? '' : JSON.stringify([e.via.domain, e.via.nonce]);
+        if (lines.has(line))
+            fail(`${p}[${i}]`, 'due: one answer due per line');
+        lines.add(line);
+    });
+};
 /** a retained ack: sealed to the counterpart key, like an outbox item */
-/** codec 3: sent exactly when it names why; held only while unsent */
-const storedAck = (x, p) => {
+/** codec 3: sent exactly when it names why; held only while unsent. Codec 16: `due` and `via` in the place of
+ *  `answerDue` */
+const storedAckOf = (n) => (x, p) => {
     obj({ digest: str, envelope, threadId: str, recipient, at: millis, attempt: positive, sent: bool }, {
         nextAttemptAt: millis, sentBy: lit('accepted', 'failed', 'horizon'), held: lit('offline', 'transport-unreachable', 'carrier-refused-retriable'),
-        answers: positive, answerDue: lit(true),
+        answers: positive, ...(n >= 16 ? { via, due: dueList(isObj(x) ? x.answers : undefined) } : { answerDue: lit(true) }),
     })(x, p);
     const a = x;
     if (a.answerDue !== undefined && a.answers === undefined)
         fail(`${p}.answers`, 'present with answerDue');
+    if (a.due !== undefined && a.answers === undefined)
+        fail(`${p}.answers`, 'present with due');
     if (a.envelope.rkid !== a.recipient.keyAgreement)
         fail(`${p}.envelope.rkid`, 'must equal recipient.keyAgreement');
     if (a.sent !== (a.sentBy !== undefined))
@@ -671,9 +842,15 @@ const recognitionShape = (n) => obj({
     }),
     anchors: rec(str),
 });
-/** The recognition register of codec 12: its shape, then what it says of itself. */
-const recognition = (n) => (x, p) => {
-    recognitionShape(n)(x, p);
+/** The recognition register of codec 12: its shape, then what it says of itself. From codec 16 on, the register
+ *  and anchors of the phase `active` (`recognitionPhase`). */
+const recognition = (n) => {
+    // built once per codec: the memo of a memoising admission is kept per validator closure
+    const shape = recognitionShape(n);
+    return (x, p) => recognitionOf(n, shape, x, p);
+};
+function recognitionOf(n, shape, x, p) {
+    shape(x, p);
     const { register: r, anchors } = x;
     const f = r.facts, fp = `${p}.register.facts`, rp = `${p}.register.rest`, pp = `${p}.register.pairs`;
     const own = (o, k) => Object.hasOwn(o, k);
@@ -776,6 +953,24 @@ const recognition = (n) => (x, p) => {
         if (rec.sign != null && rec.woke === null)
             fail(`${at}.sign`, RG + 'only on a pair that was woken');
     }
+}
+/** The field `recognition` of codec 16: exactly one of two closed forms. `pending` carries nothing
+ *  else; `active` carries the register and the anchors, checked as the field of codecs 12 to 15 was. */
+const recognitionPhase = (n) => {
+    const bare = obj({ phase: str });
+    const active = recognition(n);
+    return (x, p) => {
+        if (!isObj(x))
+            fail(p, 'object expected');
+        if (!Object.hasOwn(x, 'phase'))
+            fail(`${p}.phase`, 'missing');
+        const { phase, ...rest } = x;
+        lit('pending', 'active')(phase, `${p}.phase`);
+        if (phase === 'active')
+            active(rest, p);
+        else
+            bare(x, p);
+    };
 };
 /** the HolderState of codec n (3 to 13): codec 4 adds `held` on an
  *  accepted outbox step and on its delivery.status event; the later
@@ -800,7 +995,7 @@ const codecShape = (n) => obj({
                 fail(p, 'the number of an opening expected'); }) }) } : {}),
     groups: keyed(n >= 5 ? group5 : group, 'id'),
     profile: obj({ body: json, revision: dec }),
-    effects: rec(obj({ ack: nullable(storedAck), expiresAt: millis })),
+    effects: rec(obj({ ack: nullable(storedAckOf(n)), expiresAt: millis })),
     outbox: rec(outboxItemOf(n)),
     duties: keyed(dutyOf(n), 'id'),
     rotations: keyed(obj({
@@ -841,7 +1036,9 @@ const codecShape = (n) => obj({
             acks: rec(obj({ ref: str, threadId: str, rkid: str, issuer: str, keyAgreement: str, at: millis })),
             legacy: arr(str),
         }) } : {}),
-}, n >= 12 ? { recognition: recognition(n) } : {});
+    // codec 16: the phase of recognition, required
+    ...(n >= 16 ? { recognition: recognitionPhase(n) } : {}),
+}, n >= 12 && n < 16 ? { recognition: recognition(n) } : {});
 /** a non-empty array */
 const filled = (v) => (x, p) => {
     arr(v)(x, p);
@@ -951,8 +1148,23 @@ export const VALIDATORS = Object.freeze({
     13: (raw) => { codec13(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 13); },
     14: (raw) => { codec14(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 14); },
     15: (raw) => { codec15(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 15); },
-    16: (raw) => { codec16(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 16); },
+    16: (raw) => { codec16Whole(raw, false); },
 });
+/** per pair (acts, outbox) and (own, outbox) of frozen slices, the pairs that passed the cross-check */
+const ADOPTED_PASSED = new WeakMap();
+const OWN_PASSED = new WeakMap();
+/** a compile-time guard: codec16Whole and the memo's tree (the cut of codec 15 and 16) are of the codec this
+ *  library writes; a new codec gives its own whole-state validator to VALIDATORS and to admitFrozenCanonical */
+const WHOLE_CODEC = CODEC;
+/** The whole-state validator of codec 16: the shape, then the cross-checks. `memo`: inside a memoising
+ *  admission (`admitFrozenCanonical`), a cross-check is skipped for a pair of slice objects that already passed
+ *  it: `adoptedNotJournaled` reads `acts` and `outbox` alone, `ownStockReads` `own` and `outbox` alone. */
+function codec16Whole(raw, memo) {
+    codec16(raw, '$');
+    const s = raw;
+    oncePerPair(memo ? ADOPTED_PASSED : null, s.acts, s.outbox, () => adoptedNotJournaled(raw, '$'));
+    oncePerPair(memo ? OWN_PASSED : null, s.own, s.outbox, () => ownStockReads(raw, '$', 16));
+}
 // ── the codec ──────────────────────────────────────────────────────────
 /** Canonical JSON text of a JSON-pure value, or not-json. */
 const canonical = (x) => {
@@ -1017,7 +1229,7 @@ const TASK_ROOT = TASK_NAMESPACE.slice(0, -'spec/'.length);
  *  invite and accept of buffered evidence). Text a person wrote — a
  *  message, a profile, a group's name — is never read as a type: anyone
  *  could otherwise make a holder's state unreadable by writing it. */
-function refuseEarlierTypeUris(state, path) {
+function refuseEarlierTypeUris(state, path, memo = false) {
     const earlier = (t) => typeof t === 'string' && t.startsWith(TASK_ROOT) && !t.startsWith(TASK_NAMESPACE);
     const check = (t, at) => {
         if (earlier(t))
@@ -1026,21 +1238,31 @@ function refuseEarlierTypeUris(state, path) {
     const entries = (o) => (isObj(o) ? Object.entries(o) : []);
     const typeOf = (doc) => (isObj(doc) ? doc.type : undefined);
     const s = isObj(state) ? state : {};
-    for (const [k, item] of entries(s.outbox))
-        check(typeOf(item), `${path}.outbox.${k}.type`);
-    for (const [k, inv] of entries(isObj(s.joining) ? s.joining.invites : undefined))
-        check(typeOf(isObj(inv) ? inv.invite : undefined), `${path}.joining.invites.${k}.invite.type`);
-    for (const [g, group] of entries(s.groups)) {
-        const gr = isObj(group) ? group : {};
-        for (const [k, inv] of entries(gr.invitations))
-            check(typeOf(isObj(inv) ? inv.invite : undefined), `${path}.groups.${g}.invitations.${k}.invite.type`);
-        for (const [k, ev] of entries(gr.evidence)) {
-            const e = isObj(ev) ? ev : {};
-            check(typeOf(e.invite), `${path}.groups.${g}.evidence.${k}.invite.type`);
-            check(typeOf(e.accept), `${path}.groups.${g}.evidence.${k}.accept.type`);
+    const invites = isObj(s.joining) ? s.joining.invites : undefined;
+    // in a memoising admission, a slice object that passed is not read again (TYPES_PASSED)
+    oncePer(memo ? TYPES_PASSED.outbox : null, s.outbox, () => {
+        for (const [k, item] of entries(s.outbox))
+            check(typeOf(item), `${path}.outbox.${k}.type`);
+    });
+    oncePer(memo ? TYPES_PASSED.invites : null, invites, () => {
+        for (const [k, inv] of entries(invites))
+            check(typeOf(isObj(inv) ? inv.invite : undefined), `${path}.joining.invites.${k}.invite.type`);
+    });
+    oncePer(memo ? TYPES_PASSED.groups : null, s.groups, () => {
+        for (const [g, group] of entries(s.groups)) {
+            const gr = isObj(group) ? group : {};
+            for (const [k, inv] of entries(gr.invitations))
+                check(typeOf(isObj(inv) ? inv.invite : undefined), `${path}.groups.${g}.invitations.${k}.invite.type`);
+            for (const [k, ev] of entries(gr.evidence)) {
+                const e = isObj(ev) ? ev : {};
+                check(typeOf(e.invite), `${path}.groups.${g}.evidence.${k}.invite.type`);
+                check(typeOf(e.accept), `${path}.groups.${g}.evidence.${k}.accept.type`);
+            }
         }
-    }
+    });
 }
+/** per slice the Type-URI refusal reads, the frozen slice objects that passed it */
+const TYPES_PASSED = { outbox: new WeakSet(), invites: new WeakSet(), groups: new WeakSet() };
 const LIBRARY_CHAIN = { codec: CODEC, migrations: MIGRATIONS, validators: VALIDATORS };
 /**
  * Load a stored state: a JSON string or an already parsed value. Returns
@@ -1060,6 +1282,45 @@ export function decodeState(raw) {
  */
 function admitEncoded(tree) {
     refuseEarlierTypeUris(tree, '$');
+    return tree;
+}
+/**
+ * The checks `decodeState` applies to a state of the current codec, run on a tree that is already canonical JSON
+ * data (observably `JSON.parse(jcs(state))`: plain records and arrays, members in that enumeration order, nothing
+ * that is not JSON), without forming its text again: the current codec's validator, then the refusal of earlier
+ * Type URIs. Throws as `decodeState` does for the same state; a state of another codec is refused as
+ * `codec-unknown` (the caller migrates first). Internal: the logical rows test format (engine-logical.ts) admits
+ * its next snapshot and its cold load with it.
+ */
+export function admitCanonical(tree) {
+    if (!isObj(tree) || tree.codec !== CODEC)
+        throw new StateCodecError('codec-unknown', `admitCanonical takes a state of codec ${CODEC}`);
+    validatorOf(LIBRARY_CHAIN, CODEC)(tree);
+    return admitEncoded(tree);
+}
+/**
+ * `admitCanonical` over a tree the caller declares deep frozen (the logical rows test format: the diff's next
+ * snapshot, and a cold load frozen before it is admitted): the same checks and the same verdict, error and path,
+ * but an object that already passed a validator inside such an admission is not validated by it again (see
+ * "admission by identity" above), and a cross-check is not run again for the slice objects that passed it. A
+ * root that is not frozen is admitted by `admitCanonical`, and nothing is recorded: a tree that is not frozen
+ * may change after it passed. Only objects frozen at every depth are recorded, each after its validator returned. Internal:
+ * engine-logical.ts.
+ */
+export function admitFrozenCanonical(tree) {
+    if (!isObj(tree) || tree.codec !== CODEC)
+        throw new StateCodecError('codec-unknown', `admitCanonical takes a state of codec ${CODEC}`);
+    if (!Object.isFrozen(tree))
+        return admitCanonical(tree);
+    // the validators are synchronous: the position is set for this call alone, and reset however it ends
+    position = MEMO_ROOT;
+    try {
+        codec16Whole(tree, true);
+    }
+    finally {
+        position = null;
+    }
+    refuseEarlierTypeUris(tree, '$', true);
     return tree;
 }
 /** The state `decodeState` returns for a state stored from `text`, the output of `encodeState`. */

@@ -1255,13 +1255,26 @@ export class MediatorCarrierAdapter {
      *  horizon from entry.since) and returns their SubmissionRefs; withdraws
      *  every filed submission still before the trias (no report, or
      *  awaiting-transport) whose digest the view does not name. Accepted and
-     *  terminal submissions stay for their reports. */
-    reconcile(view, gate, rawNow) {
+     *  terminal submissions stay for their reports.
+     *
+     *  `opts.line` is the line this adapter's wire serves, as the app names it at reception (`receive`'s `via`).
+     *  An entry that names a line (`TransportEntry.via`: an acknowledgement, or a duplicate's answer) is this
+     *  adapter's only where it names that one: an entry for another line, and every entry that names one where
+     *  the adapter was given none, is left with the holder, neither filed nor handed over, so that it stays due
+     *  for the adapter of its line (across a restart too). An entry that names no line is taken as before. */
+    reconcile(view, gate, rawNow, opts) {
         this.#open();
         if (view?.ok !== true || !Array.isArray(view.entries))
             throw new Error('reconcile needs a view of holder.pendingTransport');
         if (typeof gate?.handOver !== 'function')
             throw new Error('reconcile needs the holder as its gate');
+        if (opts !== undefined && (opts === null || typeof opts !== 'object'))
+            throw new TypeError('reconcile: opts is an object');
+        const line = opts?.line;
+        if (line !== undefined && (line === null || typeof line !== 'object' || typeof line.domain !== 'string' || typeof line.nonce !== 'string'))
+            throw new TypeError('reconcile: line is { domain, nonce }');
+        const mine = (e) => e.via === undefined || (line !== undefined && e.via.domain === line.domain && e.via.nonce === line.nonce);
+        view = { ...view, entries: view.entries.filter(mine) };
         // one adapter per opening: its copies and the holder's grants belong to
         // that opening, and the next opening gets an adapter of its own
         if (this.#gate === null)
@@ -1369,7 +1382,10 @@ export class MediatorCarrierAdapter {
         const digest = this.#subs.get(id).digest;
         if (digest === undefined)
             throw new Error('submitted without a document digest: file holder documents through reconcile');
-        return deliveryReportOf(digest, st);
+        // (a duplicate's answer handed over: the report names its number, so that the holder does not take it for a
+        // report about the acknowledgement's own retries)
+        const resend = this.#subs.get(id).entry?.resend;
+        return resend === undefined ? deliveryReportOf(digest, st) : { ...deliveryReportOf(digest, st), resend };
     }
     has(id) {
         this.#open();

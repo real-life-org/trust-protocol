@@ -125,7 +125,21 @@ import { INTRODUCTION_COMMANDS, introductionModule } from './introduction/holder
 import { MESSAGE_COMMANDS, messageModule } from './message/holder.js';
 import { boundPieces, ownModule, ownSentView, OWN_COMMANDS } from './own/holder.js';
 import { b64uOf } from './core.js';
-import { contactView, contactsView, deliveryStatusView, groupsView, inboxView, pendingJoinsView, profileView, promptsView } from './views.js';
+import { contactView, contactsView, deliveryIndex, deliveryStatusView, groupsView, inboxView, pendingJoinsView, profileView, promptsView } from './views.js';
+/** deliveryIndex of a committed state, built on the first deliveryStatus asked of it and kept while the state
+ *  is: the engine hands out the same deep-frozen state until the next commit, which makes a new one, so the
+ *  index never outlives the state it was built from and is never stale. A views object and the holder's own
+ *  deliveryStatus on one commit share it (an app asks once per open message). */
+const deliveryIndexKept = new WeakMap();
+const deliveryIndexOf = (state) => {
+    // the state's own freeze only: Object.isFrozen of a map of thousands of entries reads every one
+    if (!Object.isFrozen(state))
+        return deliveryIndex(state);
+    let ix = deliveryIndexKept.get(state);
+    if (!ix)
+        deliveryIndexKept.set(state, (ix = deliveryIndex(state)));
+    return ix;
+};
 /** The views over `state`, each evaluated when called. */
 function viewsAt(state, subtle) {
     return Object.freeze({
@@ -142,7 +156,7 @@ function viewsAt(state, subtle) {
         profile: () => freezeDeep(profileView(state)),
         prompts: () => freezeDeep(promptsView(state)),
         inbox: () => freezeDeep(inboxView(state)),
-        deliveryStatus: (x) => freezeDeep(deliveryStatusView(state, x)),
+        deliveryStatus: (x) => freezeDeep(deliveryStatusView(state, x, deliveryIndexOf(state))),
         logins: () => freezeDeep(loginsView(state)),
         ownSent: () => freezeDeep(ownSentView(state)),
     });
@@ -255,7 +269,7 @@ async function holderOver(engineOf, ports, opts) {
         tick: (when) => engine.tick(when),
         resume: (when) => engine.resume(when),
         report: (report, when) => engine.report(report, when),
-        receive: (env, when) => engine.receive(env, when),
+        receive: (env, when, opts) => engine.receive(env, when, opts),
         subscribe: (listener) => engine.subscribe(listener),
         snapshot: async () => {
             const s = await engine.snapshot();
@@ -276,7 +290,7 @@ async function holderOver(engineOf, ports, opts) {
         profile: async () => profileView(await read()),
         prompts: async () => promptsView(await read()),
         inbox: async () => inboxView(await read()),
-        deliveryStatus: async (x) => deliveryStatusView(await read(), x),
+        deliveryStatus: async (x) => { const s = await read(); return deliveryStatusView(s, x, deliveryIndexOf(s)); },
         replay: (actId, when) => engine.replay(actId, when),
         pendingTransport: (when) => engine.pendingTransport(when),
         mayHandOver: (entry, when) => engine.mayHandOver(entry, when),

@@ -59,7 +59,7 @@ device holds. No identifier is correlatable across relationships:
 every encounter mints fresh pairwise anchors, and a blinded continuity
 probe re-recognizes an existing relationship afterwards — so meeting
 the same person twice normally produces one contact, not two, without any
-stable identifier travelling. <!-- now:continuity -->In the library, chaining requires a verified continuity mapping from the counterpart for the chosen prior relationship; two re-encounters at the same time can leave the chaining one-sided, each side keeping unchained a new relationship the other side chained. Details: the header of [`lib/src/trust/continuity.ts`](https://github.com/real-life-org/trust-protocol/blob/main/lib/src/trust/continuity.ts).<!-- /now:continuity -->
+stable identifier travelling. <!-- now:continuity -->In the library, two encounters of the same two people become one relationship without a chooser: a side whose counterpart's probe names a tuple it holds hands over a continuity mapping (`continuity-mapping/0.2`) over the two tuples, and a side joins two tuples into one relationship once it has verified the counterpart's mapping over them. The two sides may join at different times; a message is taken on any tuple of the relationship meanwhile. The chaining of §6a.4 (one chooser, `continuity-mapping/0.1`) is not run. Details: the header of [`lib/src/trust/recognition.ts`](https://github.com/real-life-org/trust-protocol/blob/main/lib/src/trust/recognition.ts).<!-- /now:continuity -->
 
 ## The shape of it
 

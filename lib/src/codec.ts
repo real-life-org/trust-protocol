@@ -13,8 +13,8 @@
 //
 // Codec 16 is codec 15 plus the optional `from` of a continuity duty (the probe that goes out once more,
 // trust/recognition-begin.ts), and `recognition` made a required field with a phase (trust/recognition-holder.ts):
-// `off`, the holder runs the earlier rule (what an absent field meant up to codec 15); `pending`, the start is
-// pending (the earlier rule has ended); `active` with the register and the anchors (what a present field meant).
+// `pending`, the start of the register is pending (what an absent field becomes: a state of a version that kept
+// none); `active` with the register and the anchors (what a present field meant).
 // A stored ack of codec 16 may name the line its document arrived on (`via`, written where reception named one), and the
 // duplicates' answers that are due are a list (`due`, each under its number and, where its arrival named one, for
 // its own line), which replaces the flag `answerDue` of codec 15.
@@ -37,8 +37,7 @@
 //
 // Codec 12 is codec 11 plus the
 // optional `recognition` of the state (the pair register of trust/pair-register.ts and the own anchor of each
-// tuple it holds), its form checked closed here (`recognition`). Only the testing command `recognition.begin` writes
-// the field (trust/recognition-begin.ts); a holder whose state carries it opens the state and keeps the register
+// tuple it holds), its form checked closed here (`recognition`). A holder whose state carries it opens the state and keeps the register
 // (trust/recognition-holder.ts, trust-protocol#271).
 // MIGRATIONS[11] only sets the version. Its fixtures are lib/test/fixtures/state-v12*.json
 // (test/fixtures/gen-state-v12.mjs); those of codec 11 are kept as written and decode through the migration.
@@ -165,13 +164,13 @@ export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.
     return { ...state, codec: 15, openings: { count: tuples.length, led } }
   },
   // codec 16: a continuity duty may carry `from`, the first sequence of a probe that goes out once more; and
-  // `recognition` is required and carries its phase: a state without the register runs the earlier rule (off), one
-  // with it keeps the register (active); a stored ack's one answer due (`answerDue`, under the number `answers`)
+  // `recognition` is required and carries its phase: on a state without the register the start is pending (the
+  // resume makes it, trust/recognition-begin.ts), one with it keeps the register (active); a stored ack's one answer due (`answerDue`, under the number `answers`)
   // becomes the list of the answers due (`due`)
   15: (state: any) => ({
     ...state,
     codec: 16,
-    recognition: state.recognition === undefined ? { phase: 'off' } : { phase: 'active', register: state.recognition.register, anchors: state.recognition.anchors },
+    recognition: state.recognition === undefined ? { phase: 'pending' } : { phase: 'active', register: state.recognition.register, anchors: state.recognition.anchors },
     effects: dueOf15(state.effects),
   }),
   // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
@@ -894,7 +893,7 @@ function recognitionOf (n: number, shape: V, x: unknown, p: string): void {
   }
 }
 
-/** The field `recognition` of codec 16: exactly one of three closed forms. `off` and `pending` carry nothing
+/** The field `recognition` of codec 16: exactly one of two closed forms. `pending` carries nothing
  *  else; `active` carries the register and the anchors, checked as the field of codecs 12 to 15 was. */
 const recognitionPhase = (n: number): V => {
   const bare = obj({ phase: str })
@@ -903,7 +902,7 @@ const recognitionPhase = (n: number): V => {
     if (!isObj(x)) fail(p, 'object expected')
     if (!Object.hasOwn(x as object, 'phase')) fail(`${p}.phase`, 'missing')
     const { phase, ...rest } = x as Record<string, unknown>
-    lit('off', 'pending', 'active')(phase, `${p}.phase`)
+    lit('pending', 'active')(phase, `${p}.phase`)
     if (phase === 'active') active(rest, p)
     else bare(x, p)
   }

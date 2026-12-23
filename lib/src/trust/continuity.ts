@@ -9,6 +9,18 @@
 //
 // Rule numbers: bare four-digit numbers are RLTP-TRU (trust-layer.md).
 //
+// NOT RUN: no holder runs the chaining of 6a.4 described below (the record
+// side's choice, the match report, the alignment). Every holder keeps the
+// recognition register or has its start pending (`earlierRule` in
+// trust/recognition-holder.ts is false on every state), and two tuples
+// become one relationship by continuity-mapping/0.2
+// (trust/recognition.ts, trust/recognition-wire.ts). What still runs of
+// this module: the opening of a tuple, the probe (6a.2, 6a.3) and what the
+// register reads of it. A mapping 0.1 is a type no holder takes, its
+// documents are never handed over, and a mapping duty a state of 0.51.0
+// holds ends without a document. The paragraphs on the choice and the
+// chaining below describe code that no state reaches.
+//
 // Spec follow-up 14 (Trust 0.32): 6900 has the record side chain
 // "atomically with issuing its choice", and 6a.4 lets it choose freely
 // among its matches (a match report MAY inform the choice, 6910); this
@@ -289,8 +301,7 @@ import { assembledBodies, assemblyStep, canComplete, chunkDocument, pairShared }
 import { unite } from './unite.js'
 import { isKnownDuty } from '../codec.js'
 import { earlierRule, phaseOf, recognitionOf } from './recognition-holder.js'
-import { applyPending, applyStart, prepareStart, recognitionOpening } from './recognition-begin.js'
-import type { StartPrep } from './recognition-begin.js'
+import { recognitionOpening } from './recognition-begin.js'
 import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, issuedFor, mapping2Ack, mapping2Failed, mapping2Task, missingAnchors, namesOn, recognitionDuty, recognitionKeys, termsFor, withDuty, withFlightsEnded, withAlive, withForgotten, withLife, withReleased, lifeMark, withOpened, written } from './recognition-wire.js'
 import type { RegisterPrep } from './recognition-wire.js'
 import { plan } from './pair-register.js'
@@ -307,10 +318,6 @@ export const KEPT_PROBE_MS = 90 * 86_400_000
 
 /** The testing module's command (./testing). */
 export const NEW_TUPLE = 'continuity.newTuple'
-/** The testing module's command that makes a holder keep the recognition register (./testing). */
-export const RECOGNITION_BEGIN = 'recognition.begin'
-/** The testing module's command that ends the earlier rule and leaves the start pending (./testing). */
-export const RECOGNITION_PEND = 'recognition.pend'
 
 const inc = (d: Dec): Dec => (BigInt(d) + 1n).toString()
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
@@ -1243,18 +1250,5 @@ export const continuityTestModule: HolderModule = Object.freeze({
       },
       apply: (state: Readonly<HolderState>, prepared: { value: string }, input: NewTupleInput, when: Millis) => openTuple(state, input, prepared.value, when),
     } satisfies CommandDef<NewTupleInput, string>,
-    // the holder begins to keep the recognition register (trust/recognition-begin.ts): the empty one on a fresh
-    // state, the one its state of the earlier rule starts with otherwise; a state that keeps one is left as it is
-    [RECOGNITION_BEGIN]: {
-      human: false,
-      prepare: (ctx: PrepareCtx) => prepareStart(ctx),
-      apply: (state: Readonly<HolderState>, prepared: { value: StartPrep | null }, _input: unknown, when: Millis): Applied => applyStart(state, prepared.value, when),
-    } satisfies CommandDef<unknown, StartPrep | null>,
-    // the earlier rule ends and the start is pending (trust/recognition-begin.ts `applyPending`); a state whose
-    // phase is not `off` is left as it is
-    [RECOGNITION_PEND]: {
-      human: false,
-      apply: (state: Readonly<HolderState>): Applied => applyPending(state),
-    } satisfies CommandDef<unknown, undefined>,
   }),
 })

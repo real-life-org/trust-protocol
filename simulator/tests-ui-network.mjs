@@ -288,7 +288,7 @@ try {
   await page.locator('#dev-A .prow', { hasText: 'Emil' }).click()
   await page.locator('#dev-A .profmeta', { hasText: 'continuity: 2 enactments' }).waitFor()
   check(true, 'contact detail: the chain is relationship history')
-  check(await ev(() => window.__t.wire().some((w) => w.kind === 'continuity-probe/0.1') && window.__t.wire().some((w) => w.kind === 'continuity-mapping/0.1')),
+  check(await ev(() => window.__t.wire().some((w) => w.kind === 'continuity-probe/0.1') && window.__t.wire().some((w) => w.kind === 'continuity-mapping/0.2')),
     'on the wire: the blinded probe and the double-MAC continuity mapping, sealed')
   await page.locator('#dev-A .backbtn').click()
 

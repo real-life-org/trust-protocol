@@ -1,0 +1,201 @@
+// GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
+// Source of truth: lib/src/*.ts. CI enforces freshness (--check).
+// engine-logical — the engine's state in the LOGICAL rows test format (rows-logical.ts) of a `RecordStore`: a
+// persistence behind the seam (engine-persistence.ts) whose commit writes only the rows of the cut that the act
+// changed. Private: reachable only through the test factories of testing.ts (rows-logical-testing.ts), over an
+// `InMemoryRecordStore` they create themselves. What the format does not do (no tree, no derived keys, no
+// envelope, no bounded tick) is said in the head of rows-logical.ts.
+//
+// The seam, as it is used here:
+//   - admit (before, next): `diff(before, next)` (rows-diff.ts) gives the changes and the next snapshot in one walk;
+//     then the snapshot is admitted as today's formats admit a next state: the current codec's whole-state
+//     validator and the refusal of earlier Type URIs, on the snapshot itself, so no whole-state text is formed; in
+//     the memoising form (codec.ts `admitFrozenCanonical`): what the snapshot shares with `before` passed an
+//     earlier admission and is not validated again, the verdict is `admitCanonical`'s. Where the cut refuses
+//     `next`, `encodeKeeping(next)` runs to throw today's refusal (the codec's error and path); only where the
+//     codec would accept what the cut refuses is the CutError thrown.
+//     The candidate's `snapshot()` is the diff's state, so the engine's next `before` is the very tree the next
+//     diff starts from. An earlier Type URI is refused here, before the write, as `oneValue` refuses it.
+//   - prepareWrite: one `write` with the rows put, the stale and deleted rows and the settled attempt rows deleted,
+//     the attempt row added and the new head, under the head's token; a request over the port's limits is
+//     `store-capacity` before the store is asked anything (rows-logical.ts `logicalWrite`).
+//   - read / open: a cold load pages through every row, joins them, freezes the result and admits it (the
+//     whole-state validator, as a load of the one value does, in the memoising form, so that the first commit
+//     after the opening validates only what it changed); a read under the token this opening holds reads the
+//     head only.
+//     The opening hands the state it admitted, under the token of its load, to the engine's cache, so the first
+//     read is a hit; after its own create it hands over nothing, and the first read loads.
+//     A stock of another codec is refused at `open` and at every read by the one rule of rows-logical.ts
+//     (`codecRefusal`: `codec-newer`, or `codec-unknown` for an older one), nothing written; there is no migration.
+//   - settle, the attempts and their ownership: rows-attempts.ts, shared with the rows test format.
+//
+// Errors as in engine-rows.ts, under the label `logical`.
+import { CODEC, admitFrozenCanonical, encodeKeeping } from './codec.js';
+import { emptyState } from './state.js';
+import { freezeDeep } from './util-freeze.js';
+import { InfraError } from './results.js';
+import { CutError } from './rows-cut.js';
+import { diff } from './rows-diff.js';
+import { loadLogical, logicalCreate, logicalHeadAttempts, logicalWrite } from './rows-logical.js';
+import { AttemptLedger, formatErrors, isDamage } from './rows-attempts.js';
+const ERRORS = formatErrors('logical');
+const { damaged, unreadable } = ERRORS;
+/** The next state of an attempt, admitted: the diff against the attempt's `before`, its state validated. */
+export class LogicalCandidate {
+    before;
+    diff;
+    constructor(before, d) { this.before = before; this.diff = d; }
+    /** the diff's state: canonical, deep frozen, the very tree the next diff starts from */
+    snapshot() { return this.diff.state; }
+}
+/**
+ * The admission of a next state (see the head of this file): diff, then the codec's checks on the diff's state.
+ * Exported for the measurement and the tests of its refusals.
+ */
+export function admitLogical(before, next) {
+    let d;
+    try {
+        d = diff(before, next);
+    }
+    catch (e) {
+        // today's refusal of the same state, where the codec has one: its error and path
+        if (e instanceof CutError)
+            encodeKeeping(next);
+        throw e;
+    }
+    // the diff's state is deep frozen and shares every unchanged subtree with `before`, which an earlier admission
+    // (this one, or the cold load's) admitted: only what the act changed is validated again (codec.ts
+    // `admitFrozenCanonical`, the same verdict as `admitCanonical`)
+    admitFrozenCanonical(d.state);
+    return new LogicalCandidate(before, d);
+}
+/** The admission of a joined state of the current codec (a cold load): frozen, then the codec's checks in their
+ *  memoising form, so that the first commit after the opening validates only what it changed. Freezing first is
+ *  safe: the joined tree is this library's own (rows-logical.ts `join`), referenced by nothing else; a refused
+ *  load throws and the frozen tree is dropped, the engine as it was. */
+const admitJoined = (state) => admitFrozenCanonical(freezeDeep(state));
+/** The capacity refusals of a write, as the engine's error. */
+function capacityError(p) {
+    return new InfraError('store-capacity', p.reason === 'capacity'
+        ? `logical: a commit of ${p.bytes} bytes in ${p.rows} rows is over what a record store carries`
+        : p.reason === 'attempts' ? `logical: the head would list ${p.listed} attempts` : `logical: the row key of ${p.path} would exceed 240 characters`);
+}
+class Logical {
+    #records;
+    #entropy;
+    #ledger;
+    /** token and head of the stock as this opening last loaded or wrote it */
+    #base = null;
+    constructor(records, ctx, options) {
+        this.#records = records;
+        this.#entropy = ctx.entropy;
+        this.#ledger = new AttemptLedger(ERRORS, logicalHeadAttempts, options.predecessorEnded === true);
+    }
+    /** loadLogical, its throws as `store-read`, `busy` as `store-read`, `damaged` as `store-damaged` */
+    async #load(known) {
+        let got;
+        try {
+            got = await loadLogical(this.#records, known);
+        }
+        catch (e) {
+            if (isDamage(e))
+                throw damaged('the store says the stock is damaged', e);
+            throw unreadable('the stock could not be read', e);
+        }
+        if (got.kind === 'busy')
+            throw unreadable(`busy: the stock changed under each of ${got.attempts} loads`, got);
+        if (got.kind === 'damaged')
+            throw damaged(got.why, got.cause);
+        return got;
+    }
+    async read(known) {
+        const base = this.#base;
+        const got = await this.#load(known !== null && base !== null && base.version === known ? known : null);
+        if (got.kind === 'hit')
+            return { hit: true, version: got.version };
+        if (got.kind === 'empty' || got.kind === 'refused')
+            throw damaged(got.kind === 'empty' ? 'the stock is empty after it was opened' : `the stock is no longer of the logical test format (${got.reason}: ${got.why})`);
+        // another codec: the codec's refusal (rows-logical.ts `codecRefusal`), as at the opening
+        if (got.kind === 'codec')
+            throw got.refusal;
+        this.#base = { version: got.version, head: got.head };
+        if (known !== null && got.version === known)
+            return { hit: true, version: got.version };
+        const state = got.state;
+        return { hit: false, version: got.version, admitted: () => admitJoined(state) };
+    }
+    async open() {
+        this.#ledger.draw(this.#entropy);
+        const first = await this.#load(null);
+        if (first.kind === 'loaded' || first.kind === 'codec')
+            return this.#take(first);
+        if (first.kind === 'refused')
+            throw unreadable(`the logical test format never opens this stock (${first.reason}): ${first.why}`, first);
+        if (first.kind !== 'empty')
+            throw damaged('a load without a known token answered a hit');
+        // empty: one create with the empty state's rows, its first attempt and the lock
+        const id = this.#ledger.nextId();
+        const created = logicalCreate(encodeKeeping(emptyState(CODEC)).decoded(), id);
+        if (created === null)
+            throw new TypeError('logical: the empty state does not fit one commit');
+        let cause;
+        try {
+            const res = await this.#records.commit(null, created.change);
+            if (res.ok) {
+                this.#base = { version: res.version, head: created.head };
+                this.#ledger.know(id);
+                return null;
+            }
+            cause = res;
+        }
+        catch (e) {
+            cause = e;
+        }
+        // a conflict, an `exists` or a throw: someone, maybe this call, created it. Read once more and take a stock
+        // of this format; whether this create landed or not, its outcome is known from the head
+        const again = await this.#load(null);
+        if (again.kind !== 'loaded' && again.kind !== 'codec') {
+            if (again.kind === 'refused')
+                throw unreadable(`the logical test format never opens this stock (${again.reason}): ${again.why}`, again);
+            throw new InfraError('store-commit', 'logical: could not create the stock', { cause });
+        }
+        this.#ledger.know(id);
+        return this.#take(again);
+    }
+    /** an existing stock: of the current codec (else the codec's refusal, nothing written), admitted as a load of
+     *  the one value is and handed over under the load's token; its attempts are carried unless taken over */
+    #take(got) {
+        if (got.kind === 'codec')
+            throw got.refusal;
+        const state = admitJoined(got.state);
+        this.#ledger.takeOver(got.head.attempts);
+        this.#base = { version: got.version, head: got.head };
+        return { version: got.version, state };
+    }
+    admit(before, next) { return admitLogical(before, next); }
+    async prepareWrite(version, candidate) {
+        const base = this.#base;
+        if (base === null || version !== base.version)
+            throw new Error('logical: a write on a token this opening did not read');
+        const records = this.#records;
+        const start = this.#ledger.begin(base);
+        const next = candidate.diff.state;
+        // the request first (no store call): a request over capacity is refused before the store is asked anything
+        const prepared = logicalWrite({ base, changes: candidate.diff.changes, codec: next.codec, commitSeq: next.commitSeq, attempt: start.id, settled: start.settled });
+        if (!prepared.ok)
+            throw capacityError(prepared);
+        await this.#ledger.checkUnused(records, base, start.id);
+        const change = prepared.change;
+        const commit = records.commit;
+        return {
+            proof: { kind: 'rows', rows: prepared.proof },
+            // the adapter's commit begins in the first step of the bound call: nothing before it
+            commit: this.#ledger.bind(() => commit.call(records, base.version, change), start, (v) => { this.#base = { version: v, head: prepared.head }; }, () => { this.#base = null; }),
+        };
+    }
+    async settle(u) {
+        return this.#ledger.settle(this.#records, u);
+    }
+}
+/** The logical rows test format over `records` (testing.ts only). */
+export const logicalRows = (records, options = {}) => (ctx) => new Logical(records, ctx, options);

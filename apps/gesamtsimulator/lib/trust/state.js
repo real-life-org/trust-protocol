@@ -90,16 +90,23 @@ export function withLeads(state) {
         o = leading.has(label) ? withLead(o, label) : withoutLead(o, label);
     return o === state.openings ? state : { ...state, openings: o };
 }
-/** Every tuple's place: the relationship holding the tuple with own pair
- *  label `label` (deactivated ones included). */
-export function tupleByLabel(state, label) {
+/** Every tuple's place by its own pair label: the first relationship in id order holding a tuple with the
+ *  label, its first such tuple (deactivated ones included). One pass over the relationships. */
+export function tupleIndex(state) {
+    const ix = new Map();
     for (const id of Object.keys(state.relationships).sort()) {
         const rel = state.relationships[id];
-        const tuple = rel.tuples.find((t) => t.ownPairLabel === label);
-        if (tuple)
-            return { rel, tuple };
+        for (const tuple of rel.tuples)
+            if (!ix.has(tuple.ownPairLabel))
+                ix.set(tuple.ownPairLabel, { rel, tuple });
     }
-    return null;
+    return ix;
+}
+/** Every tuple's place: the relationship holding the tuple with own pair
+ *  label `label` (deactivated ones included), as tupleIndex places it.
+ *  `ix`: tupleIndex of `state`, when the caller looks up many. */
+export function tupleByLabel(state, label, ix = tupleIndex(state)) {
+    return ix.get(label) ?? null;
 }
 /** A live relationship: not chained into another, its active head not deactivated. */
 export const liveRel = (r) => {
@@ -110,22 +117,38 @@ export const liveRel = (r) => {
  *  included: a relationship that had taken others in and is then taken in
  *  itself keeps them chained into it, so its husks are read through.
  *  Each once, `relId` itself never (a state that chains in a circle ends
- *  the reading, it does not loop). */
-export function husksOf(state, relId) {
+ *  the reading, it does not loop). `ix`: chainIndex of `state`, when the
+ *  caller reads the husks of many. */
+export function husksOf(state, relId, ix = chainIndex(state)) {
     const out = [];
     const seen = new Set([relId]);
     const todo = [relId];
     while (todo.length) {
         const into = todo.pop();
-        for (const r of Object.values(state.relationships)) {
-            if (r.chainedInto !== into || seen.has(r.id))
+        for (const id of ix.get(into) ?? []) {
+            if (seen.has(id))
                 continue;
-            seen.add(r.id);
-            out.push(r.id);
-            todo.push(r.id);
+            seen.add(id);
+            out.push(id);
+            todo.push(id);
         }
     }
     return out;
+}
+/** The relationships chained into each, in the enumeration order of
+ *  `state.relationships`: one pass over them. */
+export function chainIndex(state) {
+    const ix = new Map();
+    for (const r of Object.values(state.relationships)) {
+        if (r.chainedInto === null)
+            continue;
+        const into = ix.get(r.chainedInto);
+        if (into)
+            into.push(r.id);
+        else
+            ix.set(r.chainedInto, [r.id]);
+    }
+    return ix;
 }
 /**
  * The entry a relationship's verifications go to (2145): the one its

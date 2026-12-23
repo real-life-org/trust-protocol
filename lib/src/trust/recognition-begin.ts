@@ -1,8 +1,7 @@
 // The start of the recognition register on the state a holder has
 // (trust-protocol#271, step 4b-3c c-2b): a preparation with the keys and a
-// commit without them. One transition for whoever begins: the testing
-// command `recognition.begin` today, the migration of a holder of the
-// earlier rule later.
+// commit without them, made by the step `recognition.start` before a
+// resume (`recognitionOpening`) on a state whose start is pending.
 //
 // Three states it may meet:
 //   - one that keeps the register: left as it is
@@ -148,10 +147,9 @@ export const START_RETRY_MS: Millis = 10 * 60_000
 export const START_WAIT_MS = 10_000
 export const START_UNREAD_MS: Millis = 86_400_000
 
-/** What is left of the earlier rule's mapping on a state where that rule has ended: its duties leave and its
- *  documents under way end (`close`). Nothing where the rule still runs, and nothing where nothing is left. */
+/** What is left of the earlier rule's mapping: its duties leave and its documents under way end (`close`).
+ *  Nothing where nothing is left. */
 function settled (state: Readonly<HolderState>): Applied {
-  if (phaseOf(state) === 'off') return { state: state as HolderState }
   const duties = withoutMappingDuties(state), close = mappingsUnderWay(state)
   const left = Object.keys(duties).length !== Object.keys(state.duties).length
   return { state: left ? { ...state, duties } : state as HolderState, ...(close.length ? { close } : {}) }
@@ -221,17 +219,6 @@ export const recognitionOpening = {
   },
 } as const
 type StartTry = { kind: 'none' } | { kind: 'ready', prep: StartPrep | null } | { kind: 'later', again: Millis | null }
-
-/** The earlier rule ends and the start is pending: the phase is `pending`, the duties of a mapping 0.1 leave, and
- *  the documents of one that are under way are ended (`close`). No key is needed and nothing is read: this is
- *  the part of the start that cannot fail. What the start reads stays as it is (the tuples, their candidates,
- *  the kept probes, the keys; `phaseOf` says what the holder does meanwhile). A state whose phase is not `off`
- *  is left as it is. */
-export function applyPending (state: Readonly<HolderState>): Applied {
-  if (phaseOf(state) !== 'off') return { state: state as HolderState }
-  const close = mappingsUnderWay(state)
-  return { state: { ...state, duties: withoutMappingDuties(state), recognition: { phase: 'pending' } }, ...(close.length ? { close } : {}) }
-}
 
 /** The commit (see the header). Throws where what was prepared is not what this state takes: the engine binds a
  *  preparation to the state it read, so that is a fault. */

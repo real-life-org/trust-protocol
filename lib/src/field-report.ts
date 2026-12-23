@@ -23,7 +23,7 @@ export interface FieldReport {
   library: string
   /** the state format the library writes, and the one the state names */
   codec: { library: number, state: number }
-  recognition: 'off' | 'pending' | 'active'
+  recognition: 'pending' | 'active'
   counts: {
     contacts: number
     relationships: number

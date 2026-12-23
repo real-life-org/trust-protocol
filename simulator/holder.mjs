@@ -27,7 +27,7 @@ export const TYPES = Object.freeze({
   groupStar: TT + 'group-star/0.1',
   profile: TT + 'profile/0.1',
   probe: TT + 'continuity-probe/0.1',
-  continuityMapping: TT + 'continuity-mapping/0.1',
+  continuityMapping: TT + 'continuity-mapping/0.2',
   preludeRequest: TT + 'membership-prelude-request/0.1',
   preludeReply: TT + 'membership-prelude-reply/0.1',
   invite: TT + 'membership-invite/0.2',

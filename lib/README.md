@@ -1104,7 +1104,8 @@ Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
 | `trust/mapping` | Trust Section 2, 2a, §6.1–§6.5 | the trust act and the class settings (2720–2850), `anchor-mapping@4` issuance (6300/6310, 6420) and verification (6.3, conditions 4a, 4b, 8), the entry commit and the admission bound |
 | `trust/star`, `trust/group-star` | Trust §5.1–§5.4, §5.2b | `star@2` and `group-star@1` reconciled per recipient (5.4: salt scope, baseline automaton, completion by the ack), reception with assemblies and lower bounds |
 | `trust/entries` | Trust Section 2, §6a.1 | merge (net and manual, 6640), split (2080–2115), departure (2260), the head rule and the binding rule (6605); `trust.rename`, the person's own local name for a contact (`petname`, codec 11; `petnameOf`, `PETNAME_MAX`), kept on a merge from the survivor or else the first named entry, never sent |
-| `trust/continuity` | Trust §6a | `continuity-probe@1` and `continuity-mapping@1`, chaining a re-encounter into the existing relationship (6a.4) |
+| `trust/continuity` | Trust §6a.2, §6a.3 | `continuity-probe@1`: the fresh tuple with its probe, the assembly and the probe a holder keeps; `continuity-mapping/0.1` is a type no holder takes, and the chaining of §6a.4 is not run |
+| `trust/recognition`, `trust/recognition-wire`, `trust/recognition-holder`, `trust/recognition-begin`, `trust/unite` | no normative text yet; `spec/status.json` (trust-protocol#271) | the recognition register and its rule over facts; `continuity-mapping/0.2` handed over by a side whose counterpart's probe names a tuple it holds, over the two tuples; two tuples joined into one relationship (`unite`) once the counterpart's mapping over them is verified; the start of the register on a stock of 0.51.0 in `resume` |
 | `trust/profile`, `profile` | Trust §6b | `profile@1`: the one revision counter (6450), delivery on the class gates (6455), reception and the image bounds (6475) |
 | `trust/duties` | Trust 2850, 6370, 6455, 6595, 6596 | the duties a commit leaves: class on, re-issue after a rotation, the lag rule |
 | `access` | Access 0.58 §3, §5.3, §5.4; Replication Contract (Editor's Draft) §4.4, §7 | the group's authority log, stage 1: the envelope `rltp-access/0.25` and its id (3100), the genesis under `linear/0.1` (3.4.1), `member.add` under rules 0–5, `member.leave`, the materialization as a pure function of the accepted set, the admission of entries (form first, held entries for a missing parent, the bounds); the exchange `x-access-entry/0.1`, `x-access-sync/0.1`, `x-access-page/0.1` (unattested exchange profile, no registered adapter); readings against the text in `DEVIATIONS.md` (D1–D4) |
@@ -1141,14 +1142,15 @@ the state as opaque JSON and gives it back; the library decodes it
   duty whose probe goes out once more names the first sequence that
   fulfils it (`trust/recognition-begin.ts`); and the field `recognition`
   required, carrying its phase (`phaseOf`, `trust/recognition-holder.ts`):
-  `off`, the holder runs the earlier rule; `pending`, the start is pending
-  (the earlier rule has ended; only the testing command `recognition.pend` writes it); `active`, with
-  the register and the own anchors. A stored acknowledgement keeps the
+  `pending`, the start of the register is pending (a state written by a
+  version that kept none, until the resume that starts it); `active`, with
+  the register and the own anchors. A holder begins `active`, with the
+  empty register. A stored acknowledgement keeps the
   duplicates' answers that are due as a list (`StoredAck.due`, each under
   its number and, where the duplicate's arrival named one, for its own
   line, at most four) and may name the line its document arrived on
   (`StoredAck.via`, written where reception named one). Codec 15 is read through a migration that sets
-  the version, writes `off` for a state without the register and `active`
+  the version, writes `pending` for a state without the register and `active`
   for one with it, and turns an acknowledgement's `answerDue` into
   `due: [{ n: answers }]`.
 - **Codec 15**: codec 14, and the
@@ -1184,11 +1186,8 @@ the state as opaque JSON and gives it back; the library decodes it
   state may carry `recognition`, the pair register (`trust/pair-register.ts`)
   with the own pair anchor of each tuple it holds. It is the state of
   recognition as a rule over facts (trust-protocol#271); `recognitionOf` and
-  `withRecognition` (`./internal`) read and set it. No act of a holder
-  writes the field; a holder whose state carries it (the testing command
-  `recognition.begin`: the empty register on a fresh state, the start of the
-  state the earlier rule left on any other, `trust/recognition-begin.ts`)
-  enters the tuples it opens into the register, takes
+  `withRecognition` (`./internal`) read and set it. A holder whose state
+  carries it enters the tuples it opens into the register, takes
   no `continuity-mapping/0.1`, takes and hands over `continuity-mapping/0.2` and unites
   the relationships its register groups, and lets a relationship depart with its tuples
   (`trust/recognition-holder.ts`, `trust/recognition-wire.ts`). Codec 11 is read through a migration
@@ -1405,7 +1404,7 @@ This package uses its own semver; the specification uses castings.
 | identity | Identity 0.55 | recovery derivation (§5.3), service identities (§7) |
 | encounter | Encounter 0.32, cards 0.25, credentials 0.26 | — |
 | shared-connect | ceremony definition `interop/ceremonies/shared-connect.ceremony.json` (tf#1034 draft, 8 Nov 2026) | a messaging channel toward a counterpart without a card (tf discussion #1013); the Encounter casting that adopts the ceremony (D5) |
-| trust | Trust Layer 0.31 | two re-encounters at the same time can leave relationships unchained on both sides (§6a; `test/trust-continuity.test.mjs`, one-sided chaining) |
+| trust | Trust Layer 0.31 | the chaining of §6a.4 (`continuity-mapping/0.1`, one side choosing): two encounters of the same two people become one relationship by `continuity-mapping/0.2` (`src/trust/recognition.ts`) |
 | membership | Membership Tasks 0.21, Access 0.58 | `access-operation/0.1` (Membership 3.3: this library sends its own `x-membership-welcome/0.1` and the new member fetches the log); an admission prompt after the bound of RLTP-MT-3282; of Access: key distribution and transitions (§7, §9.4 beyond the genesis commitment), the rows of the conflict matrix (3.6) for removal, policy change and transitions, `policy.change`, device cards (5.1), views (7.3), `member.remove`, the pending exit (5.4); the service identity is provisional (D3); one device per person; the log reaches the members along the invitation tree only |
 | introduction | Trust 0.31 §8 | how a requester learns the mediator's designator (8.3): this library's mediator sends `x-introduction-offer/0.1` |
 | delivery | Delivery 0.85 | transport adapters beyond `./adapters/vti-mediator`; the treatment of incoming documents of the Trust Layer's types under a block (Message Tasks 6240: it waits for the next casting of the Trust Layer; an outgoing introduction toward or through a blocked relationship is refused, 6410) |
