@@ -408,7 +408,10 @@ journal, and acting anew is the human's decision. Custody:
   `carrier-holder`), and two
   namespaces of pure forms: `visibility` (anchor, star, group star,
   continuity, acks) and `ceremony` (the encounter's, the group's and the
-  introduction's forms).
+  introduction's forms). In `visibility`, `macU(keyBytes, msg)` is the
+  HMAC-SHA-256 of a text in the MAC encoding; `macKey(keyBytes)` imports
+  its key once and `macUBy(key, msg)` computes the same MAC under it, for
+  many texts under one key.
 
 Other entry points:
 

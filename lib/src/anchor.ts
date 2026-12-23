@@ -55,7 +55,13 @@ const schemaOk = (file: string, data: unknown): boolean => VAL.validate(data, SC
 
 /** HMAC-SHA-256 over the UTF-8 bytes of msg, in the mac encoding (`u` + base64url). */
 export async function macU (keyBytes: Uint8Array, msg: string, subtle: SubtleCrypto = S()): Promise<string> {
-  const k = await subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  return macUBy(await macKey(keyBytes, subtle), msg, subtle)
+}
+/** The key of `macU`, imported once for many messages under it. */
+export const macKey = (keyBytes: Uint8Array, subtle: SubtleCrypto = S()): Promise<CryptoKey> =>
+  subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+/** `macU` under a key `macKey` imported. */
+export async function macUBy (k: CryptoKey, msg: string, subtle: SubtleCrypto = S()): Promise<string> {
   return 'u' + b64uOf(new Uint8Array(await subtle.sign('HMAC', k, te.encode(msg))))
 }
 /** Raw Ed25519 over JCS(body), `z` + base58btc — the abbreviated proof form of Trust §2.1 (no DI suite). */
