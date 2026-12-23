@@ -469,212 +469,57 @@ The probes import `../lib/dist`; build the library first.
 
 ## Looking for mail without collecting it (dev only)
 
-`live-pickup-cost-probe.mjs` measures what it costs a device to look, for N
-relationship accounts, whether mail waits at the mediator, without
-acknowledging anything and without opening a TSP envelope. It runs against
-the local test mediator only and refuses endpoints off the loopback address.
-Every recipient account has its own identity (fresh root and carrier nonce),
-its own authentication, token and connections; every account has its own
-sender, also a fresh identity. Nothing is shared towards the mediator.
+`live-pickup-cost-probe.mjs` measures what it costs a device, per
+relationship account, to look over HTTP whether mail waits at the mediator,
+without collecting it and without opening a TSP envelope, and checks that the
+mail is still there afterwards. It runs against the local test mediator only.
+Every account has its own identity, sign-in, token and connections, and its
+own sender. The settings and exit codes are in the head of the file.
 
-Three ways to look, each with a full authentication per look (`full`) and
-with the token of the account's first sign-in (`token`), 1, 8 and 32 looks
-at a time, the accounts in a new order every pass:
+- `fetch`: `POST /fetch` with `DoNotDelete`, limit 100. The answer carries
+  the messages; they are compared by id with what was stored.
+- `status`: a Message Pickup 3.0 `status-request` over `/inbound`. The answer
+  is a `status` threaded to it that names a count, no ids; the count is
+  compared with the number stored.
 
-- `fetch`: `POST /fetch`, `DoNotDelete`, limit 100. A message counts as the
-  account's only where its `to_address` is the SHA-256 of the account's DID,
-  its id is the SHA-256 of its text, and that id is one the mediator named
-  as stored when the account's sender deposited it.
-- `socket`: a WebSocket with `live-delivery-change`; TSP frames are counted
-  by id (SHA-256 of the frame text), never opened or acknowledged. The
-  mediator answers the change with a Message Pickup 3.0 `status` threaded
-  to it (`thid`); the look ends when that status has come and at least as
-  many different frames as it names. "Empty" is that status naming 0, never
-  a quiet socket.
-- `status`: a Message Pickup 3.0 `status-request` posted to `/inbound`. The
-  mediator answers in the HTTP answer (`data.Ephemeral`, a DIDComm `status`
-  threaded to the request, for this recipient, with `message_count`, which
-  counts waiting TSP frames). It names a count, no ids.
+Each is made with a full sign-in per look and with a valid token, 1, 8 and 32
+looks at a time. A look, a sign-in or a deposit counts only where all of it,
+unpacking included, ended within its deadline (10 s). A look without a
+complete answer is `no-answer`. A deposit counts as stored only where the
+mediator's answer (HTTP 200) names the recipient and the id the probe
+computed, and as refused only where it says so (a problem report with an
+`e.p.` code, on 503 for the queue limits); any other is undetermined.
 
-Every step on the wire writes to a log what was sent, received or seen, by
-account and with its time: sign-ins, deposits and their answers, looks,
-frames, acknowledgements, the kill, inboxes read again. Every conclusion is
-drawn from that log in one place (`conclude` in `pickup-cost-log.mjs`) and
-names the entries it stands on. It is `fail` where an entry shows the
-opposite, `not run` where an entry it needs is missing, `open` where one
-leaves it undetermined, and `pass` otherwise; the settings of a run are no
-evidence. `test/pickup-cost-log.test.mjs` takes a log on which everything
-passes, removes one kind of entry at a time, and no check that stood on it
-may still pass.
-
-Every HTTP answer (sign-in, `/inbound`, `/fetch`) goes through one reader,
-which counts neither the status nor the body alone: a success is HTTP 200
-with a body that names 200 and `errorCode` 0, an error is a 4xx or 5xx the
-body names too, anything else is unclear. A deposit is `stored` only on a
-success that names exactly the recipient and the id the probe computed, and
-no error. It is `refused` only on a `DIDCommProblemReport` with an `e.p.`
-code on a 4xx, or with one of the three `e.p.limits.queue.*` codes on 503:
-the mediator answers its queue gates with 503, and checks them before it
-stores (`queue_limits.rs`, `store_envelope`, tag v0.66.0). Every other
-deposit is `undetermined`, a 503 of the store included, since the message
-may be there: how many wait is then open. The setup is established only
-where every deposit was shown stored; the run has no verdict (exit 2)
-otherwise.
-
-A look is `mail` or `empty` only where the mediator's complete answer
-matches what was stored for that account: for a fetch or a socket the
-different ids are the stored ones, for a status, which names no ids, the
-count is a non-negative integer as sent and equals the number stored. A
-complete answer that differs is `mismatch`; a missing, malformed or
-unthreaded answer, or one cut by the deadline, is `no-answer`, with each
-missing part named (`socket`, `status`, `frames`); something addressed to
-another account is `foreign`. One deadline (`CHECK_MS`, 10 s) covers a look
-from its start, the sign-in and an acknowledgement included; the socket is
-closed however the look ends, and cut where the deadline has passed. What
-comes later enters neither the look nor the log.
-
-A presence check passes only where, after the step it names, every
-account's whole inbox was fetched again and holds every stored id under its
-own account. The checks: before the looks; after a child process that looks
-over the socket was killed; after the passes, each method having had a whole
-answer from every account with mail. The check after the kill needs the
-first frame that is a stored test message, the SIGKILL sent at least 200 ms
-after it, and the child's end by that signal. The closing message names
-these checks and speaks for them alone; the single looks, the boundary and
-the control are reported apart.
-
-`ACK=child`, `ACK=fetch` or `ACK=socket` is the counter-run: that one look
-acknowledges what it found, and the presence check after it must fail. It is
-shown only where acknowledgements of stored messages were sent and these
-messages are gone; without one it is `not run`. An acknowledgement that
-fails or outlasts the deadline has no entry of its own; what the look had
-seen by then stays as it is. It never exits 0: 1 where
-the loss was shown, 3 where not. Settings that would leave a check empty, or
-that show nothing together, are refused at the start, as is a mediator DID
-other than a `did:peer:2`, before it is resolved.
-
-What runs on the wire is in `pickup-cost-io.mjs`, with the wire handed in;
-`test/pickup-cost-io.test.mjs` runs those functions over a simulated
-mediator, with answers lost, late, unreadable or unthreaded, sockets refused,
-closed or never closing, and a child process that ends on its own or never
-gets a frame. Bytes are what the probe's own TCP sockets wrote and read
-(HTTP and WebSocket framing, no TCP/IP headers, no TLS); the mediator's side
-is not measured.
+Before and after the looks all mail is fetched again. The run passes only
+where every message shown stored is in the mail of its own account both
+times, and every account with mail had an answered look by each method in
+between.
 
 ### Results
 
-The figures in this section are those of one quiet run at commit `d57089d6`,
-23 December 2026, local test mediator 0.66.0 (the image of
-`test-mediator/docker-compose.yml`, freshly started), on a laptop (AMD
-Ryzen 7 PRO 6850U, 16 threads, Linux 6.14, Node 24.21.0), mediator and
-probe on the same machine. One run of the whole matrix (10 and 300
-accounts; every third account holds two test messages of 1428-byte frames,
-the rest none), started after a minute in which `ps` showed no other process
-above 30 % of a core, nor did it during the run, sampled every 5 s (`ps`
-averages over a process's lifetime, so a short burst would not show). At that
-commit a look had a deadline for each of its requests instead of one for all
-of it; no completed look came near either (the slowest in the latest run
-below took 0.9 s), so the figures of completed looks stand. With 8 or 32 looks at a time a look also waits for the
-probe's single JavaScript thread, so there the time of the pass is the
-figure to read.
+23 December 2026, test mediator 0.66.0 (`test-mediator/docker-compose.yml`),
+AMD Ryzen 7 PRO 6850U, Linux 6.14, Node 24.21.0, mediator and probe on the
+same machine, plain HTTP. 300 accounts, every third with two messages of
+1428-byte frames. Bytes per look (mean, out / in):
 
-Per account, 300 accounts, one look at a time (median; bytes out / in):
+| Look | nothing waits, B | two messages, B | median, one at a time | all 300 accounts, 1 / 8 / 32 at a time |
+|---|---|---|---|---|
+| `fetch`, full sign-in | 3556 / 1795 | 3556 / 6329 | 7 ms | 2.22 / 1.34 / 1.30 s |
+| `fetch`, valid token | 536 / 347 | 536 / 4881 | 1 ms | 0.43 / 0.13 / 0.12 s |
+| `status`, full sign-in | 6096 / 5413 | 6096 / 5541 | 15 ms | 4.52 / 3.02 / 2.87 s |
+| `status`, valid token | 3076 / 3965 | 3076 / 4093 | 8 ms | 2.55 / 1.91 / 1.85 s |
 
-| Look | full sign-in | valid token |
-|---|---|---|
-| `fetch`, empty | 7 ms; 3556 / 1795 B | 1 ms; 536 / 347 B |
-| `fetch`, two messages | 3556 / 6329 B | 536 / 4881 B |
-| `socket`, empty | 17 ms; 6229 / 5336 B | 11 ms; 3209 / 3888 B |
-| `socket`, two messages | 6229 / 9301 B | 3209 / 7853 B |
-| `status`, empty / two messages | 15 ms; 6096 / 5413 and 5541 B | 8 ms; 3076 / 3965 and 4093 B |
+- Bytes: the run at `06db21f1`; the same in every setting.
+- Times: a run of an earlier version at `d57089d6`, with the same requests, on
+  a quiet machine. The run at `06db21f1` had other load beside it (load average 12 to
+  18), so its times are not given.
+- At `06db21f1` all 3600 looks at the 300 accounts matched what was stored, and
+  all 200 messages were in their own accounts before and after them.
 
-The first sign-in of an account (setup) took 7 ms (median) and
-3020 / 1448 B. A full sign-in costs about the same in every look.
-
-Every look in the run was `mail` or `empty` (the mediator's answer matching
-exactly what was stored for the account) except in two passes below; no
-look was `mismatch` or `foreign`.
-
-All 300 accounts in 30 s: yes for `fetch` and `status` in every setting
-(slowest pass: 4.5 s, `status`, full sign-in, one at a time; fastest:
-0.12 s, `fetch` with token, 32 at a time). For `socket` yes at 1 and 8 at a
-time (slowest 5.2 s). At 32 at a time 299 (full sign-in) and 290 (token) of
-300 accounts had a confirmed answer; the others had an open socket and the
-change sent, and no `status` threaded to it came within the 10 s deadline
-(some had their frames). The mediator logged `Streaming subscriber lagged,
-dropped N live notifications` 5 times in the run. Earlier runs of the same
-step, before the judge was tightened, gave 292 to 299 of 300 at 32 and 262
-and 267 at 64.
-
-Carried again: each of the 200 stored messages of the 300 accounts was
-carried in every one of the 6 `fetch` passes and every one of the 6
-`socket` passes (no message missing in a pass, none repeated within a
-look): 1200 transmissions and 2 284 800 bytes of message text per method,
-1904 bytes each time. Nothing removes them, so the cost per look grows with
-what waits. `status` carries none.
-
-Presence: every stored message was there under its own account before the
-looks, after the killed child, and after all passes. The abort was
-observed both times: the child's first frame that was a stored test message
-came 245 and 255 ms after its start, the SIGKILL went 200 ms later, and the
-child ended by it (it had been handed 19 and 18 frames).
-
-One sender, one account, deposits over HTTP `/inbound`: 99 and 100 were
-all stored; a fetch (paged) and a socket each showed the ids of exactly
-those, and a `status` named their number. The 101st was refused in the HTTP answer to its deposit (503) with
-`e.p.limits.queue.peer` ("Too many messages already waiting for this
-recipient"); the account held 100. Over HTTP the refusal reaches the
-sender with the deposit it concerns; on the socket it does not
-(`live-device-leg-probe.mjs` above).
-
-A `status-request` on a socket: without live delivery no status threaded to
-it came within 2 s (the socket stayed open); on a socket with live
-delivery, sent after the status of the change, a status threaded to it
-came.
-
-A second run of the whole matrix the same day, at commit `144febc5` with the
-stricter reading of the HTTP answers, ran beside other work on the machine
-(load average 5.2 to 7.7 on 16 threads, up to several processes at a full
-core). Its passes took up to 37 % longer and its times are not used here; it
-confirms the verdicts. Setup: 208 of 208 deposits stored. Presence passed in
-all six steps and both aborts were observed. No look was `mismatch` or
-`foreign`, and the bytes per look are the same. All 300 accounts were
-answered in 30 s in every setting but `socket` at 32 at a time (290 and
-291); all 19 looks without an answer there lacked only the threaded
-`status`, none lacked frames. The 101st deposit was refused with
-`e.p.limits.queue.peer` on HTTP 503.
-
-In that run the single socket looks at 99 and 100 waiting messages stayed
-`no-answer`: no `status` threaded to the change came within 10 s, but one
-without a `thid` did. Six further sockets at 99 and 100, each watched for
-20 s: all frames came every time, within 80 ms; three got the threaded
-`status`, three only one without a `thid`, naming the right count. The
-mediator sends such a `status` after it dropped a live notification
-(`resync` in `handlers/websocket/connection.rs`, v0.66.0). The probe does
-not count it as the answer to the change; a client that waits for the
-threaded one alone can wait in vain.
-
-Two more runs, with verdicts drawn from the log and one deadline per look,
-ran beside heavier work: at `5211d35c` (load average 9 to 19), and with the
-probe as it is now (7 to 11). Their passes took up to 78 % and 127 % longer
-than the quiet run's and their times are not used either. The bytes per look
-are the same; only where a `status` without a `thid` came as well is the
-average higher (at 32 sockets at a time). In both, all 208 deposits were
-stored, all six presence checks passed, the kills went out 200 and 201 ms
-after the first stored test message, no look was `mismatch` or `foreign`, and
-the 101st deposit was refused as before. `socket` at 32 at a time: 291 and 297
-of 300, then 300 and 299; the others lacked the threaded `status` alone.
-Every other setting: 300 of 300 in 30 s. The socket looks at 99 and 100
-waiting messages were `no-answer` for want of the threaded `status` in the
-first of the two runs and showed all of them in the second. In both, the
-three counter-runs (`ACK=child`, `fetch`, `socket`) each sent an
-acknowledgement for all 8 stored messages; all 8 were gone and the presence
-check failed (0 of 8), exit 1.
-
-Not measured: radio and TLS costs, a phone, a mediator on another machine,
-mailboxes with more than two messages per account outside the boundary
-case, the mediator's resource use, and when a `status` lost in the socket
-passes would have come.
+What this does not show: radio, TLS, a phone, a mediator on another machine,
+its resource use, or accounts with more than two messages waiting. With 8 or
+32 looks at a time a look also waits for the probe's single JavaScript
+thread; there the time for all accounts is the figure to read.
 
 ## shared-connect (dev only)
 
