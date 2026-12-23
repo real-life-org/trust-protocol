@@ -539,14 +539,16 @@ TCP/IP headers, no TLS); the mediator's side is not measured.
 
 ### Results
 
+The figures in this section are those of one quiet run at commit `d57089d6`,
 23 December 2026, local test mediator 0.66.0 (the image of
 `test-mediator/docker-compose.yml`, freshly started), on a laptop (AMD
 Ryzen 7 PRO 6850U, 16 threads, Linux 6.14, Node 24.21.0), mediator and
 probe on the same machine. One run of the whole matrix (10 and 300
 accounts; every third account holds two test messages of 1428-byte frames,
-the rest none), started after a minute in which no other process used more
-than 30 % of a core; sampled every 5 s, none did during the run. Two runs
-with `ACK=1`. With 8 or 32 looks at a time a look also waits for the
+the rest none), started after a minute in which `ps` showed no other process
+above 30 % of a core, nor did it during the run, sampled every 5 s (`ps`
+averages over a process's lifetime, so a short burst would not show). Two
+runs with `ACK=1`. With 8 or 32 looks at a time a look also waits for the
 probe's single JavaScript thread, so there the time of the pass is the
 figure to read.
 
@@ -606,6 +608,29 @@ A `status-request` on a socket: without live delivery no status threaded to
 it came within 2 s (the socket stayed open); on a socket with live
 delivery, sent after the status of the change, a status threaded to it
 came.
+
+A second run of the whole matrix the same day, at commit `144febc5` with the
+stricter reading of the HTTP answers, ran beside other work on the machine
+(load average 5.2 to 7.7 on 16 threads, up to several processes at a full
+core). Its passes took up to 37 % longer and its times are not used here; it
+confirms the verdicts. Setup: 208 of 208 deposits stored. Presence passed in
+all six steps and both aborts were observed. No look was `mismatch` or
+`foreign`, and the bytes per look are the same. All 300 accounts were
+answered in 30 s in every setting but `socket` at 32 at a time (290 and
+291); all 19 looks without an answer there lacked only the threaded
+`status`, none lacked frames. The 101st deposit was refused with
+`e.p.limits.queue.peer` on HTTP 503. Both `ACK=1` runs failed at the
+presence step they must fail at (0 of 8), exit 1.
+
+In that run the single socket looks at 99 and 100 waiting messages stayed
+`no-answer`: no `status` threaded to the change came within 10 s, but one
+without a `thid` did. Six further sockets at 99 and 100, each watched for
+20 s: all frames came every time, within 80 ms; three got the threaded
+`status`, three only one without a `thid`, naming the right count. The
+mediator sends such a `status` after it dropped a live notification
+(`resync` in `handlers/websocket/connection.rs`, v0.66.0). The probe does
+not count it as the answer to the change; a client that waits for the
+threaded one alone can wait in vain.
 
 Not measured: radio and TLS costs, a phone, a mediator on another machine,
 mailboxes with more than two messages per account outside the boundary
