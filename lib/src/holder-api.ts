@@ -13,8 +13,8 @@
 // mapping's issuance and reception, the entry commit; trust/star.ts and
 // trust/group-star.ts: the star and the group star, reconciled on resume
 // and received with their assemblies; trust/entries.ts: merge, split and
-// departure; trust/continuity.ts: the probe, the continuity mapping and
-// the chaining; trust/profile.ts: profile@1) and the modules given.
+// departure; trust/continuity.ts: the continuity probe; trust/recognition-wire.ts:
+// the recognition register and the continuity mapping 0.2; trust/profile.ts: profile@1) and the modules given.
 //
 // The human acts (note §4.2) are typed methods with an options object
 // `{when, actId}`; actId is required, minted by the app when the human

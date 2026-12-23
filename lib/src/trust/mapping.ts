@@ -32,9 +32,9 @@
 //             the task profile/0.1 and the profile's duties
 //   and, from trust/entries.ts (PR 4c): the commands trust.merge and
 //             trust.depart and the duty merge/1; from trust/continuity.ts
-//             (PR 4c): the tasks continuity-probe/0.1 and
-//             continuity-mapping/0.1, the duty continuity/1, their ack and
-//             failure handlers
+//             (PR 4c): the task continuity-probe/0.1 with its duty
+//             continuity/1, its ack and failure handlers, and the
+//             recognition register's parts (trust/recognition-wire.ts)
 //
 // Choices this file makes where note and spec leave them open:
 //   - a relationship's verifications go to the entry its active tuple's

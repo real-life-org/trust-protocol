@@ -317,13 +317,13 @@ export interface Tuple {
   rkid: string
   /** the entry this tuple's verifications go to (2145) */
   entryId: string
-  /** the active-head tuples of the holder's relationships when this
-   *  tuple was created, frozen (2300) */
+  /** the prior-candidate set of the chaining of Trust §6a.4, which this
+   *  library does not run: empty on a tuple it opens; a state of an
+   *  earlier version may hold one, and nothing reads it but the
+   *  migrations and the invariants */
   priorCandidates: TupleRef[]
-  /** the own pair labels of the prior candidates as they stood when this
-   *  tuple was opened, a sorted set: written once and never changed after.
-   *  `priorCandidates` is rewritten by the candidate substitution (spec
-   *  follow-up 17), and what it named before cannot be read back from it.
+  /** the own pair labels of the tuples that led the holder's
+   *  relationships when this tuple was opened, a sorted set: written once and never changed after.
    *  For a tuple opened before codec 9 the migration reads the set from
    *  what is left (codec.ts, MIGRATIONS[8]). From codec 15 on only a tuple
    *  opened before that codec has it: the candidates of a later one follow

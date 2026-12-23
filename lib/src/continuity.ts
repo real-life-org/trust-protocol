@@ -2,7 +2,9 @@
 // 0.31 §6a, tasks continuity-probe/0.1 and continuity-mapping/0.1): the
 // pure wire constructions over raw X25519 shared secrets (lib Stage 2,
 // PR 4c). The holder's trust module (trust/continuity.ts) builds and
-// verifies through these with secrets from its KeyProvider. Byte-compatible
+// verifies the probe through these with secrets from its KeyProvider; the
+// mapping of 0.1 is built by no holder (the library unites by
+// continuity-mapping/0.2, continuity-mapping.ts). Byte-compatible
 // with the continuity cases of vectors/visibility.json
 // (test/trust-continuity.test.mjs).
 //
@@ -119,5 +121,5 @@ export const continuityMappingOk = (m: unknown): boolean =>
  *  anchor is the smaller by byte order (did:key strings are ASCII). Either
  *  party can grind its anchor to take either side, so being the record
  *  side grants nothing: neither side chains without the counterpart's
- *  mapping verified under the prior key (trust/continuity.ts, follow-up 14). */
+ *  mapping verified under the prior key. */
 export const isRecordSide = (ownNew: string, counterpartNew: string): boolean => ownNew < counterpartNew
