@@ -78,6 +78,9 @@ export function chunksOf (text: string): string[] {
 export function cutByBytes (text: string, limit: number): string[] {
   if (typeof text !== 'string' || !(text as unknown as { isWellFormed(): boolean }).isWellFormed()) throw new TypeError('rows: chunks are cut from well-formed text')
   if (!Number.isSafeInteger(limit) || limit < 4) throw new RangeError('rows: a cut limit holds at least one code point (4 bytes)')
+  // A UTF-16 unit is at most 3 bytes of UTF-8 (a pair of surrogates is 4 for its two units), so a text of
+  // at most limit / 3 units is at most `limit` bytes: the loop below would cut it nowhere.
+  if (text.length * 3 <= limit) return text.length === 0 ? [] : [text]
   const out: string[] = []
   let start = 0, bytes = 0
   for (let i = 0; i < text.length;) {
