@@ -1,10 +1,11 @@
 // pickup-cost.mjs — the one judge of live-pickup-cost-probe.mjs, pure, so it is tested without a mediator
 // (test/pickup-cost.test.mjs).
 //
-// One rule for every verdict here: a verdict rests on an observation that is shown. "mail", "empty" and "pass"
-// need the mediator's own answer, checked field by field against what was stored for exactly this account; a
-// missing, malformed or unmatched piece of evidence gives "no-answer" (a look) or "open" (a step), never a
-// confirmed result.
+// One rule for every result here: it has three ways out. Observed yes, observed no, or undetermined with its
+// reasons. Only an answer that was read says yes or no: the mediator's own answer, checked field by field against
+// what was stored for exactly this account. Silence, a deadline, a broken connection, a killed request or an
+// unreadable answer is never a yes and never a no; it is undetermined ("no-answer" for a look, "open" for a step,
+// "undetermined" elsewhere), and every reason that applies is kept, none replaces another.
 //
 // The probe looks at many recipient accounts side by side. Every observation keeps two things apart: the account
 // that was asked (the place), and whom what was found belongs to, read from the thing itself (the `to_address` a
@@ -56,7 +57,7 @@ function compare (stored, ids) {
 /** One account's answer to `/fetch` (one page): `stored` the ids its sender's deposits were stored under. */
 export function judgeFetch (owner, stored, answer) {
   const r = readFetch(owner, answer);
-  if (r.state !== "read") return { outcome: r.state, why: r.why, own: 0, unknown: 0, missing: stored.size, ids: [] };
+  if (r.state !== "read") return { outcome: r.state, why: r.why, kinds: [r.state === "foreign" ? "foreign" : "fetch"], own: 0, unknown: 0, missing: stored.size, ids: [] };
   return compare(stored, r.ids);
 }
 
@@ -67,17 +68,35 @@ export function socketComplete (status, frames) {
   return c !== null && new Set(frames).size >= c;
 }
 
-/** One account's look over the socket with live delivery. `frames`: the ids (SHA-256 of the frame text) of the
- *  TSP frames that came on this account's socket, in order, repeats included; `status`: the body of the
- *  mediator's `status` threaded to this socket's live-delivery-change, or null. The frames are never opened. */
-export function judgeSocket (did, stored, frames, status, why) {
+/** One account's look over the socket with live delivery, from what the socket showed (`obs`):
+ *    opened       the socket opened
+ *    error        what the socket reported when it failed (an upgrade refused, an error, a close), if it did
+ *    closedEarly  it closed before the answer was complete
+ *    deadline     the look's deadline ran out before the answer was complete
+ *    status       the body of the mediator's `status` threaded to this socket's live-delivery-change, or null
+ *    unthreaded   how many `status` messages came that were not threaded to it
+ *    frames       the ids (SHA-256 of the frame text) of the TSP frames, in order, repeats included
+ *  The frames are never opened. Every reason that applies is kept, each with its kind (socket, status, frames),
+ *  so a missing status and missing frames are both named and counted apart. */
+export function judgeSocket (did, stored, obs) {
+  const frames = obs?.frames ?? [];
   const seen = new Set(frames);
   const repeats = frames.length - seen.size;
-  if (status && status.recipient_did !== did) return { outcome: "foreign", why: "a status of another recipient", own: 0, unknown: 0, missing: stored.size, repeats, ids: [] };
-  if (!status) return { outcome: "no-answer", why: why ?? "no status within the deadline", own: 0, unknown: 0, missing: stored.size, repeats, ids: [] };
+  const status = obs?.status ?? null;
+  if (status && status.recipient_did !== did) return { outcome: "foreign", why: "a status of another recipient", kinds: ["foreign"], own: 0, unknown: 0, missing: stored.size, repeats, ids: [] };
+  const reasons = [];
+  if (!obs?.opened) reasons.push(["socket", `the socket did not open${obs?.error ? ` (${obs.error})` : ""}`]);
+  else if (obs.closedEarly) reasons.push(["socket", `the socket closed before the answer was complete${obs.error ? ` (${obs.error})` : ""}`]);
+  else if (obs.error) reasons.push(["socket", `the socket failed (${obs.error})`]);
   const count = countOf(status);
-  if (count === null) return { outcome: "no-answer", why: "a status without a valid message count", own: 0, unknown: 0, missing: stored.size, repeats, ids: [] };
-  if (!socketComplete(status, frames)) return { outcome: "no-answer", why: why ?? `the status names ${count}, ${seen.size} different frame(s) came within the deadline`, own: 0, unknown: 0, missing: stored.size, repeats, ids: [] };
+  if (!status) reasons.push(["status", `no status threaded to the change${obs?.unthreaded ? ` (${obs.unthreaded} not threaded to it)` : ""}`]);
+  else if (count === null) reasons.push(["status", "a status without a valid message count"]);
+  const expected = count ?? stored.size;
+  if (seen.size < expected) reasons.push(["frames", `${seen.size} of the ${expected} frame(s) ${count !== null ? "the status names" : "stored"} came`]);
+  if (reasons.length) {
+    const why = `${obs?.deadline ? "deadline passed: " : ""}${reasons.map(([, w]) => w).join("; ")}`;
+    return { outcome: "no-answer", why, kinds: reasons.map(([k]) => k), own: 0, unknown: 0, missing: stored.size, repeats, ids: [] };
+  }
   const r = compare(stored, seen);
   if (r.outcome !== "mismatch" && count !== seen.size) return { ...r, outcome: "mismatch", why: `the status names ${count}, ${seen.size} different frame(s) came`, repeats };
   return { ...r, repeats };
@@ -86,10 +105,10 @@ export function judgeSocket (did, stored, frames, status, why) {
 /** One account's answer to a status-request: says how many wait, not which. `expected`: how many were stored
  *  for this account. mail or empty only where the count named is exactly that. */
 export function judgeStatus (did, expected, status, why) {
-  if (!status) return { outcome: "no-answer", why: why ?? "no status", own: 0, unknown: 0, missing: expected, ids: [] };
-  if (status.recipient_did !== did) return { outcome: "foreign", why: "a status of another recipient", own: 0, unknown: 0, missing: expected, ids: [] };
+  if (!status) return { outcome: "no-answer", why: why ?? "no status", kinds: ["status"], own: 0, unknown: 0, missing: expected, ids: [] };
+  if (status.recipient_did !== did) return { outcome: "foreign", why: "a status of another recipient", kinds: ["foreign"], own: 0, unknown: 0, missing: expected, ids: [] };
   const count = countOf(status);
-  if (count === null) return { outcome: "no-answer", why: "a status without a valid message count", own: 0, unknown: 0, missing: expected, ids: [] };
+  if (count === null) return { outcome: "no-answer", why: "a status without a valid message count", kinds: ["status"], own: 0, unknown: 0, missing: expected, ids: [] };
   if (count !== expected) return { outcome: "mismatch", why: `the status names ${count}, ${expected} stored`, own: count, unknown: 0, missing: 0, ids: [], count };
   return { outcome: count ? "mail" : "empty", own: count, unknown: 0, missing: 0, ids: [], count };
 }
@@ -115,59 +134,112 @@ export function judgePresence (stored, after) {
   return { verdict, present, total, missing, undetermined, foreign };
 }
 
-/** Whether the abort step was observed: a first frame that is a stored test message of the account it came for,
- *  then the kill sent no earlier than `abortMs` after it, then the child's end by that SIGKILL. Times in ms from
- *  the child's start. Without every piece the abort is not shown. */
+/** What the abort step shows, from what was seen of the child (times in ms from its start):
+ *    firstFrameAt  when the first frame that is a stored test message of the account it came for was seen
+ *    killSentAt    when the probe sent SIGKILL, set only for the abort (ABORT_MS after that frame)
+ *    gaveUpAt      when the probe gave up waiting for such a frame and killed the child to end the step
+ *    exit          { code, signal, at }: how and when the child ended
+ *  Three ways out: "observed" (the frame, then the kill no earlier than `abortMs` after it, then the end by that
+ *  signal), "not-aborted" (the child was seen to end on its own, before any kill), "undetermined" (otherwise). */
 export function judgeAbort (ev, abortMs) {
-  if (!ev || ev.firstFrameAt == null) return { observed: false, why: "no stored test message reached the child" };
-  if (ev.killSentAt == null) return { observed: false, why: "no kill was sent after the first frame" };
-  if (ev.killSentAt - ev.firstFrameAt < abortMs - 1) return { observed: false, why: `the kill came ${ev.killSentAt - ev.firstFrameAt} ms after the first frame, not ${abortMs}` };
-  if (ev.exit?.signal !== "SIGKILL" || !(ev.exit.at >= ev.killSentAt)) return { observed: false, why: `the child ended by ${ev.exit?.signal ?? `code ${ev.exit?.code}`}, not by the kill` };
-  return { observed: true };
+  const exit = ev?.exit;
+  if (!exit) return { state: "undetermined", why: "the child's end was not seen" };
+  const ownEnd = exit.signal !== "SIGKILL" && ev.killSentAt == null && ev.gaveUpAt == null;
+  if (ownEnd) return { state: "not-aborted", why: `the child ended by ${exit.signal ?? `code ${exit.code}`} at ${exit.at} ms, before any kill${ev.firstFrameAt == null ? " and before a stored test message reached it" : ""}` };
+  if (ev.firstFrameAt == null) return { state: "undetermined", why: `no stored test message reached the child${ev.gaveUpAt != null ? ` within ${ev.gaveUpAt} ms` : ""}` };
+  if (ev.killSentAt == null) return { state: "undetermined", why: "no kill was sent after the first frame" };
+  if (ev.killSentAt - ev.firstFrameAt < abortMs - 1) return { state: "undetermined", why: `the kill came ${ev.killSentAt - ev.firstFrameAt} ms after the first frame, not ${abortMs}` };
+  if (exit.signal !== "SIGKILL" || !(exit.at >= ev.killSentAt)) return { state: "not-aborted", why: `the child ended by ${exit.signal ?? `code ${exit.code}`} at ${exit.at} ms, not by the kill at ${ev.killSentAt} ms` };
+  return { state: "observed" };
 }
 
 /** The presence step after the abort: a message shown to be gone fails whatever else; otherwise the step is only
  *  as good as the abort it follows (open where the abort was not observed). */
 export function judgeAbortStep (abort, presence) {
   if (presence.verdict === "fail") return presence;
-  if (!abort.observed) return { ...presence, verdict: "open", why: abort.why };
+  if (abort.state !== "observed") return { ...presence, verdict: "open", why: `abort ${abort.state}: ${abort.why}` };
   return presence;
 }
 
+const COMPLETE = new Set(["mail", "empty", "mismatch"]);   // looks whose answer was read whole
+
 /** How often each stored message was carried again, over the passes of one method. `stored`: Map account → Set of
- *  ids; `passes`: one Map per pass, account → [[id, bytes], …] as that account's look received them (repeats
- *  included). Every stored id counts, also one never seen (0 passes); an id counts only under its own account. */
+ *  ids; `passes`: one Map per pass, account → { outcome, carried: [[id, bytes], …] } as that account's look ended
+ *  and received (repeats included). Per stored id and pass, three ways out: seen; not seen in a look whose answer
+ *  was read whole (mail, empty, mismatch); undetermined (a look without a complete answer). An id counts only
+ *  under its own account. */
 export function tallyCarried (stored, passes) {
-  let messages = 0, inEvery = 0, never = 0, min = Infinity, max = 0, transmissions = 0, repeats = 0, unknown = 0, bytes = 0;
+  let messages = 0, inEvery = 0, min = Infinity, max = 0, notSeen = 0, undetermined = 0, transmissions = 0, repeats = 0, unknown = 0, bytes = 0;
   for (const [acct, ids] of stored) {
     for (const id of ids) {
       messages++;
-      const seenIn = passes.filter((p) => (p.get(acct) ?? []).some(([x]) => x === id)).length;
+      let seenIn = 0;
+      for (const p of passes) {
+        const look = p.get(acct);
+        if ((look?.carried ?? []).some(([x]) => x === id)) seenIn++;
+        else if (COMPLETE.has(look?.outcome)) notSeen++;
+        else undetermined++;
+      }
       min = Math.min(min, seenIn); max = Math.max(max, seenIn);
       if (seenIn === passes.length) inEvery++;
-      if (seenIn === 0) never++;
     }
   }
   for (const p of passes) {
-    for (const [acct, carried] of p) {
+    for (const [acct, look] of p) {
       const own = stored.get(acct) ?? new Set();
       const counted = new Set();
-      for (const [id, b] of carried) {
+      for (const [id, b] of look?.carried ?? []) {
         transmissions++; bytes += b;
         if (!own.has(id)) unknown++; else if (counted.has(id)) repeats++; else counted.add(id);
       }
     }
   }
-  return { messages, passes: passes.length, seenInPassesMin: messages ? min : 0, seenInPassesMax: max, seenInEveryPass: inEvery, neverSeen: never, transmissions, repeatsWithinALook: repeats, unknownTransmissions: unknown, bytes };
+  return { messages, passes: passes.length, seenInPassesMin: messages ? min : 0, seenInPassesMax: max, seenInEveryPass: inEvery, notSeenInACompleteLook: notSeen, undeterminedIdPasses: undetermined, transmissions, repeatsWithinALook: repeats, unknownTransmissions: unknown, bytes };
 }
 
-/** What a control on a socket shows for one request: "answered" only by a `status` for this account threaded to
- *  that request; a connection that failed is kept apart from a wait that ran out. */
-export function judgeControl ({ connected, error, replies }, reqId, did, waitedMs) {
-  if (!connected) return { state: "connection failed", why: error ?? "the socket did not open" };
+/** What a control on a socket shows for one status-request (`obs`: connected, error, closedEarly, sent, live,
+ *  changeAnswered, replies). Three ways out: "answered" (a `status` for this account threaded to the request),
+ *  "not answered" (the request went out and the socket stood open for the whole wait without one), "undetermined"
+ *  (the socket did not open or failed, the request did not go out, or with live delivery the change got no status). */
+export function judgeControl (obs, reqId, did, waitedMs) {
+  const replies = obs?.replies ?? [];
   if (replies.some((m) => m?.type === "https://didcomm.org/messagepickup/3.0/status" && m.thid === reqId && m.body?.recipient_did === did && countOf(m.body) !== null)) return { state: "answered" };
-  if (error) return { state: "connection failed", why: error };
-  return { state: `no answer within ${waitedMs} ms`, other: replies.map((m) => m?.type ?? "unreadable") };
+  const other = replies.map((m) => m?.type ?? "unreadable");
+  if (!obs?.connected) return { state: "undetermined", why: `the socket did not open${obs?.error ? ` (${obs.error})` : ""}`, other };
+  if (obs.live && !obs.changeAnswered) return { state: "undetermined", why: "no status to the live-delivery-change, so the request did not go out", other };
+  if (!obs.sent) return { state: "undetermined", why: "the request did not go out", other };
+  if (obs.error || obs.closedEarly) return { state: "undetermined", why: `the socket failed during the wait${obs.error ? ` (${obs.error})` : ""}`, other };
+  return { state: "not answered", why: `no status threaded to the request within ${waitedMs} ms, the socket open throughout`, other };
+}
+
+/** What the mediator's answer to one deposit (`/inbound`) shows (`res`: { status, text } as read, or { error }).
+ *  Three ways out: "stored" (the answer names this recipient and the id the probe computed), "refused" (the answer
+ *  is the mediator's problem report, with its code), "undetermined" (no answer read, an unreadable one, or one that
+ *  says neither). A deposit whose answer was lost may well be stored; it is never counted as refused. */
+export function readDeposit (res, did, expected) {
+  if (!res || res.error !== undefined) return { state: "undetermined", why: `no answer read (${res?.error ?? "none"})` };
+  let j; try { j = JSON.parse(res.text); } catch { return { state: "undetermined", why: `an unreadable answer (status ${res.status})` }; }
+  const named = j?.data?.Stored?.messages;
+  if (Array.isArray(named)) {
+    if (named.some((x) => Array.isArray(x) && x[0] === did && x[1] === expected)) return { state: "stored" };
+    return { state: "undetermined", why: "a Stored answer that does not name this recipient and id" };
+  }
+  let report = null; try { report = typeof j?.message === "string" ? JSON.parse(j.message) : null; } catch { /* not a report */ }
+  if (typeof report?.code === "string" && /^e\.p\./.test(report.code)) return { state: "refused", code: report.code, httpStatus: res.status, comment: typeof report.comment === "string" ? report.comment : undefined };
+  return { state: "undetermined", why: `an answer that names neither a stored id nor a refusal (status ${res.status})` };
+}
+
+/** The deposits of a setup, counted by what the mediator's answers showed: stored, refused, undetermined. */
+export function depositSummary (accounts) {
+  const all = accounts.flatMap((a) => a.deposits);
+  const of = (st) => all.filter((d) => d.state === st);
+  return { deposited: all.length, stored: of("stored").length, refused: of("refused").length, undetermined: of("undetermined").length, refusedCodes: [...new Set(of("refused").map((d) => d.code))], undeterminedWhy: [...new Set(of("undetermined").map((d) => d.why))].slice(0, 3) };
+}
+/** The setup is established only where every deposit was shown to be stored; otherwise the run has no verdict,
+ *  and the reason keeps refused and undetermined apart. */
+export function setupEstablished (dep) {
+  if (dep.deposited > 0 && dep.stored === dep.deposited) return { established: true };
+  return { established: false, why: `of ${dep.deposited} deposits ${dep.stored} shown stored, ${dep.refused} refused (${dep.refusedCodes.join(", ") || "none"}), ${dep.undetermined} undetermined (${dep.undeterminedWhy.join("; ") || "none"})` };
 }
 
 /** p-th percentile (nearest rank) of a list of numbers; null for an empty list. */
@@ -186,6 +258,7 @@ export function summarize (rows, budgetMs) {
   return {
     accounts: rows.length, ...by,
     inBudget: rows.filter((r) => CONFIRMED.has(r.outcome) && r.endedAt <= budgetMs).length,
+    reasons: rows.reduce((acc, r) => { for (const k of r.kinds ?? []) acc[k] = (acc[k] ?? 0) + 1; return acc; }, {}),
     passMs: rows.length ? Math.max(...rows.map((r) => r.endedAt)) : 0,
     medianMs: percentile(ms, 50), p95Ms: percentile(ms, 95),
     bytesOut: sum("out"), bytesIn: sum("in"),
