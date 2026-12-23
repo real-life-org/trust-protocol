@@ -1,22 +1,17 @@
-// How live-pickup-cost-probe.mjs reads single answers and sums up (pickup-cost.mjs), without a mediator. Every result
-// has three ways out: each block passes real values, and a missing or malformed piece of evidence must end
-// undetermined (no-answer), never in a yes or a no. The verdicts of a run are tested in pickup-cost-log.test.mjs.
+// The pure part of live-pickup-cost-probe.mjs (pickup-cost.mjs), without a mediator. Every result has three ways out:
+// each block passes real values, and a missing or malformed piece of evidence must end undetermined.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  readDeposit, countOf, readFetch, judgeFetch, judgeSocket, judgeStatus, socketComplete,
-  tallyCarried, summarize, shuffled, percentile,
-} from "../pickup-cost.mjs";
+import { conclude, countOf, finish, judgeFetch, judgeStatus, openLog, percentile, readAnswer, readDeposit, readFetch, readSettings, shuffled, summarize } from "../pickup-cost.mjs";
 
 const A = "did:key:zA", B = "did:key:zB";
 const hA = "aaaa", hB = "bbbb";                       // the accounts' addresses as the mediator names them
 const item = (id, to, digestOk = true) => ({ id, to, digestOk });
 const page = (...items) => ({ ok: true, limit: 100, items });
 const st = (count, did = A) => ({ recipient_did: did, message_count: count });
-const sock = (frames, status) => ({ opened: true, frames, status, unthreaded: 0 });
 const INVALID_COUNTS = [null, false, true, "", "2", [], [2], -1, 1.5, Number.NaN, Infinity, 2 ** 53, undefined];
 
-// ── 1. a status's count is a non-negative safe integer as sent, or no count ───────────────────────────────────
+// ── a status's count is a non-negative safe integer as sent, or no count ───────────────────────────────────
 test("count: real 0 and 2 are counts; null, false, true, '', '2', [], -1, 1.5, NaN, 2^53, missing are none", () => {
   assert.equal(countOf(st(0)), 0); assert.equal(countOf(st(2)), 2);
   for (const c of INVALID_COUNTS) assert.equal(countOf(st(c)), null, `count ${JSON.stringify(c)}`);
@@ -28,53 +23,14 @@ test("status: real 0 is empty and 2 is mail where 0 and 2 were stored; every inv
   for (const c of INVALID_COUNTS) for (const expected of [0, 1]) assert.equal(judgeStatus(A, expected, st(c)).outcome, "no-answer", `count ${JSON.stringify(c)}`);
   assert.equal(judgeStatus(A, 0, null).outcome, "no-answer");
 });
-test("socket: real 0 without frames is empty, 2 with both frames is mail; every invalid count is no-answer, also for the stop rule", () => {
-  assert.equal(judgeSocket(A, new Set(), sock([], st(0))).outcome, "empty");
-  assert.equal(judgeSocket(A, new Set(["a", "b"]), sock(["a", "b"], st(2))).outcome, "mail");
-  for (const c of INVALID_COUNTS) {
-    assert.equal(judgeSocket(A, new Set(), sock([], st(c))).outcome, "no-answer", `count ${JSON.stringify(c)}`);
-    assert.equal(socketComplete(st(c), []), false, `stop rule, count ${JSON.stringify(c)}`);
-  }
-  assert.equal(judgeSocket(A, new Set(), sock([], null)).outcome, "no-answer");
-});
 
-// ── 2. socket counting, redelivery, status per account ─────────────────────────────────────────────────────────
-test("socket: two frames a, a for stored a and b are no mail; a, b are", () => {
-  const ab = new Set(["a", "b"]);
-  assert.equal(judgeSocket(A, ab, sock(["a", "a"], st(2))).outcome, "no-answer");
-  assert.equal(socketComplete(st(2), ["a", "a"]), false);
-  assert.equal(judgeSocket(A, ab, sock(["a", "b"], st(2))).outcome, "mail");
-  assert.equal(judgeSocket(A, ab, sock(["a", "b", "a"], st(2))).repeats, 1);
-});
-test("socket: a complete answer that differs from what was stored is a mismatch, never mail or empty", () => {
-  assert.equal(judgeSocket(A, new Set(["a", "b"]), sock(["a", "c"], st(2))).outcome, "mismatch");
-  assert.equal(judgeSocket(A, new Set(["a"]), sock(["a", "c"], st(2))).outcome, "mismatch");
-  assert.equal(judgeSocket(A, new Set(["a"]), sock([], st(0))).outcome, "mismatch");
-  assert.equal(judgeSocket(A, new Set(), sock(["x"], st(1))).outcome, "mismatch");
-});
 test("status: a count that differs from what was stored for this account is a mismatch, both ways", () => {
   assert.equal(judgeStatus(A, 2, st(1)).outcome, "mismatch");
   assert.equal(judgeStatus(A, 0, st(2)).outcome, "mismatch");
   assert.equal(judgeStatus(A, 2, st(0)).outcome, "mismatch");
 });
-test("status and socket: a status of another recipient or without one is foreign", () => {
-  assert.equal(judgeSocket(A, new Set(), sock([], st(0, B))).outcome, "foreign");
-  assert.equal(judgeSocket(A, new Set(), sock([], { message_count: 0 })).outcome, "foreign");
-  assert.equal(judgeStatus(A, 0, st(0, B)).outcome, "foreign");
-});
-test("redelivery: per stored id and pass seen, not seen in a complete look, or undetermined; repeats apart", () => {
-  const stored = new Map([[0, new Set(["a", "b"])], [1, new Set(["c"])]]);
-  const passes = [
-    new Map([[0, { outcome: "mismatch", carried: [["a", 10], ["a", 10], ["a", 10], ["a", 10], ["a", 10], ["a", 10]] }], [1, { outcome: "mail", carried: [["c", 10]] }]]),
-    new Map([[0, { outcome: "mismatch", carried: [["a", 10]] }], [1, { outcome: "no-answer", carried: [["a", 10]] }]]),   // c: no answer; a under the wrong account is unknown there
-  ];
-  const t = tallyCarried(stored, passes);
-  assert.equal(t.messages, 3); assert.equal(t.passes, 2);
-  assert.equal(t.seenInPassesMin, 0); assert.equal(t.seenInPassesMax, 2);
-  assert.equal(t.seenInEveryPass, 1);
-  assert.equal(t.notSeenInACompleteLook, 2);      // b in both passes, read whole
-  assert.equal(t.undeterminedIdPasses, 1);       // c in the pass without an answer: not "not seen"
-  assert.equal(t.transmissions, 9); assert.equal(t.repeatsWithinALook, 5); assert.equal(t.unknownTransmissions, 1); assert.equal(t.bytes, 90);
+test("status: a status of another recipient or without one is foreign", () => {
+  assert.equal(judgeStatus(A, 0, st(0, B)).outcome, "foreign"); assert.equal(judgeStatus(A, 0, { message_count: 0 }).outcome, "foreign");
 });
 
 // ── the deposit ───────────────────────────────────────────────────────────────────────────────────
@@ -83,7 +39,7 @@ const D = "did:key:zR", ID = "f".repeat(64);
 const ok = (data, httpCode = 200) => JSON.stringify({ sessionId: "s", httpCode, errorCode: 0, errorCodeStr: "NA", message: "Success", data });
 const err = (httpCode, code, { errorCode = 95, type = "DIDCommProblemReport" } = {}) => JSON.stringify({ sessionId: "s", httpCode, errorCode, errorCodeStr: type, message: JSON.stringify({ code, comment: "Too many messages already waiting for this recipient" }) });
 const storedBody = (list = [[D, ID]], errors = [], httpCode = 200) => ok({ Stored: { messages: list, errors } }, httpCode);
-const read = (status, text) => readDeposit({ status, text }, D, ID);
+const read = (status, text) => readDeposit(readAnswer({ status, text }), D, ID);
 const undetermined = (r, re) => { assert.equal(r.state, "undetermined"); assert.match(r.why, re); };
 test("deposit: stored only on HTTP 200 with a success that names exactly this recipient and id", () => {
   assert.equal(read(200, storedBody()).state, "stored");
@@ -112,9 +68,9 @@ test("deposit: refused only by a DIDComm problem report whose code and status ar
   undetermined(read(400, err(400, "w.m.message.deserialize")), /no refusal/);
 });
 test("deposit: no answer or an unreadable one is undetermined, never refused", () => {
-  undetermined(readDeposit({ error: "no complete answer within 10000 ms" }, D, ID), /no answer read/);
+  undetermined(readDeposit(readAnswer({ error: "no complete answer within 10000 ms" }), D, ID), /no answer read/);
   undetermined(read(502, "<html>"), /unreadable/); undetermined(read(200, "null"), /unreadable/);
-  undetermined(readDeposit(undefined, D, ID), /no answer read/);
+  undetermined(readDeposit(readAnswer(undefined), D, ID), /no answer read/);
 });
 // ── the fetch, read in one place ────────────────────────────────────────────────────────────────────────────────
 test("fetch: exactly the stored ids is mail, an empty list with nothing stored is empty, a failure is no answer", () => {
@@ -137,19 +93,52 @@ test("fetch: another account's message, an id that is not the digest, or an id n
 });
 
 // ── the sums ──────────────────────────────────────────────────────────────────────────────────────────────────────
-test("summarize: the budget counts only confirmed answers that ended inside it", () => {
-  const s = summarize([
-    { outcome: "mail", ms: 10, endedAt: 100, out: 5, in: 50 },
-    { outcome: "empty", ms: 20, endedAt: 31000, out: 5, in: 10 },
-    { outcome: "no-answer", ms: 30, endedAt: 200, out: 5, in: 0 },
-    { outcome: "mismatch", ms: 30, endedAt: 200, out: 5, in: 0 },
-  ], 30000);
-  assert.equal(s.inBudget, 1); assert.equal(s.mail, 1); assert.equal(s["no-answer"], 1); assert.equal(s.mismatch, 1);
-  assert.equal(s.mailIn, 50); assert.equal(s.emptyIn, 10); assert.equal(s.passMs, 31000);
-});
 test("percentile and order", () => {
   assert.equal(percentile([5, 1, 3, 2, 4], 50), 3); assert.equal(percentile([], 50), null);
   let i = 0; const seq = [0.9, 0.1, 0.5, 0.3];
   const o = shuffled(5, () => seq[i++ % seq.length]);
   assert.deepEqual([...o].sort(), [0, 1, 2, 3, 4]);
+});
+test("summarize: outcomes, the time of the pass, and costs apart for accounts with and without mail; sign-ins have them too", () => {
+  const s = summarize([{ outcome: "mail", startedAt: 100, ms: 10, out: 5, in: 50 }, { outcome: "empty", startedAt: 105, ms: 20, out: 5, in: 10 }, { outcome: "no-answer", startedAt: 90, ms: 1, out: 5, in: 0 }]);
+  assert.equal(s.mail, 1); assert.equal(s.empty, 1); assert.equal(s["no-answer"], 1); assert.equal(s.passMs, 35);
+  assert.deepEqual(s.ofMail, { out: 5, in: 50, medianMs: 10 }); assert.deepEqual(s.ofEmpty, { out: 5, in: 10, medianMs: 20 });
+  const signin = summarize([{ startedAt: 1, ms: 7, out: 1, in: 2 }]); assert.equal(signin.passMs, 7); assert.deepEqual(signin.all, { out: 1, in: 2, medianMs: 7 });
+  assert.equal(summarize([]).passMs, null); assert.equal(summarize([]).ofMail.medianMs, null);
+});
+
+// ── the verdict, from the entries alone ─────────────────────────────────────────────────────────────────────────
+const M = ["fetch", "status"];
+const green = () => {
+  const l = openLog(), box = (step) => { l.add("inbox", { acct: "0", step, state: "read", ids: ["m1", "m2"] }); l.add("inbox", { acct: "1", step, state: "read", ids: [] }); };
+  l.add("signin", { acct: "0" }); l.add("signin", { acct: "1" });
+  for (const id of ["m1", "m2"]) l.add("deposit", { acct: "0", state: "stored", id });
+  box("before"); for (const method of M) { l.add("look", { acct: "0", method, outcome: "mail" }); l.add("look", { acct: "1", method, outcome: "empty" }); } box("after");
+  return l.entries;
+};
+const end = (log) => finish(["before", "after"].map((step) => ({ name: step, ...conclude(log, step, M) })));
+test("verdict: with every entry it passes and says only what was found; without one kind of entry it does not", () => {
+  const log = green(), e = end(log);
+  assert.equal(e.exit, 0); assert.equal(e.text, "PICKUP-COST PASS — every test message was found in its own account: before 2 of 2; after 2 of 2, 4 looks made");
+  for (const kind of ["deposit", "look", "inbox"]) assert.equal(end(log.filter((x) => x.kind !== kind)).exit, 3, kind);
+  for (const m of M) assert.equal(conclude(log.filter((x) => x.method !== m), "after", M).verdict, "not run", m);
+  for (const step of ["before", "after"]) for (const acct of ["0", "1"]) assert.equal(conclude(log.filter((x) => !(x.kind === "inbox" && x.step === step && x.acct === acct)), step, M).verdict, "not run");
+  assert.equal(finish([]).exit, 3);
+});
+test("verdict: mail fetched before the last look says nothing about after it; looks without an answer are none", () => {
+  const log = green();
+  assert.equal(conclude([...log, { kind: "look", n: 99, acct: "0", method: "fetch", outcome: "mail" }], "after", M).verdict, "not run");
+  assert.equal(conclude(log.map((x) => (x.method === "status" ? { ...x, outcome: "no-answer" } : x)), "after", M).verdict, "not run");
+});
+test("verdict: a message gone, or with another account, fails; an unread inbox or an undetermined deposit leaves it open", () => {
+  const box = (f) => green().map((x) => (x.kind === "inbox" && x.step === "after" ? { ...x, ...f(x) } : x)), v = (log) => conclude(log, "after", M);
+  const gone = v(box((x) => (x.acct === "0" ? { ids: ["m1"] } : {}))); assert.equal(gone.verdict, "fail"); assert.equal(gone.there, 1);
+  assert.equal(v(box((x) => ({ ids: x.acct === "0" ? [] : ["m1", "m2"] }))).verdict, "fail");
+  assert.equal(v(box((x) => (x.acct === "1" ? { state: "foreign", why: "x" } : {}))).verdict, "fail");
+  assert.equal(v(box((x) => (x.acct === "0" ? { state: "no-answer", ids: [] } : {}))).verdict, "open");
+  for (const state of ["undetermined", "refused"]) assert.equal(v([...green(), { kind: "deposit", n: 0, acct: "0", state }]).verdict, "open");
+});
+test("settings: only a did:peer:2, and lists and numbers that make a run", () => {
+  const D2 = "did:peer:2.V"; assert.deepEqual(readSettings({ MEDIATOR_DID: D2 }).settings, { MEDIATOR_DID: D2, COUNTS: [10, 300], CHECK_MS: 10000 });
+  for (const env of [{}, { MEDIATOR_DID: "did:webvh:x" }, { MEDIATOR_DID: D2, COUNTS: "" }, { MEDIATOR_DID: D2, COUNTS: "0" }, { MEDIATOR_DID: D2, CHECK_MS: "0" }]) assert.ok(readSettings(env).error, JSON.stringify(env));
 });
