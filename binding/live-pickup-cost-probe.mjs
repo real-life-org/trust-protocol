@@ -15,7 +15,8 @@
 //             checks it is the SHA-256 of the inner frame's text it built.
 //   presence  (judged) every stored id is in a fetch (`DoNotDelete`) of its own account.
 //   abort     a child process looks over the socket (method b, 8 at a time) and is killed (SIGKILL) ABORT_MS
-//             after its first frame; then presence (judged) again.
+//             after the first frame that is a stored test message; then presence (judged) again. The step is open
+//             unless that frame, the kill and the child's end by SIGKILL were all seen (judgeAbort).
 //   matrix    for N in COUNTS, each method x {full sign-in, valid token} x PARALLEL, one pass over all accounts
 //             in a new order: time, bytes, outcome per account; how many accounts had a confirmed answer within
 //             BUDGET_MS.
@@ -29,6 +30,11 @@
 //   redelivery  how often each stored message was carried again, by method, and its bytes.
 //   boundary  per C in EDGE: a fresh pair, C deposits of one sender to one account: what the mediator answered
 //             to each, what a fetch (paged), a status and a socket show.
+//   control   a status-request on a socket without and with live delivery: answered only by a status threaded to
+//             it; a socket that failed is kept apart from a wait that ran out.
+//
+// Every verdict rests on shown evidence (pickup-cost.mjs): a look is mail or empty only where the mediator's
+// complete answer matches exactly what was stored for that account; otherwise it is mismatch or no-answer.
 //
 //   RLTP_LIVE_MEDIATOR=1 MEDIATOR_ALLOW_INSECURE=1 MEDIATOR_DID=... node live-pickup-cost-probe.mjs
 //   COUNTS=10,300  PARALLEL=1,8,32  METHODS=fetch,socket,status  AUTH=full,token
@@ -51,7 +57,7 @@ import { authenticateToMediator, pack as didcommPack, unpack as didcommUnpack, j
 import { pack as tspPack, packRouted } from "@openvtc/vti-tsp-js";
 import { deriveWireIdentities, peerKeys } from "./vti-wire.mjs";
 import { setting } from "./observe.mjs";
-import { judgeFetch, judgeSocket, judgeStatus, judgePresence, summarize, shuffled } from "./pickup-cost.mjs";
+import { judgeFetch, judgeSocket, judgeStatus, judgePresence, judgeAbort, judgeAbortStep, judgeControl, socketComplete, tallyCarried, summarize, shuffled } from "./pickup-cost.mjs";
 
 const CHILD = process.env.PICKUP_CHILD === "1";
 if (process.env.RLTP_LIVE_MEDIATOR !== "1") {
@@ -197,18 +203,18 @@ const LOOKS = {
     const a = await fetchPage(s.med, s.token, m);
     const j = judgeFetch(sha(acct.id.did), acct.stored, a);
     await acknowledge(acct, s.med, s.token, m, j.ids);
-    return { ...j, carried: a.ok ? a.items.filter((x) => acct.stored.has(x.id)).map((x) => [x.id, x.bytes]) : [] };
+    return { ...j, carried: a.ok ? a.items.map((x) => [x.id, x.bytes]) : [] };
   },
   async status (acct, auth, m) {
     const s = await session(acct, auth, m);
     const q = await toMediator(acct.id, s.med, STATUS_REQ, {});
     const r = await m.fetch(`${restOf(s.med)}/inbound`, { method: "POST", headers: { authorization: `Bearer ${s.token}`, "content-type": "application/json" }, body: q.packed });
     const text = await asText(r);
-    if (r.status !== 200) return { ...judgeStatus(acct.id.did, null, `status ${r.status}: ${why(text)}`), carried: [] };
+    if (r.status !== 200) return { ...judgeStatus(acct.id.did, acct.stored.size, null, `status ${r.status}: ${why(text)}`), carried: [] };
     let eph; try { eph = JSON.parse(text)?.data?.Ephemeral; } catch { /* not JSON */ }
     const msg = typeof eph === "string" ? await fromMediator(acct.id, s.med, eph) : null;
-    const st = msg?.type === STATUS && (msg.thid === undefined || msg.thid === q.id) ? msg.body : null;
-    return { ...judgeStatus(acct.id.did, st, msg ? `an answer of type ${msg.type}` : "no status in the HTTP answer"), carried: [] };
+    const st = msg?.type === STATUS && msg.thid === q.id ? msg.body : null;   // only the status threaded to this request
+    return { ...judgeStatus(acct.id.did, acct.stored.size, st, msg ? `an answer of type ${msg.type}${msg.thid === q.id ? "" : " not threaded to the request"}` : "no status in the HTTP answer"), carried: [] };
   },
   async socket (acct, auth, m, onFrame) {
     const s = await session(acct, auth, m);
@@ -218,13 +224,13 @@ const LOOKS = {
     let change;
     const done = new Promise((resolve) => {
       const timer = setTimeout(() => { failure = `no status within ${CHECK_MS} ms (socket ${ws.readyState === 1 ? "open" : "not open"}, change ${change ? "sent" : "not sent"}, ${frames.length} frame(s))`; resolve(); }, CHECK_MS);
-      const check = () => { if (status && frames.length >= Number(status.message_count)) { clearTimeout(timer); resolve(); } };
+      const check = () => { if (socketComplete(status, frames)) { clearTimeout(timer); resolve(); } };
       ws.on("open", async () => { m.add(ws._socket); change = await toMediator(acct.id, s.med, LIVE, { live_delivery: true }); ws.send(change.packed); });
       ws.on("message", async (data) => {
         const text = String(data);
-        if (isTspFrameText(text)) { const id = sha(text); frames.push(id); carried.push([id, text.length]); onFrame?.(); check(); return; }
+        if (isTspFrameText(text)) { const id = sha(text); frames.push(id); carried.push([id, text.length]); onFrame?.(id); check(); return; }
         const msg = await fromMediator(acct.id, s.med, text);
-        if (msg?.type === STATUS && change && (msg.thid === undefined || msg.thid === change.id)) { status = msg.body; check(); }
+        if (msg?.type === STATUS && change && msg.thid === change.id) { status = msg.body; check(); }   // only the status threaded to this socket's change
       });
       ws.on("unexpected-response", (_q, res) => { failure = `upgrade refused (${res.statusCode})`; clearTimeout(timer); resolve(); });
       ws.on("error", (e) => { failure ??= String(e?.message ?? e); clearTimeout(timer); resolve(); });
@@ -242,7 +248,7 @@ const LOOKS = {
 async function look (method, acct, auth, t0, onFrame) {
   const m = meter(); const start = now();
   let r;
-  try { r = await LOOKS[method](acct, auth, m, onFrame); } catch (e) { r = { outcome: "no-answer", why: String(e?.message ?? e).slice(0, 160), own: 0, unknown: 0, ids: [], carried: [] }; }
+  try { r = await LOOKS[method](acct, auth, m, onFrame); } catch (e) { r = { outcome: "no-answer", why: String(e?.message ?? e).slice(0, 160), own: 0, unknown: 0, missing: acct.stored.size, ids: [], carried: [] }; }
   m.close();
   const b = m.bytes();
   return { ...r, ms: Math.round(now() - start), endedAt: Math.round(now() - t0), out: b.out, in: b.in };
@@ -264,11 +270,9 @@ if (CHILD) {
   const input = JSON.parse(await new Promise((r) => { let s = ""; process.stdin.on("data", (c) => (s += c)); process.stdin.on("end", () => r(s)); }));
   const hexTo = (h) => new Uint8Array(Buffer.from(h, "hex"));
   const accounts = input.map((a) => ({ id: { did: a.did, kid: a.kid, xSecret: hexTo(a.x), xPublic: hexTo(a.xp) }, token: a.token, med: { ...a.med, x25519Pub: hexTo(a.med.x25519Pub) }, stored: new Set(a.stored) }));
-  let frames = 0;
-  const onFrame = () => { frames++; process.stdout.write(`frame ${frames}\n`); };
   for (;;) {
     let next = 0;
-    await Promise.all(Array.from({ length: 8 }, async () => { while (next < accounts.length) await look("socket", accounts[next++], "token", now(), onFrame); }));
+    await Promise.all(Array.from({ length: 8 }, async () => { while (next < accounts.length) { const i = next++; await look("socket", accounts[i], "token", now(), (id) => process.stdout.write(`frame ${i} ${id}\n`)); } }));
     process.stdout.write("round\n");
   }
 }
@@ -278,7 +282,7 @@ const report = { probe: "live-pickup-cost-probe", date: new Date().toISOString()
 let worst = 0; // 0 pass, 3 open, 1 fail
 const judged = (name, res) => {
   report.steps.push({ step: name, ...res, missing: res.missing.length, missingFirst: res.missing.slice(0, 3) });
-  say(`  ${res.verdict === "pass" ? "PASS" : res.verdict === "fail" ? "FAIL" : "OPEN"} ${name}: ${res.present} of ${res.total} stored messages there under their own account${res.missing.length ? `, ${res.missing.length} missing` : ""}${res.undetermined.length ? `, ${res.undetermined.length} account(s) not determined` : ""}${res.foreign.length ? `, ${res.foreign.length} account(s) with a foreign answer` : ""}`);
+  say(`  ${res.verdict === "pass" ? "PASS" : res.verdict === "fail" ? "FAIL" : "OPEN"} ${name}: ${res.present} of ${res.total} stored messages there under their own account${res.missing.length ? `, ${res.missing.length} missing` : ""}${res.undetermined.length ? `, ${res.undetermined.length} account(s) not determined` : ""}${res.foreign.length ? `, ${res.foreign.length} account(s) with a foreign answer` : ""}${res.why ? ` (${res.why})` : ""}`);
   worst = res.verdict === "fail" ? 1 : res.verdict === "open" && worst !== 1 ? 3 : worst;
 };
 
@@ -291,7 +295,7 @@ async function setup (n) {
     const m = meter(); const t = now();
     let a; try { a = await signIn(id, m); } catch (e) { m.close(); throw new Error(`setup: account ${i} could not sign in: ${e?.message ?? e}`); }
     m.close(); const b = m.bytes();
-    signInRows.push({ outcome: "empty", ms: Math.round(now() - t), endedAt: 0, out: b.out, in: b.in });
+    signInRows.push({ outcome: "sign-in", ms: Math.round(now() - t), endedAt: 0, out: b.out, in: b.in });
     accounts.push({ id, sender, med: a.mediator, token: a.accessToken, tokenEnds: a.accessExpiresAt, stored: new Set(), deposits: [] });
   }
   for (let i = 0; i < n; i += MAIL_EVERY || n + 1) await deposit(accounts[i], MAIL_PER);
@@ -329,22 +333,33 @@ async function presence (accounts) {
   return judgePresence(stored, after);
 }
 
-/** The abort step: a child process looks over the socket and is killed ABORT_MS after its first frame. */
+/** The abort step: a child process looks over the socket and is killed ABORT_MS after the first frame that is a
+ *  stored test message of the account it came for. What is returned is what was seen: the first such frame, the
+ *  moment the kill was sent, and how the child ended (`exit` event: code, signal, time); `judgeAbort` decides
+ *  whether that shows an abort. A child that ends on its own, or a give-up after 2 x CHECK_MS, shows none. */
 async function abort (accounts) {
   const child = spawn(process.execPath, [new URL(import.meta.url).pathname], { env: { ...process.env, PICKUP_CHILD: "1" }, stdio: ["pipe", "pipe", "inherit"] });
   const hex = (u) => Buffer.from(u).toString("hex");
-  child.stdin.end(JSON.stringify(accounts.map((a) => ({ did: a.id.did, kid: a.id.kid, x: hex(a.id.xSecret), xp: hex(a.id.xPublic), token: a.token, med: { ...a.med, x25519Pub: hex(a.med.x25519Pub) }, stored: [...a.stored] }))));
-  let frames = 0, killedAt = null, firstAt = null;
   const t0 = now();
-  await new Promise((resolve) => {
-    const give = setTimeout(() => { child.kill("SIGKILL"); resolve(); }, CHECK_MS * 2);
-    child.stdout.on("data", (d) => {
-      frames += (String(d).match(/^frame /gm) ?? []).length;
-      if (frames && killedAt === null) { killedAt = 0; firstAt = Math.round(now() - t0); setTimeout(() => { killedAt = Math.round(now() - t0); child.kill("SIGKILL"); clearTimeout(give); resolve(); }, ABORT_MS); }
-    });
-    child.on("exit", () => { clearTimeout(give); resolve(); });
+  const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal, at: Math.round(now() - t0) })));
+  child.stdin.end(JSON.stringify(accounts.map((a) => ({ did: a.id.did, kid: a.id.kid, x: hex(a.id.xSecret), xp: hex(a.id.xPublic), token: a.token, med: { ...a.med, x25519Pub: hex(a.med.x25519Pub) }, stored: [...a.stored] }))));
+  let frames = 0, firstFrameAt = null, killSentAt = null, rest = "";
+  child.stdout.on("data", (d) => {
+    const lines = (rest + d).split("\n"); rest = lines.pop();
+    for (const line of lines) {
+      const m = /^frame (\d+) ([0-9a-f]{64})$/.exec(line);
+      if (!m) continue;
+      frames++;
+      if (firstFrameAt === null && accounts[Number(m[1])]?.stored.has(m[2])) {
+        firstFrameAt = Math.round(now() - t0);
+        setTimeout(() => { killSentAt = Math.round(now() - t0); child.kill("SIGKILL"); }, ABORT_MS);
+      }
+    }
   });
-  return { framesBeforeKill: frames, firstFrameAfterMs: firstAt, killedAfterMs: killedAt };
+  const give = setTimeout(() => child.kill("SIGKILL"), CHECK_MS * 2);   // a give-up, not the abort: killSentAt stays null
+  const exit = await exited;
+  clearTimeout(give);
+  return { framesBeforeKill: frames, firstFrameAt, killSentAt, exit };
 }
 
 const fmt = (x) => (x === null || x === undefined ? "-" : String(x));
@@ -359,22 +374,24 @@ for (const n of COUNTS) {
   judged(`presence before looking (${n})`, await presence(accounts));
   if (ABORT_MS > 0) {
     run.abort = await abort(accounts);
-    say(`  abort: the child was handed ${run.abort.framesBeforeKill} frame(s); first frame ${fmt(run.abort.firstFrameAfterMs)} ms, killed ${fmt(run.abort.killedAfterMs)} ms after it started`);
-    judged(`presence after the aborted look (${n})`, await presence(accounts));
+    run.abort.judged = judgeAbort(run.abort, ABORT_MS);
+    say(`  abort: the child was handed ${run.abort.framesBeforeKill} frame(s); first stored test message ${fmt(run.abort.firstFrameAt)} ms, kill sent ${fmt(run.abort.killSentAt)} ms, ended by ${run.abort.exit.signal ?? `code ${run.abort.exit.code}`} at ${run.abort.exit.at} ms after it started: ${run.abort.judged.observed ? "abort observed" : `abort not shown (${run.abort.judged.why})`}`);
+    judged(`presence after the aborted look (${n})`, judgeAbortStep(run.abort.judged, await presence(accounts)));
   }
-  const carried = { fetch: new Map(), socket: new Map(), status: new Map() };
+  const carried = { fetch: [], socket: [], status: [] };
   for (const method of METHODS) for (const auth of AUTHS) for (const par of PARALLEL) {
     const rows = await pass(method, accounts, auth, par);
-    for (const r of rows) for (const [id, bytes] of r.carried) { const c = carried[method].get(id) ?? { times: 0, bytes: 0 }; c.times++; c.bytes += bytes; carried[method].set(id, c); }
+    carried[method].push(new Map(rows.map((r) => [r.acct, r.carried])));
     const sum = summarize(rows, BUDGET_MS);
-    const whyNot = [...new Set(rows.filter((r) => r.outcome === "no-answer" || r.outcome === "foreign").map((r) => r.why))].slice(0, 3);
+    const whyNot = [...new Set(rows.filter((r) => !["mail", "empty"].includes(r.outcome)).map((r) => r.why))].slice(0, 3);
     run.passes.push({ method, auth, parallel: par, ...sum, mailFound: rows.filter((r) => r.outcome === "mail").length, mailExpected: accounts.filter((a) => a.stored.size).length, whyNot });
   }
   judged(`presence after the matrix (${n})`, await presence(accounts));
-  run.redelivery = Object.fromEntries(Object.entries(carried).map(([k, mp]) => { const v = [...mp.values()]; return [k, { messages: v.length, timesMin: v.length ? Math.min(...v.map((x) => x.times)) : 0, timesMax: v.length ? Math.max(...v.map((x) => x.times)) : 0, bytes: v.reduce((s, x) => s + x.bytes, 0) }]; }));
-  say("  method  auth   par  accounts  mail/expected  empty  no-answer  in " + BUDGET_MS / 1000 + " s  pass ms  median ms  p95 ms  B out/in empty acct  B out/in mail acct");
-  for (const p of run.passes) say(`  ${p.method.padEnd(7)} ${p.auth.padEnd(6)} ${String(p.parallel).padStart(3)}  ${String(p.accounts).padStart(8)}  ${`${p.mailFound}/${p.mailExpected}`.padStart(13)}  ${String(p.empty).padStart(5)}  ${String(p["no-answer"] + p.foreign).padStart(9)}  ${String(p.inBudget).padStart(7)}  ${String(p.passMs).padStart(7)}  ${fmt(p.medianMs).padStart(9)}  ${fmt(p.p95Ms).padStart(6)}  ${`${fmt(p.emptyOut)}/${fmt(p.emptyIn)}`.padStart(19)}  ${`${fmt(p.mailOut)}/${fmt(p.mailIn)}`.padStart(18)}${p.whyNot.length ? `  (${p.whyNot.join("; ")})` : ""}`);
-  say(`  carried again (each stored message, in the matrix): ${Object.entries(run.redelivery).map(([k, r]) => `${k} ${r.messages ? `${r.timesMin}–${r.timesMax} times, ${r.bytes} B in all` : k === "status" ? "never (names a count only)" : "none carried"}`).join("; ")}`);
+  const storedBy = new Map(accounts.map((a, i) => [i, a.stored]));
+  run.redelivery = Object.fromEntries(Object.entries(carried).filter(([, ps]) => ps.length).map(([k, ps]) => [k, tallyCarried(storedBy, ps)]));
+  say("  method  auth   par  accounts  mail/expected  empty  mismatch  no-answer  in " + BUDGET_MS / 1000 + " s  pass ms  median ms  p95 ms  B out/in empty acct  B out/in mail acct");
+  for (const p of run.passes) say(`  ${p.method.padEnd(7)} ${p.auth.padEnd(6)} ${String(p.parallel).padStart(3)}  ${String(p.accounts).padStart(8)}  ${`${p.mailFound}/${p.mailExpected}`.padStart(13)}  ${String(p.empty).padStart(5)}  ${String(p.mismatch).padStart(8)}  ${String(p["no-answer"] + p.foreign).padStart(9)}  ${String(p.inBudget).padStart(7)}  ${String(p.passMs).padStart(7)}  ${fmt(p.medianMs).padStart(9)}  ${fmt(p.p95Ms).padStart(6)}  ${`${fmt(p.emptyOut)}/${fmt(p.emptyIn)}`.padStart(19)}  ${`${fmt(p.mailOut)}/${fmt(p.mailIn)}`.padStart(18)}${p.whyNot.length ? `  (${p.whyNot.join("; ")})` : ""}`);
+  for (const [k, r] of Object.entries(run.redelivery)) say(`  carried by ${k}: ${r.messages} stored message(s) over ${r.passes} passes; each seen in ${r.seenInPassesMin}–${r.seenInPassesMax} passes (in every pass: ${r.seenInEveryPass}, never: ${r.neverSeen}); ${r.transmissions} transmissions, ${r.repeatsWithinALook} repeated within a look, ${r.unknownTransmissions} unknown; ${r.bytes} B of message text`);
 }
 
 // ── the boundary: C messages of one sender to one account ───────────────────────────────────────────────────
@@ -389,24 +406,45 @@ for (const c of EDGE) {
   const f = judgeFetch(sha(acct.id.did), acct.stored, all);
   const st = await look("status", acct, "token", now());
   const so = await look("socket", acct, "token", now());
-  const row = { count: c, stored: acct.stored.size, refused: refused.length, refusedFirstAt: refused[0]?.k ?? null, refusal: refused[0]?.answer ?? null, fetch: f.own, fetchUnknown: f.unknown, status: st.own, socketFrames: so.own, socketOutcome: so.outcome };
+  const row = { count: c, stored: acct.stored.size, refused: refused.length, refusedFirstAt: refused[0]?.k ?? null, refusal: refused[0]?.answer ?? null, fetch: { outcome: f.outcome, own: f.own, why: f.why }, status: { outcome: st.outcome, named: st.own, why: st.why }, socket: { outcome: so.outcome, own: so.own, why: so.why } };
   (report.edge ??= []).push(row);
-  say(`  edge ${c}: ${row.stored} stored, ${row.refused} refused${row.refused ? ` (first: #${row.refusedFirstAt}, ${row.refusal})` : ""}; fetch (paged) ${row.fetch}, status ${row.status}, socket ${row.socketFrames} frame(s) (${row.socketOutcome})`);
+  const said = (x, what) => (["mail", "empty"].includes(x.outcome) ? `${x.own ?? x.named} ${what} (${x.outcome}: exactly the stored ones)` : `${x.outcome}${x.why ? ` (${x.why})` : ""}`);
+  say(`  edge ${c}: ${row.stored} stored, ${row.refused} refused${row.refused ? ` (first: #${row.refusedFirstAt}, ${row.refusal})` : ""}; fetch (paged) ${said(row.fetch, "messages")}; status ${said(row.status, "named")}; socket ${said(row.socket, "frames")}`);
 }
 
-// ── a status-request on a socket without live delivery: is it answered there? ─────────────────────────────
+// ── a status-request on a socket, without and with live delivery: is it answered there? ─────────────────────
+// Answered means a `status` for this account threaded to that request (judgeControl); a socket that failed is
+// kept apart from a wait that ran out. With live delivery the request goes after the status of the change.
 if (process.env.SOCKET_STATUS !== "0") {
-  const acct = { id: await identity(), sender: await identity(), stored: new Set(), deposits: [] };
-  const m = meter(); const a = await signIn(acct.id, m); acct.med = a.mediator; acct.token = a.accessToken;
-  await deposit(acct, 1);
-  const q = await toMediator(acct.id, acct.med, STATUS_REQ, {});
-  const seen = [];
-  const ws = new WebSocket(acct.med.wsEndpoint, [`bearer.${acct.token}`, "didcomm"]);
-  ws.on("message", async (d) => { const t = String(d); seen.push(isTspFrameText(t) ? "tsp frame" : (await fromMediator(acct.id, acct.med, t))?.type ?? "unreadable"); });
-  await new Promise((r) => { ws.on("open", () => { ws.send(q.packed); setTimeout(r, 2000); }); ws.on("error", r); });
-  ws.close(); m.close();
-  report.socketStatusWithoutLive = { waitedMs: 2000, received: seen };
-  say(`  a status-request on a socket without live delivery: ${seen.length ? `answered with ${seen.join(", ")}` : "nothing came within 2000 ms"}`);
+  report.socketStatus = {};
+  for (const live of [false, true]) {
+    const acct = { id: await identity(), sender: await identity(), stored: new Set(), deposits: [] };
+    const m = meter(); const a = await signIn(acct.id, m); acct.med = a.mediator; acct.token = a.accessToken; m.close();
+    await deposit(acct, 1);
+    const change = await toMediator(acct.id, acct.med, LIVE, { live_delivery: true });
+    const q = await toMediator(acct.id, acct.med, STATUS_REQ, {});
+    const replies = []; let connected = false, error = null, sentAt = null;
+    const ws = new WebSocket(acct.med.wsEndpoint, [`bearer.${acct.token}`, "didcomm"]);
+    const WAIT = 2000;
+    await new Promise((resolve) => {
+      const send = () => { ws.send(q.packed); sentAt = now(); setTimeout(resolve, WAIT); };
+      ws.on("open", () => { connected = true; if (live) ws.send(change.packed); else send(); });
+      ws.on("message", async (d) => {
+        const t = String(d); if (isTspFrameText(t)) return;
+        const msg = await fromMediator(acct.id, acct.med, t);
+        if (live && sentAt === null && msg?.type === STATUS && msg.thid === change.id) return send();
+        replies.push(msg);
+      });
+      ws.on("unexpected-response", (_q, res) => { error = `upgrade refused (${res.statusCode})`; resolve(); });
+      ws.on("error", (e) => { error ??= String(e?.message ?? e); resolve(); });
+      ws.on("close", () => { if (sentAt === null || now() - sentAt < WAIT) error ??= "socket closed"; resolve(); });
+      setTimeout(() => { if (sentAt === null) { error ??= live ? "no status to the live-delivery-change within 10000 ms" : "not sent"; resolve(); } }, 10000);
+    });
+    ws.close();
+    const r = judgeControl({ connected, error, replies }, q.id, acct.id.did, WAIT);
+    report.socketStatus[live ? "withLiveDelivery" : "withoutLiveDelivery"] = { ...r, waitedMs: WAIT };
+    say(`  a status-request on a socket ${live ? "with" : "without"} live delivery: ${r.state}${r.why ? ` (${r.why})` : ""}${r.other?.length ? ` (other messages: ${r.other.join(", ")})` : ""}`);
+  }
 }
 
 if (process.env.OUT) writeFileSync(process.env.OUT, JSON.stringify(report, null, 2));

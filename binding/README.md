@@ -487,19 +487,30 @@ at a time, the accounts in a new order every pass:
   as stored when the account's sender deposited it.
 - `socket`: a WebSocket with `live-delivery-change`; TSP frames are counted
   by id (SHA-256 of the frame text), never opened or acknowledged. The
-  mediator answers the change with a Message Pickup 3.0 `status`; "empty"
-  is that status naming 0, never a quiet socket.
+  mediator answers the change with a Message Pickup 3.0 `status` threaded
+  to it (`thid`); the look ends when that status has come and at least as
+  many different frames as it names. "Empty" is that status naming 0, never
+  a quiet socket.
 - `status`: a Message Pickup 3.0 `status-request` posted to `/inbound`. The
   mediator answers in the HTTP answer (`data.Ephemeral`, a DIDComm `status`
-  for this recipient with `message_count`, which counts waiting TSP frames).
-  It names a count, no ids.
+  threaded to the request, for this recipient, with `message_count`, which
+  counts waiting TSP frames). It names a count, no ids.
 
-One judge (`pickup-cost.mjs`, tested in `test/pickup-cost.test.mjs`, where
-two accounts' answers delivered crosswise fail) decides per look `mail`,
-`empty`, `no-answer` or `foreign`, and per presence step `pass`, `fail` or
-`open`: every stored id in a full fetch of its own account, before the
-looks, after a child process that looks over the socket is killed (SIGKILL)
-200 ms after its first frame, and after all passes. `ACK=1` makes every
+One judge (`pickup-cost.mjs`, tested in `test/pickup-cost.test.mjs`)
+decides every verdict, and a verdict rests on shown evidence only. A look is
+`mail` or `empty` only where the mediator's complete answer matches exactly
+what was stored for that account: the different ids a fetch or a socket
+gave are the stored ones, a status's count is a non-negative integer as sent
+and equals the number stored. A complete answer that differs is `mismatch`;
+a missing, malformed or unthreaded answer, or one cut by the deadline, is
+`no-answer`; something addressed to another account is `foreign`. A
+presence step is `pass` only where every account's full fetch was read and
+holds every stored id under its own account; a fetch that could not be read
+makes it `open`, a missing id `fail` (also when two accounts' answers come
+crosswise). The steps: before the looks, after a child process that looks
+over the socket is killed, and after all passes. The step after the kill is
+`open` unless the first frame that is a stored test message, the SIGKILL
+sent 200 ms after it, and the child's end by that signal were all seen. `ACK=1` makes every
 look acknowledge what it found; the presence step after the first look then
 fails. Bytes are what the probe's own TCP sockets wrote and read (HTTP and
 WebSocket framing, no TCP/IP headers, no TLS); the mediator's side is not
@@ -508,67 +519,72 @@ measured.
 ### Results
 
 23 December 2026, local test mediator 0.66.0 (the image of
-`test-mediator/docker-compose.yml`), on a laptop (AMD Ryzen 7 PRO 6850U,
-16 threads, Linux 6.14, Node 24.21.0), mediator and probe on the same
-machine. Two runs of the whole matrix (10 and 300 accounts; every third
-account holds two test messages of 1428-byte frames, the rest none), and
-two runs with `ACK=1`. A third run was discarded: it ran beside a CPU-heavy
-build and its times are not comparable. Times are what one look took, as
-the two runs gave them; with 8 or 32 looks at a time a look also waits for
-the probe's single JavaScript thread, so there the time of the pass is the
+`test-mediator/docker-compose.yml`, freshly started), on a laptop (AMD
+Ryzen 7 PRO 6850U, 16 threads, Linux 6.14, Node 24.21.0), mediator and
+probe on the same machine. One run of the whole matrix (10 and 300
+accounts; every third account holds two test messages of 1428-byte frames,
+the rest none), started after a minute in which no other process used more
+than 30 % of a core; sampled every 5 s, none did during the run. Two runs
+with `ACK=1`. With 8 or 32 looks at a time a look also waits for the
+probe's single JavaScript thread, so there the time of the pass is the
 figure to read.
 
 Per account, 300 accounts, one look at a time (median; bytes out / in):
 
 | Look | full sign-in | valid token |
 |---|---|---|
-| `fetch`, empty | 8–13 ms; 3556 / 1795 B | 1–2 ms; 536 / 347 B |
+| `fetch`, empty | 7 ms; 3556 / 1795 B | 1 ms; 536 / 347 B |
 | `fetch`, two messages | 3556 / 6329 B | 536 / 4881 B |
-| `socket`, empty | 18–27 ms; 6229 / 5336 B | 11 ms; 3209 / 3888 B |
+| `socket`, empty | 17 ms; 6229 / 5336 B | 11 ms; 3209 / 3888 B |
 | `socket`, two messages | 6229 / 9301 B | 3209 / 7853 B |
-| `status`, empty or not | 16–17 ms; 6096 / 5413–5541 B | 9–10 ms; 3076 / 3965–4093 B |
+| `status`, empty / two messages | 15 ms; 6096 / 5413 and 5541 B | 8 ms; 3076 / 3965 and 4093 B |
 
-The first sign-in of an account (setup) took 8–12 ms (median) and
+The first sign-in of an account (setup) took 7 ms (median) and
 3020 / 1448 B. A full sign-in costs about the same in every look.
 
+Every look in the run was `mail` or `empty` (the mediator's answer matching
+exactly what was stored for the account) except in two passes below; no
+look was `mismatch` or `foreign`.
+
 All 300 accounts in 30 s: yes for `fetch` and `status` in every setting
-(slowest pass: 5.0 s, `status`, full sign-in, one at a time; fastest:
-0.11–0.17 s, `fetch` with token, 32 at a time). For `socket` yes at 1 and
-8 at a time (slowest 8.3 s). At 32 at a time one pass in each run fell
-short: 293 (token) and 292 (full sign-in) of 300 accounts had a confirmed
-answer; the others had an open socket, the change sent, and no `status`
-within the 10 s deadline (some had their frames); the other pass at 32 of
-each run reached all 300. The mediator
-logged `Streaming subscriber lagged, dropped N live notifications` in those
-passes. In earlier runs of that step alone: 297 and 299 of 300 at 32, 262
+(slowest pass: 4.5 s, `status`, full sign-in, one at a time; fastest:
+0.12 s, `fetch` with token, 32 at a time). For `socket` yes at 1 and 8 at a
+time (slowest 5.2 s). At 32 at a time 299 (full sign-in) and 290 (token) of
+300 accounts had a confirmed answer; the others had an open socket and the
+change sent, and no `status` threaded to it came within the 10 s deadline
+(some had their frames). The mediator logged `Streaming subscriber lagged,
+dropped N live notifications` 5 times in the run. Earlier runs of the same
+step, before the judge was tightened, gave 292 to 299 of 300 at 32 and 262
 and 267 at 64.
 
-`empty` was always the mediator's own answer (an empty list, a `status`
-naming 0); no look stayed `no-answer` outside the socket passes above.
-
-Carried again: each stored message was carried on every `fetch` and every
-`socket` look of its account (6 passes each, 6 times each, 1904 bytes of
-frame text every time, 2 284 800 bytes per method for the 200 messages of
-the 300 accounts); nothing removes it, so the cost per look grows with
+Carried again: each of the 200 stored messages of the 300 accounts was
+carried in every one of the 6 `fetch` passes and every one of the 6
+`socket` passes (no message missing in a pass, none repeated within a
+look): 1200 transmissions and 2 284 800 bytes of message text per method,
+1904 bytes each time. Nothing removes them, so the cost per look grows with
 what waits. `status` carries none.
 
-Presence: in both runs every stored message was there under its own account
-before the looks, after the killed child (it had been handed 14 and 22
-frames, 12 and 18 at 300 accounts), and after all passes. With `ACK=1` the
-step after the killed child failed (0 of 8 there, the child had
-acknowledged its frames); with `ACK=1` and no child the step after the
-passes failed (0 of 8).
+Presence: every stored message was there under its own account before the
+looks, after the killed child, and after all passes. The abort was
+observed both times: the child's first frame that was a stored test message
+came 245 and 255 ms after its start, the SIGKILL went 200 ms later, and the
+child ended by it (it had been handed 19 and 18 frames). With `ACK=1` the
+step after the killed child failed (0 of 8 there; the abort observed, the
+child had acknowledged its frames), exit 1; with `ACK=1` and no child the
+step after the passes failed (0 of 8), exit 1.
 
 One sender, one account, deposits over HTTP `/inbound`: 99 and 100 were
-all stored, and a fetch (paged), a `status` and a socket each gave 99 and
-100. The 101st was refused in the HTTP answer to its deposit with
+all stored, and a fetch (paged), a `status` and a socket each named exactly
+those. The 101st was refused in the HTTP answer to its deposit with
 `e.p.limits.queue.peer` ("Too many messages already waiting for this
 recipient"); the account held 100. Over HTTP the refusal reaches the
 sender with the deposit it concerns; on the socket it does not
 (`live-device-leg-probe.mjs` above).
 
-A `status-request` on a socket without live delivery was not answered
-within 2 s; with live delivery on it was.
+A `status-request` on a socket: without live delivery no status threaded to
+it came within 2 s (the socket stayed open); on a socket with live
+delivery, sent after the status of the change, a status threaded to it
+came.
 
 Not measured: radio and TLS costs, a phone, a mediator on another machine,
 mailboxes with more than two messages per account outside the boundary
