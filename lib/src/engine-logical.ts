@@ -39,7 +39,7 @@ import { InfraError } from './results.js'
 import type { RecordStore } from './record-store.js'
 import { CutError } from './rows-cut.js'
 import { diff } from './rows-diff.js'
-import { HEADER_BYTES } from './rows-envelope.js'
+import { PATH_BYTES } from './rows-envelope.js'
 import type { Diff } from './rows-diff.js'
 import { loadLogical, logicalCreate, logicalHeadAttempts, logicalWrite } from './rows-logical.js'
 import type { LogicalBase, LogicalLoad, LogicalWritePrepared } from './rows-logical.js'
@@ -94,7 +94,7 @@ const admitJoined = (state: HolderState): Readonly<HolderState> => admitFrozenCa
 function capacityError (p: Exclude<LogicalWritePrepared, { ok: true }>): InfraError {
   return new InfraError('store-capacity', p.reason === 'capacity'
     ? `logical: a commit of ${p.bytes} bytes in ${p.rows} rows is over what a record store carries`
-    : p.reason === 'attempts' ? `logical: the head would list ${p.listed} attempts` : `logical: the path of a row is over what its envelope carries (${HEADER_BYTES} bytes): ${p.path}`)
+    : p.reason === 'attempts' ? `logical: the head would list ${p.listed} attempts` : `logical: the path of a row is over what its envelope carries (${PATH_BYTES} bytes): ${p.path}`)
 }
 
 class Logical implements Persistence {

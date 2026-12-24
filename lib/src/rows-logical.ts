@@ -57,7 +57,7 @@ import type { RecordChange, RecordRow, RecordStore } from './record-store.js'
 import { CUT_VERSION, CutError, cut, join, tableFor } from './rows-cut.js'
 import type { Row } from './rows-cut.js'
 import type { Change } from './rows-diff.js'
-import { HEADER_BYTES, RowTable, envelopeOf, readEnvelope } from './rows-envelope.js'
+import { PATH_BYTES, RowTable, envelopeOf, readEnvelope } from './rows-envelope.js'
 import type { RowPlace } from './rows-envelope.js'
 import { LOAD_RESTARTS, ROWS_LOCK, isAttemptId } from './rows-format.js'
 import { addressText, isKeyCheck, isRowKey } from './rows-key.js'
@@ -302,7 +302,7 @@ export type LogicalWritePrepared =
   | { readonly ok: false, readonly reason: 'capacity', readonly bytes: number, readonly rows: number }
   /** the head would list more than ATTEMPTS_MAX attempts */
   | { readonly ok: false, readonly reason: 'attempts', readonly listed: number }
-  /** a row whose path leaves no room for its text (rows-envelope.ts HEADER_BYTES) */
+  /** a row whose path is over what an envelope carries (rows-envelope.ts PATH_BYTES) */
   | { readonly ok: false, readonly reason: 'path', readonly path: string }
 
 /**
@@ -331,11 +331,11 @@ export async function logicalWrite (input: LogicalWriteInput): Promise<LogicalWr
   for (const c of changes) {
     if (c.op === 'put') {
       for (const r of c.rows) {
-        const address = addressText(r)
+        const envelope = envelopeOf(r, attempt)
+        if (envelope === null) return { ok: false, reason: 'path', path: short(addressText(r)) }
+        const { address, value } = envelope
         const place = table.get(address)
         if (c.replaces !== (place !== undefined)) throw new RowTableError(c.replaces ? 'row-unknown' : 'row-known', address)
-        const value = envelopeOf(address, attempt, r.text)
-        if (value === null) return { ok: false, reason: 'path', path: short(address) }
         rows.push({ tag: r.path.tag, address, key: place?.key ?? null, value })
       }
     }
@@ -373,7 +373,7 @@ export async function logicalWrite (input: LogicalWriteInput): Promise<LogicalWr
   }
 }
 
-const pathRefusal = (address: string): InfraError => new InfraError('store-capacity', `logical: the path of a row is over what its envelope carries (${HEADER_BYTES} bytes): ${short(address)}`)
+const pathRefusal = (address: string): InfraError => new InfraError('store-capacity', `logical: the path of a row is over what its envelope carries (${PATH_BYTES} bytes): ${short(address)}`)
 
 /**
  * The `create` of a fresh stock holding `state` in one commit, its first attempt added; null where it is over what
@@ -385,9 +385,9 @@ export async function logicalCreate (state: HolderState, attempt: string, keys: 
   const table = new RowTable()
   const put: RecordRow[] = []
   for (const r of rows) {
-    const address = addressText(r)
-    const value = envelopeOf(address, attempt, r.text)
-    if (value === null) throw pathRefusal(address)
+    const envelope = envelopeOf(r, attempt)
+    if (envelope === null) throw pathRefusal(addressText(r))
+    const { address, value } = envelope
     const key = await keys.derive(r.path.tag, address)
     table.add(address, { key, id: attempt })
     put.push({ key, value })
@@ -423,9 +423,9 @@ export async function writeLogicalStock (records: RecordStore, state: HolderStat
     const key = await keys.derive(r.path.tag, address)
     /** the row as page `n` writes it, and its size */
     const onPage = (n: number): { row: RecordRow, size: number } => {
-      const value = envelopeOf(address, attemptId(mark, n), r.text)
-      if (value === null) throw pathRefusal(address)
-      return { row: { key, value }, size: recordTextBytes(key) + recordTextBytes(value) }
+      const envelope = envelopeOf(r, attemptId(mark, n))
+      if (envelope === null) throw pathRefusal(address)
+      return { row: { key, value: envelope.value }, size: recordTextBytes(key) + recordTextBytes(envelope.value) }
     }
     let at = onPage(pages.length - 1)
     const page = pages[pages.length - 1]
