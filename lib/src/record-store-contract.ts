@@ -827,43 +827,65 @@ export function recordStoreContract (open: () => Promise<RecordStock> | RecordSt
   }
   const tokenIn = (h: RecordHead): string | null => (h.kind === 'empty' ? null : h.version)
 
+  /** how a page read after the first `n` rows differs from `want` there, or null */
+  const pageDiffers = (want: Whole, n: number, page: { rows: readonly RecordRow[], more: boolean }): string | null => {
+    if (page.more && page.rows.length === 0) return 'the rows are not all there: an empty page says more'
+    for (const [i, x] of page.rows.entries()) {
+      const y = want.rows[n + i]
+      if (y === undefined || x.key !== y.key || x.value !== y.value) return `the rows are not all there and no other: ${x.key} stands where ${y === undefined ? 'no row' : y.key} should`
+    }
+    return page.more || n + page.rows.length === want.rows.length ? null : `the rows are not all there: ${n + page.rows.length} of ${want.rows.length}`
+  }
+  const getDiffers = (want: Whole, ask: readonly string[], rows: readonly RecordRow[]): string | null => {
+    const model = new Map(want.rows.map((r) => [r.key, r.value]))
+    const hits = ask.filter((k) => model.has(k))
+    return rows.length === hits.length && rows.every((x, i) => x.key === hits[i] && x.value === model.get(x.key)) ? null : 'a get answers other rows than a scan'
+  }
+  const oldDiffers = (want: Whole, o: { state: unknown, version: string | null }): string | null =>
+    (want.old === 'lock' ? isLock(o.state) : j([o.state, o.version]) === j([want.old.state, want.old.version])) ? null : 'the old port reads something else beside it'
+
   /**
-   * How the stock differs from `want` under the token of `head`, just read through `s`: null where it is `want` whole,
-   * undefined where the stock moved on during the look, which then says nothing. `ask`: keys to read by a `get` too.
+   * How the stock differs from `want` under the token of `head`, just read through `s`: null where it is `want` whole.
+   * `ask`: keys to read by a `get` too. `next`: the stock a running commit may turn this one into, null where none may.
+   *
+   * What was read is judged as it was read; no later look excuses it. A read with `version` that answers rows answers
+   * the stock of that version (record-store.ts, "reads"), wherever the head is by then. Only two answers are not bound
+   * to the token: a conflict, and a read without a version (the rows of an empty stock, the old port). They are right
+   * beside another token only where the head has indeed moved on, and the second must then be of `next`. In that case
+   * the look ends without a finding: undefined.
    */
-  const differs = async (s: RecordStore, head: RecordHead, want: Whole, ask: readonly string[], old: Store | null): Promise<string | null | undefined> => {
+  const differs = async (s: Pick<RecordStore, 'readHead' | 'get' | 'scan'>, head: RecordHead, want: Whole, ask: readonly string[], old: Store | null, next: Whole | null): Promise<string | null | undefined> => {
     const token = tokenIn(head)
     const version = token ?? undefined
     const { version: _, ...shown } = head as { version?: string }
     if (j(shown) !== j(want.head)) return `the head is not its own (${j(shown).slice(0, 80)})`
-    // an empty stock has no token to read under, the old port knows none: such a difference counts only where the
-    // token still is what it was
-    const settled = async (difference: string): Promise<string | undefined> => (tokenIn(await s.readHead()) === token ? difference : undefined)
+    const moved = async (): Promise<boolean> => next !== null && tokenIn(await s.readHead()) !== token
+    const conflict = async (): Promise<string | undefined> => (version !== undefined && await moved() ? undefined : 'a read conflicts while the head has its token')
+    /** a difference in what was read without a version, unless it is right for `next` and the head has moved on */
+    const unbound = async (difference: string, ofNext: (next: Whole) => string | null): Promise<string | undefined> =>
+      (next !== null && ofNext(next) === null && await moved() ? undefined : difference)
     let n = 0
     let after: string | undefined
     for (let more = true; more;) {
       const r = await s.scan(after === undefined ? { from: LOWEST, limit: RECORD_LIMITS.scanLimit } : { from: LOWEST, after, limit: RECORD_LIMITS.scanLimit }, version)
-      if (!r.ok) return version === undefined ? 'a scan without version answers a conflict' : undefined
-      if (r.more && r.rows.length === 0) return settled('the rows are not all there: an empty page says more')
-      for (const x of r.rows) {
-        const y = want.rows[n++]
-        if (y === undefined || x.key !== y.key || x.value !== y.value) return settled(`the rows are not all there and no other: ${x.key} stands where ${y === undefined ? 'no row' : y.key} should`)
-      }
+      if (!r.ok) return conflict()
+      const at = n
+      const difference = pageDiffers(want, at, r)
+      if (difference !== null) return version === undefined ? unbound(difference, (w) => pageDiffers(w, at, r)) : difference
+      n += r.rows.length
       if (r.rows.length > 0) after = r.rows[r.rows.length - 1].key
       more = r.more
     }
-    if (n !== want.rows.length) return settled(`the rows are not all there: ${n} of ${want.rows.length}`)
     if (ask.length > 0) {
       const g = await s.get([...ask], version)
-      if (!g.ok) return version === undefined ? 'a get without version answers a conflict' : undefined
-      const model = new Map(want.rows.map((r) => [r.key, r.value]))
-      const hits = ask.filter((k) => model.has(k))
-      if (g.rows.length !== hits.length || g.rows.some((x, i) => x.key !== hits[i] || x.value !== model.get(x.key))) return settled('a get answers other rows than a scan')
+      if (!g.ok) return conflict()
+      const difference = getDiffers(want, ask, g.rows)
+      if (difference !== null) return version === undefined ? unbound(difference, (w) => getDiffers(w, ask, g.rows)) : difference
     }
     if (old !== null) {
       const o = await old.read()
-      const same = want.old === 'lock' ? isLock(o.state) : j([o.state, o.version]) === j([want.old.state, want.old.version])
-      if (!same) return settled('the old port reads something else beside it')
+      const difference = oldDiffers(want, o)
+      if (difference !== null) return unbound(difference, (w) => oldDiffers(w, o))
     }
     return null
   }
@@ -872,46 +894,77 @@ export function recordStoreContract (open: () => Promise<RecordStock> | RecordSt
   const stands = async (s: RecordStore, want: Whole, token: string | null, ask: readonly string[], old: Store | null, message: string): Promise<void> => {
     const head = await s.readHead()
     assert.ok(tokenIn(head) === token, `${message}: the head has the token of the stock (${String(tokenIn(head))}, not ${String(token)})`)
-    const difference = await differs(s, head, want, ask, old)
-    assert.ok(difference === null, `${message}: ${difference ?? 'a read under the token of the head conflicts'}`)
+    const difference = await differs(s, head, want, ask, old, null)
+    assert.ok(difference === null, `${message}: ${String(difference)}`)
   }
 
   interface Two { a: RecordStore, b: RecordStore, old: Store | null }
-  /**
-   * The commit `change` on `v`, which turns `before` into `after`, watched through the second connection while it runs:
-   * each look reads the head and then the whole stock under the token shown, and holds it to `before` under `v` and to
-   * `after` under any other token, which must be the one the commit then returns. A database shows a gap between two
-   * transactions only to who looks in time, so this can miss a short one. Between two looks a macrotask, or an adapter
-   * that waits on a timer would never get its turn. After the commit the stock is `after` under the token returned.
-   */
-  const committedWhole = async ({ a, b, old }: Two, v: string | null, change: RecordChange, before: Whole, after: Whole, message: string): Promise<string> => {
-    // one key of each kind of row, for a `get`: replaced, added, deleted, untouched
+  /** one key of each kind of row a change concerns, for a `get`: untouched, replaced, added, deleted */
+  const askOf = (before: Whole, change: RecordChange): string[] => {
     const c = change as { put?: RecordRow[], add?: RecordRow[], del?: string[] }
-    const ask = [...new Set([before.rows[0]?.key, c.put?.[0]?.key, c.put?.[c.put.length - 1]?.key, c.add?.[0]?.key, c.add?.[c.add.length - 1]?.key, c.del?.[0], c.del?.[c.del.length - 1]])].filter((k) => k !== undefined)
+    return [...new Set([before.rows[0]?.key, c.put?.[0]?.key, c.put?.[c.put.length - 1]?.key, c.add?.[0]?.key, c.add?.[c.add.length - 1]?.key, c.del?.[0], c.del?.[c.del.length - 1]])].filter((k) => k !== undefined)
+  }
+  /**
+   * `commit`, just begun on a stock that is `before` under `v`, watched through the second connection to its end: each
+   * look reads the head and then the whole stock under the token shown, and holds it to `before` under `v` and to
+   * `after` under any other token (null: the commit is to write nothing, so there is none). A database shows a gap
+   * between two transactions only to who looks in time, so this can miss a short one. Between two looks a macrotask, or
+   * an adapter that waits on a timer would never get its turn. Answers the other tokens the head was seen with, at any
+   * read of it, and the first finding.
+   */
+  const watched = async ({ a, b, old }: Two, commit: Promise<unknown>, v: string | null, before: Whole, after: Whole | null, ask: readonly string[]): Promise<{ others: Array<string | null>, wrong: string | null }> => {
     let ended = false
-    const commit = Promise.resolve(a.commit(v, change))
     const end = commit.then(() => { ended = true }, () => { ended = true })
-    /** the first look that saw neither stock whole; judged once the commit has ended */
     let wrong: string | null = null
     const others = new Set<string | null>()
-    while (a !== b && !ended) {
-      try {
+    const look: Pick<RecordStore, 'readHead' | 'get' | 'scan'> = {
+      async readHead () {
         const head = await b.readHead()
         const token = tokenIn(head)
         if (token !== v) others.add(token)
-        if (wrong === null) {
-          const difference = await differs(b, head, token === v ? before : after, ask, old)
-          if (typeof difference === 'string') wrong = `under ${token === v ? 'the old token the old stock' : 'the final token the new stock'}: ${difference}`
+        else if (others.size > 0) wrong ??= 'the head has the old token again after another'
+        return head
+      },
+      get: (keys, version) => b.get(keys, version),
+      scan: (range, version) => b.scan(range, version),
+    }
+    while (a !== b && !ended) {
+      try {
+        const head = await look.readHead()
+        const isOld = tokenIn(head) === v
+        const want = isOld ? before : after
+        if (wrong === null && want !== null) {
+          const difference = await differs(look, head, want, ask, old, isOld ? after : null)
+          if (typeof difference === 'string') wrong ??= `under ${isOld ? 'the old token the old stock' : 'the final token the new stock'}: ${difference}`
         }
       } catch (e) { wrong ??= `a read answers (it rejects: ${String(e)})` }
       await new Promise<void>((go) => { setTimeout(go, 0) })
     }
     await end
+    return { others: [...others], wrong }
+  }
+  /** the commit `change` on `v` turns `before` into `after` as one: watched while it runs, and after it the stock is
+   *  `after` under the token returned, the only other one seen */
+  const committedWhole = async (two: Two, v: string | null, change: RecordChange, before: Whole, after: Whole, message: string): Promise<string> => {
+    const ask = askOf(before, change)
+    const commit = Promise.resolve(two.a.commit(v, change))
+    const { others, wrong } = await watched(two, commit, v, before, after, ask)
     const version = await committed(commit, message)
-    assert.ok([...others].every((t) => t === version), `${message}: one transaction: while it runs the head has the old token or the final one`)
+    assert.ok(others.every((t) => t === version), `${message}: one transaction: while it runs the head has the old token or the final one`)
     assert.ok(wrong === null, `${message}: one transaction: while it runs, ${String(wrong)}`)
-    await stands(b, after, version, ask, old, `${message}: after it`)
+    await stands(two.b, after, version, ask, two.old, `${message}: after it`)
     return version
+  }
+  /** the commit `change` on `expected` ends as `outcome` holds it to, and the stock is `before` under `v` while it runs
+   *  and after it */
+  const refusedWhole = async (two: Two, v: string, expected: string, change: RecordChange, before: Whole, outcome: (commit: Promise<RecordCommitResult>) => Promise<void>, message: string): Promise<void> => {
+    const ask = askOf(before, change)
+    const commit = Promise.resolve(two.a.commit(expected, change))
+    const { others, wrong } = await watched(two, commit, v, before, null, ask)
+    await outcome(commit)
+    await stands(two.b, before, v, ask, two.old, `${message}: after it`)
+    assert.ok(others.length === 0, `${message}: nothing is written: while it runs the head keeps its token`)
+    assert.ok(wrong === null, `${message}: nothing is written: while it runs, ${String(wrong)}`)
   }
   /** a full commit is held to its end on one connection too, but then nothing looks at it while it runs */
   const unwatched = (t: { skip?: (message?: string) => void } | undefined, { a, b }: Two): void => {
@@ -973,8 +1026,7 @@ export function recordStoreContract (open: () => Promise<RecordStock> | RecordSt
     const parts = fullOf(limit, ['h'], 'c/new/', REPLACED, DELETED)
     isFull(write('h', parts), limit, message)
     for (const [name, more] of over(parts)) {
-      await rejects(two.a.commit(v, write('h', more)), isTypeError, `${message}: ${name} is refused`)
-      await stands(two.b, before, v, [], two.old, `${message}: after ${name}`)
+      await refusedWhole(two, v, v, write('h', more), before, (c) => rejects(c, isTypeError, `${message}: ${name} is refused`), `${message}: ${name}`)
     }
     const after: Whole = { head: { kind: 'records', head: 'h' }, rows: rowsWith(before.rows, parts), old: 'lock' }
     const version = tokens.fresh(await committedWhole(two, v, write('h', parts), before, after, message), message)
@@ -1000,24 +1052,23 @@ export function recordStoreContract (open: () => Promise<RecordStock> | RecordSt
   })
 
   T('19e: capacity: a full commit that conflicts, meets a row with its last add, or aborts after half or nearly all of its writes leaves the old stock', async (t) => {
-    const { stock, two: { a, b, old }, tokens, v, before } = await seededStock('19e')
+    const { stock, two, tokens, v, before } = await seededStock('19e')
     if (!needs(t, stock, ['fail'])) return
+    const answers = (want: RecordCommitResult, message: string) => async (c: Promise<RecordCommitResult>): Promise<void> => { assert.equal(j(await c), j(want), message) }
     const inRows = fullOf('rows', ['h'], 'c/new/', REPLACED, DELETED)
-    assert.equal(j(await a.commit(`${v}-`, write('h', inRows))), j({ ok: false, reason: 'conflict' }), '19e: a full commit on another token conflicts')
-    await stands(b, before, v, [], old, '19e: after a conflict')
+    await refusedWhole(two, v, `${v}-`, write('h', inRows), before, answers({ ok: false, reason: 'conflict' }, '19e: a full commit on another token conflicts'), '19e: a conflict')
     const met = { ...inRows, add: [...inRows.add.slice(0, -1), row('z/0', 1)] }
-    assert.equal(j(await a.commit(v, write('h', met))), j({ ok: false, reason: 'exists', key: 'z/0' }), '19e: a full commit whose last add meets a row')
-    await stands(b, before, v, [], old, '19e: after exists')
+    await refusedWhole(two, v, v, write('h', met), before, answers({ ok: false, reason: 'exists', key: 'z/0' }, '19e: a full commit whose last add meets a row'), '19e: an add that meets a row')
     for (const [limit, parts] of [['bytes', fullOf('bytes', ['h'], 'c/new/', REPLACED, DELETED)], ['rows', inRows]] as Array<[Limit, Parts]>) {
       const { rows: writes } = recordCommitMeasure(null, write('h', parts))
       for (const after of [Math.ceil(writes / 2), writes - 1]) {
         const message = `19e: a commit full in ${limit}, aborted after ${after} of ${writes} writes`
         stock.fail!({ end: 'abort', after })
-        await rejects(a.commit(v, write('h', parts)), isError('failed'), `${message} ends failed`)
-        await stands(b, before, v, [], old, message)
+        await refusedWhole(two, v, v, write('h', parts), before, (c) => rejects(c, isError('failed'), `${message} ends failed`), message)
       }
     }
-    tokens.fresh(await committed(a.commit(v, write('h', { put: [row('c/new/1')] })), '19e: a commit after the aborted ones'), '19e')
+    tokens.fresh(await committed(two.a.commit(v, write('h', { put: [row('c/new/1')] })), '19e: a commit after the aborted ones'), '19e')
+    unwatched(t, two)
   })
 
   T('19f: capacity: a full create is one transaction: head, lock and rows', async (t) => {
