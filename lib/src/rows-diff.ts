@@ -46,10 +46,12 @@ export interface RowAddress { readonly path: RowPath, readonly frag?: { readonly
  * One change of a logical row, enough for a store that does not know the old rows: `put` writes `rows` (the
  * entry's rows as `cut` makes them, fragments included) and removes `stale`, the rows the entry had in `before`
  * whose address none of the new rows takes (a fragment count that changed, a plain row that became fragments or
- * the other way round); `del` removes `stale`, every row the entry had.
+ * the other way round); `del` removes `stale`, every row the entry had. `replaces`: every row of `rows` stands in
+ * `before` at the same address (else none does: the count of an entry's fragments is part of each address), so that
+ * a store tells a row it replaces from a new one.
  */
 export type Change =
-  | { readonly op: 'put', readonly path: RowPath, readonly text: string, readonly rows: readonly Row[], readonly stale: readonly RowAddress[] }
+  | { readonly op: 'put', readonly path: RowPath, readonly text: string, readonly rows: readonly Row[], readonly replaces: boolean, readonly stale: readonly RowAddress[] }
   | { readonly op: 'del', readonly path: RowPath, readonly stale: readonly RowAddress[] }
 
 /** What `diff` gives: the changes in `pathText` order, and the next snapshot. */
@@ -89,9 +91,11 @@ class Walk {
   put (tag: string, key: readonly string[], text: string, was: string | null): unknown {
     const rows = rowsOf(tag, key, text)
     const path = rows[0].path
-    const taken = (a: RowAddress): boolean => rows.some((r) => (r.frag === undefined ? a.frag === undefined : a.frag !== undefined && a.frag.i === r.frag.i && a.frag.n === r.frag.n))
-    const stale = was === null ? [] : addressesOf(path, was).filter((a) => !taken(a))
-    this.changes.push({ pt: pathText(path), change: Object.freeze({ op: 'put', path, text, rows: Object.freeze(rows), stale: Object.freeze(stale) }) })
+    // an address carries the number of the entry's rows: the old rows are the new ones' or none of them is
+    const had = was === null ? [] : addressesOf(path, was)
+    const replaces = had.length === rows.length
+    const stale = replaces ? [] : had
+    this.changes.push({ pt: pathText(path), change: Object.freeze({ op: 'put', path, text, rows: Object.freeze(rows), replaces, stale: Object.freeze(stale) }) })
     return freezeDeep(JSON.parse(text))
   }
 
