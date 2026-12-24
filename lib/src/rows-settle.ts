@@ -66,7 +66,8 @@ export class RowsDamaged extends Error {
   constructor (message: string) { super(message); this.name = 'RowsDamaged' }
 }
 
-/** The format refuses the head with an error of its own (`error`): no damage, and the attempt stays unsettled. */
+/** The format refuses the head with an error of its own (`error`: another row key, a library this one does not know):
+ *  no damage, and the attempt stays unsettled. */
 export class HeadRefused extends Error {
   readonly error: Error
   constructor (error: Error) { super(error.message); this.name = 'HeadRefused'; this.error = error }

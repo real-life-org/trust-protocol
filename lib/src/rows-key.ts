@@ -30,9 +30,11 @@ const ROW_KEY = /^r\/[A-Za-z0-9_-]{8}\/[A-Za-z0-9_-]{32}$/
 const CHECK = /^[A-Za-z0-9_-]{32}$/
 const KEY_BYTES = 24
 const KIND_BYTES = 6
-/** What the check value is the HMAC of. The number stands for the derivation of the keys above: a change of it (the
- *  inputs, the lengths, the form of a key) takes the next number, so that a stock of the earlier derivation is refused
- *  (`store-row-key`) and no writer mixes the two in one stock. */
+/** What the check value is the HMAC of. A change of the derivation of the keys above (the inputs, the lengths, the
+ *  form of a key), like a change of the cut or of the envelope, takes the next VERSION of the family `r` in the head
+ *  (rows-logical.ts `judgeHead`): a library of the earlier version then refuses the stock as `store-unsupported`
+ *  before it compares a check value, and never as another row key or as damage. This text changes with it, so that
+ *  two derivations never share a check value. */
 const CHECK_TEXT = 'check:row-key/1'
 /** The fewest bits of a row key: under a short one, a key of a stock could be matched to a guessed path by trying them. */
 const ROW_KEY_BITS = 256

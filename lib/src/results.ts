@@ -248,6 +248,12 @@ export type InfraErrorCode =
   /** experimental, logical rows test stocks only (testing.ts): the stock is written under another row key than the
    *  one handed in; nothing was written, and the stock opens under its own key */
   | 'store-row-key'
+  /** experimental, logical rows test stocks only (testing.ts): this library has no rule for the stock's head (a
+   *  format, a row family, a version of one or a member it does not know); nothing was written. Usually another
+   *  version of the library wrote it and opens it. Not always: a stock whose first filling never ended answers so
+   *  too and opens nowhere, and whether the rest of such a head is sound is not judged. The engine is not locked:
+   *  every later call reads the head anew and is refused before anything runs, for as long as the stock is so */
+  | 'store-unsupported'
   /** the commit may or may not have landed; re-read and consult the act journal */
   | 'unknown-commit-outcome'
   /** the store kept answering `conflict` past the retry bound (RetryPolicy.commitAttempts) */

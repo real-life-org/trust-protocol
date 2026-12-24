@@ -3,19 +3,20 @@
 // Private: in no entry point; engine-logical.ts uses it, reachable only through the test factories
 // (rows-logical-testing.ts).
 //
-// What this format does NOT do: no hash tree over the rows, no list of row families in the head, no bounded tick or
-// resume (a commit over the port's limits is refused, not divided), no move of an installation, and no reader for a
-// stock of another codec. And no digest over the whole state: it would cost the whole text on every commit. The
-// integrity of the row SET is what the tree will add; until then this format detects a damaged row (a value that is
-// no envelope, a text that is not canonical, anything `join` refuses) but NOT:
+// What this format does NOT do: no hash tree over the rows, no bounded tick or resume (a commit over the port's limits
+// is refused, not divided), no move of an installation, and no reader for a stock of another codec. And no digest over
+// the whole state: it would cost the whole text on every commit. The integrity of the SET of state rows is what the
+// tree will add; until then this format detects a damaged row (a value that is no envelope, a text that is not
+// canonical, anything `join` refuses), a row outside the families the head lists, an attempt row that contradicts the
+// head's list, but NOT:
 //   - a missing row of a map entry, or a stale row left from an earlier commit: such a stock loads as a different state
 //   - a row under a key that is not its own: the load takes the path from the envelope and derives no key, so any
 //     well-formed row key (rows-key.ts `isRowKey`) is taken. The state is right and the row is replaced and deleted where
 //     it stands; a new row whose key it takes is refused as damage (`logicalWrite`).
 //
-// Codecs. Rows are cut with the table of the cut version the head names, and that table belongs to the codec the
+// Codecs. Rows are cut with the table of the version the head names for `r`, and that table belongs to the codec the
 // rows were written at: a codec that changes the set of parts gets a new cut version. This format reads and writes
-// the current codec only (`codecRefusal`, the one rule, decided from the head before any row is read): a stock of
+// the current codec only (`codecRefusal`, the one rule, applied by `judgeHead` before any row is read): a stock of
 // a newer codec is refused as `codec-newer`, one of an older codec as `codec-unknown` (this library has no way from
 // it), both as the codec's refusals, apart from damage. No device has stored rows, so there is no older stock to
 // read. What the first released codec change needs: a reader of the older cut version with its own table, the
@@ -28,7 +29,35 @@
 //   r/…       one row of the cut: the key derived from its path under the host's row key (rows-key.ts),
 //             the value the envelope (rows-envelope.ts): canonical JSON of [path, id], a line break, the row's text
 //   a/<id>    an attempt (rows-write.ts, rows-settle.ts), empty, as in the test format
-//   head      canonical JSON of { format: 'test-logical-2', cut: <cut version>, codec, commitSeq, attempts, keyCheck }
+//
+// and the head, which the port keeps apart from the rows (a row under the key `head` is a row like any other):
+// canonical JSON of
+//
+//   { attempts, codec, commitSeq, families: { a: { version }, r: { version } }, format: 'test-logical-3', keyCheck }
+//
+// Families. The first segment of a key is its family; the head lists the families the stock holds. An entry names the
+// family's version, and the version says how the head binds the family's rows, so that a load can tell that they are
+// all there and no other:
+//
+//   a   version 1: bound by the head's `attempts`: its rows are exactly `a/<id>` for the ids listed (`loadLogical`)
+//   r   the version is the cut version (rows-cut.ts CUT_VERSION), one number for the family and the cut. Version 1 is
+//       bound by nothing yet (the limits above). The root of the tree will be a member of this entry, `root`, under
+//       the next version, which will require it, of an empty family too (the root of no rows is a value like any
+//       other). So "no root" is said by the version and never by a missing member: version 1 has none, and under a
+//       version with a tree an entry without `root` is broken.
+//
+// Nothing else may stand in the store: a load asks one row in each gap between the ranges of the listed families
+// (`gapsOf`), and a hit is damage. A family this library does not know is refused before that, from the head alone.
+//
+// A family being filled (a rule for a later version; nothing here writes it). A change too large for one commit, such as a
+// new cut or codec over every row, is staged into a new family beside `r`: the head lists the new family with a further
+// member in its entry that marks it as being filled, while `r` stays in force; its rows are written in as many commits
+// as they need; one commit then switches the head (the mark goes, `r` is marked as being cleared); `r` is cleared in
+// pages and its entry removed with the last. A library that does not know the family, or the member, refuses the stock
+// at every one of these points as `store-unsupported` (`judgeHead`) and writes nothing.
+//
+// Whether a stock belongs to a single holder or to one device of several (`mode`) is not said in this head: it is left
+// to the design of several devices, which adds its member.
 //
 // `id` is the attempt id of the commit that writes the row, so (key, id) names one written text. It is given where a
 // write is prepared and nowhere else: `logicalWrite` (the engine's attempt), `logicalCreate` (its first attempt) and
@@ -43,13 +72,13 @@
 //
 // The format name is a test name: no format number is allocated before delivery. The lock handed to `create` is
 // the test format's (rows-format.ts ROWS_LOCK). A stock being filled by `writeLogicalStock` carries the head
-// `{"format":"test-logical-2-filling"}` until its last page: no reader of this format opens it.
+// `{"format":"test-logical-3-filling"}` until its last page: every reader of this format refuses it (`store-unsupported`).
 //
-// Loading (`loadLogical`) reads the head, judges it, then reads every `r/` row in pages under the head's token, takes
-// each path from its envelope (refusing a value that is none, and two rows of one path), joins the rows (rows-cut.ts
-// `join`, which refuses non-canonical text, unknown tags, contradictions) and checks the head's `codec` and
-// `commitSeq` against the joined state. It derives no key and validates nothing with the codec: the caller admits
-// the state.
+// Loading (`loadLogical`) reads the head and judges it; then, all under the head's token, one row in each gap between
+// the families, every `a/` row (held to the head's list) and every `r/` row in pages. It takes each
+// path from its envelope (refusing a value that is none, and two rows of one path), joins the rows (rows-cut.ts `join`,
+// which refuses non-canonical text, unknown tags, contradictions) and checks the head's `codec` and `commitSeq`
+// against the joined state. It derives no key and validates nothing with the codec: the caller admits the state.
 import { jcs } from './core.js'
 import { CODEC, StateCodecError } from './codec.js'
 import type { Entropy } from './entropy.js'
@@ -70,16 +99,48 @@ import type { RowsProof } from './rows-write.js'
 import type { HeadAttempts } from './rows-settle.js'
 
 /** The format mark (a test name). */
-export const LOGICAL_FORMAT = 'test-logical-2'
+export const LOGICAL_FORMAT = 'test-logical-3'
 /** The head of a stock that `writeLogicalStock` is still filling: an unknown format to every reader. */
-export const LOGICAL_FILLING = jcs({ format: 'test-logical-2-filling' })
-const RANGE = { from: 'r/', to: 'r0' } // '0' follows '/' in ASCII: every key under r/ and nothing else
+export const LOGICAL_FILLING = jcs({ format: 'test-logical-3-filling' })
+
+// ── the families ───────────────────────────────────────────────────────
+
+/** The families this library writes, each with the version it writes. */
+const FAMILIES = Object.freeze({ a: 1, r: CUT_VERSION })
+type Family = keyof typeof FAMILIES
+export type LogicalFamilies = { readonly [F in Family]: { readonly version: number } }
+
+/** Whether this library reads the family `name` at `version`. */
+function familyKnown (name: string, version: number): boolean {
+  if (name === 'a') return version === FAMILIES.a
+  if (name !== 'r') return false
+  try { tableFor(version); return true } catch { return false }
+}
+
+interface KeyRange { readonly from: string, readonly to?: string }
+/** Every key of a family and nothing else: '0' follows '/' in ASCII. */
+const rangeOf = (family: string): { readonly from: string, readonly to: string } => ({ from: `${family}/`, to: `${family}0` })
+/** The first key of the port's alphabet (record-store.ts): no key sorts before it. */
+const FIRST_KEY = '-'
+
+/** The key ranges no listed family covers, in key order: before the first family, between two, after the last.
+ *  Together with the families' own ranges they cover every key once. `families` are single letters. */
+export function gapsOf (families: readonly string[]): KeyRange[] {
+  const gaps: KeyRange[] = []
+  let from = FIRST_KEY
+  for (const family of [...families].sort()) {
+    const own = rangeOf(family)
+    gaps.push({ from, to: own.from })
+    from = own.to
+  }
+  return [...gaps, { from }]
+}
 
 // ── the head ───────────────────────────────────────────────────────────
 
 export interface LogicalHead {
   readonly format: typeof LOGICAL_FORMAT
-  readonly cut: number
+  readonly families: LogicalFamilies
   readonly codec: number
   readonly commitSeq: Dec
   readonly attempts: readonly string[]
@@ -87,52 +148,12 @@ export interface LogicalHead {
   readonly keyCheck: string
 }
 
-export type LogicalHeadParse =
-  | { ok: true, head: LogicalHead }
-  /** `unknown`: a head of another format or of a cut version this library does not know (build rule 9) */
-  | { ok: false, kind: 'unknown' | 'malformed', why: string }
-
-const MEMBERS = ['attempts', 'codec', 'commitSeq', 'cut', 'format', 'keyCheck']
+const MEMBERS = ['attempts', 'codec', 'commitSeq', 'families', 'format', 'keyCheck']
+const FAMILY = /^[a-z]$/
 const DEC = /^(0|[1-9][0-9]{0,17})$/
 const isObj = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === 'object' && !Array.isArray(x)
-const count = (x: unknown): boolean => typeof x === 'number' && Number.isSafeInteger(x) && x >= 0
-
-/** Parse a head text strictly; never throws. Format and cut version first: another is `unknown`. */
-export function parseLogicalHead (headText: unknown): LogicalHeadParse {
-  const bad = (why: string): LogicalHeadParse => ({ ok: false, kind: 'malformed', why })
-  try {
-    if (typeof headText !== 'string') return bad('the head is no text')
-    if (headText.length > RECORD_LIMITS.valueBytes || !(headText as unknown as { isWellFormed(): boolean }).isWellFormed() ||
-      recordTextBytes(headText) > RECORD_LIMITS.valueBytes) return bad('the head is no well-formed text within the size of a value')
-    let h: unknown
-    try { h = JSON.parse(headText) } catch { return bad('the head is no JSON') }
-    if (!isObj(h)) return bad('the head is no object')
-    if (typeof h.format !== 'string') return bad('format is no text')
-    if (h.format !== LOGICAL_FORMAT) return { ok: false, kind: 'unknown', why: `unknown format ${JSON.stringify(h.format.slice(0, 64))}` }
-    if (!count(h.cut)) return bad('cut is no non-negative safe integer')
-    try { tableFor(h.cut) } catch { return { ok: false, kind: 'unknown', why: `unknown cut version ${String(h.cut)}` } }
-    const keys = Object.keys(h).sort()
-    if (keys.length !== MEMBERS.length || keys.some((k, i) => k !== MEMBERS[i])) return bad(`the members are not exactly ${MEMBERS.join(', ')}`)
-    if (!count(h.codec)) return bad('codec is no non-negative safe integer')
-    if (typeof h.commitSeq !== 'string' || !DEC.test(h.commitSeq)) return bad('commitSeq is no canonical decimal text')
-    const at = h.attempts
-    if (!Array.isArray(at) || at.some((a) => !isAttemptId(a))) return bad('attempts is no list of key parts')
-    if (new Set(at).size !== at.length) return bad('an attempt stands twice')
-    if (!isKeyCheck(h.keyCheck)) return bad('keyCheck is no check value')
-    if (jcs(h) !== headText) return bad('the head is not in canonical form')
-    return { ok: true, head: Object.freeze({ format: LOGICAL_FORMAT, cut: h.cut as number, codec: h.codec as number, commitSeq: h.commitSeq, attempts: Object.freeze([...at as string[]]), keyCheck: h.keyCheck }) }
-  } catch {
-    return bad('the head could not be read')
-  }
-}
-
-/** The head text, checked with the reader's own parser: a head it would refuse is a TypeError. */
-export function logicalHeadOf (codec: number, commitSeq: Dec, attempts: readonly string[], keyCheck: string): { text: string, head: LogicalHead } {
-  const text = jcs({ format: LOGICAL_FORMAT, cut: CUT_VERSION, codec, commitSeq, attempts: [...attempts], keyCheck })
-  const parsed = parseLogicalHead(text)
-  if (!parsed.ok) throw new TypeError(`logical: the head built would be refused: ${parsed.why}`)
-  return { text, head: parsed.head }
-}
+const count = (x: unknown): x is number => typeof x === 'number' && Number.isSafeInteger(x) && x >= 0
+const quoted = (x: string): string => JSON.stringify(x.slice(0, 64))
 
 /** The one rule on a stock's codec (see the head of this file): null for the current codec, else the codec's
  *  refusal: `codec-newer` for a newer one, `codec-unknown` for an older one (no reader of its cut). */
@@ -142,44 +163,116 @@ export function codecRefusal (codec: number): StateCodecError | null {
   return new StateCodecError('codec-unknown', `logical: a stock of codec ${codec}; this format reads codec ${CODEC} only (no reader of an older cut)`)
 }
 
+/** What `judgeHead` answers. */
 export type HeadVerdict =
   | { readonly kind: 'ok', readonly head: LogicalHead }
-  /** a head this format does not read (`parseLogicalHead`) */
-  | { readonly kind: 'refused', readonly reason: 'unknown' | 'malformed', readonly why: string }
+  /** the head breaks what every head of this line of formats keeps, or what this format says: `store-damaged` */
+  | { readonly kind: 'damaged', readonly refusal: InfraError }
+  /** a head this library has no rule for: `store-unsupported`. The version of the family `r` is the one number for
+   *  everything a reader of state rows must know: the cut, the derivation of the keys (rows-key.ts), the envelope
+   *  (rows-envelope.ts) and, later, the binding by a root. A change of any of them takes the next version. */
+  | { readonly kind: 'unsupported', readonly refusal: InfraError }
   /** the stock is written under another row key: `store-row-key` */
   | { readonly kind: 'row-key', readonly refusal: InfraError }
   /** the stock is under this row key and of another codec (`codecRefusal`) */
   | { readonly kind: 'codec', readonly head: LogicalHead, readonly refusal: StateCodecError }
 
 /**
- * The one judgement of a head, for every reader (opening, reading, settling), before any row is read. `check`: the
- * check value of the row key the caller holds. The order:
+ * The one judgement of a head, for everyone who reads one (opening, reading, settling, the writers), before any row is
+ * read. `check`: the check value of the row key the caller holds. It never throws; every verdict but `ok` carries the
+ * error the caller answers with. The first point that does not hold is the answer:
  *
- *   1. format and cut version, then the exact members (`parseLogicalHead`): what is no head of this format says
- *      nothing about a row key
- *   2. the row key: a stock under another key is not this opening's, and nothing more of its head is acted on
- *   3. the codec
+ *   1. the text: canonical JSON of an object with a `format`. DAMAGED. Every head of this line of formats keeps this,
+ *      whatever its version, so a text that breaks it was written by no library
+ *   2. the format name: another one is UNSUPPORTED, an older one of this line too. No other point is judged: what a
+ *      member means belongs to the format
+ *   3. the list of families: an object of entries, each under one small letter, each an object with a positive whole
+ *      `version`. DAMAGED otherwise. Within this format name every later library keeps this form
+ *   4. what stands in the head beyond this library: a family it does not know, a version of a family it does not know,
+ *      a further member of an entry or of the head. UNSUPPORTED
+ *   5. what must stand in it: the families `a` and `r`, the exact members, each in its form. DAMAGED otherwise
+ *   6. the row key: a stock under another key is not this opening's, and nothing more of its head is acted on
+ *   7. the codec
  *
- * The row key comes before the codec because the codec concerns only who reads rows: settling reads none and goes on
- * under another codec (`logicalHeadAttempts`), but never under another row key. So the verdict `codec` is given only
- * for a stock whose key was found right.
+ * Why 4 before 5: a later library may also have dropped a family (`r`, once a staged one replaced it), or given a
+ * member a form it did not have. Under a head this library does not know in one place, a member it would call broken
+ * is not known to be broken, and "damaged" would be a claim about a sound stock. A text that JSON and the canonical
+ * form hold together does not gain a member by a defect of the disk. Nothing is lost by it: neither verdict writes.
+ * Why 5 and not 4 for a member that is missing, with nothing unknown beside it: no later library drops a member
+ * without a sign of itself (another format name, another version, a further member), so nobody wrote that head.
+ * Why 6 after 5: a check value is compared only where it is known to mean what this library means by it.
+ * Why 6 before 7: the codec concerns only who reads rows. Settling reads none and goes on under another codec
+ * (`logicalHeadAttempts`), but never under another row key; so `codec` is said only of a stock whose key was found right.
  */
 export function judgeHead (headText: unknown, check: string): HeadVerdict {
-  const parsed = parseLogicalHead(headText)
-  if (!parsed.ok) return { kind: 'refused', reason: parsed.kind, why: parsed.why }
-  const head = parsed.head
-  if (head.keyCheck !== check) return { kind: 'row-key', refusal: new InfraError('store-row-key', 'logical: the stock is written under another row key; nothing was read or written') }
-  const refusal = codecRefusal(head.codec)
-  return refusal === null ? { kind: 'ok', head } : { kind: 'codec', head, refusal }
+  const damaged = (why: string): HeadVerdict => ({ kind: 'damaged', refusal: new InfraError('store-damaged', `logical: the head is malformed: ${why}`) })
+  const unsupported = (why: string): HeadVerdict => ({ kind: 'unsupported', refusal: new InfraError('store-unsupported', `logical: this library has no rule for the stock (${why}); nothing was written`) })
+  try {
+    // 1. the text
+    if (typeof headText !== 'string') return damaged('it is no text')
+    if (headText.length > RECORD_LIMITS.valueBytes || !(headText as unknown as { isWellFormed(): boolean }).isWellFormed() ||
+      recordTextBytes(headText) > RECORD_LIMITS.valueBytes) return damaged('it is no well-formed text within the size of a value')
+    let h: unknown
+    try { h = JSON.parse(headText) } catch { return damaged('it is no JSON') }
+    if (!isObj(h)) return damaged('it is no object')
+    if (jcs(h) !== headText) return damaged('it is not in canonical form')
+    if (typeof h.format !== 'string') return damaged('format is no text')
+    // 2. the format
+    if (h.format !== LOGICAL_FORMAT) return unsupported(`the format ${quoted(h.format)}`)
+    // 3. the form of the list of families
+    if (!isObj(h.families)) return damaged('families is no object')
+    const families: Array<readonly [name: string, version: number, members: readonly string[]]> = []
+    for (const [name, entry] of Object.entries(h.families)) {
+      if (!FAMILY.test(name)) return damaged(`${quoted(name)} is no name of a family`)
+      if (!isObj(entry) || !count(entry.version) || entry.version === 0) return damaged(`the family ${name} has no version`)
+      families.push([name, entry.version, Object.keys(entry)])
+    }
+    // 4. what this library does not know
+    for (const [name, version, members] of families) {
+      if (!familyKnown(name, version)) return unsupported(`the family ${name} of version ${version}`)
+      const further = members.find((m) => m !== 'version')
+      if (further !== undefined) return unsupported(`the member ${quoted(further)} of the family ${name}`)
+    }
+    const further = Object.keys(h).find((m) => !MEMBERS.includes(m))
+    if (further !== undefined) return unsupported(`the member ${quoted(further)}`)
+    // 5. what must stand in it: every family listed is a known one here, so the names are compared by their number
+    if (families.length !== Object.keys(FAMILIES).length) return damaged(`the families are not exactly ${Object.keys(FAMILIES).join(', ')}`)
+    const missing = MEMBERS.find((m) => !Object.hasOwn(h, m))
+    if (missing !== undefined) return damaged(`the member ${missing} is missing`)
+    if (!count(h.codec)) return damaged('codec is no non-negative safe integer')
+    if (typeof h.commitSeq !== 'string' || !DEC.test(h.commitSeq)) return damaged('commitSeq is no canonical decimal text')
+    const at = h.attempts
+    if (!Array.isArray(at) || at.some((a) => !isAttemptId(a))) return damaged('attempts is no list of key parts')
+    if (new Set(at).size !== at.length) return damaged('an attempt stands twice')
+    if (!isKeyCheck(h.keyCheck)) return damaged('keyCheck is no check value')
+    // 6. the row key
+    if (h.keyCheck !== check) return { kind: 'row-key', refusal: new InfraError('store-row-key', 'logical: the stock is written under another row key; nothing was read or written') }
+    // 7. the codec
+    const versions = Object.fromEntries(families.map(([name, version]) => [name, Object.freeze({ version })])) as unknown as LogicalFamilies
+    const head: LogicalHead = Object.freeze({ format: LOGICAL_FORMAT, families: Object.freeze(versions), codec: h.codec, commitSeq: h.commitSeq, attempts: Object.freeze([...at as string[]]), keyCheck: h.keyCheck })
+    const refusal = codecRefusal(head.codec)
+    return refusal === null ? { kind: 'ok', head } : { kind: 'codec', head, refusal }
+  } catch {
+    return damaged('it could not be read')
+  }
+}
+
+/** The head text of a stock of the current codec, judged as every reader judges it: a head it would refuse is a TypeError. */
+export function logicalHeadOf (codec: number, commitSeq: Dec, attempts: readonly string[], keyCheck: string): { text: string, head: LogicalHead } {
+  const families = Object.fromEntries(Object.entries(FAMILIES).map(([name, version]) => [name, { version }]))
+  const text = jcs({ format: LOGICAL_FORMAT, families, codec, commitSeq, attempts: [...attempts], keyCheck })
+  const v = judgeHead(text, keyCheck)
+  if (v.kind !== 'ok') throw new TypeError(`logical: the head built would be refused: ${v.refusal.message}`)
+  return { text, head: v.head }
 }
 
 /** The attempts a head of this format lists, for settling (rows-settle.ts) under the row key with the check value
- *  `check`. A codec is no matter of settling. */
+ *  `check`. A codec is no matter of settling; damage is settling's own, every other refusal is the head's. */
 export const logicalHeadAttempts = (check: string): HeadAttempts => (headText) => {
   const v = judgeHead(headText, check)
-  if (v.kind === 'refused') return { ok: false, why: v.why }
-  if (v.kind === 'row-key') return { ok: false, why: v.refusal.message, refusal: v.refusal }
-  return { ok: true, attempts: v.head.attempts }
+  if (v.kind === 'ok' || v.kind === 'codec') return { ok: true, attempts: v.head.attempts }
+  const why = v.refusal.message
+  return v.kind === 'damaged' ? { ok: false, why } : { ok: false, why, refusal: v.refusal }
 }
 
 // ── loading ────────────────────────────────────────────────────────────
@@ -191,14 +284,23 @@ export type LogicalLoad =
   /** `state`: what the rows say, joined (observably `JSON.parse(jcs(state))`), not validated, not frozen; `table`:
    *  where each of its rows stands */
   | { kind: 'loaded', version: string, head: LogicalHead, state: HolderState, table: RowTable }
-  /** a stock under another row key (`judgeHead`): no row was read; the refusal belongs to the caller */
-  | { kind: 'row-key', refusal: InfraError }
-  /** a head of another codec (`codecRefusal`): no row was read; the refusal belongs to the caller */
-  | { kind: 'codec', version: string, head: LogicalHead, refusal: StateCodecError }
-  /** a stock this format does not read: `legacy`, `moving`, a head of an unknown format or cut, a malformed head */
-  | { kind: 'refused', reason: 'legacy' | 'moving' | 'unknown' | 'malformed', why: string }
+  /** a head this opening does not act on (`judgeHead`): no row was read; the refusal is the caller's answer */
+  | { kind: 'head-refused', refusal: InfraError | StateCodecError }
+  /** a stock of the old port, or one being moved: no records stock */
+  | { kind: 'foreign', reason: 'legacy' | 'moving', why: string }
   | { kind: 'damaged', why: string, cause?: unknown }
   | { kind: 'busy', attempts: number }
+
+/** Every row of a range under the token `version`, in pages of `limit`; null once the store has moved past it. */
+async function rowsIn (records: RecordStore, range: KeyRange, version: string, limit: number): Promise<RecordRow[] | null> {
+  const rows: RecordRow[] = []
+  for (;;) {
+    const page = await records.scan(rows.length === 0 ? { ...range, limit } : { ...range, after: rows[rows.length - 1].key, limit }, version)
+    if (!page.ok) return null
+    for (const r of page.rows) rows.push(r)
+    if (!page.more || page.rows.length === 0) return rows
+  }
+}
 
 /**
  * Load a stock of the format. `check`: the check value of the row key the caller holds (no key is derived here).
@@ -212,33 +314,37 @@ export async function loadLogical (records: RecordStore, check: string, known: s
     attempt: for (let a = 0; a <= LOAD_RESTARTS; a++) {
       const top = await records.readHead()
       if (top.kind === 'empty') return { kind: 'empty' }
-      if (top.kind === 'legacy' || top.kind === 'moving') return { kind: 'refused', reason: top.kind, why: `a ${top.kind} stock is never read or touched by the logical test format` }
+      if (top.kind === 'legacy' || top.kind === 'moving') return { kind: 'foreign', reason: top.kind, why: `a ${top.kind} stock is never read or touched by the logical test format` }
       const verdict = judgeHead(top.head, check)
-      if (verdict.kind === 'refused') return { kind: 'refused', reason: verdict.reason, why: verdict.why }
-      if (verdict.kind === 'row-key') return { kind: 'row-key', refusal: verdict.refusal }
+      if (verdict.kind !== 'ok') return { kind: 'head-refused', refusal: verdict.refusal }
       const version = top.version
       if (known !== null && known === version) return { kind: 'hit', version }
       const head = verdict.head
-      // another codec's rows are cut by another table: nothing of them is read
-      if (verdict.kind === 'codec') return { kind: 'codec', version, head, refusal: verdict.refusal }
+      // nothing stands outside the families the head lists
+      for (const gap of gapsOf(Object.keys(head.families))) {
+        const got = await records.scan({ ...gap, limit: 1 }, version)
+        if (!got.ok) continue attempt
+        if (got.rows.length > 0) return { kind: 'damaged', why: `the row ${got.rows[0].key} stands in no family the head lists` }
+      }
+      // the attempt rows are the ones the head lists
+      const attempts = await rowsIn(records, rangeOf('a'), version, limit)
+      if (attempts === null) continue
+      const listed = new Set(head.attempts.map(attemptKey))
+      for (const r of attempts) if (!listed.delete(r.key)) return { kind: 'damaged', why: `the attempt row ${r.key} is not listed in the head` }
+      for (const key of listed) return { kind: 'damaged', why: `the head lists an attempt without its row ${key}` }
+      const found = await rowsIn(records, rangeOf('r'), version, limit)
+      if (found === null) continue
       const rows: Row[] = []
       const table = new RowTable()
-      let after: string | undefined
-      for (;;) {
-        const page = await records.scan(after === undefined ? { ...RANGE, limit } : { ...RANGE, after, limit }, version)
-        if (!page.ok) continue attempt
-        for (const r of page.rows) {
-          if (!isRowKey(r.key)) return { kind: 'damaged', why: `the row ${r.key} stands under no row key` }
-          const e = readEnvelope(r.value)
-          if (e === null) return { kind: 'damaged', why: `the row ${r.key} holds no envelope` }
-          if (!table.add(e.address, { key: r.key, id: e.id })) return { kind: 'damaged', why: `the row ${r.key} names a path another row names` }
-          rows.push(e.row)
-        }
-        if (!page.more || page.rows.length === 0) break
-        after = page.rows[page.rows.length - 1].key
+      for (const r of found) {
+        if (!isRowKey(r.key)) return { kind: 'damaged', why: `the row ${r.key} stands under no row key` }
+        const e = readEnvelope(r.value)
+        if (e === null) return { kind: 'damaged', why: `the row ${r.key} holds no envelope` }
+        if (!table.add(e.address, { key: r.key, id: e.id })) return { kind: 'damaged', why: `the row ${r.key} names a path another row names` }
+        rows.push(e.row)
       }
       let state: HolderState
-      try { state = join(rows, head.cut) } catch (e) {
+      try { state = join(rows, head.families.r.version) } catch (e) {
         if (!(e instanceof CutError)) throw e
         return { kind: 'damaged', why: `the rows do not join: ${e.message}`, cause: e }
       }
@@ -376,7 +482,7 @@ export async function logicalWrite (input: LogicalWriteInput): Promise<LogicalWr
   if (size.bytes > RECORD_LIMITS.commitBytes || size.rows > RECORD_LIMITS.commitRows) return { ok: false, reason: 'capacity', bytes: size.bytes, rows: size.rows }
   // `keys` is the row key of the base: judged where the write is formed, by the one judgement of a head
   const judged = judgeHead(text, await keys.check())
-  if (judged.kind === 'row-key') throw judged.refusal
+  if (judged.kind !== 'ok') throw judged.refusal
   const named = new Set([...del, ...rows.flatMap((r) => r.key ?? [])])
   const at: string[] = []
   for (const r of rows) {
@@ -443,7 +549,8 @@ export async function writeLogicalStock (records: RecordStore, state: HolderStat
   const rows: Array<{ readonly key: string, readonly row: Row }> = []
   for (const row of cut(state)) rows.push({ key: await keys.derive(row.path.tag, addressText(row)), row })
   rows.sort((a, b) => (a.key < b.key ? -1 : 1)) // by code unit, as the port orders keys
-  const { text: head } = logicalHeadOf(state.codec, state.commitSeq, [], await keys.check())
+  const check = await keys.check()
+  const { text: head } = logicalHeadOf(state.codec, state.commitSeq, [], check)
   const mark = writerMark(entropy)
   // pages within the port's limits, the larger of the two heads and the lock counted in every page
   const overhead = recordTextBytes(ROWS_LOCK) + Math.max(recordTextBytes(head), recordTextBytes(LOGICAL_FILLING)) + 2
@@ -467,6 +574,11 @@ export async function writeLogicalStock (records: RecordStore, state: HolderStat
     bytes += at.size
   }
   const top = await records.readHead()
+  if (top.kind === 'records') {
+    // refused either way; a head that is refused itself is told as every reader tells it
+    const v = judgeHead(top.head, check)
+    if (v.kind !== 'ok') throw v.refusal
+  }
   if (top.kind !== 'empty') throw new Error(`logical: a stock is written into an empty record store only, not a ${top.kind} one`)
   let version: string | null = null
   for (const [i, page] of pages.entries()) {
