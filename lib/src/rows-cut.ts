@@ -32,7 +32,7 @@
 // exactly one valid fragmentation of a text; `join` holds the fragments to it.
 //
 // Path encoding. `pathText` (canonical JSON of [tag, ...key]) and `fragText` (canonical JSON of
-// [[tag, ...key], i, n]) are the one encoding of a logical path; a later step derives the physical key from it.
+// [[tag, ...key], i, n]) are the one encoding of a logical path; rows-key.ts derives the physical key of a row from it.
 //
 // `cut` runs on the ORIGINAL object and checks, before it projects anything, what a flat table would erase:
 // unknown and missing members, a record that is an array and the other way round, symbol keys, non-enumerable

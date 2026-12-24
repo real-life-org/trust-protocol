@@ -1,8 +1,8 @@
 // engine-logical — the engine's state in the LOGICAL rows test format (rows-logical.ts) of a `RecordStore`: a
 // persistence behind the seam (engine-persistence.ts) whose commit writes only the rows of the cut that the act
 // changed. Private: reachable only through the test factories of testing.ts (rows-logical-testing.ts), over an
-// `InMemoryRecordStore` they create themselves. What the format does not do (no tree, no derived keys, no
-// envelope, no bounded tick) is said in the head of rows-logical.ts.
+// `InMemoryRecordStore` they create themselves. What the format does not do (no tree, no bounded tick) is said in
+// the head of rows-logical.ts.
 //
 // The seam, as it is used here:
 //   - admit (before, next): `diff(before, next)` (rows-diff.ts) gives the changes and the next snapshot in one walk;
@@ -16,7 +16,8 @@
 //     diff starts from. An earlier Type URI is refused here, before the write, as `oneValue` refuses it.
 //   - prepareWrite: one `write` with the rows put, the stale and deleted rows and the settled attempt rows deleted,
 //     the attempt row added and the new head, under the head's token; a request over the port's limits is
-//     `store-capacity` before the store is asked anything (rows-logical.ts `logicalWrite`).
+//     `store-capacity` before the store is asked anything (rows-logical.ts `logicalWrite`). The keys of new rows are
+//     derived here, under the host's row key (rows-key.ts); a row that stands keeps the key it was read at.
 //   - read / open: a cold load pages through every row, joins them, freezes the result and admits it (the
 //     whole-state validator, as a load of the one value does, in the memoising form, so that the first commit
 //     after the opening validates only what it changed); a read under the token this opening holds reads the
@@ -25,6 +26,8 @@
 //     read is a hit; after its own create it hands over nothing, and the first read loads.
 //     A stock of another codec is refused at `open` and at every read by the one rule of rows-logical.ts
 //     (`codecRefusal`: `codec-newer`, or `codec-unknown` for an older one), nothing written; there is no migration.
+//     A stock written under another row key is refused at `open`, at every read and at settling, before anything
+//     else of it is judged (`store-row-key`, rows-logical.ts `judgeHead`), nothing written; it does not lock the engine.
 //   - settle, the attempts and their ownership: rows-attempts.ts, shared with the rows test format.
 //
 // Errors as in engine-rows.ts, under the label `logical`.
@@ -36,13 +39,16 @@ import { InfraError } from './results.js'
 import type { RecordStore } from './record-store.js'
 import { CutError } from './rows-cut.js'
 import { diff } from './rows-diff.js'
+import { HEADER_BYTES } from './rows-envelope.js'
 import type { Diff } from './rows-diff.js'
 import { loadLogical, logicalCreate, logicalHeadAttempts, logicalWrite } from './rows-logical.js'
 import type { LogicalBase, LogicalLoad, LogicalWritePrepared } from './rows-logical.js'
+import { RowKeys } from './rows-key.js'
+import type { RowKeyOptions } from './rows-key.js'
 import { AttemptLedger, formatErrors, isDamage } from './rows-attempts.js'
 import type { Candidate, Opened, Persistence, PersistenceCtx, PreparedWrite, Stored, Unsettled } from './engine-persistence.js'
 
-export interface LogicalOptions {
+export interface LogicalOptions extends RowKeyOptions {
   /** the opening knows that the one before it on this stock has ended: the attempts listed when it opens are
    *  taken over and deleted by its first write. Default: carried */
   readonly predecessorEnded?: boolean
@@ -88,31 +94,36 @@ const admitJoined = (state: HolderState): Readonly<HolderState> => admitFrozenCa
 function capacityError (p: Exclude<LogicalWritePrepared, { ok: true }>): InfraError {
   return new InfraError('store-capacity', p.reason === 'capacity'
     ? `logical: a commit of ${p.bytes} bytes in ${p.rows} rows is over what a record store carries`
-    : p.reason === 'attempts' ? `logical: the head would list ${p.listed} attempts` : `logical: the row key of ${p.path} would exceed 240 characters`)
+    : p.reason === 'attempts' ? `logical: the head would list ${p.listed} attempts` : `logical: the path of a row is over what its envelope carries (${HEADER_BYTES} bytes): ${p.path}`)
 }
 
 class Logical implements Persistence {
   readonly #records: RecordStore
   readonly #entropy: PersistenceCtx['entropy']
   readonly #ledger: AttemptLedger
-  /** token and head of the stock as this opening last loaded or wrote it */
+  readonly #keys: RowKeys
+  /** token, head and row table of the stock as this opening last loaded or wrote it */
   #base: LogicalBase | null = null
 
   constructor (records: RecordStore, ctx: PersistenceCtx, options: LogicalOptions) {
     this.#records = records
     this.#entropy = ctx.entropy
     this.#ledger = new AttemptLedger(ERRORS, options.predecessorEnded === true)
+    this.#keys = new RowKeys(options, ctx.subtle)
   }
 
-  /** loadLogical, its throws as `store-read`, `busy` as `store-read`, `damaged` as `store-damaged` */
-  async #load (known: string | null): Promise<Exclude<LogicalLoad, { kind: 'busy' } | { kind: 'damaged' }>> {
+  /** loadLogical, its throws as `store-read`, `busy` as `store-read`, `damaged` as `store-damaged`, another row key as
+   *  the refusal it is */
+  async #load (known: string | null): Promise<Exclude<LogicalLoad, { kind: 'busy' } | { kind: 'damaged' } | { kind: 'row-key' }>> {
+    const check = await this.#keys.check()
     let got: LogicalLoad
-    try { got = await loadLogical(this.#records, known) } catch (e) {
+    try { got = await loadLogical(this.#records, check, known) } catch (e) {
       if (isDamage(e)) throw damaged('the store says the stock is damaged', e)
       throw unreadable('the stock could not be read', e)
     }
     if (got.kind === 'busy') throw unreadable(`busy: the stock changed under each of ${got.attempts} loads`, got)
     if (got.kind === 'damaged') throw damaged(got.why, got.cause)
+    if (got.kind === 'row-key') throw got.refusal
     return got
   }
 
@@ -123,7 +134,7 @@ class Logical implements Persistence {
     if (got.kind === 'empty' || got.kind === 'refused') throw damaged(got.kind === 'empty' ? 'the stock is empty after it was opened' : `the stock is no longer of the logical test format (${got.reason}: ${got.why})`)
     // another codec: the codec's refusal (rows-logical.ts `codecRefusal`), as at the opening
     if (got.kind === 'codec') throw got.refusal
-    this.#base = { version: got.version, head: got.head }
+    this.#base = { version: got.version, head: got.head, table: got.table }
     if (known !== null && got.version === known) return { hit: true, version: got.version }
     const state = got.state
     return { hit: false, version: got.version, admitted: () => admitJoined(state) }
@@ -137,12 +148,12 @@ class Logical implements Persistence {
     if (first.kind !== 'empty') throw damaged('a load without a known token answered a hit')
     // empty: one create with the empty state's rows, its first attempt and the lock
     const id = this.#ledger.nextId()
-    const created = logicalCreate(encodeKeeping(emptyState(CODEC)).decoded(), id)
+    const created = await logicalCreate(encodeKeeping(emptyState(CODEC)).decoded(), id, this.#keys)
     if (created === null) throw new TypeError('logical: the empty state does not fit one commit')
     let cause: unknown
     try {
       const res = await this.#records.commit(null, created.change)
-      if (res.ok) { this.#base = { version: res.version, head: created.head }; this.#ledger.know(id); return null }
+      if (res.ok) { this.#base = created.next(res.version); this.#ledger.know(id); return null }
       cause = res
     } catch (e) { cause = e }
     // a conflict, an `exists` or a throw: someone, maybe this call, created it. Read once more and take a stock
@@ -162,7 +173,7 @@ class Logical implements Persistence {
     if (got.kind === 'codec') throw got.refusal
     const state = admitJoined(got.state)
     this.#ledger.takeOver(got.head.attempts)
-    this.#base = { version: got.version, head: got.head }
+    this.#base = { version: got.version, head: got.head, table: got.table }
     return { version: got.version, state }
   }
 
@@ -175,7 +186,7 @@ class Logical implements Persistence {
     const start = this.#ledger.begin(base)
     const next = candidate.diff.state
     // the request first (no store call): a request over capacity is refused before the store is asked anything
-    const prepared = logicalWrite({ base, changes: candidate.diff.changes, codec: next.codec, commitSeq: next.commitSeq, attempt: start.id, settled: start.settled })
+    const prepared = await logicalWrite({ base, keys: this.#keys, changes: candidate.diff.changes, codec: next.codec, commitSeq: next.commitSeq, attempt: start.id, settled: start.settled })
     if (!prepared.ok) throw capacityError(prepared)
     await this.#ledger.checkUnused(records, base, start.id)
     const change = prepared.change
@@ -183,14 +194,14 @@ class Logical implements Persistence {
     return {
       proof: { kind: 'rows', rows: prepared.proof },
       // the adapter's commit begins in the first step of the bound call: nothing before it
-      commit: this.#ledger.bind(() => commit.call(records, base.version, change), start, (v) => { this.#base = { version: v, head: prepared.head } }, () => { this.#base = null }),
+      commit: this.#ledger.bind(() => commit.call(records, base.version, change), start, (v) => { this.#base = prepared.next(v) }, () => { this.#base = null }),
     }
   }
 
   async settle (u: Unsettled): Promise<boolean> {
-    return this.#ledger.settle(this.#records, u, logicalHeadAttempts)
+    return this.#ledger.settle(this.#records, u, logicalHeadAttempts(await this.#keys.check()))
   }
 }
 
 /** The logical rows test format over `records` (testing.ts only). */
-export const logicalRows = (records: RecordStore, options: LogicalOptions = {}) => (ctx: PersistenceCtx): Persistence => new Logical(records, ctx, options)
+export const logicalRows = (records: RecordStore, options: LogicalOptions) => (ctx: PersistenceCtx): Persistence => new Logical(records, ctx, options)

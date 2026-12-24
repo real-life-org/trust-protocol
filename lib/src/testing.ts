@@ -29,6 +29,8 @@ export type { ClearOptions, ClearResult } from './rows-clear.js'
 // row of the cut; a commit writes the rows the act changed), in an InMemoryRecordStore the factory creates itself
 export { logicalStock, logicalStockFrom, createLogicalHolder, createLogicalEngine, createLogicalHolderOn, writeLogicalStockFrom } from './rows-logical-testing.js'
 export type { LogicalStock, LogicalOpening } from './rows-logical-testing.js'
+export type { LogicalOptions } from './engine-logical.js'
+export type { KeyForm, RowKeyOptions } from './rows-key.js'
 export { emptyState } from './state.js'
 export { stateBuilder, emptyTuple } from './state-builder.js'
 export type { StateBuilder, TupleSpec, RelationshipSpec } from './state-builder.js'
