@@ -82,8 +82,8 @@
 //
 // Loading (`loadLogical`) reads the head and judges it; then, all under the head's token, one row in each gap between
 // the families, every `a/` row (held to the head's list) and every `r/` row in pages. It takes each
-// path from its envelope (refusing a value that is none, and two rows of one path), compares the root, joins the rows (rows-cut.ts `join`,
-// which refuses non-canonical text, unknown tags, contradictions) and checks the head's `codec` and `commitSeq`
+// path from its envelope (refusing a value that is none, and two rows of one path), compares the root, joins the rows
+// (rows-cut.ts `join`, which refuses non-canonical text, unknown tags, contradictions) and checks the head's `codec` and `commitSeq`
 // against the joined state. It derives no key and validates nothing with the codec: the caller admits the state.
 import { jcs } from './core.js'
 import { CODEC, StateCodecError } from './codec.js'
@@ -445,9 +445,9 @@ export type LogicalWritePrepared =
  * One write on `base`: the rows that stand put, the new rows added, the stale and deleted rows and the settled attempt
  * rows deleted, the attempt row added, the new head. Everything that can refuse the changes comes first, without a
  * wait; then capacity (the request as measured by the port, a key's length standing for a new row's key); then the
- * row key is judged and the keys of the new rows are derived; then the root of the rows as they will stand is formed from the
- * base's tree, and the head with it; then the port's own check of the whole request. Nothing
- * is read from or written to the store, and nothing of the base is changed. A malformed input is a TypeError.
+ * row key is judged and the keys of the new rows are derived; then the root of the rows as they will stand is formed
+ * from the base's tree, and the head with it; then the port's own check of the whole request. Nothing is read from or
+ * written to the store, and nothing of the base is changed. A malformed input is a TypeError.
  *
  * A new row is an `add`, never a `put`: a row the table does not know may stand at its derived key (a load does not
  * derive, so it takes a row under another row's key), and a `put` would destroy it and answer `ok`. The store answers

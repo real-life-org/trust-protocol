@@ -8,7 +8,7 @@
   which rows are of one collection; the number of rows and their sizes stay visible. The length of a path is bound
   by the envelope (65,256 bytes) and no longer by the length of a record key. The value of a row is an envelope:
   the canonical JSON of its path and of the attempt id of the commit that wrote it, a line break, the row's text as
-  it is. The format is `test-logical-3`; a stock of an earlier layout is refused.
+  it is. The format is `test-logical-4`; a stock of an earlier layout is refused.
   - **Breaking, `./testing` only:** `createLogicalHolder`, `createLogicalEngine`, `createLogicalHolderOn`,
     `logicalStockFrom`, `writeLogicalStockFrom` and the `state` of a `LogicalStock` require `{ rowKey }`, a
     non-extractable `CryptoKey` for HMAC with SHA-256, of at least 256 bits, that may sign. There is no default.
@@ -25,6 +25,12 @@
     too, where it was `store-read`.
   - A load finds a row outside the listed families, by one scan of one row in each gap between them, and an attempt
     row that contradicts the head's list. Both are `store-damaged`.
+  - The head carries the root of a tree over the state rows, a hash of the set of their keys and of the ids of the
+    commits that wrote them, required of an empty stock too. A load forms it from the rows it read and compares it
+    before it takes the state: a row missing, one too many, an older one put back, one moved to another key, or the
+    head of an earlier commit beside newer rows is `store-damaged`. Not found: the whole stock as it was at an
+    earlier time, its head and its rows together; a stock emptied; and a text changed under its id. A commit forms
+    the next root from the tree in memory, hashing again only what it touches; its head grows by 53 bytes.
 
 ## 0.52.1
 

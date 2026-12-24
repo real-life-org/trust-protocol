@@ -30,7 +30,7 @@
 // rows-logical.ts). There is no hash per row, and none over a row's text.
 //
 // SHA-256 is WebCrypto's. The library's own synchronous one (sha256.ts) stays confined to its one use: over the same
-// inputs it takes several times as long at every size measured (test/measure-rows-tree.mjs), and nothing here has to be
+// inputs it takes more than twice as long at every size measured (test/measure-rows-tree.mjs), and nothing here has to be
 // synchronous.
 import { b64uOf } from './core.js'
 
