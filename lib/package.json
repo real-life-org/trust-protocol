@@ -58,6 +58,7 @@
     "dist/engine.*",
     "dist/engine-persistence.*",
     "dist/engine-rows.*",
+    "dist/resume-room.*",
     "dist/rows-testing.*",
     "dist/rows-attempts.*",
     "dist/rows-key.*",

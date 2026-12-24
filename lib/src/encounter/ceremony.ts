@@ -830,12 +830,18 @@ const deadPromptSweep: SweepHandler<null> = {
   pending: (state) => deadPrompts(state),
   reads: ['prompts', 'encounter', 'relationships', 'contacts'],
   prepare: async () => null,
-  apply (state) {
+  apply (state, _p, _when, room) {
     const dead = deadPrompts(state)
     if (!dead.length) return { state: state as HolderState }
     const prompts = { ...state.prompts }
-    for (const id of dead) delete prompts[id]
-    return { state: { ...state, prompts } }
+    let left = dead.length
+    for (const id of dead) {
+      if (room?.full) break
+      delete prompts[id]
+      left--
+      room?.take(['prompts', id], undefined)
+    }
+    return { state: left === dead.length ? state as HolderState : { ...state, prompts }, deferred: left > 0 }
   },
 }
 

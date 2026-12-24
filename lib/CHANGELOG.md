@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- One `resume` does a bounded amount of work: about 8 MiB of changed state, or 1,024 changed entries. Before, it
+  committed everything that was owed at once, which after one new contact is the star to every contact (more than 20 MB at
+  300 contacts). While work is left, `nextDueAt` is the time it was called with, as it already was for work a resume had
+  to put off: an app that runs `resume` whenever it is due needs no change. Every such resume completes, so
+  `pendingTransport` answers after the first one. The documents are the same, each issued once, and what is
+  owed to one recipient under one duty or star is never cut. `duty.unsupported` is announced by the last resume of such a series.
 - The logical rows test format (`./testing`, experimental, test stocks only) derives its row keys. A record key is
   `r/<k>/<h>`, both parts HMACs under a row key the host hands in, cut short: `<k>` of the row's collection, `<h>`
   of its path. So a path cannot be read from a stored key. A stored key is a stable pseudonym of one row and shows

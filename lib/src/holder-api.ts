@@ -474,9 +474,9 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
 }
 
 /** Internal, in no entry point: a holder over a persistence of this library other than the store port (the
- *  rows test factories of testing.ts). */
-export async function createHolderOn (persistence: PersistenceOf, ports: Omit<EnginePorts, 'store'>, opts: HolderOptions = {}): Promise<Holder> {
-  return holderOver((m, o) => createEngineOn(persistence, ports, m, o), ports, opts)
+ *  rows test factories of testing.ts). `resumeBudget`: another budget of one resume, for tests. */
+export async function createHolderOn (persistence: PersistenceOf, ports: Omit<EnginePorts, 'store'>, opts: HolderOptions = {}, engine: Pick<EngineOptions, 'resumeBudget'> = {}): Promise<Holder> {
+  return holderOver((m, o) => createEngineOn(persistence, ports, m, { ...o, ...engine }), ports, opts)
 }
 
 async function holderOver (engineOf: (modules: HolderModule[], o: EngineOptions) => Promise<Engine>, ports: Omit<EnginePorts, 'store'>, opts: HolderOptions): Promise<Holder> {
