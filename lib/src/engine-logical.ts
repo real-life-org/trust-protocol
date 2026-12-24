@@ -1,7 +1,7 @@
 // engine-logical — the engine's state in the LOGICAL rows test format (rows-logical.ts) of a `RecordStore`: a
 // persistence behind the seam (engine-persistence.ts) whose commit writes only the rows of the cut that the act
 // changed. Private: reachable only through the test factories of testing.ts (rows-logical-testing.ts), over an
-// `InMemoryRecordStore` they create themselves. What the format does not do (no tree, no bounded tick) is said in
+// `InMemoryRecordStore` they create themselves. What the format does not do (no bounded tick) and does not find is said in
 // the head of rows-logical.ts.
 //
 // The seam, as it is used here:
@@ -15,7 +15,7 @@
 //     The candidate's `snapshot()` is the diff's state, so the engine's next `before` is the very tree the next
 //     diff starts from. An earlier Type URI is refused here, before the write, as `oneValue` refuses it.
 //   - prepareWrite: one `write` with the rows put, the stale and deleted rows and the settled attempt rows deleted,
-//     the attempt row added and the new head, under the head's token; a request over the port's limits is
+//     the attempt row added and the new head with the root over the rows as they then stand, under the head's token; a request over the port's limits is
 //     `store-capacity` before the store is asked anything (rows-logical.ts `logicalWrite`). The keys of new rows are
 //     derived here, under the host's row key (rows-key.ts); a row that stands keeps the key it was read at. A new row
 //     is an `add`: where a row stands at its key already the commit is refused as damage, never written over it.
@@ -112,12 +112,15 @@ class Logical implements Persistence {
   readonly #entropy: PersistenceCtx['entropy']
   readonly #ledger: AttemptLedger
   readonly #keys: RowKeys
-  /** token, head and row table of the stock as this opening last loaded or wrote it */
+  readonly #subtle: SubtleCrypto
+  /** token, head, row table and tree of the stock as this opening last loaded or wrote it: replaced as one, by a load or
+   *  by an own commit that answered `ok`, and dropped as one when an outcome is unknown */
   #base: LogicalBase | null = null
 
   constructor (records: RecordStore, ctx: PersistenceCtx, options: LogicalOptions) {
     this.#records = records
     this.#entropy = ctx.entropy
+    this.#subtle = ctx.subtle
     this.#ledger = new AttemptLedger(ERRORS, options.predecessorEnded === true)
     this.#keys = new RowKeys(options, ctx.subtle)
   }
@@ -127,7 +130,7 @@ class Logical implements Persistence {
   async #load (known: string | null): Promise<Exclude<LogicalLoad, { kind: 'busy' } | { kind: 'damaged' } | { kind: 'head-refused' }>> {
     const check = await this.#keys.check()
     let got: LogicalLoad
-    try { got = await loadLogical(this.#records, check, known) } catch (e) {
+    try { got = await loadLogical(this.#records, check, known, { subtle: this.#subtle }) } catch (e) {
       if (isDamage(e)) throw damaged('the store says the stock is damaged', e)
       throw unreadable('the stock could not be read', e)
     }
@@ -142,7 +145,7 @@ class Logical implements Persistence {
     const got = await this.#load(known !== null && base !== null && base.version === known ? known : null)
     if (got.kind === 'hit') return { hit: true, version: got.version }
     if (got.kind === 'empty' || got.kind === 'foreign') throw damaged(got.kind === 'empty' ? 'the stock is empty after it was opened' : `the stock is no longer of the logical test format (${got.reason}: ${got.why})`)
-    this.#base = { version: got.version, head: got.head, table: got.table }
+    this.#base = { version: got.version, head: got.head, table: got.table, tree: got.tree }
     if (known !== null && got.version === known) return { hit: true, version: got.version }
     const state = got.state
     return { hit: false, version: got.version, admitted: () => admitJoined(state) }
@@ -180,7 +183,7 @@ class Logical implements Persistence {
   #take (got: Extract<LogicalLoad, { kind: 'loaded' }>): Opened {
     const state = admitJoined(got.state)
     this.#ledger.takeOver(got.head.attempts)
-    this.#base = { version: got.version, head: got.head, table: got.table }
+    this.#base = { version: got.version, head: got.head, table: got.table, tree: got.tree }
     return { version: got.version, state }
   }
 
