@@ -491,6 +491,44 @@ function readRow (r: unknown, index: number): Read {
   return { tag, key, frag: f, text, at: show([tag, ...key]) }
 }
 
+/** How deep `inOrder` follows a value; a deeper one is left to `jcs`. */
+const ORDER_DEPTH = 64
+
+/** Whether every record in a parsed JSON value enumerates its members in the order `jcs` writes them (ascending
+ *  UTF-16 units), down to `depth` levels of containers; false for a value nested deeper. */
+function inOrder (v: unknown, depth: number): boolean {
+  if (v === null || typeof v !== 'object') return true
+  if (depth === 0) return false
+  if (Array.isArray(v)) {
+    for (const x of v) if (typeof x === 'object' && !inOrder(x, depth - 1)) return false
+    return true
+  }
+  let last: string | null = null
+  for (const k of Object.keys(v)) {
+    if (last !== null && last >= k) return false
+    last = k
+    const x = (v as Record<string, unknown>)[k]
+    if (typeof x === 'object' && !inOrder(x, depth - 1)) return false
+  }
+  return true
+}
+
+/**
+ * Whether `text` is the canonical form (`jcs`) of `value`, which was parsed from it. The answer is always that of
+ * `jcs(value) === text`; throws where `jcs` throws.
+ *
+ * Most texts are judged without `jcs`. On what `JSON.parse` returned, `JSON.stringify` differs from `jcs` in three
+ * things only: it writes members in enumeration order (excluded by `inOrder`), a string that is not well-formed as
+ * an escape `\ud…` where `jcs` throws (excluded where the text holds no such escape), and a number that is not
+ * finite (`1e999`) as `null` where `jcs` throws (then it is not the text). Where all three are excluded and it
+ * gives the text, `jcs` gives it too. Everything else, a value nested deeper than ORDER_DEPTH included (`jcs` may
+ * end on the stack), is judged by `jcs` itself: no text is refused here.
+ */
+function isCanonical (text: string, value: unknown): boolean {
+  if (!text.includes('\\ud') && inOrder(value, ORDER_DEPTH) && JSON.stringify(value) === text) return true
+  return jcs(value) === text
+}
+
 /** The row list read once, row by row, into owned data. */
 function readRows (rows: unknown): Read[] {
   if (rows === null || typeof rows !== 'object' || !read('rows', 'the list', () => Array.isArray(rows))) throw new CutError('row-malformed', 'rows', 'a list of rows expected')
@@ -570,9 +608,9 @@ export function join (rows: readonly Row[], version: number = CUT_VERSION): Hold
     // them): judged for every row, an unknown tag included, before the tag is looked up
     let value: unknown
     try { value = JSON.parse(text) } catch { throw new CutError('not-canonical', g.at, 'the row text is no JSON') }
-    let again: string
-    try { again = jcs(value) } catch { throw new CutError('not-canonical', g.at, 'the row text has no canonical form') }
-    if (again !== text) throw new CutError('not-canonical', g.at, 'the row text is not the canonical form of its content')
+    let canonical: boolean
+    try { canonical = isCanonical(text, value) } catch { throw new CutError('not-canonical', g.at, 'the row text has no canonical form') }
+    if (!canonical) throw new CutError('not-canonical', g.at, 'the row text is not the canonical form of its content')
     const p = table.byTag.get(g.tag)
     if (p === undefined) { verdict.unknown(new CutError('unknown-tag', g.at, 'a tag the cut does not know')); continue }
     const k = g.key.length
