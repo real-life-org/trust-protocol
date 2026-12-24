@@ -7,8 +7,11 @@
 // resume (a commit over the port's limits is refused, not divided), no move of an installation, and no reader for a
 // stock of another codec. And no digest over the whole state: it would cost the whole text on every commit. The
 // integrity of the row SET is what the tree will add; until then this format detects a damaged row (a value that is
-// no envelope, a text that is not canonical, anything `join` refuses) but NOT a missing row of a map entry or a stale
-// row left from an earlier commit: such a stock loads as a different state.
+// no envelope, a text that is not canonical, anything `join` refuses) but NOT:
+//   - a missing row of a map entry, or a stale row left from an earlier commit: such a stock loads as a different state
+//   - a row under a key that is not its own: the load takes the path from the envelope and derives no key, so any
+//     well-formed row key is taken, one of the other key form (rows-key.ts) too. The state is right and the row is
+//     replaced and deleted where it stands; a new row whose key it takes is refused as damage (`logicalWrite`).
 //
 // Codecs. Rows are cut with the table of the cut version the head names, and that table belongs to the codec the
 // rows were written at: a codec that changes the set of parts gets a new cut version. This format reads and writes

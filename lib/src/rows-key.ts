@@ -1,5 +1,6 @@
-// rows-key — the row keys of the logical rows TEST format (rows-logical.ts): derived, so that a key says nothing
-// about the row it holds. Private: in no entry point.
+// rows-key — the row keys of the logical rows TEST format (rows-logical.ts): derived, so that a path is not
+// readable from a key. A key stays a stable pseudonym of one row (and, in the grouped form, of its collection), and how
+// many rows there are and how large they are stays visible. Private: in no entry point.
 //
 // The HMAC key ("the row key") is the host's: a non-extractable WebCrypto key for HMAC with SHA-256, handed in at the
 // test factory. The library never derives it from the identity (a change of identifier or of the seed's keys must not
@@ -18,8 +19,9 @@
 //   flat     r/<h>         <h> = b64u of the first 24 bytes of HMAC(path): 32 characters
 //   grouped  r/<k>/<h>     <k> = b64u of the first 6 bytes of HMAC(kind): 8 characters
 //
-// The check value covers the form too: a stock written in one form is refused under the other, so that no stock
-// mixes them.
+// The check value covers the form too: a stock written in one form is refused under the other, so that no
+// writer mixes them in one stock. A load does not derive, so a row under a key of the other form is not found by it (the
+// limits at the head of rows-logical.ts).
 import { b64uOf } from './core.js'
 import { InfraError } from './results.js'
 import type { RowPath } from './rows-cut.js'
@@ -41,6 +43,8 @@ const ROW_KEY = /^r\/(?:[A-Za-z0-9_-]{8}\/)?[A-Za-z0-9_-]{32}$/
 const CHECK = /^[A-Za-z0-9_-]{32}$/
 const KEY_BYTES = 24
 const KIND_BYTES = 6
+/** The fewest bits of a row key: under a short one, a key of a stock could be matched to a guessed path by trying them. */
+const ROW_KEY_BITS = 256
 
 /** Whether `key` has the form of a derived row key. Whose key it is, only its derivation tells: no load derives. */
 export const isRowKey = (key: string): boolean => ROW_KEY.test(key)
@@ -54,7 +58,8 @@ export const addressText = (row: Addressed): string => (row.frag === undefined ?
 
 /** What a host hands in for the row keys; `keyForm` only for the measurement (KEY_FORM). */
 export interface RowKeyOptions {
-  /** a non-extractable WebCrypto key for HMAC with SHA-256 that may sign; required, there is no default */
+  /** a non-extractable WebCrypto key for HMAC with SHA-256 of at least 256 bits that may sign; required, there is no
+   *  default */
   readonly rowKey: CryptoKey
   readonly keyForm?: KeyForm
 }
@@ -78,6 +83,7 @@ export class RowKeys {
     const { type, extractable, algorithm, usages } = key as CryptoKey
     const alg = algorithm as HmacKeyAlgorithm | undefined
     if (type !== 'secret' || alg?.name !== 'HMAC' || alg.hash?.name !== 'SHA-256' || !Array.isArray(usages) || !usages.includes('sign')) refuse('the row key is no CryptoKey for HMAC with SHA-256 that may sign')
+    if (!(alg!.length >= ROW_KEY_BITS)) refuse(`the row key has fewer than ${ROW_KEY_BITS} bits`)
     if (extractable !== false) refuse('the row key must not be extractable')
     const form: unknown = options.keyForm ?? KEY_FORM
     if (form !== 'flat' && form !== 'grouped') refuse('a key form is flat or grouped')
