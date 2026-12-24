@@ -92,14 +92,14 @@
 // the port's work.
 //
 // Capacity an adapter must carry, in one transaction where it is a commit; the
-// numbers stand in RECORD_LIMITS and nowhere else: a value (`valueBytes`), a
+// numbers stand in RECORD_LIMITS: a value (`valueBytes`), a
 // commit (`commitBytes` in at most `commitRows` rows; head, lock, progress,
 // keys and deletions counted), a `get` (`getKeys`). Sizes are UTF-8 bytes of
 // the text before sealing. A request over them is refused as malformed. A scan
 // page is bounded by `limit` and by `pageBytes`: the adapter returns at least
 // one row and sets `more` when it stopped early. A commit is large because one
-// act is one commit: what an act changes is not divided. So a reader must not
-// expect the rows of one commit in one page.
+// act is one commit; an act that needs more than that is refused, not divided.
+// The rows of one commit need not fit one page.
 // The old value of a legacy stock is readable whatever its size.
 //
 // Durability: a persistent adapter survives the loss of the process and asks
@@ -109,7 +109,7 @@
 //
 // A malformed request is refused with a TypeError before anything is
 // attempted: a key outside the alphabet or the length, a key twice anywhere
-// in one commit or one `get`, a limit outside 1 to 500, `from > to`, a text
+// in one commit or one `get`, a limit outside 1 to `scanLimit`, `from > to`, a text
 // that is not well-formed Unicode, a member a change kind does not have, a
 // value or a commit over RECORD_LIMITS.
 // `recordCommitRequest`, `recordGetRequest` and `recordScanRequest` are
@@ -238,7 +238,9 @@ function countWellFormed (text: string): number {
 }
 
 /**
- * The UTF-8 length of well-formed text. An ill-formed text, which no request may carry, has a count too: a high
+ * The UTF-8 length of well-formed text. It needs `String.prototype.isWellFormed`, as every check of a request does,
+ * and uses `TextEncoder.encodeInto`; on a host without that it falls back to the count unit by unit. Fast for ASCII,
+ * which most of a state is; text mostly of other characters may count slower than unit by unit. An ill-formed text, which no request may carry, has a count too: a high
  * surrogate is taken for the first half of a pair whatever follows it, so the count is not that of an encoder,
  * which writes U+FFFD for it.
  */

@@ -573,7 +573,7 @@ export async function logicalCreate (state: HolderState, attempt: string, keys: 
 /**
  * The most one page of `writeLogicalStock` carries. Far below what one commit may (RECORD_LIMITS): an act's rows
  * must land together, the rows of a stock being filled need not, for no reader opens it before its last page. So a
- * page is only as large as is cheap, and the store never holds a whole stock in one transaction.
+ * page is only as large as is cheap, and a large stock is not written in one transaction.
  */
 export const STOCK_PAGE_BYTES = 4 * 1024 * 1024
 export const STOCK_PAGE_ROWS = 2000

@@ -120,9 +120,11 @@ export const MOVE_RESTARTS = 8
 /**
  * The bytes one `stage` carries unless `pageBytes` says otherwise. Far below what one commit may
  * (RECORD_LIMITS.commitBytes): the stages of a move need not land together, the old value stays in force until
- * `activate`, so a stage is only as large as is cheap for the store.
+ * `activate`, so a stage is only as large as is cheap for the store. Full chunks meet the bytes long before
+ * MOVE_STAGE_ROWS, the most rows of a stage, its progress counted.
  */
 export const MOVE_STAGE_BYTES = 4 * 1024 * 1024
+export const MOVE_STAGE_ROWS = 2000
 /** Head readings in one call, in all (starts, discard pages, decisions after a conflict). */
 export const MOVE_STEPS = 256
 
@@ -164,7 +166,7 @@ const clearProgress = (move: string): string => jcs({ format: ROWS_FORMAT, move,
 
 /**
  * The stage pages of `chunks`: greedy, each page as many chunks as fit one stage (bytes at most `budget`, rows
- * at most RECORD_LIMITS.commitRows) with its progress text. The port measures each chunk once, as a stage of its own,
+ * at most MOVE_STAGE_ROWS) with its progress text. The port measures each chunk once, as a stage of its own,
  * and a page is the sum: the bytes of a request are those of its texts. null when one chunk with its progress does
  * not fit (which cannot happen at CHUNK_BYTES under the default budget).
  */
@@ -177,7 +179,7 @@ export function stagePages (chunks: readonly string[], progressAt: (staged: numb
     const progress = progressAt(i + 1)
     // a stage of this chunk alone, with the progress as it stands once this chunk is staged
     const alone = recordCommitMeasure('x', { kind: 'stage', progress, put: [row] })
-    const fits = (bytesBefore: number, rowsBefore: number): boolean => bytesBefore + alone.bytes <= budget && rowsBefore + alone.rows <= RECORD_LIMITS.commitRows
+    const fits = (bytesBefore: number, rowsBefore: number): boolean => bytesBefore + alone.bytes <= budget && rowsBefore + alone.rows <= MOVE_STAGE_ROWS
     if (pages.length === 0 || !fits(bytes, rows)) {
       if (!fits(0, 0)) return null
       pages.push([])

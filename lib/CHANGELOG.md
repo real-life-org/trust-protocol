@@ -6,8 +6,9 @@
   `RECORD_LIMITS`, what every adapter must carry, has `commitBytes` 32 MiB (was 4 MiB) and `commitRows` 4,096 (was
   2,000), each commit in one transaction of the adapter's database: one act is one commit, and ordinary acts of an
   installation with a few hundred contacts are larger than the old limits. The other limits stay; a page of a scan is
-  still bounded by 4 MiB. `recordStoreContract` holds an adapter to it with a commit of exactly each limit (cases 19b
-  and 19c), and to refusing one byte and one row more with a TypeError, nothing written. What need not land together
+  still bounded by 4 MiB. `recordStoreContract` holds an adapter to it with commits of exactly each limit and of both
+  (cases 19b to 19d), read through the second connection while they run, with aborts part-way where the driver offers
+  `fail` (19e), and to refusing one byte and one row more with a TypeError, nothing written. What need not land together
   keeps pages of 4 MiB: the stages of `moveToRows` and a stock written by `writeLogicalStockFrom`.
 - `moveToRows` plans its stages in time linear in their number of chunks, with the same stages as before.
 - `recordTextBytes` counts well-formed text with `TextEncoder.encodeInto` where the host has it, with the same result for
