@@ -302,14 +302,23 @@ export type LogicalWritePrepared =
   | { readonly ok: false, readonly reason: 'capacity', readonly bytes: number, readonly rows: number }
   /** the head would list more than ATTEMPTS_MAX attempts */
   | { readonly ok: false, readonly reason: 'attempts', readonly listed: number }
+  /** a new row's derived key is one this very commit replaces or deletes for another path: damage (see `logicalWrite`) */
+  | { readonly ok: false, readonly reason: 'taken', readonly key: string }
   /** a row whose path is over what an envelope carries (rows-envelope.ts PATH_BYTES) */
   | { readonly ok: false, readonly reason: 'path', readonly path: string }
 
 /**
- * One write on `base`: the rows put, the stale and deleted rows and the settled attempt rows deleted, the attempt
- * row added, the new head. Everything that can refuse the changes comes first, without a wait; then the keys of the
- * new rows are derived; then capacity (the request as measured by the port), then the port's own check of the whole
- * request. Nothing is read from or written to the store. A malformed input is a TypeError.
+ * One write on `base`: the rows that stand put, the new rows added, the stale and deleted rows and the settled attempt
+ * rows deleted, the attempt row added, the new head. Everything that can refuse the changes comes first, without a
+ * wait; then capacity (the request as measured by the port, a key's length standing for a new row's key); then the
+ * row key is judged and the keys of the new rows are derived; then the port's own check of the whole request. Nothing
+ * is read from or written to the store. A malformed input is a TypeError.
+ *
+ * A new row is an `add`, never a `put`: a row the table does not know may stand at its derived key (a load does not
+ * derive, so it takes a row under another row's key), and a `put` would destroy it and answer `ok`. The store answers
+ * `exists` and writes nothing; under the token the table was read at, that is no race but damage, and the engine takes
+ * it as such: it locks and retries nothing (rows-attempts.ts `bind`). Where the row in the way is one this commit
+ * itself replaces or deletes, no request can be formed: `taken`, the same damage, found before the store is called.
  */
 export async function logicalWrite (input: LogicalWriteInput): Promise<LogicalWritePrepared> {
   const { base, keys, changes, codec, commitSeq, attempt } = input
@@ -350,16 +359,32 @@ export async function logicalWrite (input: LogicalWriteInput): Promise<LogicalWr
   const puts = rows.length, dels = del.length
   for (const id of settled) del.push(attemptKey(id))
   // from here on nothing of the input is read again
-  const put: RecordRow[] = []
-  const set: Array<readonly [string, RowPlace]> = []
-  for (const r of rows) {
-    const key = r.key ?? await keys.derive(r.tag, r.address)
-    put.push({ key, value: r.value })
-    set.push([r.address, { key, id: attempt }])
+  /** The request with the keys of the new rows as `keyOf` gives them, in the order of `rows`. */
+  const requestOf = (keyOf: (i: number) => string): RecordChange => {
+    const put: RecordRow[] = [], add: RecordRow[] = []
+    for (const [i, r] of rows.entries()) {
+      if (r.key !== null) put.push({ key: r.key, value: r.value })
+      else add.push({ key: keyOf(i), value: r.value })
+    }
+    return { kind: 'write', head: text, put, add: [...add, { key: attemptKey(attempt), value: '' }], del }
   }
-  const change: RecordChange = { kind: 'write', head: text, put, add: [{ key: attemptKey(attempt), value: '' }], del }
-  const size = recordCommitMeasure(version, change)
+  // capacity first: it needs only the length of a key, and a request over it derives none
+  const size = recordCommitMeasure(version, requestOf((i) => keys.placeholder(i)))
   if (size.bytes > RECORD_LIMITS.commitBytes || size.rows > RECORD_LIMITS.commitRows) return { ok: false, reason: 'capacity', bytes: size.bytes, rows: size.rows }
+  // `keys` is the row key of the base: judged where the write is formed, by the one judgement of a head
+  const judged = judgeHead(text, await keys.check())
+  if (judged.kind === 'row-key') throw judged.refusal
+  const named = new Set([...del, ...rows.flatMap((r) => r.key ?? [])])
+  const at: string[] = []
+  for (const r of rows) {
+    if (r.key === null) {
+      const key = await keys.derive(r.tag, r.address)
+      if (named.has(key)) return { ok: false, reason: 'taken', key }
+      at.push(key)
+    } else at.push(r.key)
+  }
+  const set = rows.map((r, i): readonly [string, RowPlace] => [r.address, { key: at[i], id: attempt }])
+  const change = requestOf((i) => at[i])
   recordCommitRequest(version, change)
   return {
     ok: true,

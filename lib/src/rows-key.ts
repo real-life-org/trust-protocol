@@ -98,6 +98,12 @@ export class RowKeys {
     return this.#check
   }
 
+  /** A text of the length of a derived key that is none (a derived key has no dot), another for each `i`: for
+   *  measuring a request before its keys are derived. */
+  placeholder (i: number): string {
+    return LOGICAL_PREFIX + String(i).padStart(this.#form === 'flat' ? 32 : 41, '.')
+  }
+
   /** The key of a NEW row of the collection `tag` with the address text `address`. A row that stands is never
    *  derived again: it is replaced and deleted under the key it was read at. */
   async derive (tag: string, address: string): Promise<string> {

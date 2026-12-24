@@ -105,8 +105,9 @@ export class AttemptLedger {
   /**
    * The engine's commit of a prepared write: `call` starts the adapter's commit in the first step, and nothing
    * before it. Its ends: `ok` (the settled ids are gone, the fresh one is known, `landed` installs the new base),
-   * a conflict, a confirmed `failed` or `damaged` (WriteRefused: nothing stands), an `exists` on the fresh attempt
-   * row (damage), and every other throw an unknown outcome (`lost` drops the base; the engine settles).
+   * a conflict, a confirmed `failed` or `damaged` (WriteRefused: nothing stands), an `exists` (damage, nothing
+   * written: under the token of the base neither the fresh attempt row nor a new row of the format can stand), and
+   * every other throw an unknown outcome (`lost` drops the base; the engine settles).
    */
   bind (call: () => Promise<RecordCommitResult>, start: AttemptStart, landed: (version: string) => void, lost: () => void): () => Promise<CommitResult> {
     const errors = this.#errors
@@ -125,7 +126,7 @@ export class AttemptLedger {
         return { ok: true, version: res.version }
       }
       if (res.reason === 'conflict') return { ok: false, reason: 'conflict' }
-      throw new WriteRefused(errors.damaged(`the add of ${res.key} met a row: a fresh attempt never does`))
+      throw new WriteRefused(errors.damaged(`the add of ${res.key} met a row where the stock as it was read has none`))
     }
   }
 

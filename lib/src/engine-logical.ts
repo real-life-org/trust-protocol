@@ -17,7 +17,8 @@
 //   - prepareWrite: one `write` with the rows put, the stale and deleted rows and the settled attempt rows deleted,
 //     the attempt row added and the new head, under the head's token; a request over the port's limits is
 //     `store-capacity` before the store is asked anything (rows-logical.ts `logicalWrite`). The keys of new rows are
-//     derived here, under the host's row key (rows-key.ts); a row that stands keeps the key it was read at.
+//     derived here, under the host's row key (rows-key.ts); a row that stands keeps the key it was read at. A new row
+//     is an `add`: where a row stands at its key already the commit is refused as damage, never written over it.
 //   - read / open: a cold load pages through every row, joins them, freezes the result and admits it (the
 //     whole-state validator, as a load of the one value does, in the memoising form, so that the first commit
 //     after the opening validates only what it changed); a read under the token this opening holds reads the
@@ -90,8 +91,9 @@ export function admitLogical (before: Readonly<HolderState>, next: HolderState):
  *  load throws and the frozen tree is dropped, the engine as it was. */
 const admitJoined = (state: HolderState): Readonly<HolderState> => admitFrozenCanonical(freezeDeep(state))
 
-/** The capacity refusals of a write, as the engine's error. */
-function capacityError (p: Exclude<LogicalWritePrepared, { ok: true }>): InfraError {
+/** The refusals of a write before the store is called, as the engine's error. */
+function refusalOf (p: Exclude<LogicalWritePrepared, { ok: true }>): InfraError {
+  if (p.reason === 'taken') return damaged(`a new row's key ${p.key} is one another row stands at`)
   return new InfraError('store-capacity', p.reason === 'capacity'
     ? `logical: a commit of ${p.bytes} bytes in ${p.rows} rows is over what a record store carries`
     : p.reason === 'attempts' ? `logical: the head would list ${p.listed} attempts` : `logical: the path of a row is over what its envelope carries (${PATH_BYTES} bytes): ${p.path}`)
@@ -187,7 +189,7 @@ class Logical implements Persistence {
     const next = candidate.diff.state
     // the request first (no store call): a request over capacity is refused before the store is asked anything
     const prepared = await logicalWrite({ base, keys: this.#keys, changes: candidate.diff.changes, codec: next.codec, commitSeq: next.commitSeq, attempt: start.id, settled: start.settled })
-    if (!prepared.ok) throw capacityError(prepared)
+    if (!prepared.ok) throw refusalOf(prepared)
     await this.#ledger.checkUnused(records, base, start.id)
     const change = prepared.change
     const commit = records.commit
