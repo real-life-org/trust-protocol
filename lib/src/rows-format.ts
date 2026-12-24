@@ -115,7 +115,9 @@ export type HeadParse =
   | { ok: false, kind: 'unknown' | 'malformed', why: string }
 
 const MEMBERS = ['attempts', 'chunks', 'codec', 'commitSeq', 'digest', 'format', 'mode', 'rev']
-const ATTEMPT = /^[A-Za-z0-9_.-]{1,238}$/ // the part after 'a/' of a key
+/** The most characters of an attempt id: what a key (RECORD_LIMITS.keyLength) has after 'a/'. */
+export const ATTEMPT_ID_MAX = 238
+const ATTEMPT = new RegExp(`^[A-Za-z0-9_.-]{1,${ATTEMPT_ID_MAX}}$`)
 /** Whether `x` is an attempt id the head may list: the part after 'a/' of a key. */
 export const isAttemptId = (x: unknown): x is string => typeof x === 'string' && ATTEMPT.test(x)
 const DEC = /^(0|[1-9][0-9]{0,17})$/

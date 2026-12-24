@@ -245,6 +245,9 @@ export type InfraErrorCode =
   /** experimental, rows test stocks only (testing.ts): the stock contradicts itself; the engine is locked and
    *  rejects every later call with this code */
   | 'store-damaged'
+  /** experimental, logical rows test stocks only (testing.ts): the stock is written under another row key than the
+   *  one handed in; nothing was written, and the stock opens under its own key */
+  | 'store-row-key'
   /** the commit may or may not have landed; re-read and consult the act journal */
   | 'unknown-commit-outcome'
   /** the store kept answering `conflict` past the retry bound (RetryPolicy.commitAttempts) */

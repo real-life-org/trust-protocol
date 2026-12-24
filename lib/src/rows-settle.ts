@@ -41,8 +41,9 @@ import { attemptFree, attemptKey, writerOf } from './rows-write.js'
 import type { AttemptBase, RowsProof } from './rows-write.js'
 import type { RecordStore } from './record-store.js'
 
-/** How a format's head lists its attempts: the list, or why the text is no head of the format. */
-export type HeadAttempts = (headText: string) => { readonly ok: true, readonly attempts: readonly string[] } | { readonly ok: false, readonly why: string }
+/** How a format's head lists its attempts: the list, or why the text is no head of the format; `refusal` where the
+ *  head is one of the format that this opening must not act on (`HeadRefused`). */
+export type HeadAttempts = (headText: string) => { readonly ok: true, readonly attempts: readonly string[] } | { readonly ok: false, readonly why: string, readonly refusal?: Error }
 
 /** The attempts of a head of the test format (rows-format.ts). */
 export const rowsHeadAttempts: HeadAttempts = (headText) => {
@@ -65,11 +66,17 @@ export class RowsDamaged extends Error {
   constructor (message: string) { super(message); this.name = 'RowsDamaged' }
 }
 
+/** The format refuses the head with an error of its own (`error`): no damage, and the attempt stays unsettled. */
+export class HeadRefused extends Error {
+  readonly error: Error
+  constructor (error: Error) { super(error.message); this.name = 'HeadRefused'; this.error = error }
+}
+
 /**
  * Whether the commit behind `proof` landed. Throws `RowsStillOpen` after
- * SETTLE_RESTARTS conflicts, `RowsDamaged` on a contradiction, and every
- * error of a read as it is (`RecordStoreError`): in each the attempt stays
- * unsettled.
+ * SETTLE_RESTARTS conflicts, `RowsDamaged` on a contradiction, `HeadRefused`
+ * where the format refuses the head, and every error of a read as it is
+ * (`RecordStoreError`): in each the attempt stays unsettled.
  */
 export async function settleRows (records: RecordStore, proof: RowsProof, attemptsOf: HeadAttempts = rowsHeadAttempts): Promise<'landed' | 'absent'> {
   const id = proof.attempt, base = proof.base
@@ -78,6 +85,7 @@ export async function settleRows (records: RecordStore, proof: RowsProof, attemp
     const top = await records.readHead()
     if (top.kind !== 'records') throw new RowsDamaged(`rows: settling found a ${top.kind} stock where a records stock was written`)
     const parsed = attemptsOf(top.head)
+    if (!parsed.ok && parsed.refusal !== undefined) throw new HeadRefused(parsed.refusal)
     if (!parsed.ok) throw new RowsDamaged(`rows: settling found a head this format does not read: ${parsed.why}`)
     const got = await records.get([key], top.version)
     if (!got.ok) continue

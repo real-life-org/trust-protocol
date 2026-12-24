@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- The logical rows test format (`./testing`, experimental, test stocks only) derives its row keys. A record key is
+  `r/<k>/<h>`, both parts HMACs under a row key the host hands in, cut short: `<k>` of the row's collection, `<h>`
+  of its path. So a path cannot be read from a stored key. A stored key is a stable pseudonym of one row and shows
+  which rows are of one collection; the number of rows and their sizes stay visible. The length of a path is bound
+  by the envelope (65,256 bytes) and no longer by the length of a record key. The value of a row is an envelope:
+  the canonical JSON of its path and of the attempt id of the commit that wrote it, a line break, the row's text as
+  it is. The format is `test-logical-2`; a stock of the earlier layout is refused.
+  - **Breaking, `./testing` only:** `createLogicalHolder`, `createLogicalEngine`, `createLogicalHolderOn`,
+    `logicalStockFrom`, `writeLogicalStockFrom` and the `state` of a `LogicalStock` require `{ rowKey }`, a
+    non-extractable `CryptoKey` for HMAC with SHA-256, of at least 256 bits, that may sign. There is no default.
+  - The head of a stock carries a check value of its row key. A stock under another row key is refused with the new
+    `InfraErrorCode` `store-row-key` at the opening, at every read and at settling, before a row is read; nothing
+    is written, and the engine is not locked. A commit replaces and deletes a row under the key it was read at, and
+    a change of a row that does not stand is refused before the store is called. A new row is an `add`: where
+    another row stands at its key, the commit is refused as damage and nothing is written.
+
 ## 0.52.1
 
 - The pair register no longer serialises its facts where an event leaves them alone. Every document taken is a sign
