@@ -39,7 +39,8 @@
 //     codec: a stock this library is too old for.
 //   - settle, the attempts and their ownership: rows-attempts.ts, shared with the rows test format.
 //
-// Errors as in engine-rows.ts, under the label `logical`.
+// Errors as in engine-rows.ts, under the label `logical`; and `key-provider` where WebCrypto fails, for an HMAC of the row
+// key or a digest of the tree, at a load and before a commit begins: nothing is written, and the next call goes on.
 import { CODEC, admitFrozenCanonical, encodeKeeping } from './codec.js'
 import { emptyState } from './state.js'
 import type { HolderState } from './state.js'
@@ -125,13 +126,14 @@ class Logical implements Persistence {
     this.#keys = new RowKeys(options, ctx.subtle)
   }
 
-  /** loadLogical, its throws as `store-read`, `busy` as `store-read`, `damaged` as `store-damaged`, a head that is
-   *  refused as the refusal it is */
+  /** loadLogical, its throws as `store-read` (but a failing WebCrypto as rows-key.ts and rows-tree.ts say it: the store
+   *  was read), `busy` as `store-read`, `damaged` as `store-damaged`, a head that is refused as the refusal it is */
   async #load (known: string | null): Promise<Exclude<LogicalLoad, { kind: 'busy' } | { kind: 'damaged' } | { kind: 'head-refused' }>> {
     const check = await this.#keys.check()
     let got: LogicalLoad
     try { got = await loadLogical(this.#records, check, known, { subtle: this.#subtle }) } catch (e) {
       if (isDamage(e)) throw damaged('the store says the stock is damaged', e)
+      if (e instanceof InfraError && e.code === 'key-provider') throw e
       throw unreadable('the stock could not be read', e)
     }
     if (got.kind === 'busy') throw unreadable(`busy: the stock changed under each of ${got.attempts} loads`, got)

@@ -30,9 +30,10 @@
 // rows-logical.ts). There is no hash per row, and none over a row's text.
 //
 // SHA-256 is WebCrypto's. The library's own synchronous one (sha256.ts) stays confined to its one use: over the same
-// inputs it takes more than twice as long at every size measured (test/measure-rows-tree.mjs), and nothing here has to be
-// synchronous.
+// inputs of a build it took 25 ms where WebCrypto took 1.5 at 13,000 rows, and 69 where it took 30 at 90,000 (Node 24,
+// medians; test/measure-rows-tree.mjs), and nothing here has to be synchronous.
 import { b64uOf } from './core.js'
+import { InfraError } from './results.js'
 
 /** The most pairs a leaf holds. */
 export const LEAF_PAIRS = 256
@@ -102,7 +103,17 @@ class Hasher {
   readonly #subtle: SubtleCrypto
   constructor (subtle: SubtleCrypto) { this.#subtle = subtle }
 
-  async #sha (bytes: Uint8Array): Promise<Uint8Array> { return new Uint8Array(await this.#subtle.digest('SHA-256', bytes)) }
+  /**
+   * The one digest, and the one place that maps its failure, for a load and for every writer: `key-provider`, the code the
+   * failing HMAC of a row key has (rows-key.ts). It is the same WebCrypto in the same calls, so a host meets one
+   * answer to one cause. Not `store-read` or `store-commit`: the store did what it was asked, or was not asked yet;
+   * and never damage: nothing was found about the rows.
+   */
+  async #sha (bytes: Uint8Array): Promise<Uint8Array> {
+    try { return new Uint8Array(await this.#subtle.digest('SHA-256', bytes)) } catch (e) {
+      throw new InfraError('key-provider', 'logical: a digest of the tree over the rows failed', { cause: e })
+    }
+  }
 
   async leaf (of: readonly RowPair[]): Promise<Leaf> {
     if (of.length === 0) return EMPTY
