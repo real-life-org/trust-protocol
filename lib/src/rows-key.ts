@@ -40,7 +40,7 @@ const CHECK_TEXT = 'check:row-key/1'
 const ROW_KEY_BITS = 256
 
 /** Whether `key` has the form of a derived row key. Whose key it is, only its derivation tells: no load derives. */
-export const isRowKey = (key: string): boolean => ROW_KEY.test(key)
+export const isRowKey = (key: unknown): key is string => typeof key === 'string' && ROW_KEY.test(key)
 /** Whether `x` has the form of a check value. */
 export const isKeyCheck = (x: unknown): x is string => typeof x === 'string' && CHECK.test(x)
 

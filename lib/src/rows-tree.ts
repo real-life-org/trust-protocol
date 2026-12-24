@@ -34,6 +34,8 @@
 // medians; test/measure-rows-tree.mjs), and nothing here has to be synchronous.
 import { b64uOf } from './core.js'
 import { InfraError } from './results.js'
+import { isAttemptId } from './rows-format.js'
+import { isRowKey } from './rows-key.js'
 
 /** The most pairs a leaf holds. */
 export const LEAF_PAIRS = 256
@@ -58,16 +60,22 @@ const HASH_BYTES = 32
 const DIGITS = 48
 const EMPTY: Leaf = Object.freeze({ hash: new Uint8Array(HASH_BYTES), size: 0, pairs: Object.freeze([]) })
 
-/** the six bits of each character of base64url, by its code; 64 for any other character of ASCII */
-const SIX_BITS = new Uint8Array(128).fill(64)
+/** The one judgement of the form of what comes in, before anything is split, looked up or hashed: so whether a key or an
+ *  id is refused depends on it alone and never on the shape. Below it every key has its 32 characters of `<h>`. */
+function checkKey (key: unknown): void { if (!isRowKey(key)) throw new TypeError('rows-tree: a key that is no row key') }
+function checkPairs (pairs: readonly RowPair[]): void {
+  for (const { key, id } of pairs) {
+    checkKey(key)
+    if (!isAttemptId(id)) throw new TypeError('rows-tree: an id that is no id of a commit')
+  }
+}
+
+/** the six bits of each character of base64url, by its code */
+const SIX_BITS = new Uint8Array(128)
 for (const [i, c] of [...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'].entries()) SIX_BITS[c.charCodeAt(0)] = i
 
 /** The six bits of the character of a key at `at`. */
-function sixAt (key: string, at: number): number {
-  const v = SIX_BITS[key.charCodeAt(at)]
-  if (!(v < 64)) throw new TypeError('rows-tree: a key that is no row key') // past the end or the table: undefined
-  return v
-}
+const sixAt = (key: string, at: number): number => SIX_BITS[key.charCodeAt(at)]
 
 /** The four bits of `<h>` at digit `i`. */
 function digitAt (key: string, i: number): number {
@@ -169,16 +177,22 @@ export class RowTree {
   /** the number of pairs */
   get size (): number { return this.#top.size }
 
-  /** The tree over `pairs`, in any order. A key twice, or one that is no row key, is a TypeError. */
+  /** The tree over `pairs`, in any order. A key that is no row key, an id that is no id of a commit, or a key twice is a
+   *  TypeError; the forms are judged first. */
   static async of (pairs: Iterable<RowPair>, subtle: SubtleCrypto): Promise<RowTree> {
+    const all = [...pairs]
+    checkPairs(all)
     const hasher = new Hasher(subtle)
-    return new RowTree(hasher, await hasher.build([...pairs], 0))
+    return new RowTree(hasher, await hasher.build(all, 0))
   }
 
-  /** The tree after a change: its root is that of `RowTree.of` over the pairs that then stand. A key deleted that does
-   *  not stand, or named twice in the change, is a TypeError. */
+  /** The tree after a change: its root is that of `RowTree.of` over the pairs that then stand. The forms are judged as
+   *  in `of`, of the keys deleted too; a key deleted that does not stand, or named twice in the change, is a TypeError
+   *  as well. This tree stays as it is. */
   async after (change: PairChange): Promise<RowTree> {
     const { set, del } = change
+    checkPairs(set)
+    for (const key of del) checkKey(key)
     if (new Set([...del, ...set.map((p) => p.key)]).size !== set.length + del.length) throw new TypeError('rows-tree: a change names a key twice')
     return new RowTree(this.#hasher, await this.#hasher.update(this.#top, set, del, 0))
   }
