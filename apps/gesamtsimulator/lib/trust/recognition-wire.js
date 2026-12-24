@@ -248,7 +248,8 @@ export function written(state, p, when, bound) {
  * An event of the register at a place without keys (a tuple opened, a kept probe let go): every mapping it asks
  * for names an entry and is answered with null, and where it asked for one a reading is owed (the duty, which
  * has the keys, reads again). An answer in clear cannot be asked for here: only a verified mapping and an
- * upgrade take one on, and both have a preparation.
+ * upgrade take one on, and both have a preparation. `effect`: whether the register is another than the one given
+ * (`commit` says it).
  */
 export function writtenWithoutKeys(state, rec, event, when, terms) {
     const wants = plan(rec.register, event, when, terms);
@@ -258,7 +259,7 @@ export function writtenWithoutKeys(state, rec, event, when, terms) {
     if (!out.ok)
         throw new Error('recognition: the register did not take its own plan');
     const next = withRecognition(state, { ...rec, register: out.register });
-    return { state: withDuty(wants.length ? readOwed(next) : next, when), register: out.register };
+    return { state: withDuty(wants.length ? readOwed(next) : next, when), register: out.register, effect: out.effect };
 }
 /** The state after the tuple `label`, just opened in it, is entered into the register (`opened`, R1), or the
  *  state as it is where it keeps none. The register names the tuple's candidates, the heads it has now; they
@@ -577,7 +578,7 @@ export function withLife(state, rkid, issued, when) {
     // (a time the register cannot read is an event that does not apply)
     const event = issued === undefined ? { kind: 'life', on: at.tuple.ownPairLabel } : { kind: 'life', on: at.tuple.ownPairLabel, issued };
     const out = writtenWithoutKeys(state, rec, event, when, termsFor(state, rec.anchors));
-    return jcs(out.register) === jcs(rec.register) ? state : out.state;
+    return out.effect ? out.state : state;
 }
 /**
  * What a document says of its own freshness that its proof covers, for the sign of life it is once taken: the

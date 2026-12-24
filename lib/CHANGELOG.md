@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.52.1
 
 - The pair register no longer serialises its facts where an event leaves them alone. Every document taken is a sign
   of life of its counterpart, and each one had the whole register, with the candidates and the openings that grow
