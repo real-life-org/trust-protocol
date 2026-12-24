@@ -62,6 +62,7 @@
     "dist/rows-attempts.*",
     "dist/rows-key.*",
     "dist/rows-envelope.*",
+    "dist/rows-tree.*",
     "dist/rows-logical.*",
     "dist/engine-logical.*",
     "dist/rows-logical-testing.*",
