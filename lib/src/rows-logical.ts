@@ -526,6 +526,7 @@ export async function logicalWrite (input: LogicalWriteInput): Promise<LogicalWr
   const nextTree = await tree.after({ set: set.map(([, place]) => place), del: goneKeys })
   const { text, head } = headWith(nextTree.root)
   const change = requestOf((i) => at[i], text)
+  // another request than the one measured: with the derived keys and the new root
   recordCommitRequest(version, change)
   return {
     ok: true,
@@ -564,15 +565,23 @@ export async function logicalCreate (state: HolderState, attempt: string, keys: 
   const { text, head } = logicalHeadOf(state.codec, state.commitSeq, [attempt], tree.root, await keys.check())
   const change: RecordChange = { kind: 'create', head: text, lock: ROWS_LOCK, put, add: [{ key: attemptKey(attempt), value: '' }] }
   const size = recordCommitMeasure(null, change)
+  // measured, this request has passed every other check of the port (`recordCommitRequest` is the measure and these two)
   if (size.bytes > RECORD_LIMITS.commitBytes || size.rows > RECORD_LIMITS.commitRows) return null
-  recordCommitRequest(null, change)
   return { change, next: (version) => ({ version, head, table, tree }) }
 }
 
 /**
+ * The most one page of `writeLogicalStock` carries. Far below what one commit may (RECORD_LIMITS): an act's rows
+ * must land together, the rows of a stock being filled need not, for no reader opens it before its last page. So a
+ * page is only as large as is cheap, and the store never holds a whole stock in one transaction.
+ */
+export const STOCK_PAGE_BYTES = 4 * 1024 * 1024
+export const STOCK_PAGE_ROWS = 2000
+
+/**
  * Write `state` (one the cut accepts) as a stock of the format into an EMPTY record store, in as many commits as
- * the port's limits need: a `create` under the head LOGICAL_FILLING, `write`s of further pages under it, the
- * format's head (no attempt listed) with the last page. The rows of a page carry the id `<mark>.<page>`, the mark
+ * pages of STOCK_PAGE_BYTES and STOCK_PAGE_ROWS need: a `create` under the head LOGICAL_FILLING, `write`s of
+ * further pages under it, the format's head (no attempt listed) with the last page. The rows of a page carry the id `<mark>.<page>`, the mark
  * drawn from `entropy` for this run. Not a move: no `moving` state, no legacy lock; a store that is not empty is
  * refused before anything is written, and a conflict on any page ends with an error (a stock left `filling` is never
  * opened by this format). The rows go out in key order: a stock is cheaper for a store that keeps its rows in pages
@@ -588,8 +597,8 @@ export async function writeLogicalStock (records: RecordStore, state: HolderStat
   const check = await keys.check()
   const headWith = (root: string): string => logicalHeadOf(state.codec, state.commitSeq, [], root, check).text
   const mark = writerMark(entropy)
-  // pages within the port's limits, the larger of the two heads and the lock counted in every page (a root's length is
-  // the same whatever it is)
+  // pages within STOCK_PAGE_ROWS and STOCK_PAGE_BYTES, the larger of the two heads and the lock counted in every page
+  // (a root's length is the same whatever it is)
   const overhead = recordTextBytes(ROWS_LOCK) + Math.max(recordTextBytes(headWith('A'.repeat(43))), recordTextBytes(LOGICAL_FILLING)) + 2
   const pages: RecordRow[][] = [[]]
   const places: RowPlace[] = []
@@ -604,7 +613,7 @@ export async function writeLogicalStock (records: RecordStore, state: HolderStat
     }
     let at = onPage(pages.length - 1)
     const page = pages[pages.length - 1]
-    if (page.length > 0 && (page.length + 3 > RECORD_LIMITS.commitRows || bytes + at.size > RECORD_LIMITS.commitBytes)) {
+    if (page.length > 0 && (page.length + 3 > STOCK_PAGE_ROWS || bytes + at.size > STOCK_PAGE_BYTES)) {
       pages.push([])
       bytes = overhead
       at = onPage(pages.length - 1)

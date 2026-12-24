@@ -91,11 +91,15 @@
 // `empty` or `legacy`, and nothing is created over it. Repairing it is not
 // the port's work.
 //
-// Capacity an adapter must carry (RECORD_LIMITS): a value up to 256 KiB, a
-// commit up to 4 MiB in at most 2,000 rows (head, lock, progress, keys and
-// deletions counted), a `get` of up to 500 keys. Sizes are UTF-8 bytes of the
-// text before sealing. A scan page is bounded by `limit` and by 4 MiB: the
-// adapter returns at least one row and sets `more` when it stopped early.
+// Capacity an adapter must carry, in one transaction where it is a commit; the
+// numbers stand in RECORD_LIMITS and nowhere else: a value (`valueBytes`), a
+// commit (`commitBytes` in at most `commitRows` rows; head, lock, progress,
+// keys and deletions counted), a `get` (`getKeys`). Sizes are UTF-8 bytes of
+// the text before sealing. A request over them is refused as malformed. A scan
+// page is bounded by `limit` and by `pageBytes`: the adapter returns at least
+// one row and sets `more` when it stopped early. A commit is large because one
+// act is one commit: what an act changes is not divided. So a reader must not
+// expect the rows of one commit in one page.
 // The old value of a legacy stock is readable whatever its size.
 //
 // Durability: a persistent adapter survives the loss of the process and asks
@@ -106,7 +110,8 @@
 // A malformed request is refused with a TypeError before anything is
 // attempted: a key outside the alphabet or the length, a key twice anywhere
 // in one commit or one `get`, a limit outside 1 to 500, `from > to`, a text
-// that is not well-formed Unicode, a member a change kind does not have.
+// that is not well-formed Unicode, a member a change kind does not have, a
+// value or a commit over RECORD_LIMITS.
 // `recordCommitRequest`, `recordGetRequest` and `recordScanRequest` are
 // these checks, for adapters: each reads the request once and answers its
 // own copy. A change kind that does not fit the state is the one refusal
@@ -192,8 +197,8 @@ export const RECORD_LIMITS: Readonly<{
 }> = Object.freeze({
   keyLength: 240,
   valueBytes: 256 * 1024,
-  commitBytes: 4 * 1024 * 1024,
-  commitRows: 2000,
+  commitBytes: 32 * 1024 * 1024,
+  commitRows: 4096,
   getKeys: 500,
   scanLimit: 500,
   pageBytes: 4 * 1024 * 1024,

@@ -25,8 +25,8 @@
 //      move id, the number of chunks, the digest and how many chunks are staged. The raw source version is
 //      not kept: the token of a moving stock covers the old value and the progress together and cannot be
 //      taken apart after a restart, so a restart discards and begins again.
-//   3. `stage` the chunks under revision 1 in pages: as many chunks as fit one commit together with the progress
-//      text, measured on the real request (`recordCommitMeasure`). The first `stage` on `legacy.version`, each
+//   3. `stage` the chunks under revision 1 in pages: as many chunks as fit MOVE_STAGE_BYTES together with the
+//      progress text, as the port measures them (`recordCommitMeasure`). The first `stage` on `legacy.version`, each
 //      further one on the token the previous returned.
 //   4. Under exactly the last stage's token, every row of the stock is read back (`scan` with that version, in
 //      pages) and held to the chunks: keys, order, content, and the digest of the joined text against the
@@ -110,13 +110,19 @@
 import { decodeState, encodeKeeping, StateCodecError } from './codec.js'
 import { jcs } from './core.js'
 import type { Entropy } from './entropy.js'
-import { RECORD_LIMITS, RecordStoreError, recordCommitMeasure, recordCommitRequest } from './record-store.js'
+import { RECORD_LIMITS, RecordStoreError, recordCommitMeasure, recordCommitRequest, recordTextBytes } from './record-store.js'
 import type { RecordChange, RecordHead, RecordRow, RecordStore } from './record-store.js'
 import { ROWS_FORMAT, ROWS_LOCK, chunkKey, chunksOf, digestOf, headOf, joinChunks, loadRows, parseHead } from './rows-format.js'
 import { attemptId, attemptKey, writerMark } from './rows-write.js'
 
 /** Fresh starts at step 2 after the first, before the call gives up (`busy`). */
 export const MOVE_RESTARTS = 8
+/**
+ * The bytes one `stage` carries unless `pageBytes` says otherwise. Far below what one commit may
+ * (RECORD_LIMITS.commitBytes): the stages of a move need not land together, the old value stays in force until
+ * `activate`, so a stage is only as large as is cheap for the store.
+ */
+export const MOVE_STAGE_BYTES = 4 * 1024 * 1024
 /** Head readings in one call, in all (starts, discard pages, decisions after a conflict). */
 export const MOVE_STEPS = 256
 
@@ -124,7 +130,7 @@ export interface MoveOptions {
   /** draws the move id (purpose `store.writer`) */
   readonly entropy: Entropy
   readonly subtle?: SubtleCrypto
-  /** the bytes one `stage` may carry, at most RECORD_LIMITS.commitBytes (the default); smaller for tests */
+  /** the bytes one `stage` may carry, at most RECORD_LIMITS.commitBytes; MOVE_STAGE_BYTES by default, smaller for tests */
   readonly pageBytes?: number
   /** rows per scan page (read-back and clearing), 1 to 500 (the default); smaller for tests */
   readonly pageSize?: number
@@ -157,29 +163,29 @@ export const stageProgress = (move: string, chunks: number, digest: string, stag
 const clearProgress = (move: string): string => jcs({ format: ROWS_FORMAT, move, clearing: true })
 
 /**
- * The stage pages of `chunks`: greedy, each page as many chunks as fit one commit (bytes at most `budget`, rows
- * at most RECORD_LIMITS.commitRows) with its progress text, measured on the request itself. null when one chunk
- * with its progress does not fit (which cannot happen at CHUNK_BYTES under the default budget).
+ * The stage pages of `chunks`: greedy, each page as many chunks as fit one stage (bytes at most `budget`, rows
+ * at most RECORD_LIMITS.commitRows) with its progress text. The port measures each chunk once, as a stage of its own,
+ * and a page is the sum: the bytes of a request are those of its texts. null when one chunk with its progress does
+ * not fit (which cannot happen at CHUNK_BYTES under the default budget).
  */
 export function stagePages (chunks: readonly string[], progressAt: (staged: number) => string, budget: number): RecordRow[][] | null {
   const pages: RecordRow[][] = []
-  const fits = (rows: RecordRow[], staged: number): boolean => {
-    const m = recordCommitMeasure('x', { kind: 'stage', progress: progressAt(staged), put: rows })
-    return m.bytes <= budget && m.rows <= RECORD_LIMITS.commitRows
-  }
-  let i = 0
-  while (i < chunks.length) {
-    const page: RecordRow[] = [{ key: chunkKey(1, i), value: chunks[i] }]
-    if (!fits(page, i + 1)) return null
-    let j = i + 1
-    while (j < chunks.length) {
-      const more = [...page, { key: chunkKey(1, j), value: chunks[j] }]
-      if (!fits(more, j + 1)) break
-      page.push(more[more.length - 1])
-      j++
+  /** the rows of the last page: their bytes and number, without the progress */
+  let bytes = 0, rows = 0
+  for (const [i, value] of chunks.entries()) {
+    const row: RecordRow = { key: chunkKey(1, i), value }
+    const progress = progressAt(i + 1)
+    // a stage of this chunk alone, with the progress as it stands once this chunk is staged
+    const alone = recordCommitMeasure('x', { kind: 'stage', progress, put: [row] })
+    const fits = (bytesBefore: number, rowsBefore: number): boolean => bytesBefore + alone.bytes <= budget && rowsBefore + alone.rows <= RECORD_LIMITS.commitRows
+    if (pages.length === 0 || !fits(bytes, rows)) {
+      if (!fits(0, 0)) return null
+      pages.push([])
+      bytes = rows = 0
     }
-    pages.push(page)
-    i = j
+    pages[pages.length - 1].push(row)
+    bytes += alone.bytes - recordTextBytes(progress)
+    rows += 1
   }
   return pages
 }
@@ -254,7 +260,7 @@ export async function moveRows (records: RecordStore, options: MoveOptions): Pro
   if (options === null || typeof options !== 'object') throw new TypeError('rows-move: the options are an object')
   const entropy = options.entropy
   const subtle = options.subtle
-  const budget = options.pageBytes ?? RECORD_LIMITS.commitBytes
+  const budget = options.pageBytes ?? MOVE_STAGE_BYTES
   const pageSize = options.pageSize ?? RECORD_LIMITS.scanLimit
   if (!Number.isSafeInteger(budget) || budget < 1 || budget > RECORD_LIMITS.commitBytes) throw new TypeError(`rows-move: pageBytes is from 1 to ${RECORD_LIMITS.commitBytes}`)
   if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > RECORD_LIMITS.scanLimit) throw new TypeError(`rows-move: pageSize is from 1 to ${RECORD_LIMITS.scanLimit}`)

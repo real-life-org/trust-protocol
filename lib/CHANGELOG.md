@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Breaking for a `RecordStore` adapter (experimental):** the contract of the port asks for larger commits.
+  `RECORD_LIMITS`, what every adapter must carry, has `commitBytes` 32 MiB (was 4 MiB) and `commitRows` 4,096 (was
+  2,000), each commit in one transaction of the adapter's database: one act is one commit, and ordinary acts of an
+  installation with a few hundred contacts are larger than the old limits. The other limits stay; a page of a scan is
+  still bounded by 4 MiB. `recordStoreContract` holds an adapter to it with a commit of exactly each limit (cases 19b
+  and 19c), and to refusing one byte and one row more with a TypeError, nothing written. What need not land together
+  keeps pages of 4 MiB: the stages of `moveToRows` and a stock written by `writeLogicalStockFrom`.
+- `moveToRows` plans its stages in time linear in their number of chunks, with the same stages as before.
 - `recordTextBytes` counts well-formed text with `TextEncoder.encodeInto` where the host has it, with the same result for
   every string and nothing allocated per value, and a commit request counts each of its texts once.
 - The logical rows test format (`./testing`, experimental, test stocks only) derives its row keys. A record key is

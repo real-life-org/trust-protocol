@@ -1345,7 +1345,10 @@ open) is damaged: `readHead`, every read and every commit reject
 `empty` or `legacy`. An adapter tells the lock it wrote from a legacy value
 without interpreting the text, by a mark older readers ignore. The header
 of `record-store.ts` states every promise, `RECORD_LIMITS` what an adapter
-must carry. `recordCommitRequest`, `recordGetRequest` and `recordScanRequest`
+must carry: an act is one commit however much it changes, so a commit of
+`commitBytes` in `commitRows` rows goes through in one transaction of the
+database.
+`recordCommitRequest`, `recordGetRequest` and `recordScanRequest`
 read a request once and refuse a malformed one with a TypeError.
 
 `InMemoryRecordStore` of `./testing` is the reference: connections on one

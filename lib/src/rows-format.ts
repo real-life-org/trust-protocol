@@ -1,8 +1,8 @@
 // rows-format — the TEST format of a holder state in a `RecordStore`
 // (record-store.ts). Private: not exported from any entry point, and nothing
 // in the library uses it yet. It is a throwaway format for test stocks only,
-// because the canonical text of the whole state is cut into chunks while a
-// value carries 256 KiB and a commit 4 MiB; a real state is split by
+// because the canonical text of the whole state is cut into chunks and what a
+// value and a commit carry is bounded (RECORD_LIMITS); a real state is split by
 // collection in a later format, under another `format` mark.
 //
 // Rows of revision <rev>:
