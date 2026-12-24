@@ -14,8 +14,7 @@
 //
 // Every entrance that reads or writes rows takes the row key (`rowKey`, rows-key.ts): a non-extractable WebCrypto key
 // for HMAC with SHA-256, the host's own. There is no default: an entrance without one refuses with a TypeError, and a
-// stock is read only under the key it was written with (`store-row-key`). `keyForm` chooses between the two forms of
-// the row keys while they are measured against each other.
+// stock is read only under the key it was written with (`store-row-key`).
 //
 // The two exceptions to that boundary, for an app's measuring harness on its own adapter (an IndexedDB adapter
 // against `recordStoreContract`): `writeLogicalStockFrom` writes a state as `logicalStockFrom` does into a record
@@ -115,7 +114,7 @@ export async function createLogicalHolderOn (records: RecordStore, ports: Omit<E
 }
 
 /** the options of the format out of what a caller gave: read once; a missing row key is refused by `RowKeys` */
-const optionsOf = (o: LogicalOptions | undefined): LogicalOptions => ({ rowKey: o?.rowKey as CryptoKey, ...(o?.keyForm === undefined ? {} : { keyForm: o.keyForm }), predecessorEnded: o?.predecessorEnded === true })
+const optionsOf = (o: LogicalOptions | undefined): LogicalOptions => ({ rowKey: o?.rowKey as CryptoKey, predecessorEnded: o?.predecessorEnded === true })
 
 function openingOf (ports: unknown, opening: LogicalOpening): { stock: LogicalStock, records: RecordStore, options: LogicalOptions } {
   if (ports === null || typeof ports !== 'object') throw new TypeError('logical: the ports are an object')

@@ -10,8 +10,8 @@
 // no envelope, a text that is not canonical, anything `join` refuses) but NOT:
 //   - a missing row of a map entry, or a stale row left from an earlier commit: such a stock loads as a different state
 //   - a row under a key that is not its own: the load takes the path from the envelope and derives no key, so any
-//     well-formed row key is taken, one of the other key form (rows-key.ts) too. The state is right and the row is
-//     replaced and deleted where it stands; a new row whose key it takes is refused as damage (`logicalWrite`).
+//     well-formed row key (rows-key.ts `isRowKey`) is taken. The state is right and the row is replaced and deleted where
+//     it stands; a new row whose key it takes is refused as damage (`logicalWrite`).
 //
 // Codecs. Rows are cut with the table of the cut version the head names, and that table belongs to the codec the
 // rows were written at: a codec that changes the set of parts gets a new cut version. This format reads and writes
@@ -25,7 +25,7 @@
 //
 // Rows:
 //
-//   r/…       one row of the cut: the key derived from its path under the host's row key (rows-key.ts, both forms),
+//   r/…       one row of the cut: the key derived from its path under the host's row key (rows-key.ts),
 //             the value the envelope (rows-envelope.ts): canonical JSON of [path, id], a line break, the row's text
 //   a/<id>    an attempt (rows-write.ts, rows-settle.ts), empty, as in the test format
 //   head      canonical JSON of { format: 'test-logical-2', cut: <cut version>, codec, commitSeq, attempts, keyCheck }
@@ -63,7 +63,7 @@ import type { Change } from './rows-diff.js'
 import { PATH_BYTES, RowTable, envelopeOf, readEnvelope } from './rows-envelope.js'
 import type { RowPlace } from './rows-envelope.js'
 import { LOAD_RESTARTS, ROWS_LOCK, isAttemptId } from './rows-format.js'
-import { addressText, isKeyCheck, isRowKey } from './rows-key.js'
+import { addressText, isKeyCheck, isRowKey, keyPlaceholder } from './rows-key.js'
 import type { RowKeys } from './rows-key.js'
 import { ATTEMPTS_MAX, attemptFree, attemptId, attemptKey, writerMark } from './rows-write.js'
 import type { RowsProof } from './rows-write.js'
@@ -372,7 +372,7 @@ export async function logicalWrite (input: LogicalWriteInput): Promise<LogicalWr
     return { kind: 'write', head: text, put, add: [...add, { key: attemptKey(attempt), value: '' }], del }
   }
   // capacity first: it needs only the length of a key, and a request over it derives none
-  const size = recordCommitMeasure(version, requestOf((i) => keys.placeholder(i)))
+  const size = recordCommitMeasure(version, requestOf((i) => keyPlaceholder(i)))
   if (size.bytes > RECORD_LIMITS.commitBytes || size.rows > RECORD_LIMITS.commitRows) return { ok: false, reason: 'capacity', bytes: size.bytes, rows: size.rows }
   // `keys` is the row key of the base: judged where the write is formed, by the one judgement of a head
   const judged = judgeHead(text, await keys.check())
@@ -433,26 +433,27 @@ export async function logicalCreate (state: HolderState, attempt: string, keys: 
  * format's head (no attempt listed) with the last page. The rows of a page carry the id `<mark>.<page>`, the mark
  * drawn from `entropy` for this run. Not a move: no `moving` state, no legacy lock; a store that is not empty is
  * refused before anything is written, and a conflict on any page ends with an error (a stock left `filling` is never
- * opened by this format). Returns the token and the number of commits.
+ * opened by this format). The rows go out in key order: a stock is cheaper for a store that keeps its rows in pages
+ * when it is written so (in the cut's order every commit touches pages over the whole key range). Returns the token and the number of commits.
  */
 export async function writeLogicalStock (records: RecordStore, state: HolderState, keys: RowKeys, entropy: Entropy): Promise<{ version: string, commits: number }> {
   // the one rule on the codec, as a reader applies it: rows of another codec are never written
   const refusal = codecRefusal(state.codec)
   if (refusal !== null) throw refusal
-  const rows = cut(state)
+  const rows: Array<{ readonly key: string, readonly row: Row }> = []
+  for (const row of cut(state)) rows.push({ key: await keys.derive(row.path.tag, addressText(row)), row })
+  rows.sort((a, b) => (a.key < b.key ? -1 : 1)) // by code unit, as the port orders keys
   const { text: head } = logicalHeadOf(state.codec, state.commitSeq, [], await keys.check())
   const mark = writerMark(entropy)
   // pages within the port's limits, the larger of the two heads and the lock counted in every page
   const overhead = recordTextBytes(ROWS_LOCK) + Math.max(recordTextBytes(head), recordTextBytes(LOGICAL_FILLING)) + 2
   const pages: RecordRow[][] = [[]]
   let bytes = overhead
-  for (const r of rows) {
-    const address = addressText(r)
-    const key = await keys.derive(r.path.tag, address)
+  for (const { key, row: r } of rows) {
     /** the row as page `n` writes it, and its size */
     const onPage = (n: number): { row: RecordRow, size: number } => {
       const envelope = envelopeOf(r, attemptId(mark, n))
-      if (envelope === null) throw pathRefusal(address)
+      if (envelope === null) throw pathRefusal(addressText(r))
       return { row: { key, value: envelope.value }, size: recordTextBytes(key) + recordTextBytes(envelope.value) }
     }
     let at = onPage(pages.length - 1)
