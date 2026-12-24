@@ -350,6 +350,7 @@ export async function loadLogical (records: RecordStore, check: string, known: s
       const listed = new Set(head.attempts.map(attemptKey))
       for (const r of attempts) if (!listed.delete(r.key)) return { kind: 'damaged', why: `the attempt row ${r.key} is not listed in the head` }
       for (const key of listed) return { kind: 'damaged', why: `the head lists an attempt without its row ${key}` }
+      // the state rows are the ones the head was written over
       const found = await rowsIn(records, rangeOf('r'), version, limit)
       if (found === null) continue
       const rows: Row[] = []
@@ -365,6 +366,7 @@ export async function loadLogical (records: RecordStore, check: string, known: s
         places.push(place)
       }
       const tree = await RowTree.of(places, options?.subtle ?? platformSubtle())
+      if (tree.root !== head.families.r.root) return { kind: 'damaged', why: 'the state rows that stand differ from the root in the head: one is missing, too many, or not the one last written' }
       let state: HolderState
       try { state = join(rows, head.families.r.version) } catch (e) {
         if (!(e instanceof CutError)) throw e
