@@ -168,7 +168,9 @@ export type HeadVerdict =
   | { readonly kind: 'ok', readonly head: LogicalHead }
   /** the head breaks what every head of this line of formats keeps, or what this format says: `store-damaged` */
   | { readonly kind: 'damaged', readonly refusal: InfraError }
-  /** a head of a library this one does not know: `store-unsupported` */
+  /** a head this library has no rule for: `store-unsupported`. The version of the family `r` is the one number for
+   *  everything a reader of state rows must know: the cut, the derivation of the keys (rows-key.ts), the envelope
+   *  (rows-envelope.ts) and, later, the binding by a root. A change of any of them takes the next version. */
   | { readonly kind: 'unsupported', readonly refusal: InfraError }
   /** the stock is written under another row key: `store-row-key` */
   | { readonly kind: 'row-key', readonly refusal: InfraError }
@@ -204,7 +206,7 @@ export type HeadVerdict =
  */
 export function judgeHead (headText: unknown, check: string): HeadVerdict {
   const damaged = (why: string): HeadVerdict => ({ kind: 'damaged', refusal: new InfraError('store-damaged', `logical: the head is malformed: ${why}`) })
-  const unsupported = (why: string): HeadVerdict => ({ kind: 'unsupported', refusal: new InfraError('store-unsupported', `logical: the stock was written by a library this one does not know (${why}); nothing was written`) })
+  const unsupported = (why: string): HeadVerdict => ({ kind: 'unsupported', refusal: new InfraError('store-unsupported', `logical: this library has no rule for the stock (${why}); nothing was written`) })
   try {
     // 1. the text
     if (typeof headText !== 'string') return damaged('it is no text')

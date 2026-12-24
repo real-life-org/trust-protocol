@@ -18,8 +18,8 @@
     a change of a row that does not stand is refused before the store is called. A new row is an `add`: where
     another row stands at its key, the commit is refused as damage and nothing is written.
   - The head lists the row families the stock holds (`a`, the attempts; `r`, the state rows), each with its version;
-    the version of `r` is the version of the cut. Every head read is judged by one function in one order. A head of a
-    library this one does not know (another format name, a family, a version or a member it has no rule for) is
+    the version of `r` is the version of the cut. Every head read is judged by one function in one order. A head this
+    library has no rule for (another format name, a family, a version or a member it does not know) is
     refused with the new `InfraErrorCode` `store-unsupported`, at the opening, at every read and at settling, before
     a row is read; nothing is written, and the engine is not locked. A broken head is `store-damaged` at the opening
     too, where it was `store-read`.
