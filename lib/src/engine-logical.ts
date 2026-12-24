@@ -19,16 +19,24 @@
 //     `store-capacity` before the store is asked anything (rows-logical.ts `logicalWrite`). The keys of new rows are
 //     derived here, under the host's row key (rows-key.ts); a row that stands keeps the key it was read at. A new row
 //     is an `add`: where a row stands at its key already the commit is refused as damage, never written over it.
-//   - read / open: a cold load pages through every row, joins them, freezes the result and admits it (the
-//     whole-state validator, as a load of the one value does, in the memoising form, so that the first commit
+//   - read / open: a cold load looks for rows where none may stand, pages through every row, joins them,
+//     freezes the result and admits it (the whole-state validator, as a load of the one value does, in the memoising form, so that the first commit
 //     after the opening validates only what it changed); a read under the token this opening holds reads the
 //     head only.
 //     The opening hands the state it admitted, under the token of its load, to the engine's cache, so the first
 //     read is a hit; after its own create it hands over nothing, and the first read loads.
-//     A stock of another codec is refused at `open` and at every read by the one rule of rows-logical.ts
-//     (`codecRefusal`: `codec-newer`, or `codec-unknown` for an older one), nothing written; there is no migration.
-//     A stock written under another row key is refused at `open`, at every read and at settling, before anything
-//     else of it is judged (`store-row-key`, rows-logical.ts `judgeHead`), nothing written; it does not lock the engine.
+//     Every head read is judged by the one rule of rows-logical.ts (`judgeHead`), at `open`, at every read and at
+//     settling, and its refusal is thrown as it is, nothing written:
+//       `store-damaged`       a broken head; the engine locks
+//       `store-unsupported`   a stock of a library this one does not know, a newer one's above all
+//       `store-row-key`       a stock written under another row key
+//       the codec's refusal   a stock of another codec (`codec-newer`, `codec-unknown`; there is no migration);
+//                             settling goes on under it
+//     Only damage locks the engine. The other three are no doubt about the stock, and no lock is needed to keep the
+//     engine from writing: a write is prepared only on a token whose head was read and found right, a commit on a
+//     token the stock has left is a conflict, and the read that follows is refused again, from the head alone. A lock
+//     would also answer every later call as damage. This is the way of `codec-newer`, which says the same of the
+//     codec: a stock this library is too old for.
 //   - settle, the attempts and their ownership: rows-attempts.ts, shared with the rows test format.
 //
 // Errors as in engine-rows.ts, under the label `logical`.
@@ -114,9 +122,9 @@ class Logical implements Persistence {
     this.#keys = new RowKeys(options, ctx.subtle)
   }
 
-  /** loadLogical, its throws as `store-read`, `busy` as `store-read`, `damaged` as `store-damaged`, another row key as
-   *  the refusal it is */
-  async #load (known: string | null): Promise<Exclude<LogicalLoad, { kind: 'busy' } | { kind: 'damaged' } | { kind: 'row-key' }>> {
+  /** loadLogical, its throws as `store-read`, `busy` as `store-read`, `damaged` as `store-damaged`, a head that is
+   *  refused as the refusal it is */
+  async #load (known: string | null): Promise<Exclude<LogicalLoad, { kind: 'busy' } | { kind: 'damaged' } | { kind: 'head-refused' }>> {
     const check = await this.#keys.check()
     let got: LogicalLoad
     try { got = await loadLogical(this.#records, check, known) } catch (e) {
@@ -125,7 +133,7 @@ class Logical implements Persistence {
     }
     if (got.kind === 'busy') throw unreadable(`busy: the stock changed under each of ${got.attempts} loads`, got)
     if (got.kind === 'damaged') throw damaged(got.why, got.cause)
-    if (got.kind === 'row-key') throw got.refusal
+    if (got.kind === 'head-refused') throw got.refusal
     return got
   }
 
@@ -133,9 +141,7 @@ class Logical implements Persistence {
     const base = this.#base
     const got = await this.#load(known !== null && base !== null && base.version === known ? known : null)
     if (got.kind === 'hit') return { hit: true, version: got.version }
-    if (got.kind === 'empty' || got.kind === 'refused') throw damaged(got.kind === 'empty' ? 'the stock is empty after it was opened' : `the stock is no longer of the logical test format (${got.reason}: ${got.why})`)
-    // another codec: the codec's refusal (rows-logical.ts `codecRefusal`), as at the opening
-    if (got.kind === 'codec') throw got.refusal
+    if (got.kind === 'empty' || got.kind === 'foreign') throw damaged(got.kind === 'empty' ? 'the stock is empty after it was opened' : `the stock is no longer of the logical test format (${got.reason}: ${got.why})`)
     this.#base = { version: got.version, head: got.head, table: got.table }
     if (known !== null && got.version === known) return { hit: true, version: got.version }
     const state = got.state
@@ -145,8 +151,8 @@ class Logical implements Persistence {
   async open (): Promise<Opened | null> {
     this.#ledger.draw(this.#entropy)
     const first = await this.#load(null)
-    if (first.kind === 'loaded' || first.kind === 'codec') return this.#take(first)
-    if (first.kind === 'refused') throw unreadable(`the logical test format never opens this stock (${first.reason}): ${first.why}`, first)
+    if (first.kind === 'loaded') return this.#take(first)
+    if (first.kind === 'foreign') throw unreadable(`the logical test format never opens this stock (${first.reason}): ${first.why}`, first)
     if (first.kind !== 'empty') throw damaged('a load without a known token answered a hit')
     // empty: one create with the empty state's rows, its first attempt and the lock
     const id = this.#ledger.nextId()
@@ -161,18 +167,17 @@ class Logical implements Persistence {
     // a conflict, an `exists` or a throw: someone, maybe this call, created it. Read once more and take a stock
     // of this format; whether this create landed or not, its outcome is known from the head
     const again = await this.#load(null)
-    if (again.kind !== 'loaded' && again.kind !== 'codec') {
-      if (again.kind === 'refused') throw unreadable(`the logical test format never opens this stock (${again.reason}): ${again.why}`, again)
+    if (again.kind !== 'loaded') {
+      if (again.kind === 'foreign') throw unreadable(`the logical test format never opens this stock (${again.reason}): ${again.why}`, again)
       throw new InfraError('store-commit', 'logical: could not create the stock', { cause })
     }
     this.#ledger.know(id)
     return this.#take(again)
   }
 
-  /** an existing stock: of the current codec (else the codec's refusal, nothing written), admitted as a load of
-   *  the one value is and handed over under the load's token; its attempts are carried unless taken over */
-  #take (got: Extract<LogicalLoad, { kind: 'loaded' } | { kind: 'codec' }>): Opened {
-    if (got.kind === 'codec') throw got.refusal
+  /** an existing stock, admitted as a load of the one value is and handed over under the load's token; its attempts
+   *  are carried unless taken over */
+  #take (got: Extract<LogicalLoad, { kind: 'loaded' }>): Opened {
     const state = admitJoined(got.state)
     this.#ledger.takeOver(got.head.attempts)
     this.#base = { version: got.version, head: got.head, table: got.table }

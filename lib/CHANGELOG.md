@@ -8,7 +8,7 @@
   which rows are of one collection; the number of rows and their sizes stay visible. The length of a path is bound
   by the envelope (65,256 bytes) and no longer by the length of a record key. The value of a row is an envelope:
   the canonical JSON of its path and of the attempt id of the commit that wrote it, a line break, the row's text as
-  it is. The format is `test-logical-2`; a stock of the earlier layout is refused.
+  it is. The format is `test-logical-3`; a stock of an earlier layout is refused.
   - **Breaking, `./testing` only:** `createLogicalHolder`, `createLogicalEngine`, `createLogicalHolderOn`,
     `logicalStockFrom`, `writeLogicalStockFrom` and the `state` of a `LogicalStock` require `{ rowKey }`, a
     non-extractable `CryptoKey` for HMAC with SHA-256, of at least 256 bits, that may sign. There is no default.
@@ -17,6 +17,14 @@
     is written, and the engine is not locked. A commit replaces and deletes a row under the key it was read at, and
     a change of a row that does not stand is refused before the store is called. A new row is an `add`: where
     another row stands at its key, the commit is refused as damage and nothing is written.
+  - The head lists the row families the stock holds (`a`, the attempts; `r`, the state rows), each with its version;
+    the version of `r` is the version of the cut. Every head read is judged by one function in one order. A head of a
+    library this one does not know (another format name, a family, a version or a member it has no rule for) is
+    refused with the new `InfraErrorCode` `store-unsupported`, at the opening, at every read and at settling, before
+    a row is read; nothing is written, and the engine is not locked. A broken head is `store-damaged` at the opening
+    too, where it was `store-read`.
+  - A load finds a row outside the listed families, by one scan of one row in each gap between them, and an attempt
+    row that contradicts the head's list. Both are `store-damaged`.
 
 ## 0.52.1
 

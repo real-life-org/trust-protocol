@@ -46,8 +46,8 @@ export interface LogicalStock {
   /** commits that reached their transaction on this stock */
   readonly commitsBegun: number
   /** the stored state as its rows join (null: the stock is empty), not validated by the codec, read through a
-   *  connection of its own under the row key given; a stock the format does not read throws, one of another row key
-   *  its refusal */
+   *  connection of its own under the row key given; a stock the format does not read throws, one
+   *  whose head is refused the refusal itself */
   state (options: RowKeyOptions): Promise<unknown>
 }
 
@@ -67,7 +67,7 @@ export function logicalStock (): LogicalStock {
       try {
         const got = await loadLogical(conn, check, null)
         if (got.kind === 'empty') return null
-        if (got.kind === 'row-key') throw got.refusal
+        if (got.kind === 'head-refused') throw got.refusal
         if (got.kind !== 'loaded') throw new Error(`logical: the stock cannot be read: ${JSON.stringify(got)}`)
         return got.state
       } finally { conn.close() }
