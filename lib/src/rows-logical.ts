@@ -64,7 +64,11 @@ const MAX_KEY = 240
 // ── keys ───────────────────────────────────────────────────────────────
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
-const B64_INDEX = new Map([...B64].map((c, i) => [c, i]))
+/** the six bits of an ASCII character of the alphabet, -1 for every other one */
+const SEXTET = new Int8Array(128).fill(-1)
+for (let i = 0; i < B64.length; i++) SEXTET[B64.charCodeAt(i)] = i
+/** where `bytesOfKey` decodes to: room for the longest key */
+const keyBytes = new Uint8Array(Math.floor((MAX_KEY - LOGICAL_PREFIX.length) * 6 / 8))
 const te = new TextEncoder()
 const td = new TextDecoder('utf-8', { fatal: true })
 
@@ -78,42 +82,55 @@ function b64 (bytes: Uint8Array): string {
   return out
 }
 
-/** base64url without padding, back to bytes; null for any text that is not exactly that encoding of its bytes */
-function unb64 (text: string): Uint8Array | null {
-  if (text.length % 4 === 1) return null
-  const out: number[] = []
-  for (let i = 0; i < text.length; i += 4) {
-    const cs = text.slice(i, i + 4)
-    let n = 0
-    for (let j = 0; j < 4; j++) {
-      const v = j < cs.length ? B64_INDEX.get(cs[j]) : 0
-      if (v === undefined) return null
-      n = (n << 6) | v
+/**
+ * The bytes the characters of `key` after the prefix encode in base64url, or null where they are not exactly the
+ * encoding `b64` writes. Three rules decide that without encoding again: every character is of the alphabet (so no
+ * padding), no single character is left over (it carries less than a byte), and the bits of the last character
+ * that belong to no byte are zero. A text that keeps them is the only one that decodes to its bytes.
+ * `key` has at most MAX_KEY characters. The result is a view of `keyBytes`: good until the next call.
+ */
+function bytesOfKey (key: string): Uint8Array | null {
+  let o = 0, n = 0, bits = 0
+  for (let i = LOGICAL_PREFIX.length; i < key.length; i++) {
+    const c = key.charCodeAt(i)
+    const v = c < 128 ? SEXTET[c] : -1
+    if (v < 0) return null
+    n = (n << 6) | v
+    bits += 6
+    if (bits >= 8) {
+      bits -= 8
+      keyBytes[o++] = n >> bits
+      n &= (1 << bits) - 1 // what is left over belongs to the next byte
     }
-    out.push((n >> 16) & 255)
-    if (cs.length > 2) out.push((n >> 8) & 255)
-    if (cs.length > 3) out.push(n & 255)
   }
-  const bytes = Uint8Array.from(out)
-  // the canonical encoding only (no stray bits in the last character)
-  return b64(bytes) === text ? bytes : null
+  if (bits === 6 || n !== 0) return null
+  return keyBytes.subarray(0, o)
 }
+
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+/** the bytes the key of a path or fragment encodes: the UTF-8 of its one text */
+const rowBytes = (row: { readonly path: RowPath, readonly frag?: { readonly i: number, readonly n: number } }): Uint8Array =>
+  te.encode(row.frag === undefined ? pathText(row.path) : fragText(row.path, row.frag))
 
 /** The key of a row of the cut (a row or an address of one), or null where it would exceed 240 characters. */
 export function logicalKey (row: { readonly path: RowPath, readonly frag?: { readonly i: number, readonly n: number } }): string | null {
-  const text = row.frag === undefined ? pathText(row.path) : fragText(row.path, row.frag)
-  const key = LOGICAL_PREFIX + b64(te.encode(text))
+  const key = LOGICAL_PREFIX + b64(rowBytes(row))
   return key.length > MAX_KEY ? null : key
 }
 
 /** The path (and fragment coordinates) a key of this format names, or null for a key that is not the canonical
  *  encoding of one: base64url of the UTF-8 of `pathText` or `fragText`, in exactly the form they write. */
 export function pathOfKey (key: string): { path: RowPath, frag?: { i: number, n: number } } | null {
-  if (!key.startsWith(LOGICAL_PREFIX)) return null
-  const bytes = unb64(key.slice(LOGICAL_PREFIX.length))
+  if (!key.startsWith(LOGICAL_PREFIX) || key.length > MAX_KEY) return null
+  const bytes = bytesOfKey(key)
   if (bytes === null) return null
-  let text: string, v: unknown
-  try { text = td.decode(bytes); v = JSON.parse(text) } catch { return null }
+  let v: unknown
+  try { v = JSON.parse(td.decode(bytes)) } catch { return null }
   if (!Array.isArray(v) || v.length === 0) return null
   const segments = (xs: unknown[]): string[] | null => (xs.length >= 1 && xs.every((x) => typeof x === 'string') ? xs as string[] : null)
   let out: { path: RowPath, frag?: { i: number, n: number } }
@@ -127,10 +144,11 @@ export function pathOfKey (key: string): { path: RowPath, frag?: { i: number, n:
     if (s === null) return null
     out = { path: { tag: s[0], key: s.slice(1) }, frag: { i: v[1] as number, n: v[2] as number } }
   }
-  // the one encoding, judged on the key itself and not on the decoded text: the decoder is lenient (it drops a
-  // byte order mark and replaces bytes that are no UTF-8), so two keys could otherwise name one path. A path the
-  // writer cannot encode (text that is not well-formed) is no key of this format either.
-  try { return logicalKey(out) === key ? out : null } catch { return null }
+  // the one encoding, judged on the bytes of the key itself and not on the decoded text: the decoder is lenient (it
+  // drops a byte order mark), so two keys could otherwise name one path. The bytes stand for the key: `bytesOfKey`
+  // gives the same bytes to no two keys. A path the writer cannot encode (text that is not well-formed) is no key
+  // of this format either.
+  try { return sameBytes(rowBytes(out), bytes) ? out : null } catch { return null }
 }
 
 // ── the head ───────────────────────────────────────────────────────────
