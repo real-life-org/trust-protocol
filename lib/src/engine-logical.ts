@@ -101,7 +101,7 @@ class Logical implements Persistence {
   constructor (records: RecordStore, ctx: PersistenceCtx, options: LogicalOptions) {
     this.#records = records
     this.#entropy = ctx.entropy
-    this.#ledger = new AttemptLedger(ERRORS, logicalHeadAttempts, options.predecessorEnded === true)
+    this.#ledger = new AttemptLedger(ERRORS, options.predecessorEnded === true)
   }
 
   /** loadLogical, its throws as `store-read`, `busy` as `store-read`, `damaged` as `store-damaged` */
@@ -188,7 +188,7 @@ class Logical implements Persistence {
   }
 
   async settle (u: Unsettled): Promise<boolean> {
-    return this.#ledger.settle(this.#records, u)
+    return this.#ledger.settle(this.#records, u, logicalHeadAttempts)
   }
 }
 

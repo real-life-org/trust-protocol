@@ -54,7 +54,7 @@ class Rows implements Persistence {
     this.#records = records
     this.#entropy = ctx.entropy
     this.#subtle = ctx.subtle
-    this.#ledger = new AttemptLedger(ERRORS, rowsHeadAttempts, options.predecessorEnded === true)
+    this.#ledger = new AttemptLedger(ERRORS, options.predecessorEnded === true)
   }
 
   /** loadRows, its throws as `store-read`; `busy` as `store-read` too (transient), `damaged` as `store-damaged` */
@@ -157,7 +157,7 @@ class Rows implements Persistence {
   }
 
   async settle (u: Unsettled): Promise<boolean> {
-    return this.#ledger.settle(this.#records, u)
+    return this.#ledger.settle(this.#records, u, rowsHeadAttempts)
   }
 }
 

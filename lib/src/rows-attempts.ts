@@ -21,7 +21,7 @@ import type { Entropy } from './entropy.js'
 import type { CommitResult } from './ports.js'
 import { attemptFree, attemptId, writerMark } from './rows-write.js'
 import type { AttemptBase, RowsProof } from './rows-write.js'
-import { RowsDamaged, attemptUnused, settleRows, settledOwn } from './rows-settle.js'
+import { HeadRefused, RowsDamaged, attemptUnused, settleRows, settledOwn } from './rows-settle.js'
 import type { HeadAttempts } from './rows-settle.js'
 import { WriteRefused } from './engine-persistence.js'
 import type { Unsettled } from './engine-persistence.js'
@@ -51,7 +51,6 @@ export interface AttemptStart { readonly id: string, readonly settled: readonly 
 export class AttemptLedger {
   readonly #errors: FormatErrors
   readonly #predecessorEnded: boolean
-  readonly #attemptsOf: HeadAttempts
   #writer: string | null = null
   #counter = 0
   /** own attempts whose outcome is known: deleted with their list entry by the next own write */
@@ -59,9 +58,8 @@ export class AttemptLedger {
   /** the ids listed at the opening, taken over (only with predecessorEnded) */
   readonly #orphaned = new Set<string>()
 
-  constructor (errors: FormatErrors, attemptsOf: HeadAttempts, predecessorEnded: boolean) {
+  constructor (errors: FormatErrors, predecessorEnded: boolean) {
     this.#errors = errors
-    this.#attemptsOf = attemptsOf
     this.#predecessorEnded = predecessorEnded
   }
 
@@ -131,12 +129,14 @@ export class AttemptLedger {
     }
   }
 
-  /** Whether a commit that threw landed, from the store alone (rows-settle.ts). Known either way afterwards. */
-  async settle (records: RecordStore, u: Unsettled): Promise<boolean> {
+  /** Whether a commit that threw landed, from the store alone (rows-settle.ts), the head read by `attemptsOf`. Known
+   *  either way afterwards. */
+  async settle (records: RecordStore, u: Unsettled, attemptsOf: HeadAttempts): Promise<boolean> {
     if (u.proof.kind !== 'rows') throw new Error(`${this.#errors.label}: an unsettled commit without its attempt`)
     const proof: RowsProof = u.proof.rows
     let end: 'landed' | 'absent'
-    try { end = await settleRows(records, proof, this.#attemptsOf) } catch (e) {
+    try { end = await settleRows(records, proof, attemptsOf) } catch (e) {
+      if (e instanceof HeadRefused) throw e.error
       if (isDamage(e)) throw this.#errors.damaged(`settling the attempt ${proof.attempt}: ${(e as Error).message}`, e)
       throw this.#errors.unreadable(`the outcome of the attempt ${proof.attempt} could not be read now; it stays open`, e)
     }
