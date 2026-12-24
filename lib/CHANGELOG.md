@@ -29,8 +29,10 @@
     commits that wrote them, required of an empty stock too. A load forms it from the rows it read and compares it
     before it takes the state: a row missing, one too many, an older one put back, one moved to another key, or the
     head of an earlier commit beside newer rows is `store-damaged`. Not found: the whole stock as it was at an
-    earlier time, its head and its rows together; a stock emptied; and a text changed under its id. A commit forms
-    the next root from the tree in memory, hashing again only what it touches; its head grows by 53 bytes.
+    earlier time, its head and its rows together (the rows changed since are enough); a stock emptied; and a text
+    changed under its id. A commit forms the next root from the tree in memory, hashing again only what it touches;
+    its head grows by 53 bytes. A digest that fails is `key-provider`, as a failing HMAC of the row key is: nothing is
+    written, and the next call goes on.
 
 ## 0.52.1
 

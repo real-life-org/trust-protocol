@@ -13,7 +13,8 @@
 // head put back beside newer rows. Beside that: a damaged row (a value that is no envelope, a text that is not
 // canonical, anything `join` refuses), a row outside the families the head lists, an attempt row that contradicts the
 // head's list. It does NOT find, and nothing in the store can tell:
-//   - the whole stock as it was at an earlier time, the old head AND its rows: it is a stock this format wrote
+//   - the whole stock as it was at an earlier time, the old head AND its rows: it is a stock this format wrote. To put
+//     back the rows that changed since is enough
 //   - a stock emptied: it opens as a new one
 //   - a row whose text was changed under its id. The tree holds no hash of a text: who can write an envelope is for the
 //     store below the port to say, which seals what it keeps
