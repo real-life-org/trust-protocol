@@ -11,8 +11,10 @@
   runs, and after it, the whole stock is read through the second connection: head, rows and lock are the old ones under
   the old token and the new ones, complete, under the token the commit returns. The same holds for a full `create`,
   `stage`, `discard` and `activate` (19f, 19g, where the driver offers `oldPort`), and a full commit that conflicts,
-  meets a row or aborts part-way leaves the old stock (19e, where it offers `fail`). What need not land together keeps
-  pages of 4 MiB: the stages of `moveToRows` and a stock written by `writeLogicalStockFrom`.
+  meets a row or aborts part-way leaves the old stock (19e, where it offers `fail`). Every page of a scan there is held
+  to its limit, to `pageBytes` and to `more`, which says that a further row is in the range, never an empty page; a
+  `get` answers all its keys whatever their size. What need not land together keeps pages of 4 MiB: the stages of
+  `moveToRows` and a stock written by `writeLogicalStockFrom`.
 - `moveToRows` plans its stages in time linear in their number of chunks, with the same stages as before.
 - `recordTextBytes` counts well-formed text with `TextEncoder.encodeInto` where the host has it, with the same result for
   every string and nothing allocated per value, and a commit request counts each of its texts once.
