@@ -9,6 +9,15 @@
   the facts by value only where the object is another; `withLife` (`trust/recognition-wire.ts`) takes the `effect`
   that `commit` states. Every answer is the value it was: `test/register-compare.test.mjs` holds the digests of
   generated runs taken from the code before.
+- Opening a stock of the logical rows test format takes less work per row, with every answer as it was.
+  `pathOfKey` (`rows-logical.ts`, internal) decodes a row key by a table into one buffer and decides whether it is
+  the canonical base64url by its characters, its length and the unused bits of the last character, where it
+  encoded the bytes again. `join` (`rows-cut.ts`, internal) still refuses every row text that is not its canonical
+  form; it writes the text again with `JSON.stringify` where that provably gives what `jcs` gives (members in
+  order, no escaped surrogate, at most 64 levels) and asks `jcs` for every other text.
+  `test/rows-key.test.mjs` holds both to the plain form of the rule. Measured in Node in alternation with the
+  code before (twice, on a shared machine), an opening takes 299 and 302 ms at 300 contacts (before: 422 and 421 ms)
+  and 94 and 96 ms at 100 (139 and 138 ms).
 
 ## 0.52.0
 
