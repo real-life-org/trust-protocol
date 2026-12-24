@@ -53,8 +53,10 @@ import { jcs } from './core.js'
 import { cutByBytes } from './rows-format.js'
 import type { HolderState } from './state.js'
 
-/** The version of the cut this library writes and reads. */
-export const CUT_VERSION = 1
+/** The version of the cut this library writes and reads. It is the one number for everything a reader of state rows must
+ *  know, the version of the family `r` of the logical rows (rows-logical.ts), and rises with any of it: version 2 cuts
+ *  as version 1 did and binds the rows by the root of a tree. No device has stored version 1; it is unknown here. */
+export const CUT_VERSION = 2
 /** The most bytes of UTF-8 a row's text carries (a value of the record store carries 256 KiB). */
 export const FRAGMENT_BYTES = 192 * 1024
 
@@ -110,7 +112,7 @@ const ARRAY = { shape: 'array' } as const
 const RECORD = { shape: 'record' } as const
 const OPT = { optional: true } as const
 
-/** The cut of version 1 (codec 15 and 16: every field of state.ts). */
+/** The cut of version 2 (codec 15 and 16: every field of state.ts). */
 export const CUT: readonly CutPart[] = Object.freeze([
   part('codec', 'scalar'),
   part('commitSeq', 'scalar'),
@@ -208,7 +210,7 @@ function tableOf (parts: readonly CutPart[]): Table {
   return { root: build([]), byTag }
 }
 
-const TABLES: ReadonlyMap<number, Table> = new Map([[1, tableOf(CUT)]])
+const TABLES: ReadonlyMap<number, Table> = new Map([[CUT_VERSION, tableOf(CUT)]])
 
 /** The table of a cut version; `version-unknown` for any other value. For rows-diff.ts. */
 export function tableFor (version: unknown): Table {

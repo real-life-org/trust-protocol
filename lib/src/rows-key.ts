@@ -40,7 +40,7 @@ const CHECK_TEXT = 'check:row-key/1'
 const ROW_KEY_BITS = 256
 
 /** Whether `key` has the form of a derived row key. Whose key it is, only its derivation tells: no load derives. */
-export const isRowKey = (key: string): boolean => ROW_KEY.test(key)
+export const isRowKey = (key: unknown): key is string => typeof key === 'string' && ROW_KEY.test(key)
 /** Whether `x` has the form of a check value. */
 export const isKeyCheck = (x: unknown): x is string => typeof x === 'string' && CHECK.test(x)
 
@@ -66,7 +66,8 @@ const refuse = (why: string): never => { throw new TypeError(`logical: ${why}`) 
 /** The row key of one opening, judged once when it is made: the one place that derives. */
 export class RowKeys {
   readonly #key: CryptoKey
-  readonly #subtle: SubtleCrypto
+  /** the WebCrypto of the opening: the writers hash the tree over the rows (rows-tree.ts) with it too */
+  readonly subtle: SubtleCrypto
   /** the groups already derived, by tag: as many as the cut has tags */
   readonly #kinds = new Map<string, string>()
   #check: string | null = null
@@ -81,12 +82,12 @@ export class RowKeys {
     if (!(alg!.length >= ROW_KEY_BITS)) refuse(`the row key has fewer than ${ROW_KEY_BITS} bits`)
     if (extractable !== false) refuse('the row key must not be extractable')
     this.#key = key as CryptoKey
-    this.#subtle = subtle
+    this.subtle = subtle
   }
 
   async #mac (input: string, bytes: number): Promise<string> {
     let mac: ArrayBuffer
-    try { mac = await this.#subtle.sign('HMAC', this.#key, te.encode(input)) } catch (e) { throw new InfraError('key-provider', 'logical: the row key could not be used', { cause: e }) }
+    try { mac = await this.subtle.sign('HMAC', this.#key, te.encode(input)) } catch (e) { throw new InfraError('key-provider', 'logical: the row key could not be used', { cause: e }) }
     return b64uOf(new Uint8Array(mac, 0, bytes))
   }
 

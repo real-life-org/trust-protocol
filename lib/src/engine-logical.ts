@@ -1,7 +1,7 @@
 // engine-logical — the engine's state in the LOGICAL rows test format (rows-logical.ts) of a `RecordStore`: a
 // persistence behind the seam (engine-persistence.ts) whose commit writes only the rows of the cut that the act
 // changed. Private: reachable only through the test factories of testing.ts (rows-logical-testing.ts), over an
-// `InMemoryRecordStore` they create themselves. What the format does not do (no tree, no bounded tick) is said in
+// `InMemoryRecordStore` they create themselves. What the format does not do (no bounded tick) and does not find is said in
 // the head of rows-logical.ts.
 //
 // The seam, as it is used here:
@@ -15,7 +15,7 @@
 //     The candidate's `snapshot()` is the diff's state, so the engine's next `before` is the very tree the next
 //     diff starts from. An earlier Type URI is refused here, before the write, as `oneValue` refuses it.
 //   - prepareWrite: one `write` with the rows put, the stale and deleted rows and the settled attempt rows deleted,
-//     the attempt row added and the new head, under the head's token; a request over the port's limits is
+//     the attempt row added and the new head with the root over the rows as they then stand, under the head's token; a request over the port's limits is
 //     `store-capacity` before the store is asked anything (rows-logical.ts `logicalWrite`). The keys of new rows are
 //     derived here, under the host's row key (rows-key.ts); a row that stands keeps the key it was read at. A new row
 //     is an `add`: where a row stands at its key already the commit is refused as damage, never written over it.
@@ -39,7 +39,8 @@
 //     codec: a stock this library is too old for.
 //   - settle, the attempts and their ownership: rows-attempts.ts, shared with the rows test format.
 //
-// Errors as in engine-rows.ts, under the label `logical`.
+// Errors as in engine-rows.ts, under the label `logical`; and `key-provider` where WebCrypto fails, for an HMAC of the row
+// key or a digest of the tree, at a load and before a commit begins: nothing is written, and the next call goes on.
 import { CODEC, admitFrozenCanonical, encodeKeeping } from './codec.js'
 import { emptyState } from './state.js'
 import type { HolderState } from './state.js'
@@ -112,23 +113,27 @@ class Logical implements Persistence {
   readonly #entropy: PersistenceCtx['entropy']
   readonly #ledger: AttemptLedger
   readonly #keys: RowKeys
-  /** token, head and row table of the stock as this opening last loaded or wrote it */
+  readonly #subtle: SubtleCrypto
+  /** token, head, row table and tree of the stock as this opening last loaded or wrote it: replaced as one, by a load or
+   *  by an own commit that answered `ok`, and dropped as one when an outcome is unknown */
   #base: LogicalBase | null = null
 
   constructor (records: RecordStore, ctx: PersistenceCtx, options: LogicalOptions) {
     this.#records = records
     this.#entropy = ctx.entropy
+    this.#subtle = ctx.subtle
     this.#ledger = new AttemptLedger(ERRORS, options.predecessorEnded === true)
     this.#keys = new RowKeys(options, ctx.subtle)
   }
 
-  /** loadLogical, its throws as `store-read`, `busy` as `store-read`, `damaged` as `store-damaged`, a head that is
-   *  refused as the refusal it is */
+  /** loadLogical, its throws as `store-read` (but a failing WebCrypto as rows-key.ts and rows-tree.ts say it: the store
+   *  was read), `busy` as `store-read`, `damaged` as `store-damaged`, a head that is refused as the refusal it is */
   async #load (known: string | null): Promise<Exclude<LogicalLoad, { kind: 'busy' } | { kind: 'damaged' } | { kind: 'head-refused' }>> {
     const check = await this.#keys.check()
     let got: LogicalLoad
-    try { got = await loadLogical(this.#records, check, known) } catch (e) {
+    try { got = await loadLogical(this.#records, check, known, { subtle: this.#subtle }) } catch (e) {
       if (isDamage(e)) throw damaged('the store says the stock is damaged', e)
+      if (e instanceof InfraError && e.code === 'key-provider') throw e
       throw unreadable('the stock could not be read', e)
     }
     if (got.kind === 'busy') throw unreadable(`busy: the stock changed under each of ${got.attempts} loads`, got)
@@ -142,7 +147,7 @@ class Logical implements Persistence {
     const got = await this.#load(known !== null && base !== null && base.version === known ? known : null)
     if (got.kind === 'hit') return { hit: true, version: got.version }
     if (got.kind === 'empty' || got.kind === 'foreign') throw damaged(got.kind === 'empty' ? 'the stock is empty after it was opened' : `the stock is no longer of the logical test format (${got.reason}: ${got.why})`)
-    this.#base = { version: got.version, head: got.head, table: got.table }
+    this.#base = { version: got.version, head: got.head, table: got.table, tree: got.tree }
     if (known !== null && got.version === known) return { hit: true, version: got.version }
     const state = got.state
     return { hit: false, version: got.version, admitted: () => admitJoined(state) }
@@ -180,7 +185,7 @@ class Logical implements Persistence {
   #take (got: Extract<LogicalLoad, { kind: 'loaded' }>): Opened {
     const state = admitJoined(got.state)
     this.#ledger.takeOver(got.head.attempts)
-    this.#base = { version: got.version, head: got.head, table: got.table }
+    this.#base = { version: got.version, head: got.head, table: got.table, tree: got.tree }
     return { version: got.version, state }
   }
 
