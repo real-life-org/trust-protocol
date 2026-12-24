@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `recordTextBytes` counts well-formed text with `TextEncoder.encodeInto` where the host has it, with the same result for
+  every string and nothing allocated per value, and a commit request counts each of its texts once.
 - The logical rows test format (`./testing`, experimental, test stocks only) derives its row keys. A record key is
   `r/<k>/<h>`, both parts HMACs under a row key the host hands in, cut short: `<k>` of the row's collection, `<h>`
   of its path. So a path cannot be read from a stored key. A stored key is a stable pseudonym of one row and shows
