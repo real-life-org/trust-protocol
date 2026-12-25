@@ -78,6 +78,8 @@ import { strictlyAscending } from '../star.js'
 import { tupleByRkid } from '../receive.js'
 import type { TaskDiscarded, TaskRefusal } from '../receive.js'
 import type { AckHandler, Applied, CommandDef, DutyHandler, FailureHandler, HolderModule, OutboundDraft, PrepareCtx, Refusal, TaskHandler } from '../engine.js'
+import { expiry } from '../tick-room.js'
+import type { Room } from '../resume-room.js'
 import type { Contact, ContinuityDuty, Dec, HolderState, Millis, Relationship, Tuple } from '../state.js'
 import { emptyTuple } from '../state-builder.js'
 import { withOpening } from './openings.js'
@@ -452,21 +454,27 @@ const retiredMapping: TaskHandler<Json, null> = {
 
 /** A kept probe leaves once `when` lies after the time it completed plus
  *  KEPT_PROBE_MS; the highest completed sequence (`hwm`) stays. */
-export function retainKept (state: Readonly<HolderState>, when: Millis): HolderState {
+export function retainKept (state: Readonly<HolderState>, when: Millis, room?: Room): HolderState {
   // while the start is pending every kept probe stays: the start reads them
   if (phaseOf(state) === 'pending') return state as HolderState
-  const over = (t: Readonly<Tuple>): boolean => t.probeIn.kept !== null && t.probeIn.kept.at + KEPT_PROBE_MS < when
+  const over: Array<[string, Relationship]> = []
+  for (const rel of Object.values(state.relationships)) for (const t of rel.tuples) if (t.probeIn.kept !== null && t.probeIn.kept.at + KEPT_PROBE_MS < when) over.push([t.ownPairLabel, rel])
   // one copy of the relationships however many let a probe go (a first tick after a long pause lets many)
-  let relationships: HolderState['relationships'] | null = null
-  for (const rel of Object.values(state.relationships)) {
-    if (!rel.tuples.some(over)) continue
-    relationships ??= { ...state.relationships }
-    relationships[rel.id] = { ...rel, tuples: rel.tuples.map((t) => (over(t) ? { ...t, probeIn: { ...t.probeIn, kept: null } } : t)) }
+  const rows = new Map<string, Relationship>()
+  // a holder that keeps the recognition register forgets what a probe named with the probe, in the same state and,
+  // where a tick is cut, in the same commit: a register that names what no probe says is broken
+  let next = state as HolderState
+  for (const [label, held] of over.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const piece = expiry('probe', label, held.contactId)
+    if (room && !room.begin(piece)) continue
+    const rel = rows.get(held.id) ?? held
+    const row = { ...rel, tuples: rel.tuples.map((t) => (t.ownPairLabel === label ? { ...t, probeIn: { ...t.probeIn, kept: null } } : t)) }
+    const forgot = withForgotten(next, [label], when)
+    if (room && !room.take(piece, [[['relationships', rel.id], rel, row], ...room.changed(next, forgot)])) continue
+    rows.set(rel.id, row)
+    next = forgot
   }
-  if (relationships === null) return state as HolderState
-  // a holder that keeps the recognition register forgets what a probe named with the probe, in the same state
-  const gone = Object.values(state.relationships).flatMap((r) => r.tuples.filter(over).map((t) => t.ownPairLabel))
-  return withForgotten({ ...state, relationships }, gone, when)
+  return rows.size ? { ...next, relationships: { ...state.relationships, ...Object.fromEntries(rows) } } : state as HolderState
 }
 
 /** When retainKept lets a probe go (the timer contract). */
@@ -499,7 +507,19 @@ export function continuityParts (bound: bigint, limit: number): Pick<HolderModul
     alive: withAlive,
     // the kept probes, then (a holder with the register) the hand-overs whose document the outbox let go, and the
     // duty where a mapping is to be handed over and none stands (a state the version before wrote)
-    retain: (state, when) => withDuty(withFlightsEnded(retainKept(state, when), when), when),
+    // Only the probes are cut (tick-room.ts): what a document that left here ends goes with it, for the register names
+    // no document the outbox does not hold. A tick that left something does not set that duty: with a probe that
+    // stands only for want of room the register can have a mapping to hand over that it has not once the probe is
+    // gone, and a duty set is ended by its handler alone. What writes the register sets the duty itself
+    // A hand-over that ends follows from the document (`count`), and with it the duty that its write sets: no commit
+    // writes the register and leaves a mapping to hand over without one (invariants.ts). Where no hand-over ends a
+    // duty that is missing was missing before, whatever else goes: the hook says nothing of it, so it is a piece of
+    // its own (`retain:trust`)
+    retain: (state, when, room) => {
+      const kept = retainKept(state, when, room), ended = withFlightsEnded(kept, when)
+      room?.count(room.changed(kept, ended))
+      return room?.left ? ended : withDuty(ended, when)
+    },
     deadlines: keptDeadlines,
     ownRetries: [CONTINUITY_PROBE_TYPE],
     keepKeys: continuityKeys,

@@ -3,9 +3,11 @@
 // Private: in no entry point; engine-logical.ts uses it, reachable only through the test factories
 // (rows-logical-testing.ts).
 //
-// What this format does NOT do: no bounded tick or resume (a commit over the port's limits is refused, not divided), no
-// move of an installation, and no reader for a stock of another codec. And no digest over the whole state: it would cost
-// the whole text on every commit.
+// A commit over the port's limits is refused, not divided. The engine divides a resume and a tick by the capacity this
+// format states (resume-room.ts, tick-room.ts); an act or a document received is one commit or none.
+//
+// What this format does NOT do: no move of an installation, and no reader for a stock of another codec. And no digest
+// over the whole state: it would cost the whole text on every commit.
 //
 // What a load finds. The head carries the root of the tree over the pairs (key, id) of the state rows (rows-tree.ts),
 // and a load compares it with the root of the rows that stand, before it joins them. So it finds a row missing, a row

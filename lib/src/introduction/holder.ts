@@ -105,6 +105,8 @@ import { b64uOf } from '../core.js'
 import { tupleByRkid } from '../receive.js'
 import type { TaskRefusal } from '../receive.js'
 import type { Applied, CommandDef, DecisionDef, DutyHandler, EventDraft, HolderModule, OutboundDraft, PrepareCtx, Refusal, TaskHandler } from '../engine.js'
+import { expiry, goes } from '../tick-room.js'
+import type { Room, RowChange } from '../resume-room.js'
 import type { Recipient } from '../ports.js'
 import type { HolderState, IntroAct, IntroAckDuty, IntroOffer, Millis, Prompt } from '../state.js'
 import { openTuple } from '../trust/continuity.js'
@@ -698,21 +700,31 @@ const voucherTask: TaskHandler<{ voucher: Artifact<VoucherBody> }, { role: 'requ
 
 // ── time: the transitions and the discard (8140, 8340, 8310) ───────────
 
-function retainActs (state: Readonly<HolderState>, when: Millis): HolderState {
+function retainActs (state: Readonly<HolderState>, when: Millis, room?: Room): HolderState {
   let out: Record<string, IntroAct> | null = null
   for (const a of Object.values(state.encounter.introductions)) {
+    const row = ['encounter', 'introductions', a.key], piece = expiry('introduction', a.key)
     if (lifetimeOver(a, when)) {
+      if (!goes(room, piece, [[row, a, undefined]])) continue
       out ??= { ...state.encounter.introductions }
       delete out[a.key]
       continue
     }
     if (a.role === 'requester') {
-      const st = requesterStatus(a, when)
-      if (st !== a.status) (out ??= { ...state.encounter.introductions })[a.key] = { ...a, status: st }
+      const st = requesterStatus(a, when), next = { ...a, status: st }
+      if (st !== a.status && goes(room, piece, [[row, a, next]])) (out ??= { ...state.encounter.introductions })[a.key] = next
     }
   }
-  // offers leave with their prompt
-  const offers = Object.values(state.encounter.offers).filter((o) => !Object.hasOwn(state.prompts, o.id))
+  // an offer leaves with its prompt, in its commit: where this tick let the prompt go the offer follows from it and is
+  // not asked for (tick-room.ts). One whose prompt went before, with a resume that ended the prompts of a tuple that
+  // no longer leads, follows from nothing here and is a piece like any other
+  const offers = Object.values(state.encounter.offers).filter((o) => {
+    if (Object.hasOwn(state.prompts, o.id)) return false
+    const row: RowChange = [['encounter', 'offers', o.id], o, undefined]
+    if (!room?.holds(['prompts', o.id])) return goes(room, expiry('offer', o.id), [row])
+    room.count([row])
+    return true
+  })
   if (!out && !offers.length) return state as HolderState
   const kept = { ...state.encounter.offers }
   for (const o of offers) delete kept[o.id]
