@@ -87,7 +87,7 @@ const other = (a: unknown, b: unknown): boolean => a !== b && (a === undefined |
 export const moved = (a: SetAside, before: Readonly<HolderState>, after: Readonly<HolderState>): boolean => a.rows.some(([path]) => other(at(before, path), at(after, path)))
 
 /** Whether a row of the piece is another one in `state` than it was when the piece was formed: it may fit now. */
-export const stale = (a: SetAside, state: Readonly<HolderState>): boolean => a.rows.some(([path, was]) => other(was, at(state, path)))
+const stale = (a: SetAside, state: Readonly<HolderState>): boolean => a.rows.some(([path, was]) => other(was, at(state, path)))
 
 /** What a handler of the resume sees of the room. */
 export interface Room {
@@ -126,6 +126,9 @@ export class ResumeRoom implements Room {
   again: number | undefined
   /** the pieces set aside by this resume */
   readonly aside: SetAside[] = []
+  /** the pieces known as set aside that this round came to, also inside a hook of which nothing stands: each is
+   *  still owed, whatever became of it */
+  readonly asked = new Set<string>()
   /** the pieces taken, as they would be set aside */
   readonly taken = new Map<string, SetAside>()
 
@@ -149,7 +152,8 @@ export class ResumeRoom implements Room {
   /** Whether the piece stands set aside, and is not tried by this resume. */
   stands (piece: WorkPiece): boolean {
     if (!this.#known.size) return false
-    const a = this.#known.get(pieceKey(piece))
+    const key = pieceKey(piece), a = this.#known.get(key)
+    if (a !== undefined) this.asked.add(key)
     if (a === undefined || this.#when >= a.again || stale(a, this.#state)) return false
     this.#soon(a.again)
     return true
@@ -167,13 +171,6 @@ export class ResumeRoom implements Room {
     const formed = new Set(this.aside.map((a) => pieceKey(a.piece)))
     for (const [k, a] of this.#known) if (!formed.has(k) && !this.taken.has(k) && moved(a, this.#state, after)) return true
     return false
-  }
-
-  /** The pieces known as set aside that a round which left nothing would have tried, had they been asked for: a row of
-   *  theirs was another one when it began, and it neither took them nor set them aside. Nobody owes them any more. */
-  unasked (): string[] {
-    const formed = new Set(this.aside.map((a) => pieceKey(a.piece)))
-    return [...this.#known].filter(([k, a]) => !formed.has(k) && !this.taken.has(k) && stale(a, this.#state)).map(([k]) => k)
   }
 
   begin (piece: WorkPiece): boolean {

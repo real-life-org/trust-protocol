@@ -249,10 +249,14 @@
 //     due duties, sweeps, acks). nextDueAt names the earliest of both: on
 //     resume, the earliest future deadline of the expiry work (prompt
 //     expiresAt, effect expiry, the act journal's, a terminal outbox item's
-//     and an address key's retention, every module's `deadlines`); on an
-//     act or receive, also a deadline the commit newly introduced. The app
-//     sets one timer on it and, when it fires, calls tick and then resume
-//     (README "The holder")
+//     and an address key's retention, every module's `deadlines`), and a
+//     time just after its own (TICK_AFTER) while something is over already:
+//     its time passed while the holder was closed, or no tick came; on an
+//     act or receive, also a deadline the commit newly introduced, and
+//     `when` where it made something over at once (the address key of a
+//     contact removed). Whether something is over is asked of the tick
+//     itself (#tickOwed). The app sets one timer on it and, when it fires,
+//     calls tick and then resume (README "The holder")
 //     Over a persistence that bounds a commit a tick is cut like a resume
 //     (tick-room.ts has the pieces): it lets go what its room takes and
 //     names the caller's `when` while something over is left, and the ticks
@@ -265,13 +269,11 @@
 //     piece larger than one commit carries is set aside and announced as a
 //     resume's is, and stays past its time until a change of its rows or a
 //     try once a day lets it go: a retired address key in it is accepted
-//     until then, a probe in it kept. Whoever changes a row of it names the
-//     time: the tick itself, also where a piece after it did, `when`; an
-//     act or a receipt too, as for the pieces of a resume; a resume a time
-//     just after its own (TICK_AFTER), at which the app's timer calls tick,
-//     and every resume until a tick has tried the piece. A counterpart can
-//     bring this about for its own tuples, with a star that lets their
-//     relationship grow
+//     until then, a probe in it kept. Once a row of it is another one it is
+//     something for a tick to do like any other: the tick whose later piece
+//     changed the row names `when`, an act or a receipt too, a resume the
+//     time just after its own. A counterpart can bring this about for its
+//     own tuples, with a star that lets their relationship grow
 //   - after its own retention, tick runs every module's `retain` hook on
 //     the result (the trust module drops in-flight star deliveries whose
 //     outbox items have all been retained away); the address keys' retention
@@ -361,7 +363,7 @@ import { ackOutbound, handlerPrepared, isTaskRefusal, markDelivered, prepareRece
 import { isTaskDiscarded, tupleByRkid } from './receive.js'
 import type { Alive, Arrival, Channel, LifeEvidence, ReceivePlan, ReceivedDocument, TaskDiscarded, TaskRefusal } from './receive.js'
 import type { CommitOp } from './invariants.js'
-import { ONE_PIECE, ResumeRoom, budgetOf, moved, pieceKey, stale } from './resume-room.js'
+import { ONE_PIECE, ResumeRoom, budgetOf, moved, pieceKey } from './resume-room.js'
 import type { ResumeBudget, Room, RowChange, SetAside } from './resume-room.js'
 import { expiry, leaving, without } from './tick-room.js'
 import type { Fetched, Transport } from './login/transport.js'
@@ -1140,11 +1142,9 @@ interface GateRun {
 }
 /** A built-in's end without a commit, lastWhen included, carrying its answer. */
 interface Halt { halt: true, detail: unknown }
-/** One forming of a resume or a tick: `onePiece` asked of it; set by its forming, its time, its room, and `tick`:
- *  whether a tick called after it finds something to do that no other time names, because this tick left it or
- *  because a row of a piece that a tick set aside is another one now. */
-interface Round { readonly onePiece: boolean, at: Millis, room?: ResumeRoom, tick?: boolean }
-/** How long after a resume the tick is due that finds something to do because of it. A later time than the resume's,
+/** One forming of a resume or a tick: `onePiece` asked of it; its time and its room, set by its forming. */
+interface Round { readonly onePiece: boolean, at: Millis, room?: ResumeRoom }
+/** How long after a resume the tick is due that finds something to do then (#tickOwed). A later time than the resume's,
  *  because at its own time an app calls the resume alone again; and far enough behind it that one which reads its clock
  *  anew before each of these calls sees a later time too. */
 const TICK_AFTER = 1000
@@ -1169,7 +1169,7 @@ interface InternalDef {
 }
 
 /** Outbound order of one commit: re-emissions, then released acks, then new documents. */
-type RunResult = { ok: true, outbound: Outbound[], events: HolderEvent[], nextDueAt?: Millis, detail?: unknown, replayed?: true, after?: unknown } | Refusal | Halt
+type RunResult = { ok: true, outbound: Outbound[], events: HolderEvent[], nextDueAt?: Millis, detail?: unknown, replayed?: true, after?: unknown, /** the state it left; absent on a replay */ state?: Readonly<HolderState> } | Refusal | Halt
 
 /** A duty's dueAt; absent counts as 0 (due always). */
 const dutyDue = (d: Duty): number => (Number.isSafeInteger(d.dueAt) ? d.dueAt as number : 0)
@@ -1702,12 +1702,12 @@ class HolderEngine implements Engine {
       // renames followed in the acks, one of which may stand set aside)
       const effects = r.renames?.length ? renameAcks(r.state.effects, r.renames) : r.state.effects
       const left: HolderState = Object.keys(closed).length || effects !== r.state.effects ? { ...r.state, effects, outbox: { ...r.state.outbox, ...closed } } : r.state
-      const due = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, left, newDuties, at, def !== this.#builtins.tick))
+      const due = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, left, newDuties, at))
       // (a resume, and an opening step, which is part of one, say AT_ONCE to `resume`, which knows the caller's time)
       const wake = due === AT_ONCE && def !== this.#builtins.resume && def.still !== true ? at : due
       const extra = { ...(wake !== undefined ? { nextDueAt: wake } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) }
       if (!def.human && r.state === state && !r.renames?.length && (at === state.lastWhen || def.still === true) && !drafts.length && !eventDrafts.length && !newDuties.length && !emit.length) {
-        return { ok: true, outbound: [...release], events: [], ...extra }
+        return { ok: true, outbound: [...release], events: [], ...extra, state }
       }
       const seq = inc(state.commitSeq)
       const events: HolderEvent[] = eventDrafts.map((e, i) => ({ ...e, eventId: `${seq}.${i}`, commitSeq: seq, ...(def.human ? { actId } : {}) }) as HolderEvent)
@@ -1743,6 +1743,11 @@ class HolderEngine implements Engine {
         // each document's first retry or its send deadline, whichever comes first
         for (const o of outbound) { soon(outbox[o.digest].nextAttemptAt); soon(notAfterOf(outbox[o.digest], this.#policy.horizonMs)) }
       }
+      // an act, a receipt or a report that made something over at once: of a contact removed, or in the row of a piece
+      // that a tick had set aside. (A tick and a resume ask that of what they left when they end; an opening step is
+      // part of a resume)
+      if (def !== this.#builtins.resume && def !== this.#builtins.tick && def.still !== true && !(full !== undefined && full <= at) &&
+        this.#tickOwed(next, at) && !this.#tickOwed(state, at)) full = at
       const fullExtra = { ...(full !== undefined ? { nextDueAt: full } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) }
       if (this.#check) {
         const d = (r.detail ?? {}) as { disposition?: string, digest?: string, type?: string, ref?: string, rkid?: string, fulfilled?: string[] }
@@ -1759,7 +1764,7 @@ class HolderEngine implements Engine {
       const after = gate?.send ? { after: gate.send.committed() } : {}
       // 4 — release
       this.#announce(seq, events)
-      return { ok: true, outbound: [...emit, ...release, ...outbound], events, ...fullExtra, ...after }
+      return { ok: true, outbound: [...emit, ...release, ...outbound], events, ...fullExtra, ...after, state: next }
     }
     throw new InfraError('commit-conflict', `no commit after ${this.#policy.commitAttempts} attempts`)
   }
@@ -1790,16 +1795,15 @@ class HolderEngine implements Engine {
     return next
   }
 
-  #wake (before: Readonly<HolderState>, after: Readonly<HolderState>, added: readonly Duty[], when: Millis, ticks: boolean): Millis | undefined {
+  #wake (before: Readonly<HolderState>, after: Readonly<HolderState>, added: readonly Duty[], when: Millis): Millis | undefined {
     const d0 = this.#dutyWake(before, after, added, when)
     // a deadline the commit introduced (a prompt opened, an act started, …)
     const had = before === after ? null : new Set(this.#expiries(before))
     const x = had === null ? undefined : this.#nextExpiry(after, when, (t) => !had.has(t))
     const d = d0 === undefined ? x : x === undefined ? d0 : Math.min(d0, x)
     if (d === AT_ONCE || before === after) return d
-    // a piece set aside whose rows this commit changed may fit now. `ticks`: also one that a tick set aside; a tick
-    // answers for its own (#tickDef), it may have let that very piece go
-    for (const w of ticks ? [this.#resumes, this.#ticks] : [this.#resumes]) for (const a of w.aside.values()) if (moved(a, before, after)) return AT_ONCE
+    // a piece a resume set aside whose rows this commit changed may fit now (one of a tick: #tickOwed)
+    for (const a of this.#resumes.aside.values()) if (moved(a, before, after)) return AT_ONCE
     for (const sw of this.#sweeps.values()) {
       // a sweep whose declared inputs are untouched (by reference) cannot have new pending keys
       if (sw.reads && sw.reads.every((k) => before[k] === after[k])) continue
@@ -1908,99 +1912,110 @@ class HolderEngine implements Engine {
   // ── built-ins ────────────────────────────────────────────────────────
 
   #tickDef (): InternalDef {
-    const policy = (): Policy => this.#policy
-    const retainers = () => this.#retain
-    const keepers = () => this.#keepKeys
-    const releasers = () => this.#released
+    const expired = (st: Readonly<HolderState>, w: Millis, room: ResumeRoom): HolderState => this.#expired(st, w, room)
     const budget = this.#tickBudget, capacity = this.#persistence.capacity, work = this.#ticks
     return {
       human: false,
       // cut where one commit carries only so much (tick-room.ts); else this is one piece of any size
       apply (state, _p, round: Round, when) {
-        const retention = policy().retentionMs
         const room = new ResumeRoom(round.onePiece ? ONE_PIECE : budget, capacity, state, when, work.aside)
         round.at = when
         round.room = room
-        // effects leave with their acks (Delivery 4.2); prompts at expiry
-        const effects = leaving(state.effects, ['effects'], 'effect', (x) => x.expiresAt <= when, room)
-        const prompts = leaving(state.prompts, ['prompts'], 'prompt', (x) => x.expiresAt !== undefined && x.expiresAt <= when, room)
-        // the act journal after the retention, each act with the documents no other one names: all of them are
-        // terminal and past theirs by then (actEnd)
-        /** by document, the acts kept that name it: a kept journal entry answers with it (replay needs the item) */
-        const naming = new Map<string, number>()
-        for (const a of Object.values(state.acts)) for (const d of a.outboundDigests) naming.set(d, (naming.get(d) ?? 0) + 1)
-        const past = (it: Readonly<OutboxItem>): boolean => {
-          const t = triasOf(it)
-          return (t === 'delivered' || t === 'failed') && (it.history.length ? it.history[it.history.length - 1].at : 0) + retention <= when
-        }
-        const items = new Set<string>()
-        const acts = leaving(state.acts, ['acts'], 'act', (x) => actEnd(state, x, retention) <= when, room, (x) => {
-          const own = [...new Set(x.outboundDigests)].filter((d) => naming.get(d) === 1 && Object.hasOwn(state.outbox, d) && past(state.outbox[d]))
-          return {
-            rows: own.map((d): RowChange => [['outbox', d], state.outbox[d], undefined]),
-            gone: () => { for (const d of x.outboundDigests) naming.set(d, naming.get(d)! - 1); for (const d of own) items.add(d) },
-          }
-        })
-        // the other terminal documents, the retention after their last step
-        const outbox = leaving(without(state.outbox, items), ['outbox'], 'item', (it, digest) => past(it) && !naming.get(digest), room)
-        let next: HolderState = effects !== state.effects || prompts !== state.prompts || acts !== state.acts || outbox !== state.outbox ? { ...state, effects, prompts, acts, outbox } : state as HolderState
-        // the modules' own retention, on what the engine's left
-        for (const { name, retain } of retainers()) {
-          const held = next, after = room.through(expiry('retain', name), held, () => retain(held, when, room))
-          if (after.effects !== next.effects) throw new Error('engine: a module\'s retain wrote the effect cache')
-          next = after
-        }
-        // addresses (Delivery §5), on what the retention left, so a key whose
-        // last claim left in this tick leaves with it: a key not shown for the
-        // retention, and the own rkid of no live tuple, becomes a tombstone —
-        // its id alone, kept forever; tombstones never shrink
-        const held = next
-        const live = new Set<string>()
-        for (const r of Object.values(held.relationships)) for (const t of r.tuples) if (!t.deactivated) live.add(t.rkid)
-        // and the rkids a module still needs (a deactivated prior whose continuity flow is open)
-        // (at this tick's time: a claim that ends now ends in this tick)
-        for (const k of keepers()) for (const rkid of k(held, when)) live.add(rkid)
-        const over = Object.entries(held.addresses.keys).filter(([rkid, k]) => k.lastShown + retention <= when && !live.has(rkid)).map(([rkid]) => rkid)
-        /** `cur` without the keys `rkids`, in one commit with their tombstones and with what the modules hold of them */
-        const fallen = (cur: HolderState, rkids: readonly string[]): HolderState => {
-          const tombstones = [...cur.addresses.tombstones]
-          const fell: string[] = []
-          for (const rkid of rkids) {
-            // a member key (group/…) is an identity context, not a delivery
-            // address of Delivery §5: it leaves without a tombstone, so the same
-            // derivation can serve the same group again (a re-invitation)
-            if (!cur.addresses.keys[rkid].label.startsWith('group/') && !tombstones.includes(rkid)) { tombstones.push(rkid); fell.push(rkid) }
-          }
-          let out: HolderState = { ...cur, addresses: { keys: without(cur.addresses.keys, new Set(rkids)), tombstones } }
-          // what a module holds about a tuple whose key just became a tombstone leaves with it, in this commit
-          if (fell.length) {
-            const given = Object.freeze([...fell])
-            // neither is the hook's to write. Both are frozen, so a write in place fails; the state handed to a
-            // hook is frozen, so a member of it cannot be set; and what a hook returns is held against the two
-            // the tick made, not against what the hook was handed
-            const addresses = freezeDeep(out.addresses), effects = freezeDeep(out.effects)
-            for (const r of releasers()) {
-              const after = r(Object.freeze(out), given, when)
-              if (after.addresses !== addresses || after.effects !== effects) throw new Error('engine: a module\'s released wrote the addresses or the effect cache')
-              out = after
-            }
-          }
-          return out
-        }
-        // where nothing bounds the commit the keys fall together, and the hooks run once
-        if (!room.bounded) { if (over.length) next = fallen(next, over) } else {
-          for (const rkid of over) {
-            const piece = expiry('key', rkid, keyed(next, rkid))
-            if (!room.begin(piece)) continue
-            const after = fallen(next, [rkid])
-            if (room.take(piece, room.changed(next, after))) next = after
-          }
-        }
-        round.tick = room.left || room.overtaken(next)
-        const events = oversized(work.aside, room)
+        const next = expired(state, when, room), events = oversized(work.aside, room)
         return { state: next, ...(events.length ? { events } : {}) }   // unchanged: the engine still commits a raised lastWhen
       },
     }
+  }
+
+  /**
+   * Whether a tick at `when` finds something to do on `state`: it lets something go, or sets a piece aside. Asked of
+   * the tick itself, with room for one piece, so nothing says a second time what is over. What stands set aside is
+   * nothing to do; so whoever is told to tick for a piece that turns out too large is told once.
+   */
+  #tickOwed (state: Readonly<HolderState>, when: Millis): boolean {
+    const room = new ResumeRoom(ONE_PIECE, this.#persistence.capacity, state, when, this.#ticks.aside)
+    return this.#expired(state, when, room) !== state || room.aside.length > 0
+  }
+
+  /** The state a tick makes of `state` within `room`; the same object where nothing is over. */
+  #expired (state: Readonly<HolderState>, when: Millis, room: ResumeRoom): HolderState {
+    const retention = this.#policy.retentionMs
+    // effects leave with their acks (Delivery 4.2); prompts at expiry
+    const effects = leaving(state.effects, ['effects'], 'effect', (x) => x.expiresAt <= when, room)
+    const prompts = leaving(state.prompts, ['prompts'], 'prompt', (x) => x.expiresAt !== undefined && x.expiresAt <= when, room)
+    // the act journal after the retention, each act with the documents no other one names: all of them are
+    // terminal and past theirs by then (actEnd)
+    /** by document, the acts kept that name it: a kept journal entry answers with it (replay needs the item) */
+    const naming = new Map<string, number>()
+    for (const a of Object.values(state.acts)) for (const d of a.outboundDigests) naming.set(d, (naming.get(d) ?? 0) + 1)
+    const past = (it: Readonly<OutboxItem>): boolean => {
+      const t = triasOf(it)
+      return (t === 'delivered' || t === 'failed') && (it.history.length ? it.history[it.history.length - 1].at : 0) + retention <= when
+    }
+    const items = new Set<string>()
+    const acts = leaving(state.acts, ['acts'], 'act', (x) => actEnd(state, x, retention) <= when, room, (x) => {
+      const own = [...new Set(x.outboundDigests)].filter((d) => naming.get(d) === 1 && Object.hasOwn(state.outbox, d) && past(state.outbox[d]))
+      return {
+        rows: own.map((d): RowChange => [['outbox', d], state.outbox[d], undefined]),
+        gone: () => { for (const d of x.outboundDigests) naming.set(d, naming.get(d)! - 1); for (const d of own) items.add(d) },
+      }
+    })
+    // the other terminal documents, the retention after their last step
+    const outbox = leaving(without(state.outbox, items), ['outbox'], 'item', (it, digest) => past(it) && !naming.get(digest), room)
+    let next: HolderState = effects !== state.effects || prompts !== state.prompts || acts !== state.acts || outbox !== state.outbox ? { ...state, effects, prompts, acts, outbox } : state as HolderState
+    // the modules' own retention, on what the engine's left
+    for (const { name, retain } of this.#retain) {
+      const held = next, after = room.through(expiry('retain', name), held, () => retain(held, when, room))
+      if (after.effects !== next.effects) throw new Error('engine: a module\'s retain wrote the effect cache')
+      next = after
+    }
+    // addresses (Delivery §5), on what the retention left, so a key whose
+    // last claim left in this tick leaves with it: a key not shown for the
+    // retention, and the own rkid of no live tuple, becomes a tombstone —
+    // its id alone, kept forever; tombstones never shrink
+    const held = next
+    const live = new Set<string>()
+    for (const r of Object.values(held.relationships)) for (const t of r.tuples) if (!t.deactivated) live.add(t.rkid)
+    // and the rkids a module still needs (a deactivated prior whose continuity flow is open)
+    // (at this tick's time: a claim that ends now ends in this tick)
+    for (const k of this.#keepKeys) for (const rkid of k(held, when)) live.add(rkid)
+    const over = Object.entries(held.addresses.keys).filter(([rkid, k]) => k.lastShown + retention <= when && !live.has(rkid)).map(([rkid]) => rkid)
+    /** `cur` without the keys `rkids`, in one commit with their tombstones and with what the modules hold of them */
+    const fallen = (cur: HolderState, rkids: readonly string[]): HolderState => {
+      const tombstones = [...cur.addresses.tombstones]
+      const fell: string[] = []
+      for (const rkid of rkids) {
+        // a member key (group/…) is an identity context, not a delivery
+        // address of Delivery §5: it leaves without a tombstone, so the same
+        // derivation can serve the same group again (a re-invitation)
+        if (!cur.addresses.keys[rkid].label.startsWith('group/') && !tombstones.includes(rkid)) { tombstones.push(rkid); fell.push(rkid) }
+      }
+      let out: HolderState = { ...cur, addresses: { keys: without(cur.addresses.keys, new Set(rkids)), tombstones } }
+      // what a module holds about a tuple whose key just became a tombstone leaves with it, in this commit
+      if (fell.length) {
+        const given = Object.freeze([...fell])
+        // neither is the hook's to write. Both are frozen, so a write in place fails; the state handed to a
+        // hook is frozen, so a member of it cannot be set; and what a hook returns is held against the two
+        // the tick made, not against what the hook was handed
+        const addresses = freezeDeep(out.addresses), effects = freezeDeep(out.effects)
+        for (const r of this.#released) {
+          const after = r(Object.freeze(out), given, when)
+          if (after.addresses !== addresses || after.effects !== effects) throw new Error('engine: a module\'s released wrote the addresses or the effect cache')
+          out = after
+        }
+      }
+      return out
+    }
+    // where nothing bounds the commit the keys fall together, and the hooks run once
+    if (!room.bounded) { if (over.length) next = fallen(next, over) } else {
+      for (const rkid of over) {
+        const piece = expiry('key', rkid, keyed(next, rkid))
+        if (!room.begin(piece)) continue
+        const after = fallen(next, [rkid])
+        if (room.take(piece, room.changed(next, after))) next = after
+      }
+    }
+    return next
   }
 
   /** The duties a resume plans to run, in fixed order (dueAt, then id),
@@ -2029,7 +2044,7 @@ class HolderEngine implements Engine {
     const failed = (st: HolderState, digests: readonly string[], when: Millis) => this.#failed(st, digests, when)
     const ownRetries = (): ReadonlySet<string> => this.#ownRetries
     const giveUp = (it: Readonly<OutboxItem>, when: Millis) => this.#giveUp(it, when)
-    const budget = this.#budget, capacity = this.#persistence.capacity, aside = this.#resumes.aside, ticks = this.#ticks.aside
+    const budget = this.#budget, capacity = this.#persistence.capacity, aside = this.#resumes.aside
     return {
       human: false,
       // The whole transition is formed here, piece by piece: each duty and each sweep is prepared against the
@@ -2238,11 +2253,7 @@ class HolderEngine implements Engine {
         if (effects) cur = { ...cur, effects }
         // what was left for want of room is due at once, whoever left it; what stands set aside, in its own time
         // (against the state as the commit leaves it, the renames followed in the acks: #run)
-        const final = renames.length ? { ...cur, effects: renameAcks(cur.effects, renames) } : cur
-        if (room.left || room.overtaken(final)) due(AT_ONCE)
-        // asked of every row as it was when the tick formed the piece, not of this round alone: what an earlier resume
-        // of the series changed is named until a tick has tried it (`resume`)
-        round.tick = [...ticks.values()].some((a) => stale(a, final))
+        if (room.left || room.overtaken(renames.length ? { ...cur, effects: renameAcks(cur.effects, renames) } : cur)) due(AT_ONCE)
         if (room.again !== undefined) due(room.again)
         // a piece is announced when it is set aside, not while it stands so: here, or by the resume after the one whose commit was refused for it
         events.push(...oversized(aside, room))
@@ -2689,13 +2700,11 @@ class HolderEngine implements Engine {
   tick (when: Millis): Promise<ActResult> {
     try { checkWhen(when) } catch (e) { return Promise.reject(e) }
     return this.#enqueue(async () => {
-      const { r, round, room } = await this.#within(this.#builtins.tick, { kind: 'tick' }, this.#ticks, when)
-      // (so that a piece nobody owes is not found changed by every resume to come)
-      if (!room.left) for (const k of room.unasked()) this.#ticks.aside.delete(k)
-      // what was left for want of room is over already, and a piece set aside whose row went on changing in this tick
-      // may fit: due at once, and here the call ends, so in the caller's time (as in resume). What else stands set aside
-      // is due in its own
-      const due = round.tick ? when : room.again === undefined ? r.nextDueAt : Math.min(room.again, r.nextDueAt ?? Infinity)
+      const { r, room, at } = await this.#within(this.#builtins.tick, { kind: 'tick' }, this.#ticks, when)
+      // what was left for want of room is over already, and so is what this tick made possible: a piece it set aside
+      // whose row a later one changed. Due at once, and here the call ends, so in the caller's time (as in resume).
+      // What else stands set aside is due in its own
+      const due = this.#tickOwed(r.state!, at) ? when : room.again === undefined ? r.nextDueAt : Math.min(room.again, r.nextDueAt ?? Infinity)
       return actResult(due === undefined ? r : { ...r, nextDueAt: due })
     })
   }
@@ -2721,15 +2730,16 @@ class HolderEngine implements Engine {
         before.push(...o.events)
         if (o.nextDueAt !== undefined) due = due === undefined ? o.nextDueAt : Math.min(due, o.nextDueAt)
       }
-      const { r, round } = await this.#within(this.#builtins.resume, { kind: 'resume' }, this.#resumes, when)
+      const { r, at } = await this.#within(this.#builtins.resume, { kind: 'resume' }, this.#resumes, when)
       this.#resumed = true
       let nextDueAt = r.nextDueAt === undefined ? due : due === undefined ? r.nextDueAt : Math.min(r.nextDueAt, due)
       // "at once" is said in the caller's time: with a clock behind the last commit's, the engine's own time lies
       // ahead of it, and the caller would wait for it
       if (nextDueAt === AT_ONCE) nextDueAt = when
-      // a piece a tick set aside may go now: a time for the app's timer, which calls tick and then resume. Not this
-      // time, at which it calls resume alone until that names a later one
-      if (round.tick) nextDueAt = Math.min(nextDueAt ?? Infinity, dueAt(when, TICK_AFTER))
+      // something is over that no tick let go: its time passed while the holder was closed or its host did not tick, or
+      // a piece set aside may go now. A time for the app's timer, which calls tick and then resume; not this time, at
+      // which it calls resume alone until that names a later one
+      if (this.#tickOwed(r.state!, at)) nextDueAt = Math.min(nextDueAt ?? Infinity, dueAt(when, TICK_AFTER))
       return { outbound: r.outbound, events: before.length ? freezeDeep([...before, ...r.events]) : r.events, ...(nextDueAt !== undefined ? { nextDueAt } : {}) }
     }).catch((e) => { this.#resumed = false; throw e })
   }
@@ -2740,7 +2750,7 @@ class HolderEngine implements Engine {
    * aside, and the round goes on without it; each turn sets another one aside, so the turns end. The rounds that
    * follow take one piece each until nothing is left.
    */
-  async #within (def: InternalDef, op: CommitOp, work: Rounds, when: Millis): Promise<{ r: Extract<RunResult, { ok: true }>, round: Round, room: ResumeRoom }> {
+  async #within (def: InternalDef, op: CommitOp, work: Rounds, when: Millis): Promise<{ r: Extract<RunResult, { ok: true }>, at: Millis, room: ResumeRoom }> {
     const refusedNow = new Set<string>()
     for (;;) {
       const round: Round = { onePiece: work.onePiece, at: when }
@@ -2760,11 +2770,11 @@ class HolderEngine implements Engine {
       const room = round.room!
       for (const k of room.taken.keys()) work.aside.delete(k)
       // one whose time came and that no round asked for any more is owed no longer
-      if (!room.left) for (const [k, a] of work.aside) if (round.at >= a.again) work.aside.delete(k)
+      if (!room.left) for (const [k, a] of work.aside) if (round.at >= a.again && !room.asked.has(k)) work.aside.delete(k)
       for (const a of work.aside.values()) a.told = true
       for (const a of room.aside) work.aside.set(pieceKey(a.piece), { ...a, told: true })
       if (!room.left) work.onePiece = false
-      return { r, round, room }
+      return { r, at: round.at, room }
     }
   }
 
