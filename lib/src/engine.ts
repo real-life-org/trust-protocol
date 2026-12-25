@@ -629,7 +629,10 @@ export interface HolderModule {
   /** the module's own retention, run by tick after the engine's: pure and
    *  synchronous, returning the same state object where nothing goes.
    *  `room`: what this tick still takes, asked before each piece that
-   *  leaves (tick-room.ts); a hook that does not ask is not divided */
+   *  leaves (tick-room.ts), and told (`count`) of what follows from one.
+   *  What a hook changes without a word is one piece, not divided: over a
+   *  persistence that bounds a commit it waits, whole, for a tick that has
+   *  room for it, and is set aside where no commit carries it */
   retain?: (state: Readonly<HolderState>, when: Millis, room?: Room) => HolderState
   /** run by tick after the address retention, in the same commit, where
    *  the tick made address keys tombstones: with the rkids it just made
@@ -1200,7 +1203,7 @@ class HolderEngine implements Engine {
   readonly #ownRetries: ReadonlySet<string>
   readonly #keepKeys: ReadonlyArray<(state: Readonly<HolderState>, when: Millis) => Iterable<string>>
   readonly #released: ReadonlyArray<(state: Readonly<HolderState>, rkids: readonly string[], when: Millis) => HolderState>
-  readonly #retain: ReadonlyArray<NonNullable<HolderModule['retain']>>
+  readonly #retain: ReadonlyArray<{ name: string, retain: NonNullable<HolderModule['retain']> }>
   readonly #accepted: ReadonlyArray<NonNullable<HolderModule['accepted']>>
   readonly #alive: ReadonlyArray<NonNullable<HolderModule['alive']>>
   readonly #heeds: ReadonlyArray<(state: Readonly<HolderState>) => boolean>
@@ -1320,7 +1323,7 @@ class HolderEngine implements Engine {
     const ownRetries = new Set<string>()
     const keepKeys: Array<(state: Readonly<HolderState>, when: Millis) => Iterable<string>> = []
     const released: Array<(state: Readonly<HolderState>, rkids: readonly string[], when: Millis) => HolderState> = []
-    const retain: Array<NonNullable<HolderModule['retain']>> = []
+    const retain: Array<{ name: string, retain: NonNullable<HolderModule['retain']> }> = []
     const accepted: Array<NonNullable<HolderModule['accepted']>> = []
     const alive: Array<NonNullable<HolderModule['alive']>> = []
     const heeds: Array<(state: Readonly<HolderState>) => boolean> = []
@@ -1396,7 +1399,7 @@ class HolderEngine implements Engine {
       }
       if (m.retain !== undefined) {
         if (typeof m.retain !== 'function') throw new TypeError(`retain (module ${m.name}) must be a function`)
-        retain.push(m.retain)
+        retain.push({ name: m.name, retain: m.retain })
       }
       if (m.deadlines !== undefined) {
         if (typeof m.deadlines !== 'function') throw new TypeError(`deadlines (module ${m.name}) must be a function`)
@@ -1923,11 +1926,9 @@ class HolderEngine implements Engine {
         const outbox = leaving(without(state.outbox, items), ['outbox'], 'item', (it, digest) => past(it) && !naming.get(digest), room)
         let next: HolderState = effects !== state.effects || prompts !== state.prompts || acts !== state.acts || outbox !== state.outbox ? { ...state, effects, prompts, acts, outbox } : state as HolderState
         // the modules' own retention, on what the engine's left
-        for (const r of retainers()) {
-          const after = r(next, when, room)
+        for (const { name, retain } of retainers()) {
+          const held = next, after = room.through(expiry('retain', name), held, () => retain(held, when, room))
           if (after.effects !== next.effects) throw new Error('engine: a module\'s retain wrote the effect cache')
-          // (also what the hook did not ask for, because it follows from a piece that was taken)
-          room.count(room.changed(next, after))
           next = after
         }
         // addresses (Delivery §5), on what the retention left, so a key whose
@@ -2716,7 +2717,8 @@ class HolderEngine implements Engine {
       try { r = await this.#run(def, op, round, when) } catch (e) {
         if (!(e instanceof OverCapacity) || round.room === undefined) throw e
         if (!round.onePiece) { work.onePiece = true; continue }
-        const [refused] = round.room.taken
+        // (two only where a hook asked for one and changed more without asking: that is the last)
+        const refused = [...round.room.taken].at(-1)
         // no piece in it, or one that was set aside and formed all the same: nothing smaller can be tried
         if (refused === undefined || refusedNow.has(refused[0])) throw e
         refusedNow.add(refused[0])

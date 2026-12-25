@@ -18,7 +18,8 @@
   of a `tick` too needs no change. An act of the journal leaves with the documents it alone names, an address key with
   its tombstone, a kept probe with its names in the recognition register. What is let go, and when it is over, does
   not change. A piece larger than one commit carries is set aside, as for `resume`, and `work.oversized` names it with
-  the new value `expiry` of `work`. Over a `Store` a tick stays one commit, byte for byte the same.
+  the new value `expiry` of `work`. A module's `retain` is handed the room of the tick: it asks before each piece, and
+  what it lets go without asking is one piece, `retain:<module>`. Over a `Store` a tick stays one commit, byte for byte the same.
 - `resume` names the time it was called with for work that is due at once, also where the clock of the device was set
   back. Before, it named the later time of the last commit, and an app waited for it.
 - New event `work.oversized` (`work`, `ref`, `contactId` wherever the work is toward one contact): over such a

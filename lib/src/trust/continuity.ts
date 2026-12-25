@@ -512,8 +512,10 @@ export function continuityParts (bound: bigint, limit: number): Pick<HolderModul
     // stands only for want of room the register can have a mapping to hand over that it has not once the probe is
     // gone, and a duty set is ended by its handler alone. What writes the register sets the duty itself
     retain: (state, when, room) => {
-      const next = withFlightsEnded(retainKept(state, when, room), when)
-      return room?.left ? next : withDuty(next, when)
+      const kept = retainKept(state, when, room), next = withFlightsEnded(kept, when)
+      const last = room?.left ? next : withDuty(next, when)
+      room?.count(room.changed(kept, last))
+      return last
     },
     deadlines: keptDeadlines,
     ownRetries: [CONTINUITY_PROBE_TYPE],

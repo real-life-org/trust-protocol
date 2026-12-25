@@ -14,9 +14,11 @@
 //   probe      the probe kept on one tuple, with its names in the recognition register
 //   group, introduction
 //              what is over in one of them: one row
+//   retain     what the hook of a module changed without asking (HolderModule.retain), whole; its id the module's name.
+//              Where it may not go nothing of that hook stands
 //   key        an address key with its tombstone, and what the modules hold of its tuple (`released`)
 // What only follows from a piece is not asked for: a pair of the recognition register whose document left ends with
-// it, and an offer goes with its prompt. It is counted after the hook that writes it.
+// it, and an offer goes with its prompt. The hook that writes it says so to the room (`count`).
 //
 // The pieces are asked for in the order of an undivided tick, and once one is left for the next round no further one
 // is begun. So a later step sees all of an earlier one gone before it lets anything go: an address key stands as long
@@ -24,7 +26,7 @@
 import type { WorkPiece } from './events.js'
 import type { Room, RowChange } from './resume-room.js'
 
-export type Expiring = 'act' | 'item' | 'effect' | 'prompt' | 'message' | 'ready' | 'challenge' | 'enactment' | 'invite' | 'prelude' | 'ownAck' | 'inflight' | 'probe' | 'group' | 'introduction' | 'key'
+export type Expiring = 'act' | 'item' | 'effect' | 'prompt' | 'message' | 'ready' | 'challenge' | 'enactment' | 'invite' | 'prelude' | 'ownAck' | 'inflight' | 'probe' | 'group' | 'introduction' | 'retain' | 'key'
 
 /** A piece of a tick: what lets something go, by its id; `contactId` where it stands in the row of a relationship. */
 export const expiry = (what: Expiring, id: string, contactId?: string): WorkPiece =>

@@ -110,6 +110,8 @@ export class ResumeRoom implements Room {
   readonly #known: ReadonlyMap<string, SetAside>
   /** the bytes and the rows of each row counted */
   #sizes = new Map<string, readonly [number, number]>()
+  /** the rows counted since a hook began (`through`) */
+  #named = new Set<string>()
   #bytes = 0
   #rows = 0
   #closed = false
@@ -180,10 +182,37 @@ export class ResumeRoom implements Room {
     return out
   }
 
+  /**
+   * The state a module's hook makes of `state`. A hook names what it changes: the pieces it asks for, and with
+   * `count` what follows from a piece and cannot be refused. What it changed without a word is a piece of its own,
+   * `piece`, begun and taken after the others of the hook. Where that may not go, nothing of the hook stands, what it
+   * asked for included, and the room is as it was before it: the piece is left, or set aside where no commit carries
+   * it (or none carries it beside what the hook asked for in an empty room: no later round would do more).
+   */
+  through (piece: WorkPiece, state: Readonly<HolderState>, hook: () => HolderState): HolderState {
+    if (!this.#bounded) return hook()
+    const had = { sizes: new Map(this.#sizes), bytes: this.#bytes, rows: this.#rows, closed: this.#closed, left: this.left, again: this.again, aside: this.aside.length, taken: new Map(this.taken), full: this.full }
+    this.#named = new Set()
+    const next = hook(), rows = this.changed(state, next)
+    const unnamed = rows.filter(([path, was, is]) => !this.#named.has(path.join('\n')) && other(was, is))
+    const stands = unnamed.length > 0 && this.stands(piece)
+    // (in what the hook named only the size can be another one by now)
+    if (!unnamed.length || (!stands && !had.full && this.take(piece, unnamed))) { this.count(rows); return next }
+    const never = this.aside.some((a) => a.piece === piece) || had.sizes.size === 0
+    this.#sizes = had.sizes; this.#bytes = had.bytes; this.#rows = had.rows; this.#closed = had.closed
+    this.left = had.left; this.again = had.again; this.aside.length = had.aside
+    this.taken.clear(); for (const [k, a] of had.taken) this.taken.set(k, a)
+    if (stands) this.stands(piece)
+    else if (never) { this.aside.push({ piece, rows: unnamed, again: this.#when + ASIDE_AGAIN }); this.#soon(this.#when + ASIDE_AGAIN) }
+    else { this.#closed = true; this.left = true }
+    return state as HolderState
+  }
+
   #over (bytes: number, rows: number): boolean { return bytes > this.#capacity.bytes || rows > this.#capacity.rows }
   #soon (t: number): void { this.again = this.again === undefined ? t : Math.min(this.again, t) }
   #put (sizes: ReadonlyMap<string, readonly [number, number]>): void {
     for (const [row, size] of sizes) {
+      this.#named.add(row)
       const had = this.#sizes.get(row)
       this.#bytes += size[0] - (had?.[0] ?? 0)
       this.#rows += size[1] - (had?.[1] ?? 0)

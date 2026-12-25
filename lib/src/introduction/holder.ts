@@ -718,6 +718,7 @@ function retainActs (state: Readonly<HolderState>, when: Millis, room?: Room): H
   // offers leave with their prompt, in its commit: they follow from it and are not asked for (tick-room.ts)
   const offers = Object.values(state.encounter.offers).filter((o) => !Object.hasOwn(state.prompts, o.id))
   if (!out && !offers.length) return state as HolderState
+  room?.count(offers.map((o) => [['encounter', 'offers', o.id], o, undefined]))
   const kept = { ...state.encounter.offers }
   for (const o of offers) delete kept[o.id]
   return { ...state, encounter: { ...state.encounter, introductions: out ?? state.encounter.introductions, offers: kept } }
