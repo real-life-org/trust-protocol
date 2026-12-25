@@ -22,6 +22,7 @@
 // resume-budget.test.mjs. Where it was too low after all, the store refuses the commit, and the engine goes on
 // with one piece a round (Engine.resume).
 import { jcs } from './core.js'
+import { fragmentsOf, FRAGMENT_BYTES } from './rows-cut.js'
 import type { HolderState } from './state.js'
 import type { WorkPiece } from './events.js'
 
@@ -228,6 +229,94 @@ export class ResumeRoom implements Room {
       this.#sizes.set(row, size)
     }
   }
+}
+
+// ── what is left of a commit ───────────────────────────────────────────
+//
+// Work that may wait (tick's last step: what a module holds that nothing needs, HolderModule.discard) takes what
+// the rest of the tick left of the commit, and never more. So the rows are counted here as a store of rows stores
+// them, and not estimated: a row longer than FRAGMENT_BYTES is as many rows as the rows format cuts it into
+// (rows-cut.ts `fragmentsOf`, the function that makes them), a row deleted is every one of its fragments, a row
+// whose number of fragments changes is the old ones deleted and the new ones written, and a map that becomes or
+// ceases to be empty is one row more (its marker). The bytes are an estimate from above for what is deleted
+// (ROW_OVER for a key) and the estimate of the resume for what is written.
+
+/** The maps of the state whose entries are maps of rows (rows-cut.ts kind `map2`; held together by
+ *  resume-budget.test.mjs). */
+export const ROW_MAPS_2: ReadonlySet<string> = new Set(['messages.records'])
+
+/** the attempts a head lists at most (rows-write.ts ATTEMPTS_MAX; held together by resume-budget.test.mjs) */
+export const ATTEMPTS = 64
+
+/**
+ * What a store of rows writes into a commit beside the rows of the state's maps and values that an operation
+ * changed. Rows: the head and the row of the attempt (rows-logical.ts `logicalWrite`: `head`, and the attempt
+ * added), the rows of the settled attempts it deletes (at most ATTEMPTS_MAX, rows-write.ts: the head lists no
+ * more), and `commitSeq` and `lastWhen`, which the engine sets after the operation's own change (engine.ts #run).
+ * Bytes: the head, which lists at most ATTEMPTS_MAX attempt ids of at most 238 bytes (rows-format.ts
+ * ATTEMPT_ID_MAX) beside the root and the key check, under 32 KiB; ROW_OVER for each of the other rows. Held
+ * against commits made in trust-views.test.mjs.
+ */
+export const BESIDE: CommitCapacity = Object.freeze({ rows: ATTEMPTS + 4, bytes: 32 * 1024 + (ATTEMPTS + 3) * 256 })
+
+/** How many rows a store of rows holds a value in: one, or its fragments. `text`: its JSON form, where the caller
+ *  has it. */
+export function storedRows (value: unknown, text?: string): number {
+  if (value === undefined) return 0
+  const t = text ?? JSON.stringify(value)
+  // (the rule of the cut itself: a text of at most a third of the limit in UTF-16 units is cut nowhere; else
+  // the canonical text is cut, as the rows format cuts it)
+  return t.length * 3 <= FRAGMENT_BYTES ? 1 : fragmentsOf(jcs(value)).length
+}
+
+/** The rows and bytes the deletion of a row costs a commit: each of its fragments, a key each. */
+export function deletionOf (value: unknown): CommitCapacity {
+  const rows = storedRows(value)
+  return { rows, bytes: rows * ROW_OVER }
+}
+
+const emptyMap = (v: unknown): boolean => typeof v === 'object' && v !== null && Object.keys(v).length === 0
+
+/** One row's change: the rows written, and the rows deleted where the number of its fragments is another; none
+ *  where another object holds the same (a state loaded anew shares no object with the one before). */
+function changeOf (was: unknown, is: unknown): readonly [number, number] {
+  const old = was === undefined ? undefined : JSON.stringify(was)
+  const had = storedRows(was, old)
+  if (is === undefined) return [had * ROW_OVER, had]
+  const text = JSON.stringify(is)
+  if (text === old) return [0, 0]
+  const now = storedRows(is, text), stale = now === had ? 0 : had
+  return [te.encode(text).length + (now + stale) * ROW_OVER, now + stale]
+}
+
+/**
+ * The rows and bytes a commit over a store of rows needs for the change from `before` to `after`, without what
+ * the store writes beside (BESIDE). Counted as the rows format counts (the head of this part).
+ */
+export function costOf (before: Readonly<HolderState>, after: Readonly<HolderState>): CommitCapacity {
+  let bytes = 0, rows = 0
+  if (before === after) return { bytes, rows }
+  const add = (c: readonly [number, number]): void => { bytes += c[0]; rows += c[1] }
+  const out: RowChange[] = []
+  members(out, [], before as unknown as Rec, after as unknown as Rec, true)
+  for (const [path, was, is] of out) {
+    if (!ROW_MAPS_2.has(path.slice(0, -1).join('.'))) { add(changeOf(was, is)); continue }
+    // an entry of a map of maps: its own entries are the rows, and its marker where it is empty
+    const a = (was ?? NONE) as Rec, b = (is ?? NONE) as Rec
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) { const x = memberOf(a, k), y = memberOf(b, k); if (x !== y) add(changeOf(x, y)) }
+    if (emptyMap(was) !== emptyMap(is)) add([ROW_OVER, 1])
+  }
+  for (const p of ROW_MAPS) { const path = p.split('.'); if (emptyMap(at(before, path)) !== emptyMap(at(after, path))) add([ROW_OVER, 1]) }
+  return { bytes, rows }
+}
+
+/**
+ * What is left of a commit of `capacity` once the change from `before` to `after` and what the store writes
+ * beside it (BESIDE) are in it: never below nothing.
+ */
+export function leftOf (capacity: CommitCapacity, before: Readonly<HolderState>, after: Readonly<HolderState>): CommitCapacity {
+  const cost = costOf(before, after)
+  return { bytes: Math.max(0, capacity.bytes - BESIDE.bytes - cost.bytes), rows: Math.max(0, capacity.rows - BESIDE.rows - cost.rows) }
 }
 
 function sizeOf (value: unknown): readonly [number, number] {

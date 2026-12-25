@@ -1164,8 +1164,17 @@ the state as opaque JSON and gives it back; the library decodes it
   content. Every view a sender side names stands in `trustViews`, and every
   view there stands under the digest of its content; a state that breaks
   either is refused. A view no sender side names may stand, and leaves with
-  a tick, at most 512 of them a tick; while one stands, `nextDueAt` is no
-  later than the next full hour. Codec 16 is read through a migration that moves each view a
+  a tick, as its last step. Over a store with a bound on a commit the step
+  takes the star's views in the order of their digests, then the group
+  star's in the order of theirs, each counted by the rows it is stored in,
+  while they fit into what the tick's other changes left of the commit;
+  the first view that does not fit whole ends the step for both kinds,
+  also where a smaller one after it would fit. Over a store without a
+  bound all go at once. A tick never fails for it. While such a view
+  stands, `resume` names a `nextDueAt` no later than the next full hour
+  after the holder's logical time (the later of the time it is called
+  with and the time of the last commit); an act or a tick made while one
+  stands names no time for it, so the host's timer follows `resume`. Codec 16 is read through a migration that moves each view a
   sender side held under the digest stored beside it; a state whose stored
   digest is not the digest of that view is refused. The star's view is the
   same toward every contact, so a star to N contacts adds one view and N

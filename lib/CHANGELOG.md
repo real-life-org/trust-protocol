@@ -13,8 +13,16 @@
   of views; it keeps two views. Documents, salts and their order are as they were. A state of codec 16 is read through
   a migration (`MIGRATIONS[16]`); one whose stored digest is not the digest of the view beside it is refused. A state
   in which a sender side names a view that does not stand, or a view stands under another digest than its own, is
-  refused on reading and on writing. A view no sender side names any more leaves with a tick: one tick takes at most 512 of them, and while one stands
-  `nextDueAt` is no later than the next full hour. As with every
+  refused on reading and on writing. A view no sender side names any more leaves with a tick, as the tick's last step
+  (`HolderModule.discard`): over a store with a bound on a commit it takes the rows the tick's other changes left of
+  the commit, each view counted by the rows it is stored in: first the star's views in the order of their digests,
+  then the group star's in the order of theirs. The first view that does not fit whole ends the step for both kinds,
+  even where a smaller one after it would fit; what is left stays for a later tick. Over a store without a bound all
+  go at once. A tick does not fail for it: where the store
+  refuses the commit all the same, the tick is made again without that step. While such a view stands, `resume`
+  names a `nextDueAt` no later than the next full hour after the holder's logical time (the later of the time it is
+  called with and the time of the last commit); an act or a tick made while one stands names no time for
+  it. A rename of an entry rewrites the views a sender side names and leaves the others as they stand. As with every
   codec, a library before this one refuses a state of codec 17 as newer. `HolderStateV17` and
   `schemas/holder-state-v17.schema.json` describe the form. In the logical rows test format (`./testing`,
   experimental) a view is a row of its own, and the cut has version 3: a test stock written before is not read.
