@@ -91,11 +91,15 @@
 // `empty` or `legacy`, and nothing is created over it. Repairing it is not
 // the port's work.
 //
-// Capacity an adapter must carry (RECORD_LIMITS): a value up to 256 KiB, a
-// commit up to 4 MiB in at most 2,000 rows (head, lock, progress, keys and
-// deletions counted), a `get` of up to 500 keys. Sizes are UTF-8 bytes of the
-// text before sealing. A scan page is bounded by `limit` and by 4 MiB: the
-// adapter returns at least one row and sets `more` when it stopped early.
+// Capacity an adapter must carry, in one transaction where it is a commit; the
+// numbers stand in RECORD_LIMITS: a value (`valueBytes`), a
+// commit (`commitBytes` in at most `commitRows` rows; head, lock, progress,
+// keys and deletions counted), a `get` (`getKeys`). Sizes are UTF-8 bytes of
+// the text before sealing. A request over them is refused as malformed. A scan
+// page is bounded by `limit` and by `pageBytes`: the adapter returns at least
+// one row and sets `more` when it stopped early. A commit is large because one
+// act is one commit; an act that needs more than that is refused, not divided.
+// The rows of one commit need not fit one page.
 // The old value of a legacy stock is readable whatever its size.
 //
 // Durability: a persistent adapter survives the loss of the process and asks
@@ -105,8 +109,9 @@
 //
 // A malformed request is refused with a TypeError before anything is
 // attempted: a key outside the alphabet or the length, a key twice anywhere
-// in one commit or one `get`, a limit outside 1 to 500, `from > to`, a text
-// that is not well-formed Unicode, a member a change kind does not have.
+// in one commit or one `get`, a limit outside 1 to `scanLimit`, `from > to`, a text
+// that is not well-formed Unicode, a member a change kind does not have, a
+// value or a commit over RECORD_LIMITS.
 // `recordCommitRequest`, `recordGetRequest` and `recordScanRequest` are
 // these checks, for adapters: each reads the request once and answers its
 // own copy. A change kind that does not fit the state is the one refusal
@@ -192,8 +197,8 @@ export const RECORD_LIMITS: Readonly<{
 }> = Object.freeze({
   keyLength: 240,
   valueBytes: 256 * 1024,
-  commitBytes: 4 * 1024 * 1024,
-  commitRows: 2000,
+  commitBytes: 32 * 1024 * 1024,
+  commitRows: 4096,
   getKeys: 500,
   scanLimit: 500,
   pageBytes: 4 * 1024 * 1024,
@@ -201,8 +206,14 @@ export const RECORD_LIMITS: Readonly<{
 
 const KEY = /^[A-Za-z0-9/_.-]{1,240}$/
 
-/** The UTF-8 length of well-formed text. */
-export function recordTextBytes (text: string): number {
+const te = new TextEncoder()
+/** Written over by every count and never read; a text longer than it is counted in pieces. */
+const scratch = new Uint8Array(64 * 1024)
+/** A host whose TextEncoder has no `encodeInto` counts by `countUnits`. */
+const encodes = typeof te.encodeInto === 'function'
+
+/** The count unit by unit: the rule for every text, and the way for ill-formed ones and for hosts without `encodeInto`. */
+function countUnits (text: string): number {
   let n = 0
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i)
@@ -212,6 +223,29 @@ export function recordTextBytes (text: string): number {
     else n += 3
   }
   return n
+}
+
+/** The UTF-8 length of text whose well-formedness is known: `encodeInto` never ends inside a code point. */
+function countWellFormed (text: string): number {
+  if (!encodes) return countUnits(text)
+  let n = 0
+  for (let at = 0; at < text.length;) {
+    const { read, written } = te.encodeInto(at === 0 ? text : text.slice(at), scratch)
+    at += read
+    n += written
+  }
+  return n
+}
+
+/**
+ * The UTF-8 length of well-formed text. It needs `String.prototype.isWellFormed`, as every check of a request does,
+ * and uses `TextEncoder.encodeInto`; on a host without that it falls back to the count unit by unit. Fast for ASCII,
+ * which most of a state is; text mostly of other characters may count slower than unit by unit. An ill-formed text, which no request may carry, has a count too: a high
+ * surrogate is taken for the first half of a pair whatever follows it, so the count is not that of an encoder,
+ * which writes U+FFFD for it.
+ */
+export function recordTextBytes (text: string): number {
+  return (text as unknown as { isWellFormed(): boolean }).isWellFormed() ? countWellFormed(text) : countUnits(text)
 }
 
 const refuse = (what: string): never => { throw new TypeError(`record store: ${what}`) }
@@ -237,15 +271,24 @@ const listOf = (where: string, v: unknown): unknown[] | undefined => {
   return out
 }
 
-const rowsOf = (where: string, v: unknown): RecordRow[] => {
+/** A well-formed text within the size of a value; its bytes are given to `count`, so that no text is counted twice. */
+const boundedOf = (where: string, v: unknown, count: (bytes: number) => void): string => {
+  const text = textOf(where, v)
+  const bytes = countWellFormed(text)
+  if (bytes > RECORD_LIMITS.valueBytes) refuse(`${where} is over ${RECORD_LIMITS.valueBytes} bytes`)
+  count(bytes)
+  return text
+}
+
+const rowsOf = (where: string, v: unknown, count: (bytes: number) => void): RecordRow[] => {
   const list = listOf(where, v)
   if (list === undefined) return []
   return list.map((r, i) => {
     if (r === null || typeof r !== 'object') refuse(`${where}[${i}] is no row`)
     const row = r as Record<string, unknown>
     const key = keyOf(`${where}[${i}].key`, row.key)
-    const value = textOf(`${where}[${i}].value`, row.value)
-    if (recordTextBytes(value) > RECORD_LIMITS.valueBytes) refuse(`${where}[${i}].value is over ${RECORD_LIMITS.valueBytes} bytes`)
+    const value = boundedOf(`${where}[${i}].value`, row.value, count)
+    count(key.length) // a key is ASCII
     return { key, value }
   })
 }
@@ -298,28 +341,23 @@ export function recordCommitMeasure (expected: unknown, change: unknown): Record
   const k = kind as RecordChange['kind']
   for (const m of Object.keys(c)) if (!MEMBERS[k].includes(m)) refuse(`a ${k} has no member ${JSON.stringify(m)}`)
   const has = (m: string): boolean => MEMBERS[k].includes(m)
-  const bounded = (where: string, v: unknown): string => {
-    const t = textOf(where, v)
-    if (recordTextBytes(t) > RECORD_LIMITS.valueBytes) refuse(`${where} is over ${RECORD_LIMITS.valueBytes} bytes`)
-    return t
-  }
+  let bytes = 0
+  const count = (n: number): void => { bytes += n }
+  const bounded = (where: string, v: unknown): string => boundedOf(where, v, count)
   const head = has('head') ? bounded('head', c.head) : null
   const lock = has('lock') ? bounded('lock', c.lock) : null
   let progress: string | null = null
   if (k === 'stage') progress = bounded('progress', c.progress)
   if (k === 'discard') { const p = c.progress; progress = p === null ? null : bounded('progress', p) }
-  const put = has('put') ? rowsOf('put', c.put) : []
-  const add = has('add') ? rowsOf('add', c.add) : []
+  const put = has('put') ? rowsOf('put', c.put, count) : []
+  const add = has('add') ? rowsOf('add', c.add, count) : []
   const del = has('del') ? keysOf('del', c.del) : []
   const seen = new Set<string>()
   for (const key of [...put.map((r) => r.key), ...add.map((r) => r.key), ...del]) {
     if (seen.has(key)) refuse(`the key ${key} stands twice in one commit`)
     seen.add(key)
   }
-  let bytes = 0
-  for (const t of [head, lock, progress]) if (t !== null) bytes += recordTextBytes(t)
-  for (const r of [...put, ...add]) bytes += recordTextBytes(r.key) + recordTextBytes(r.value)
-  for (const key of del) bytes += key.length
+  for (const key of del) count(key.length)
   const rows = put.length + add.length + del.length + (head === null ? 0 : 1) + (lock === null ? 0 : 1) + (k === 'stage' || k === 'discard' ? 1 : 0)
   const request: RecordCommitRequest = Object.freeze({
     expected: expected as string | null, kind: k, head, lock, progress, put: Object.freeze(put), add: Object.freeze(add), del: Object.freeze(del),

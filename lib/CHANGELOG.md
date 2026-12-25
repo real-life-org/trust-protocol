@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Breaking for a `RecordStore` adapter (experimental):** the contract of the port asks for larger commits.
+  `RECORD_LIMITS`, what every adapter must carry, has `commitBytes` 32 MiB (was 4 MiB) and `commitRows` 4,096 (was
+  2,000), each commit in one transaction of the adapter's database: one act is one commit, and ordinary acts of an
+  installation with a few hundred contacts are larger than the old limits. The other limits stay; a page of a scan is
+  still bounded by 4 MiB. `recordStoreContract` holds an adapter to it with commits of exactly each limit and of both
+  (cases 19b to 19d) and to refusing one byte and one row more with a TypeError, nothing written. While such a commit
+  runs, and after it, the whole stock is read through the second connection: head, rows and lock are the old ones under
+  the old token and the new ones, complete, under the token the commit returns. The same holds for a full `create`,
+  `stage`, `discard` and `activate` (19f, 19g, where the driver offers `oldPort`), and a full commit that conflicts,
+  meets a row or aborts part-way leaves the old stock (19e, where it offers `fail`). Every page of a scan there is held
+  to its limit, to `pageBytes` and to `more`, which says that a further row is in the range, never an empty page; a
+  `get` answers all its keys whatever their size. What need not land together keeps pages of 4 MiB: the stages of
+  `moveToRows` and a stock written by `writeLogicalStockFrom`.
+- `moveToRows` plans its stages in time linear in their number of chunks, with the same stages as before.
+- `recordTextBytes` counts well-formed text with `TextEncoder.encodeInto` where the host has it, with the same result for
+  every string and nothing allocated per value, and a commit request counts each of its texts once.
 - The logical rows test format (`./testing`, experimental, test stocks only) derives its row keys. A record key is
   `r/<k>/<h>`, both parts HMACs under a row key the host hands in, cut short: `<k>` of the row's collection, `<h>`
   of its path. So a path cannot be read from a stored key. A stored key is a stable pseudonym of one row and shows
