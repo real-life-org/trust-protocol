@@ -22,13 +22,14 @@
 // snapshot, assigns lastSalt + 1, builds the chunks blinded under the
 // tuple's pair secret (KeyProvider.agree on the tuple's rkid), stamps one
 // fresh threadId on every chunk of the salt (entropy thread.id), and
-// commits `lastSalt`, `inflight[salt] = {view, viewDigest, digests, acked: []}` and
+// commits `lastSalt`, `inflight[salt] = {viewDigest, digests, acked: []}`, the view
+// under its digest in `state.trustViews` where it does not stand there yet, and
 // the outbox items in one transition (5090, 5110); the outbound leaves
 // only after that commit. Chunk retries are the outbox's, byte-identical
 // down to the envelope and the threadId (Delivery 4.2). Completion: the
 // verified ack of a chunk marks it acked in its inflight entry; the last
 // one runs the baseline automaton (5670): s > H sets H = s and S = the
-// view sent under s, s ≤ H changes nothing; the salt and every in-flight
+// view sent under s (its digest: the view stands in `state.trustViews`), s ≤ H changes nothing; the salt and every in-flight
 // salt at or below the new H leave `inflight`. No rollback (5680).
 //
 // Choices this file makes where note and spec leave them open:
@@ -46,11 +47,16 @@
 //     and the receiver refuses them (5150) or answers a cached duplicate
 //   - needing delivery and completing are kept apart: a delivery with a
 //     failed chunk no longer counts as in flight (the next resume issues a
-//     fresh salt), but its inflight entry (view, digests, acked) stays as
+//     fresh salt), but its inflight entry (viewDigest, digests, acked) stays as
 //     long as any of its outbox items exists, so a late ack still completes
 //     it (5660; the automaton then advances on s > H only, 5670). It leaves
 //     when the last of its items has left the outbox (tick's key-retention):
 //     at the tuple's next production and by tick (retainInflight)
+//   - a view stands once in `state.trustViews[kind]`, under its digest, for
+//     every tuple and salt that names it: a scope holds digests only. A
+//     view a scope names is there (the commit that issues a salt writes
+//     it); one that no scope names any more is left standing by the
+//     transition that dropped the last name and leaves by tick (namedViews)
 //   - the star goes on every live relationship of the contact (2820), the
 //     active-head tuple of each, lagging ones included (6595); a contact
 //     with no entry yet is a recipient like any other (2760: every contact)
@@ -240,6 +246,41 @@ export function retainInflight (state: Readonly<HolderState>): HolderState {
   return relationships ? { ...state, relationships } : state as HolderState
 }
 
+/** The digests a sender side names: its baseline's and those of its in-flight deliveries. */
+export function namedBy (o: Readonly<SeqOut<unknown>>): string[] {
+  const out = Object.values(o.inflight).map((f) => f.viewDigest)
+  if (o.snapshotDigest !== null) out.push(o.snapshotDigest)
+  return out
+}
+
+/** `state.trustViews` pruned to the views a tuple's sender side names; tick's retention (the same state object
+ *  where every view is named). */
+export function namedViews (state: Readonly<HolderState>): HolderState {
+  const star = new Set<string>(), groupStar = new Set<string>()
+  for (const rel of Object.values(state.relationships)) {
+    for (const t of rel.tuples) {
+      for (const d of namedBy(t.starOut)) star.add(d)
+      for (const d of namedBy(t.groupStarOut)) groupStar.add(d)
+    }
+  }
+  const kept = <V>(views: Record<string, V[]>, named: ReadonlySet<string>): Record<string, V[]> => {
+    const keys = Object.keys(views)
+    if (keys.every((d) => named.has(d))) return views
+    const out: Record<string, V[]> = {}
+    for (const d of keys) if (named.has(d)) out[d] = views[d]
+    return out
+  }
+  const s = kept(state.trustViews.star, star), g = kept(state.trustViews.groupStar, groupStar)
+  return s === state.trustViews.star && g === state.trustViews.groupStar ? state as HolderState : { ...state, trustViews: { star: s, groupStar: g } }
+}
+
+/** The state with `view` standing under `digest` among the artifact's views (the same state object where it does). */
+function withView<V, A> (art: Artifact<V, A>, state: Readonly<HolderState>, digest: string, view: V[]): HolderState {
+  const views = state.trustViews[art.kind] as Record<string, unknown[]>
+  if (Object.hasOwn(views, digest)) return state as HolderState
+  return { ...state, trustViews: { ...state.trustViews, [art.kind]: { ...views, [digest]: view } } }
+}
+
 /** Whether the artifact is owed now on this recipient (5690–5720, 5830):
  *  the class on, the scope able to issue, the view diverging from the
  *  baseline (absent: by definition) and not already in flight. */
@@ -291,7 +332,7 @@ export async function chunkDocument (ctx: PrepareCtx, type: string, issuer: stri
   return { digest: await digestDoc(doc, S), envelope, type, threadId, recipient: { contactId, rkid: t.rkid, keyAgreement: t.counterpartKeyAgreement } }
 }
 
-/** The relationship once `p` is issued on it (5110): the salt taken, the view in flight. */
+/** The relationship once `p` is issued on it (5110): the salt taken, the view's digest in flight. */
 function issuedOn<V, A> (art: Artifact<V, A>, state: Readonly<HolderState>, rel: Readonly<Relationship>, p: Production<V>): Relationship {
   return {
     ...rel,
@@ -301,7 +342,7 @@ function issuedOn<V, A> (art: Artifact<V, A>, state: Readonly<HolderState>, rel:
       return art.withOut(t, {
         ...o, lastSalt: p.salt, exhausted: BigInt(p.salt) >= ADMISSION_BOUND,
         // what no ack can reach any more leaves with the next production
-        inflight: { ...retainedInflight(state, o), [p.salt]: { view: p.view, viewDigest: p.viewDigest, digests: p.outbound.map((d) => d.digest), acked: [] } },
+        inflight: { ...retainedInflight(state, o), [p.salt]: { viewDigest: p.viewDigest, digests: p.outbound.map((d) => d.digest), acked: [] } },
       })
     }),
   }
@@ -337,7 +378,10 @@ export function sweepOf<V, A> (art: Artifact<V, A>): SweepHandler<Production<V>[
         const outbound: OutboundDraft[] = []
         for (const chunk of chunks) outbound.push(await chunkDocument(ctx, art.type, own, r.tuple, r.contact.id, threadId, chunk))
         const p: Production<V> = { relId: r.rel.id, tuple: r.tuple.ownPairLabel, contactId: r.contact.id, baseSalt: o.lastSalt, salt, view, viewDigest: digest, outbound }
-        if (room && !room.take(piece, [[['relationships', r.rel.id], r.rel, issuedOn(art, st, r.rel, p)], ...outbound.map((d): RowChange => [['outbox', d.digest], undefined, d])])) continue
+        // the view is a row of its own, written by the first piece of the commit that names it: the room counts a
+        // row once, whichever pieces change it, so it is named with every piece
+        const viewRow: RowChange[] = Object.hasOwn(st.trustViews[art.kind], digest) ? [] : [[['trustViews', art.kind, digest], undefined, view]]
+        if (room && !room.take(piece, [[['relationships', r.rel.id], r.rel, issuedOn(art, st, r.rel, p)], ...viewRow, ...outbound.map((d): RowChange => [['outbox', d.digest], undefined, d])])) continue
         out.push(p)
       }
       return out
@@ -359,6 +403,8 @@ export function sweepOf<V, A> (art: Artifact<V, A>): SweepHandler<Production<V>[
           if (owed(art, cur, r, digest)) deferred = true
           continue
         }
+        // the view first: what the relationship names stands (digest === p.viewDigest, checked above)
+        cur = withView(art, cur, p.viewDigest, p.view)
         cur = { ...cur, relationships: { ...cur.relationships, [rel.id]: issuedOn(art, cur, rel, p) } }
         outbound.push(...p.outbound)
       }
@@ -385,7 +431,7 @@ export function ackOf<V, A> (art: Artifact<V, A>): AckHandler {
       const hwm = advance ? salt : o.hwm
       const inflight: SeqOut<V>['inflight'] = {}
       for (const [s, x] of Object.entries(o.inflight)) if (s !== salt && BigInt(s) > BigInt(hwm)) inflight[s] = x
-      next = { ...o, hwm, snapshot: advance ? f.view : o.snapshot, snapshotDigest: advance ? f.viewDigest : o.snapshotDigest, inflight }
+      next = { ...o, hwm, snapshotDigest: advance ? f.viewDigest : o.snapshotDigest, inflight }
     } else next = { ...o, inflight: { ...o.inflight, [salt]: { ...f, acked } } }
     const tuples = at.rel.tuples.map((t) => (t.ownPairLabel === at.tuple.ownPairLabel ? art.withOut(t, next) : t))
     return { state: { ...state, relationships: { ...state.relationships, [at.rel.id]: { ...at.rel, tuples } } } }

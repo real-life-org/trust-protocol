@@ -38,9 +38,10 @@
 //               chaining's union (6610); two links from one prev to
 //               different nexts only beside such a flag
 //   salts       per tuple and reconciled artifact: every in-flight salt in
-//               [1, lastSalt], hwm ≤ lastSalt, snapshot and its digest
-//               present together (5630, 5660, 5690); probe sequences
-//               likewise (6680)
+//               [1, lastSalt], hwm ≤ lastSalt (5630, 5660, 5690); probe
+//               sequences likewise (6680). That a view a sender side names
+//               stands in `trustViews` under its digest is the codec's
+//               (codec.ts viewsStand)
 //   assembly    an open assembly's salt lies above both the completed hwm
 //               and the lower bound (5150, 5366); an accepted star or group
 //               star carries the hwm as its salt
@@ -93,7 +94,7 @@
 //               rewrite the star's members, 2100); an entry leaves only
 //               completed at or below hwm, or with no document left in the
 //               outbox; hwm and lowerBound never fall (5140, 5366)
-//   baseline    hwm, snapshot and snapshotDigest change only together,
+//   baseline    hwm and snapshotDigest change only together,
 //               upward, by the delivery-ack that completes the in-flight
 //               entry of the new hwm, to that entry's view (5660, 5670,
 //               5680; star and group star); a rename rewrites the star
@@ -248,7 +249,6 @@ function seqOutViolations (v: Violation[], where: string, o: Readonly<SeqOut<unk
     if (big(salt) < 1n || big(salt) > last) v.push({ invariant: 'salts', detail: `${where}: in-flight salt ${salt} outside [1, lastSalt ${o.lastSalt}]` })
   }
   if (big(o.hwm) > last) v.push({ invariant: 'salts', detail: `${where}: hwm ${o.hwm} above lastSalt ${o.lastSalt}` })
-  if ((o.snapshot === null) !== (o.snapshotDigest === null)) v.push({ invariant: 'salts', detail: `${where}: snapshot and snapshotDigest not together` })
   if (o.exhausted && last < ADMISSION_BOUND) v.push({ invariant: 'salts', detail: `${where}: exhausted below the bound` })
 }
 
@@ -791,7 +791,7 @@ const dueOf = (d: Readonly<Duty>): number => (Number.isSafeInteger(d.dueAt) ? d.
 /** What a tuple new in this commit carries beyond fresh state (6250). */
 function freshViolations (t: Readonly<Tuple>): string[] {
   const out: string[] = []
-  const seqOutFresh = (o: Readonly<SeqOut<unknown>>): boolean => o.lastSalt === '0' && o.hwm === '0' && !o.exhausted && o.snapshot === null && Object.keys(o.inflight).length === 0
+  const seqOutFresh = (o: Readonly<SeqOut<unknown>>): boolean => o.lastSalt === '0' && o.hwm === '0' && !o.exhausted && o.snapshotDigest === null && Object.keys(o.inflight).length === 0
   const seqInFresh = (i: Readonly<{ hwm: string, lowerBound: string, assembly: unknown, accepted?: unknown }>): boolean =>
     i.hwm === '0' && i.lowerBound === '0' && i.assembly === null && (i.accepted ?? null) === null
   if (!seqOutFresh(t.starOut)) out.push('starOut')
@@ -962,6 +962,10 @@ export function dutyDrops (before: Readonly<HolderState>, after: Readonly<Holder
   return false
 }
 
+/** An artifact's views by digest (`HolderState.trustViews`). */
+type Views = Readonly<Record<string, readonly unknown[]>>
+const viewOf = (views: Views, digest: string): readonly unknown[] | undefined => (Object.hasOwn(views, digest) ? views[digest] : undefined)
+
 /** A star view renamed only (2100, 2140): the same anchor heads, members renamed. */
 const renamedOnly = (a: readonly unknown[], b: readonly unknown[]): boolean => {
   const heads = (x: readonly unknown[]): string => jcs(x.map((y) => (y as { head?: unknown }).head ?? null).sort())
@@ -971,16 +975,21 @@ const renamedOnly = (a: readonly unknown[], b: readonly unknown[]): boolean => {
 /**
  * One reconciled sequence's sender side over a commit (5110, 5130, 5660,
  * 5670, 5680): lastSalt, hwm and exhausted never fall back; a salt is
- * issued once, with a view whose digest is its viewDigest; what was
- * committed under a salt (view, viewDigest, digests) stays — only `acked`
+ * issued once, with a view that stands under its viewDigest; what was
+ * committed under a salt (viewDigest, digests) stays — only `acked`
  * grows, within the digests — except that a rename rewrites the members
- * of the star's views (`renames`); an entry leaves only once completed at
+ * of the star's views (`renames`), and with them the digest a salt names; an entry leaves only once completed at
  * or below hwm or once none of its documents is in the outbox; the
- * baseline (hwm, snapshot, snapshotDigest) changes only together, upward,
+ * baseline (hwm, snapshotDigest) changes only together, upward,
  * by the ack (`ack`) that completes the in-flight entry of the new hwm,
- * to that entry's view.
+ * to that entry's view. `viewsBefore`, `viewsAfter`: the artifact's views (`trustViews`).
  */
-function seqOutTransition (v: Violation[], where: string, b: Readonly<SeqOut<unknown>>, a: Readonly<SeqOut<unknown>>, after: Readonly<HolderState>, ack: string | undefined, renames: boolean): void {
+function seqOutTransition (v: Violation[], where: string, b: Readonly<SeqOut<unknown>>, a: Readonly<SeqOut<unknown>>, after: Readonly<HolderState>, ack: string | undefined, renames: boolean, viewsBefore: Views, viewsAfter: Views): void {
+  /** the view under one digest became the view under the other by a rename alone */
+  const renamed = (from: string, to: string): boolean => {
+    const x = viewOf(viewsBefore, from), y = viewOf(viewsAfter, to)
+    return renames && x !== undefined && y !== undefined && renamedOnly(y, x)
+  }
   if (big(a.lastSalt) < big(b.lastSalt)) v.push({ invariant: 'salts', detail: `${where}: lastSalt fell ${b.lastSalt} → ${a.lastSalt}` })
   if (b.exhausted && !a.exhausted) v.push({ invariant: 'salts', detail: `${where}: exhausted is sticky` })
   if (big(a.hwm) < big(b.hwm)) v.push({ invariant: 'salts', detail: `${where}: hwm fell ${b.hwm} → ${a.hwm}` })
@@ -988,25 +997,24 @@ function seqOutTransition (v: Violation[], where: string, b: Readonly<SeqOut<unk
     const was = Object.hasOwn(b.inflight, s) ? b.inflight[s] : undefined
     if (!was) {
       if (big(s) <= big(b.lastSalt)) v.push({ invariant: 'salts', detail: `${where}: salt ${s} issued again (lastSalt was ${b.lastSalt})` })
-      if (e.viewDigest !== viewDigest(e.view)) v.push({ invariant: 'salts', detail: `${where}: salt ${s} issued with a viewDigest not of its view` })
+      const view = viewOf(viewsAfter, e.viewDigest)
+      if (view === undefined || e.viewDigest !== viewDigest(view)) v.push({ invariant: 'salts', detail: `${where}: salt ${s} issued with a viewDigest not of a view that stands` })
       if (e.acked.length) v.push({ invariant: 'salts', detail: `${where}: salt ${s} issued already acked` })
       continue
     }
     if (jcs(e.digests) !== jcs(was.digests)) v.push({ invariant: 'salts', detail: `${where}: the documents of salt ${s} changed` })
-    if (jcs(e.view) !== jcs(was.view) || e.viewDigest !== was.viewDigest) {
-      if (!(renames && renamedOnly(e.view, was.view) && e.viewDigest === viewDigest(e.view))) v.push({ invariant: 'salts', detail: `${where}: the view of salt ${s} changed` })
-    }
+    if (e.viewDigest !== was.viewDigest && !renamed(was.viewDigest, e.viewDigest)) v.push({ invariant: 'salts', detail: `${where}: the view of salt ${s} changed` })
     if (was.acked.some((x) => !e.acked.includes(x)) || e.acked.some((x) => !e.digests.includes(x))) v.push({ invariant: 'salts', detail: `${where}: acked of salt ${s} shrank or left its digests` })
   }
   for (const [s, e] of Object.entries(b.inflight)) {
     if (Object.hasOwn(a.inflight, s)) continue
     if (big(s) > big(a.hwm) && e.digests.some((x) => Object.hasOwn(after.outbox, x))) v.push({ invariant: 'salts', detail: `${where}: salt ${s} left in flight above hwm ${a.hwm} with documents still in the outbox` })
   }
-  const baseline = a.hwm !== b.hwm || jcs(a.snapshot) !== jcs(b.snapshot) || a.snapshotDigest !== b.snapshotDigest
+  const baseline = a.hwm !== b.hwm || a.snapshotDigest !== b.snapshotDigest
   if (!baseline) return
   if (a.hwm === b.hwm) {
     // only a rename rewrites the baseline's members, never its heads (2100)
-    if (!(renames && a.snapshot !== null && b.snapshot !== null && renamedOnly(a.snapshot, b.snapshot) && a.snapshotDigest === viewDigest(a.snapshot))) {
+    if (!(a.snapshotDigest !== null && b.snapshotDigest !== null && renamed(b.snapshotDigest, a.snapshotDigest))) {
       v.push({ invariant: 'baseline', detail: `${where}: the baseline changed at hwm ${a.hwm} without a completion (5670, 5680)` })
     }
     return
@@ -1014,7 +1022,7 @@ function seqOutTransition (v: Violation[], where: string, b: Readonly<SeqOut<unk
   const e = Object.hasOwn(b.inflight, a.hwm) ? b.inflight[a.hwm] : undefined
   if (!e || ack === undefined || !e.digests.includes(ack) || e.digests.some((x) => x !== ack && !e.acked.includes(x))) {
     v.push({ invariant: 'baseline', detail: `${where}: hwm ${b.hwm} → ${a.hwm} without the ack that completes salt ${a.hwm} (5660)` })
-  } else if (jcs(a.snapshot) !== jcs(e.view) || a.snapshotDigest !== e.viewDigest) {
+  } else if (a.snapshotDigest !== e.viewDigest) {
     v.push({ invariant: 'baseline', detail: `${where}: the baseline at hwm ${a.hwm} is not the view sent under it (5670)` })
   }
 }
@@ -1177,8 +1185,8 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
   for (const [label, a] of tuplesByLabel(after)) {
     const b = tb.get(label)
     if (!b) continue
-    seqOutTransition(v, `${label} starOut`, b.starOut, a.starOut, after, ack, renames)
-    seqOutTransition(v, `${label} groupStarOut`, b.groupStarOut, a.groupStarOut, after, ack, false)
+    seqOutTransition(v, `${label} starOut`, b.starOut, a.starOut, after, ack, renames, before.trustViews.star, after.trustViews.star)
+    seqOutTransition(v, `${label} groupStarOut`, b.groupStarOut, a.groupStarOut, after, ack, false, before.trustViews.groupStar, after.trustViews.groupStar)
     probeTransition(v, `${label} probeOut`, b.probeOut, a.probeOut, after, ack)
     seqInTransition(v, `${label} starIn`, b.starIn, a.starIn)
     seqInTransition(v, `${label} groupStarIn`, b.groupStarIn, a.groupStarIn)

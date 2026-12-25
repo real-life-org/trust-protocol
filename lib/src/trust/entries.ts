@@ -187,21 +187,34 @@ function renameView (view: StarPair[], from: (id: string) => boolean, to: string
   return view.map((p) => (from(p.member) ? { ...p, member: to } : p)).sort((a, b) => cmp(a.member, b.member))
 }
 
-function renameBaselines (t: Tuple, from: (id: string) => boolean, to: string): Tuple {
+/** The star's views with the members renamed, each view once: the table, and the digest every rewritten view
+ *  had → the one it has now. Two views that the rename makes the same stand once. Null where no view names a
+ *  renamed member. */
+function renameViews (views: Readonly<Record<string, StarPair[]>>, from: (id: string) => boolean, to: string): { views: Record<string, StarPair[]>, moved: Map<string, string> } | null {
+  const moved = new Map<string, string>()
+  const out: Record<string, StarPair[]> = {}
+  const renamed: Array<[string, StarPair[]]> = []
+  for (const [d, view] of Object.entries(views)) {
+    const v = renameView(view, from, to)
+    if (v) { const nd = viewDigest(v); moved.set(d, nd); renamed.push([nd, v]) } else out[d] = view
+  }
+  if (!moved.size) return null
+  for (const [nd, v] of renamed) if (!Object.hasOwn(out, nd)) out[nd] = v
+  return { views: out, moved }
+}
+
+/** The tuple's star scope naming the rewritten views (renameViews). */
+function renameBaselines (t: Tuple, moved: ReadonlyMap<string, string>): Tuple {
   const o = t.starOut
   let changed = false
-  let snapshot = o.snapshot
   let snapshotDigest = o.snapshotDigest
-  if (snapshot) {
-    const v = renameView(snapshot, from, to)
-    if (v) { snapshot = v; snapshotDigest = viewDigest(v); changed = true }
-  }
+  if (snapshotDigest !== null && moved.has(snapshotDigest)) { snapshotDigest = moved.get(snapshotDigest)!; changed = true }
   const inflight: typeof o.inflight = {}
   for (const [salt, f] of Object.entries(o.inflight)) {
-    const v = renameView(f.view, from, to)
-    if (v) { inflight[salt] = { ...f, view: v, viewDigest: viewDigest(v) }; changed = true } else inflight[salt] = f
+    const nd = moved.get(f.viewDigest)
+    if (nd !== undefined) { inflight[salt] = { ...f, viewDigest: nd }; changed = true } else inflight[salt] = f
   }
-  return changed ? { ...t, starOut: { ...o, snapshot, snapshotDigest, inflight } } : t
+  return changed ? { ...t, starOut: { ...o, snapshotDigest, inflight } } : t
 }
 
 /** The tuple the record a prompt asks about was made on: a group-invite's
@@ -250,6 +263,8 @@ export function rewriteIdentity (state: Readonly<HolderState>, ids: readonly str
   const byRkid = (rkid: string | undefined): boolean => (rkid === undefined ? !!opts.global : !opts.rels || rkids.has(rkid))
   const byLabel = (label: unknown): boolean => (typeof label !== 'string' ? !!opts.global : !opts.rels || labels.has(label))
   const re = (x: string | undefined, tied: boolean): boolean => x !== undefined && from(x) && tied
+  // the star's views, each rewritten once; every scope that names one follows below
+  const views = opts.baselines ? renameViews(state.trustViews.star, from, to) : null
   let relationships: HolderState['relationships'] | null = null
   for (const [id, r] of Object.entries(state.relationships)) {
     const mine = inRel(id)
@@ -261,7 +276,7 @@ export function rewriteIdentity (state: Readonly<HolderState>, ids: readonly str
       if (opts.global && acc && acc.matches.some(from)) {
         x = { ...x, starIn: { ...x.starIn, accepted: { ...acc, matches: unique(acc.matches.map((m) => (from(m) ? to : m))).sort(cmp) } } }
       }
-      if (opts.baselines) x = renameBaselines(x, from, to)
+      if (views) x = renameBaselines(x, views.moved)
       if (x !== t) changed = true
       return x
     })
@@ -324,9 +339,10 @@ export function rewriteIdentity (state: Readonly<HolderState>, ids: readonly str
     // a document on a member key follows the tuple its contact was named through (Recipient.via)
     if (from(it.recipient.contactId) && rkids.has(it.recipient.via ?? it.recipient.rkid)) (outbox ??= { ...state.outbox })[d] = { ...it, recipient: { ...it.recipient, contactId: to } }
   }
-  if (!relationships && !duties && !prompts && !outbox && !joining && !groups && !encounter) return state as HolderState
+  if (!relationships && !duties && !prompts && !outbox && !joining && !groups && !encounter && !views) return state as HolderState
   return {
     ...state,
+    ...(views ? { trustViews: { ...state.trustViews, star: views.views } } : {}),
     ...(relationships ? { relationships } : {}), ...(duties ? { duties } : {}), ...(prompts ? { prompts } : {}), ...(outbox ? { outbox } : {}),
     ...(joining ? { joining } : {}), ...(groups ? { groups } : {}), ...(encounter ? { encounter } : {}),
   }
