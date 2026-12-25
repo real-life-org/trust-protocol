@@ -220,16 +220,24 @@ and expiry work (a prompt's expiry, an act's timeout or lifetime, an aging
 challenge, the retention of the effect cache, the journal, the outbox and
 the address keys) alike. The app keeps one timer at the earliest
 `nextDueAt` it was given; when it fires, it calls `tick(now)` and then
-`resume(now)`, sends the outbound and sets the timer anew. Where a `resume`
-leaves work, its `nextDueAt` is the `now` it was given: call it again at once,
+`resume(now)`, sends the outbound and sets the timer anew. A `tick` can fail,
+and the library sets no timer of its own: catch its error apart from the
+`resume`, call `resume(now)` all the same, send what it returns and set the
+timer to the time it names. An app that lets the error end the round reaches
+neither, and nothing wakes it again. Where the `resume` fails too, no time is
+named: the app tries again after a pause of its own.
+
+Where a `resume` leaves work, its `nextDueAt` is the `now` it was given: call it again at once,
 until it names a later time or none. What it returned can be sent meanwhile;
 `pendingTransport` answers after the first. The same holds of a `tick`, whose
 `nextDueAt` counts among those the timer is set to: while a `tick` has
 something to do, a `resume` names a time a second after its own, for the timer.
 So the first `resume` of an opening is enough to find what passed its time
 while the holder was closed. Where a `tick` fails, or the question whether one
-has something to do, the operation that asked is not touched by it: the host
-is told to `tick` once, which then says what is wrong, and again a day later.
+has something to do, no other operation is touched by it: the `nextDueAt` they
+return asks for one `tick`, which then says what is wrong, and for the next a
+day later. That time reaches the app by its calls alone, so the `resume` after
+a failed `tick` is what keeps the timer.
 
 Over a `Store` one `resume` is one commit, whatever is owed. Over a store that
 bounds a commit (today the logical rows test stocks of `./testing` alone) one

@@ -96,7 +96,13 @@ closed error code. The app delivers each envelope and passes every arriving
 one to `receive`. Acts, receives, ticks and resumes name `nextDueAt`, the earliest
 time something is due; the app keeps one timer at the earliest of them, and
 when it fires calls `tick` and then `resume`, delivers what `resume` returns
-and sets the timer anew. Where a `tick` or a `resume` leaves work for the next
+and sets the timer anew. A `tick` can fail, and the library sets no timer of its
+own: the app catches its error apart from the `resume`, calls `resume` all the
+same, delivers what it returns and sets the timer to the time it names. An app
+that lets the error end the round reaches neither, and nothing wakes it again.
+Where the `resume` fails too, no time is named: the app tries again after a
+pause of its own.
+Where a `tick` or a `resume` leaves work for the next
 one, it names the present as `nextDueAt`, and the app calls it again at once. A
 transport that must survive a lock or the end
 of the process resumes the holder first, then takes what it sends from

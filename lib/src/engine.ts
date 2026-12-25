@@ -257,8 +257,9 @@
 //     `when` where it made something over at once (the address key of a
 //     contact removed). Whether something is over is asked of the tick
 //     itself (#tickOwed); where that fails, the operation that asked does
-//     not: the host is told to tick, once, and else a day later (#tickAt). The app sets one timer on it and, when it fires,
-//     calls tick and then resume (README "The holder")
+//     not: the host is told to tick, once, and else a day later (#tickAt).
+//     The app sets one timer on it and, when it fires, calls tick and then
+//     resume, the resume also where the tick failed (README, "The timer")
 //     Over a persistence that bounds a commit a tick is cut like a resume
 //     (tick-room.ts has the pieces): it lets go what its room takes and
 //     names the caller's `when` while something over is left, and the ticks
@@ -647,8 +648,11 @@ export interface HolderModule {
    *  `discard`: every act, receipt, report and resume asks whether a tick
    *  has something to do, on states that may never be written. So it is
    *  cheap, notes nothing outside the state, and does not throw: one that
-   *  does fails the tick, not the operation that asked. It may be run more
-   *  than once for one commit, with less room.
+   *  does fails the tick, not the operation that asked. One operation can
+   *  run each of these hooks several times, and no number is promised: it
+   *  can ask that question of more than one state, a `retain` or `discard`
+   *  that does not fit is run again with less room, and a round that is
+   *  refused is formed again.
    *  `room`: what this tick still takes, asked before each piece that
    *  leaves (tick-room.ts), and told (`count`) of what follows from one.
    *  What a hook changes without a word is one piece, not divided: over a
