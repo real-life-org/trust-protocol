@@ -171,7 +171,8 @@
 //     a restart it is found, and announced, again. A commit refused as over
 //     the capacity although the room took it leads to the same end
 //     (#resumeWithin). The opening steps are commits of their own and are not
-//     divided: where one of them is refused, resume throws
+//     divided: where one of them is refused, the resume goes on without it
+//     if the step says so (HolderModule.opening), else it throws
 //   - resume runs duties after the outbox, ordered by dueAt (absent: due
 //     always, counted as 0), then id. An Applied fulfils the duty and the
 //     engine removes it in the same commit; 'not-due' and a refusal keep it
@@ -589,8 +590,10 @@ export interface HolderModule {
    *  sweeps of every resume, and before anything is handed over. A step answers: a port that fails is its own to
    *  catch and to come back for (`nextDueAt`); one that throws fails the resume, as any preparation does. What it
    *  ends, announces or names as due is part of the resume's result. A step that returns the state it was given
-   *  and nothing else commits nothing */
-  opening?: Record<string, CommandDef<undefined>>
+   *  and nothing else commits nothing. Where the store refuses the commit as larger than one carries, nothing of it
+   *  stands: a step with `tooLargeAgain` is then left undone, the resume goes on and is due again so many
+   *  milliseconds later at the latest (every resume tries); without it the resume throws */
+  opening?: Record<string, CommandDef<undefined> & { readonly tooLargeAgain?: Millis }>
   /** a document of the outbox the module withholds on this state: the transport view does not offer it and no
    *  permission to hand it over holds, also one given before. For a document a rule has ended in every state
    *  that follows (whatever engine reads the state, and whether or not it has settled it yet) */
@@ -1159,6 +1162,8 @@ class HolderEngine implements Engine {
   readonly #duties: ReadonlyMap<string, DutyHandler>
   readonly #sweeps: ReadonlyMap<string, SweepHandler>
   readonly #openings: ReadonlyArray<readonly [string, InternalDef]>
+  /** the opening steps the resume goes on without where their commit is too large, and when it is due for them again */
+  readonly #mayWait: ReadonlyMap<string, Millis>
   readonly #acks: ReadonlyMap<string, AckHandler>
   readonly #failures: ReadonlyMap<string, FailureHandler>
   readonly #ownRetries: ReadonlySet<string>
@@ -1277,7 +1282,7 @@ class HolderEngine implements Engine {
     const tasks = new Map<string, TaskHandler>()
     const duties = new Map<string, DutyHandler>()
     const sweeps = new Map<string, SweepHandler>()
-    const openings: Array<[string, InternalDef]> = []
+    const openings: Array<[string, InternalDef]> = [], mayWait = new Map<string, Millis>()
     const acks = new Map<string, AckHandler>()
     const failures = new Map<string, FailureHandler>()
     const ownRetries = new Set<string>()
@@ -1324,6 +1329,8 @@ class HolderEngine implements Engine {
       for (const [name, h] of Object.entries(m.opening ?? {})) {
         if (openings.some(([n]) => n === name) || (BUILTIN as readonly string[]).includes(name)) throw new Error(`duplicate opening step ${name} (module ${m.name})`)
         if (typeof h?.apply !== 'function' || h.human !== false) throw new TypeError(`opening step ${name} (module ${m.name}) needs apply and is not human`)
+        if (h.tooLargeAgain !== undefined && !(Number.isSafeInteger(h.tooLargeAgain) && h.tooLargeAgain > 0)) throw new TypeError(`opening step ${name} (module ${m.name}): tooLargeAgain must be a positive number of milliseconds`)
+        if (h.tooLargeAgain !== undefined) mayWait.set(name, h.tooLargeAgain)
         openings.push([name, Object.freeze({ ...h, still: true }) as InternalDef])
       }
       for (const [name, h] of Object.entries(m.sweeps ?? {})) {
@@ -1400,6 +1407,7 @@ class HolderEngine implements Engine {
     this.#duties = duties
     this.#sweeps = sweeps
     this.#openings = openings
+    this.#mayWait = mayWait
     this.#acks = acks
     this.#failures = failures
     this.#ownRetries = ownRetries
@@ -2613,7 +2621,13 @@ class HolderEngine implements Engine {
       const before: HolderEvent[] = []
       let due: Millis | undefined
       for (const [name, def] of this.#openings) {
-        const o = await this.#run(def, { kind: 'act', command: name }, undefined, when)
+        const again = this.#mayWait.get(name)
+        let o: RunResult
+        try { o = await this.#run(def, { kind: 'act', command: name }, undefined, when) } catch (e) {
+          if (!(e instanceof OverCapacity) || again === undefined) throw e
+          due = Math.min(due ?? Infinity, dueAt(when, again))
+          continue
+        }
         if (isHalt(o) || !o.ok) throw new Error(`engine: the opening step ${name} does not refuse`)
         before.push(...o.events)
         if (o.nextDueAt !== undefined) due = due === undefined ? o.nextDueAt : Math.min(due, o.nextDueAt)

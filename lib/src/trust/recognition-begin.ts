@@ -158,12 +158,15 @@ function settled (state: Readonly<HolderState>): Applied {
 /** What a holder settles before every resume (engine `HolderModule.opening`), each in a commit of its own:
  *
  *  `recognition.settle`: on a state whose start is pending, what the earlier rule's mapping left is ended (a
- *  state a migration wrote holds it still). No key is asked: it cannot fail, and it runs before the outbox
- *  tries anything again, so no document of the earlier rule is handed over once that rule has ended.
+ *  state a migration wrote holds it still). No key is asked, and it runs before the outbox
+ *  tries anything again, so no document of the earlier rule is handed over once that rule has ended. Where the
+ *  store refuses its commit as larger than one carries, the resume throws and nothing goes out: a resume that went
+ *  on would hand those documents out once more.
  *
  *  `recognition.start`: on a state whose start is pending, the whole start, or nothing. Where it cannot be made
  *  (a port fails, a key does not answer for a kept probe or for a mapping to issue, the stock cannot be carried
- *  over, a duty of another library stands where the start needs one) the state stays as it is, the phase
+ *  over, a duty of another library stands where the start needs one, the store refuses the commit as larger than one
+ *  carries) the state stays as it is, the phase
  *  `pending`, and the resume goes on: the start holds nothing else up. The next resume tries again on the state
  *  it finds; where waiting may help the step names a time. */
 export const recognitionOpening = {
@@ -173,6 +176,8 @@ export const recognitionOpening = {
   },
   'recognition.start': {
     human: false,
+    // (a start too large for one commit is so until the stock is another one: once a day, beside every resume)
+    tooLargeAgain: START_UNREAD_MS,
     async prepare (ctx: PrepareCtx): Promise<StartTry> {
       if (phaseOf(ctx.snapshot) !== 'pending') return { kind: 'none' }
       // no port is given longer than START_WAIT_MS for an answer: one that never answers does not hold the resume
