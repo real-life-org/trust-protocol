@@ -275,8 +275,8 @@ function namedDigests (state: Readonly<HolderState>): { star: Set<string>, group
 /**
  * `state.trustViews` without the views no tuple's sender side names: the last step of a tick (HolderModule.discard; the
  * same state object where none goes). Each view is a piece, in a fixed order: the star's in the order of their digests,
- * then the group star's. The first the room of the tick does not take ends the step, so what goes is a prefix of the
- * order; a later tick takes the rest. Without a room all go. A view a sender side names never goes.
+ * then the group star's. The first the room of the tick has no room for ends the step, so what goes is a prefix of the
+ * order, but for a view that stands set aside, which is passed over (tick-room.ts); a later tick takes the rest. Without a room all go. A view a sender side names never goes.
  */
 export function namedViews (state: Readonly<HolderState>, room?: Room): HolderState {
   const named = namedDigests(state)
