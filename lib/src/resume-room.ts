@@ -17,12 +17,14 @@
 // at all.
 //
 // The room counts the rows the commit will change, each once, however often a piece of work rewrites it: a row
-// is one entry of a map of the state (a relationship, an outbox item), or one value that is not such a map. Its
-// size is the UTF-8 length of its JSON form and ROW_OVER for what a store writes beside it. It is an estimate
-// made while preparing, and no store is asked: how far it lies from the bytes of a commit is measured in
-// resume-budget.test.mjs. Where it was too low after all, the store refuses the commit, and the engine goes on
-// with one piece a round (engine.ts, #within).
+// is one entry of a map of the state (a relationship, an outbox item), or one value that is not such a map. A long
+// one is several in the store, so it is counted by its fragments, as the rows format makes them, and one that goes by
+// every fragment it was stored in. Its size is the UTF-8 length of its JSON form and ROW_OVER for what a store writes
+// beside each. It is an estimate made while preparing, and no store is asked: how far it lies from the bytes of a
+// commit is measured in resume-budget.test.mjs. Where it was too low after all, the store refuses the commit, and
+// the engine goes on with one piece a round (engine.ts, #within).
 import { jcs } from './core.js'
+import { fragmentsOf, FRAGMENT_BYTES } from './rows-cut.js'
 import type { HolderState } from './state.js'
 import type { WorkPiece } from './events.js'
 
@@ -31,29 +33,27 @@ export interface CommitCapacity { readonly bytes: number, readonly rows: number 
 export type ResumeBudget = CommitCapacity
 
 /** The budget over a persistence: a quarter of what one commit of it carries, in bytes and in rows. So a round that
- *  is not yet full takes almost any next piece without coming near the capacity, and there are few rounds. A tick
- *  needs the distance in rows: a long row that goes is deleted in several records and counted as one, and an offer
- *  is counted only after its prompt, so a commit can have twice the rows of the budget. Without a capacity there is
- *  none. */
+ *  is not yet full takes almost any next piece without coming near the capacity, and there are few rounds. The
+ *  distance also carries what is not counted: the head and the attempt rows of the request, the marker of a map that
+ *  becomes or ceases to be empty, and what follows from a tick's last piece. Without a capacity there is none. */
 export const budgetOf = (capacity: CommitCapacity | undefined): ResumeBudget | undefined =>
   capacity && { bytes: Math.floor(capacity.bytes / 4), rows: Math.floor(capacity.rows / 4) }
 
 /** One piece a round: what is left of a budget once the store refused a round the estimate had let through. */
 export const ONE_PIECE: ResumeBudget = Object.freeze({ bytes: 1, rows: 1 })
 
-/** A piece set aside is tried again when a row it rewrites is another one, and at this distance in any case: what
- *  else its size depends on (the view it carries) shrinks rarely, and a try costs a sealed document. */
+/** A piece set aside is tried again when a row of its own is another one, when a view it names was written by
+ *  another piece and it fits a commit without it (`moved`), and at this distance in any case: a try costs a sealed
+ *  document. */
 export const ASIDE_AGAIN = 24 * 3_600_000
 
 /** the path of a row, the attempt that wrote it, an outbox item's history: about this many bytes */
 const ROW_OVER = 256
-/** a row longer than this is stored in several (rows-cut.ts FRAGMENT_BYTES; held together by resume-budget.test.mjs) */
-export const ROW_PIECE = 192 * 1024
 
 /** The maps of the state whose entries are rows, by dotted path (the maps of rows-cut.ts `CUT`; the two are held
  *  together by resume-budget.test.mjs). Everything else is one value. */
 export const ROW_MAPS: ReadonlySet<string> = new Set([
-  'register.pairNonces', 'register.carriers', 'addresses.keys', 'contacts', 'relationships', 'openings.led', 'groups', 'effects', 'outbox', 'duties',
+  'register.pairNonces', 'register.carriers', 'addresses.keys', 'contacts', 'relationships', 'openings.led', 'groups', 'trustViews.star', 'trustViews.groupStar', 'effects', 'outbox', 'duties',
   'rotations', 'prompts', 'acts', 'encounter.challenges', 'encounter.records', 'encounter.introductions', 'encounter.offers', 'encounter.designators',
   'encounter.declarations', 'joining.preludes', 'joining.invites', 'messages.records', 'messages.inbox', 'messages.rates', 'sharedConnect.enactments',
   'logins.services', 'own.records', 'own.envelopes', 'own.acks', 'recognition.anchors', 'recognition.register.pairs',
@@ -83,11 +83,37 @@ const at = (state: Readonly<HolderState>, path: readonly string[]): unknown =>
  *  so the texts are formed only of one that was replaced, or where the state was loaded anew. */
 const other = (a: unknown, b: unknown): boolean => a !== b && (a === undefined || b === undefined || jcs(a) !== jcs(b))
 
-/** Whether a row the piece would rewrite is another one after a commit. */
-export const moved = (a: SetAside, before: Readonly<HolderState>, after: Readonly<HolderState>): boolean => a.rows.some(([path]) => other(at(before, path), at(after, path)))
+/** The maps whose entries stand under the digest of their content: such a row is the same whichever piece writes it. */
+const BY_DIGEST: ReadonlySet<string> = new Set(['trustViews.star', 'trustViews.groupStar'])
+/** Whether the row is a piece's own. One under the digest of its content is not: a piece names it so that it is
+ *  counted, and its arrival by another piece changes nothing of what this one would write but its size. */
+const own = (path: readonly string[]): boolean => !BY_DIGEST.has(path.slice(0, -1).join('.'))
 
-/** Whether a row of the piece is another one in `state` than it was when the piece was formed: it may fit now. */
-const stale = (a: SetAside, state: Readonly<HolderState>): boolean => a.rows.some(([path, was]) => other(was, at(state, path)))
+/**
+ * Whether a piece set aside may fit a commit now, in `state`: a row of its own is another one than it was (`was`), or a
+ * row under the digest of its content that it would have written has come to stand and the piece fits a commit without
+ * the rows that stand (it was set aside for its size alone: ResumeRoom.take). Where it is too large without them as
+ * well, their arrival is no reason: the try would set it aside again. It is tried in its own time then (ASIDE_AGAIN).
+ */
+function may (a: SetAside, was: (row: RowChange) => unknown, state: Readonly<HolderState>, capacity: CommitCapacity): boolean {
+  let arrived = false
+  for (const row of a.rows) {
+    const before = was(row), is = at(state, row[0])
+    if (own(row[0])) { if (other(before, is)) return true } else if (before === undefined && is !== undefined) arrived = true
+  }
+  if (!arrived) return false
+  const alone = new Map<string, readonly [number, number]>()
+  for (const [path, before, is] of a.rows) if (own(path) || at(state, path) === undefined) alone.set(path.join('\n'), sizeOf(before, is))
+  let bytes = 0, rows = 0
+  for (const [b, n] of alone.values()) { bytes += b; rows += n }
+  return bytes <= capacity.bytes && rows <= capacity.rows
+}
+
+/** Whether a piece set aside may fit now because of a commit that led from `before` to `after`. */
+export const moved = (a: SetAside, before: Readonly<HolderState>, after: Readonly<HolderState>, capacity: CommitCapacity): boolean => may(a, ([path]) => at(before, path), after, capacity)
+
+/** Whether it may fit in `state` because of whatever came since the piece was formed. */
+const stale = (a: SetAside, state: Readonly<HolderState>, capacity: CommitCapacity): boolean => may(a, ([, was]) => was, state, capacity)
 
 /** What a handler of the resume sees of the room. */
 export interface Room {
@@ -115,6 +141,8 @@ export class ResumeRoom implements Room {
   readonly #known: ReadonlyMap<string, SetAside>
   /** the bytes and the rows of each row counted */
   #sizes = new Map<string, readonly [number, number]>()
+  /** what each row held when the round began */
+  readonly #first = new Map<string, unknown>()
   /** the rows counted since a hook began (`through`) */
   #named = new Set<string>()
   #bytes = 0
@@ -154,7 +182,7 @@ export class ResumeRoom implements Room {
     if (!this.#known.size) return false
     const key = pieceKey(piece), a = this.#known.get(key)
     if (a !== undefined) this.asked.add(key)
-    if (a === undefined || this.#when >= a.again || stale(a, this.#state)) return false
+    if (a === undefined || this.#when >= a.again || stale(a, this.#state, this.#capacity)) return false
     this.#soon(a.again)
     return true
   }
@@ -167,9 +195,9 @@ export class ResumeRoom implements Room {
    * alone, so that one nobody owes any more is not found again and again.
    */
   overtaken (after: Readonly<HolderState>): boolean {
-    if (this.aside.some((a) => stale(a, after))) return true
+    if (this.aside.some((a) => stale(a, after, this.#capacity))) return true
     const formed = new Set(this.aside.map((a) => pieceKey(a.piece)))
-    for (const [k, a] of this.#known) if (!formed.has(k) && !this.taken.has(k) && moved(a, this.#state, after)) return true
+    for (const [k, a] of this.#known) if (!formed.has(k) && !this.taken.has(k) && moved(a, this.#state, after, this.#capacity)) return true
     return false
   }
 
@@ -181,7 +209,7 @@ export class ResumeRoom implements Room {
 
   take (piece: WorkPiece, rows: readonly RowChange[]): boolean {
     if (!this.#bounded) return true
-    const sized = rows.map((r) => [r[0].join('\n'), sizeOf(r[2])] as const)
+    const sized = rows.map((r) => [r[0].join('\n'), this.#size(r)] as const)
     const alone = new Map(sized)
     let bytes = 0, count = 0
     for (const [b, n] of alone.values()) { bytes += b; count += n }
@@ -195,7 +223,7 @@ export class ResumeRoom implements Room {
   }
 
   count (rows: readonly RowChange[]): void {
-    if (this.#bounded) this.#put(new Map(rows.map((r) => [r[0].join('\n'), sizeOf(r[2])] as const)))
+    if (this.#bounded) this.#put(new Map(rows.map((r) => [r[0].join('\n'), this.#size(r)] as const)))
   }
 
   /** every row in which `after` is another object than `before` */
@@ -231,6 +259,13 @@ export class ResumeRoom implements Room {
     return state as HolderState
   }
 
+  /** what a row costs the commit: from what it held before the first change of it, not before the last */
+  #size ([path, was, is]: RowChange): readonly [number, number] {
+    const row = path.join('\n')
+    if (!this.#first.has(row)) this.#first.set(row, was)
+    return sizeOf(this.#first.get(row), is)
+  }
+
   #over (bytes: number, rows: number): boolean { return bytes > this.#capacity.bytes || rows > this.#capacity.rows }
   #soon (t: number): void { this.again = this.again === undefined ? t : Math.min(this.again, t) }
   #put (sizes: ReadonlyMap<string, readonly [number, number]>): void {
@@ -244,10 +279,22 @@ export class ResumeRoom implements Room {
   }
 }
 
-function sizeOf (value: unknown): readonly [number, number] {
-  const bytes = value === undefined ? 0 : te.encode(JSON.stringify(value)).length
-  const rows = 1 + Math.floor(bytes / ROW_PIECE)
-  return [bytes + rows * ROW_OVER, rows]
+/** How many rows a store of rows holds a value in: one, or the fragments the rows format cuts it into (rows-cut.ts
+ *  `fragmentsOf`, the function that makes them). `text`: its JSON form, where the caller has it. */
+export function storedRows (value: unknown, text?: string): number {
+  if (value === undefined) return 0
+  const t = text ?? JSON.stringify(value)
+  // (the rule of the cut itself: a text of at most a third of the limit in UTF-16 units is cut nowhere)
+  return t.length * 3 <= FRAGMENT_BYTES ? 1 : fragmentsOf(jcs(value)).length
+}
+
+/** What the change of a row costs a commit, in bytes and rows: the text written; every fragment it is written in, and
+ *  every one it was stored in where their number is another one or the row goes. */
+function sizeOf (was: unknown, is: unknown): readonly [number, number] {
+  if (is === undefined) { const gone = storedRows(was); return [gone * ROW_OVER, gone] }
+  const text = JSON.stringify(is), now = storedRows(is, text), had = storedRows(was)
+  const rows = now === had ? now : now + had
+  return [te.encode(text).length + rows * ROW_OVER, rows]
 }
 
 function members (out: RowChange[], path: readonly string[], before: Rec, after: Rec, wrapper: boolean): void {

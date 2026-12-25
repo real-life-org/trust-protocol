@@ -17,6 +17,8 @@
 //   retain     what the hook of a module changed without asking (HolderModule.retain), whole; its id the module's name.
 //              Where it may not go nothing of that hook stands
 //   key        an address key with its tombstone, and what the modules hold of its tuple (`released`)
+//   view       a view of the star or the group star that no sender side names (star.ts, namedViews), last of all
+//   discard    as `retain`, of a module's HolderModule.discard
 // What only follows from a piece is not asked for: a pair of the recognition register whose document left ends with
 // it, and an offer goes with its prompt. The hook that writes it says so to the room (`count`).
 //
@@ -24,13 +26,19 @@
 // is begun. So a later step sees all of an earlier one gone before it lets anything go: an address key stands as long
 // as anything over still claims it.
 //
+// A tick that is due has something to do, and does something: with nothing taken yet the room is never full, so the
+// first piece that does not stand set aside is taken, or it fits no commit and is set aside; where the store refuses
+// it alone, it is set aside too (engine.ts, #within). Taken it is gone, and set aside it is nothing to do for a day or
+// until a row of it is another one. That holds of every kind alike, since each asks the same room; so what is over
+// cannot make the tick due again and again without getting less.
+//
 // A piece set aside stays past its time, and what it is stays in force: a retired address key is still accepted, a
 // probe still kept. Both rewrite the row of their relationship, so a relationship that grew too large for one commit
 // keeps its own; the pieces of every other one go.
 import type { WorkPiece } from './events.js'
 import type { Room, RowChange } from './resume-room.js'
 
-export type Expiring = 'act' | 'item' | 'effect' | 'prompt' | 'message' | 'ready' | 'challenge' | 'enactment' | 'invite' | 'prelude' | 'ownAck' | 'inflight' | 'probe' | 'group' | 'introduction' | 'retain' | 'key'
+export type Expiring = 'act' | 'item' | 'effect' | 'prompt' | 'message' | 'ready' | 'challenge' | 'enactment' | 'invite' | 'prelude' | 'ownAck' | 'inflight' | 'probe' | 'group' | 'introduction' | 'retain' | 'key' | 'view' | 'discard'
 
 /** A piece of a tick: what lets something go, by its id; `contactId` where it stands in the row of a relationship. */
 export const expiry = (what: Expiring, id: string, contactId?: string): WorkPiece =>

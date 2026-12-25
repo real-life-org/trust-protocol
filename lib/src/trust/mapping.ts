@@ -119,7 +119,7 @@ import {
 import { admitPending, entryCommands, mergeDutiesAfter, mergeDuty, settleHead, splitIfUnlinked } from './entries.js'
 import { classOnHandler, followClasses, owedOn } from './duties.js'
 import { profileIssueDuty, profileParts } from './profile.js'
-import { ASSEMBLY_LIMIT, STAR, STAR_TYPE, ackOf, inflightEnded, rematchStars, starBlinds, sweepOf, taskOf } from './star.js'
+import { ASSEMBLY_LIMIT, STAR, STAR_TYPE, ackOf, inflightEnded, namedViews, rematchStars, starBlinds, sweepOf, taskOf } from './star.js'
 import type { StarBlinds } from './star.js'
 import { GROUP_STAR, GROUP_STAR_TYPE } from './group-star.js'
 import { continuityParts } from './continuity.js'
@@ -620,6 +620,8 @@ export function trustModule (opts: TrustModuleOptions = {}): HolderModule {
     keepKeys: cont.keepKeys,
     // in-flight deliveries whose outbox items are all gone leave on tick, and a kept probe after its time
     retain: (state: Readonly<HolderState>, when: Millis, room?: Room) => cont.retain!(inflightEnded(state, room), when, room),
+    // the views no sender side names any more
+    discard: (state: Readonly<HolderState>, _when: Millis, room?: Room) => namedViews(state, room),
     deadlines: cont.deadlines,
     accepted: cont.accepted,
     alive: cont.alive,
