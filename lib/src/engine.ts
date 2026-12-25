@@ -2622,6 +2622,7 @@ class HolderEngine implements Engine {
    * take one piece each until nothing is left.
    */
   async #resumeWithin (when: Millis): Promise<{ r: Extract<RunResult, { ok: true }>, at: Millis }> {
+    const refusedNow = new Set<string>()
     for (;;) {
       const round: Round = { onePiece: this.#onePiece, at: when }
       let r: RunResult
@@ -2629,7 +2630,9 @@ class HolderEngine implements Engine {
         if (!(e instanceof OverCapacity) || round.room === undefined) throw e
         if (!round.onePiece) { this.#onePiece = true; continue }
         const [refused] = round.room.taken
-        if (refused === undefined) throw e                      // no piece in it: nothing smaller can be tried
+        // no piece in it, or one that was set aside and formed all the same: nothing smaller can be tried
+        if (refused === undefined || refusedNow.has(refused[0])) throw e
+        refusedNow.add(refused[0])
         this.#aside.set(refused[0], { ...refused[1], told: this.#aside.get(refused[0])?.told ?? false })
         continue
       }
