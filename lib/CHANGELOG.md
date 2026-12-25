@@ -17,7 +17,7 @@
   (`HolderModule.discard`): over a store with a bound on a commit each is a piece of the tick, counted by the rows it
   is stored in, first the star's views in the order of their digests, then the group star's in the order of theirs;
   the first for which the tick has no room ends the step for both kinds, and the next tick, due at once, goes on
-  there. Over a store without a bound all go at once. A `resume`, and an act or a `receive` that drops the last name
+  there; one larger than a commit carries is set aside like any piece of a tick (below) and passed over. Over a store without a bound all go at once. A `resume`, and an act or a `receive` that drops the last name
   of one, name a time for it as for anything over (below). A rename of an entry rewrites the views a sender side names
   and leaves the others as they stand. As with every codec, a library before this one refuses a state of codec 17 as
   newer. `HolderStateV17` and `schemas/holder-state-v17.schema.json` describe the form. In the logical rows test
@@ -61,6 +61,11 @@
   anything over, if a commit carries it. A module's `retain` is handed the room of the tick: it asks before each
   piece, and what it lets go without asking is one piece, `retain:<module>`. Over a `Store` a tick stays one commit,
   byte for byte the same.
+- For a module (`HolderOptions.modules`): its `retain`, `released`, `keepKeys` and `discard` are run by every act,
+  `receive`, `report` and `resume` as well, up to twice in one, to say whether a `tick` has something to do; nothing
+  of that is written. They have to be what they were to be before: pure, on states that may never be stored; and they
+  have to be cheap, not throw, and find nothing more to do on the state they returned. A hook that throws fails the
+  `tick`; the operation that asked completes, and names a time for a `tick` once a day.
 - `nextDueAt` names expiry work that is over already, over any store. A `resume` names a time a second after its own
   while a `tick` has something to do, so what passed its time while the holder was closed is let go right after the
   first `resume` of the next opening, where the timer is kept as the README says. An act or a `receive` that makes
