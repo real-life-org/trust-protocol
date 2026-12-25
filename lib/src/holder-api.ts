@@ -83,7 +83,8 @@
 // adapter's reports (on an ack's digest: accepted or delivered marks it
 // sent, failed gives it up, awaiting-transport records that the adapter
 // holds it); `resume` re-emits, runs due duties and re-emits unsent acks;
-// `tick` expires and retains (engine.ts).
+// `tick` expires and retains (engine.ts), and names its own time as
+// nextDueAt while it left something for want of room in one commit.
 //
 // Custody (Delivery 0.84 RLTP-DEL-6120 to 6135): the holder keeps every
 // outbound document until a service takes it or the holder gives it up,

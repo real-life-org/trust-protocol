@@ -1,5 +1,6 @@
-// resume-room — how much one resume may change before it commits (engine.ts, #resumeDef). Private: in no entry
-// point.
+// resume-room — how much one resume, or one tick, may change before it commits (engine.ts, #resumeDef, #tickDef).
+// Private: in no entry point. What follows is said of the resume and holds of the tick, whose pieces tick-room.ts
+// names.
 //
 // What is owed at one moment can be more than one commit carries: after one new contact the star goes to every
 // contact, and each delivery rewrites a relationship. A persistence that has a bound on a commit says it
@@ -20,7 +21,7 @@
 // size is the UTF-8 length of its JSON form and ROW_OVER for what a store writes beside it. It is an estimate
 // made while preparing, and no store is asked: how far it lies from the bytes of a commit is measured in
 // resume-budget.test.mjs. Where it was too low after all, the store refuses the commit, and the engine goes on
-// with one piece a round (Engine.resume).
+// with one piece a round (engine.ts, #within).
 import { jcs } from './core.js'
 import type { HolderState } from './state.js'
 import type { WorkPiece } from './events.js'

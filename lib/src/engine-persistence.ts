@@ -102,15 +102,15 @@ export type PersistenceOf = (ctx: PersistenceCtx) => Persistence
 
 /**
  * Thrown by `prepareWrite` for a commit larger than the store carries, before the store was asked anything: nothing
- * of it stands. A class of its own because a smaller commit may pass: the one refusal a resume answers by doing
- * less (Engine.resume). To a caller it is the InfraError it extends.
+ * of it stands. A class of its own because a smaller commit may pass: the one refusal a resume and a tick answer by
+ * doing less (engine.ts, #within). To a caller it is the InfraError it extends.
  */
 export class OverCapacity extends InfraError {
   constructor (message?: string) { super('store-capacity', message) }
 }
 
 export interface Persistence {
-  /** How much one commit carries, where there is a bound: a resume divides its work by it (resume-room.ts) */
+  /** How much one commit carries, where there is a bound: a resume and a tick divide their work by it (resume-room.ts) */
   readonly capacity?: CommitCapacity
   /** The stored token, and unless the token is `known` (null: nothing is known) the stored state admitted.
    *  A failing read is InfraError('store-read'). */

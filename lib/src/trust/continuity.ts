@@ -507,8 +507,10 @@ export function continuityParts (bound: bigint, limit: number): Pick<HolderModul
     alive: withAlive,
     // the kept probes, then (a holder with the register) the hand-overs whose document the outbox let go, and the
     // duty where a mapping is to be handed over and none stands (a state the version before wrote)
-    // (a tick that left something sets that duty with the rest, on the state an undivided one sets it on. What a
-    // document that left here ends is not cut: the register names no document the outbox does not hold)
+    // Only the probes are cut (tick-room.ts): what a document that left here ends goes with it, for the register names
+    // no document the outbox does not hold. A tick that left something does not set that duty: with a probe that
+    // stands only for want of room the register can have a mapping to hand over that it has not once the probe is
+    // gone, and a duty set is ended by its handler alone. What writes the register sets the duty itself
     retain: (state, when, room) => {
       const next = withFlightsEnded(retainKept(state, when, room), when)
       return room?.left ? next : withDuty(next, when)

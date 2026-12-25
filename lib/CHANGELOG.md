@@ -11,6 +11,14 @@
   once, and what is owed to one recipient under one duty or star is never cut; after an act between two such resumes
   a contact not served yet gets the new form alone. `duty.unsupported` is announced by the last resume of such a
   series.
+- `tick` is bounded in the same way over such a persistence. After a long absence more can be over than one commit
+  carries (4,400 rows at 300 contacts after 91 days, 10,400 with 5,000 sent messages that ended), and the tick was
+  refused with `store-capacity` each time it was called. It now lets go what a quarter of a commit takes and names the
+  time it was called with as `nextDueAt` while something over is left: an app that sets its timer by the `nextDueAt`
+  of a `tick` too needs no change. An act of the journal leaves with the documents it alone names, an address key with
+  its tombstone, a kept probe with its names in the recognition register. What is let go, and when it is over, does
+  not change. A piece larger than one commit carries is set aside, as for `resume`, and `work.oversized` names it with
+  the new value `expiry` of `work`. Over a `Store` a tick stays one commit, byte for byte the same.
 - `resume` names the time it was called with for work that is due at once, also where the clock of the device was set
   back. Before, it named the later time of the last commit, and an app waited for it.
 - New event `work.oversized` (`work`, `ref`, `contactId` wherever the work is toward one contact): over such a

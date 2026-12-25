@@ -151,7 +151,8 @@ export type ActResult =
   /** nextDueAt: duty work this act opened or unblocked, or the first retry
    *  or send deadline of a document it issued (a repeat: of its live
    *  documents), is due then (`when`: now) — call resume at that time
-   *  (engine.ts) */
+   *  (engine.ts). Of a tick `when` also where something over is left for
+   *  want of room in one commit: call tick again at once, then resume */
   | { ok: true, outbound: Outbound[], events: HolderEvent[], nextDueAt?: number,
     /** what became of each thing handed in, where an act takes several (takeOwn: `TakeDetail`) */
     detail?: unknown }

@@ -223,7 +223,9 @@ the address keys) alike. The app keeps one timer at the earliest
 `resume(now)`, sends the outbound and sets the timer anew. Where a `resume`
 leaves work, its `nextDueAt` is the `now` it was given: call it again at once,
 until it names a later time or none. What it returned can be sent meanwhile;
-`pendingTransport` answers after the first.
+`pendingTransport` answers after the first. The same holds of a `tick`, whose
+`nextDueAt` counts among those the timer is set to: a `resume` does not name
+what a `tick` left.
 
 Over a `Store` one `resume` is one commit, whatever is owed. Over a store that
 bounds a commit (today the logical rows test stocks of `./testing` alone) one
@@ -237,6 +239,13 @@ day. An act or a `receive` that has to rewrite that relationship throws
 `InfraError('store-capacity')` and changes nothing. That can be one about
 another contact: the relationship holds the ids of the contacts its
 counterpart's star names.
+
+A `tick` is bounded in the same way: after a long absence more can be over
+than one commit carries. What belongs together leaves together, an act of the
+journal with the documents it alone names, an address key with its tombstone;
+between two ticks the holder is in a state like any other. What is over and
+not gone yet still counts: an act repeated then is answered from the journal.
+`work.oversized` names a piece of a `tick` with `work: 'expiry'`.
 
 Every act returns `{ok: true, outbound, events} | {ok: false, code, ref?}`;
 `code` is a closed union, `ref` names the rule where one applies. Every
