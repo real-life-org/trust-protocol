@@ -1650,8 +1650,11 @@ class HolderEngine implements Engine {
       }
       // resume computes its own timer; every other operation names the duty
       // work it opened or unblocked, the app's cue to call resume
-      // (on the state with the documents closed: each has its retention deadline from this commit on)
-      const due = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, Object.keys(closed).length ? { ...r.state, outbox: { ...r.state.outbox, ...closed } } : r.state, newDuties, at))
+      // (on the state with the documents closed: each has its retention deadline from this commit on; and with the
+      // renames followed in the acks, one of which may stand set aside)
+      const effects = r.renames?.length ? renameAcks(r.state.effects, r.renames) : r.state.effects
+      const left: HolderState = Object.keys(closed).length || effects !== r.state.effects ? { ...r.state, effects, outbox: { ...r.state.outbox, ...closed } } : r.state
+      const due = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, left, newDuties, at))
       // (a resume, and an opening step, which is part of one, say AT_ONCE to `resume`, which knows the caller's time)
       const wake = due === AT_ONCE && def !== this.#builtins.resume && def.still !== true ? at : due
       const extra = { ...(wake !== undefined ? { nextDueAt: wake } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) }
@@ -1681,7 +1684,6 @@ class HolderEngine implements Engine {
       const acts = def.human
         ? { ...r.state.acts, [actId!]: { actId: actId!, inputHash: inputHash!, commitSeq: seq, outboundDigests: outbound.map((o) => o.digest), events: events as JournaledEvent[], at } }
         : r.state.acts
-      const effects = r.renames?.length ? renameAcks(r.state.effects, r.renames) : r.state.effects
       const next: HolderState = { ...r.state, effects, commitSeq: seq, lastWhen: at, outbox, duties, acts }
       const candidate = this.#persistence.admit(state, next)   // validates; an invalid next state is a programming error
       // the timer for the documents this commit issues: each one's first
@@ -2168,7 +2170,8 @@ class HolderEngine implements Engine {
         }
         if (effects) cur = { ...cur, effects }
         // what was left for want of room is due at once, whoever left it; what stands set aside, in its own time
-        if (room.left) due(AT_ONCE)
+        // (against the state as the commit leaves it, the renames followed in the acks: #run)
+        if (room.left || room.overtaken(renames.length ? { ...cur, effects: renameAcks(cur.effects, renames) } : cur)) due(AT_ONCE)
         if (room.again !== undefined) due(room.again)
         // a piece is announced when it is set aside, not while it stands so: here, or by the resume after the one whose commit was refused for it
         for (const a of [...[...aside.values()].filter((x) => !x.told), ...room.aside.filter((x) => !aside.has(pieceKey(x.piece)))]) events.push({ type: 'work.oversized', ...a.piece })
