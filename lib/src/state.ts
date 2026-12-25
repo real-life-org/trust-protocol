@@ -12,7 +12,7 @@
 import type { Json, JsonObject } from './core.js'
 import { channelOf } from './shared-connect.js'
 import type { Envelope } from './delivery.js'
-import type { HolderEvent } from './events.js'
+import type { JournaledEvent } from './events.js'
 import type { DeliveryFailure, LogHead, PreTransportReason, ReceiverRefusalCode, Recipient } from './ports.js'
 import type { Register as PairRegister } from './trust/pair-register.js'
 
@@ -824,7 +824,7 @@ export interface ActRecord {
   /** commitSeq of the act's commit */
   commitSeq: Dec
   outboundDigests: string[]
-  events: HolderEvent[]
+  events: JournaledEvent[]
   /** commit time, for retention like effects */
   at: Millis
 }

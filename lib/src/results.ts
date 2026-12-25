@@ -9,7 +9,9 @@ import type { HolderEvent } from './events.js'
 import type { Outbound } from './ports.js'
 
 /** What resume(when) hands out: retries and due duties, in the engine's
- *  fixed order, and when to call again (absent: nothing is due). */
+ *  fixed order, and when to call again (absent: nothing is due). While work is
+ *  left it names the time it was called with, and is to be called again at once:
+ *  over a store that bounds a commit, one resume does no more than fits into one. */
 export interface ResumeResult { outbound: Outbound[], events: HolderEvent[], nextDueAt?: number }
 
 /** Why an act was refused; `ref` on the result may name the rule. */
@@ -240,7 +242,8 @@ export type InfraErrorCode =
   | 'store-read'
   | 'store-commit'
   /** experimental, rows test stocks only (testing.ts): a commit would be larger than a record store carries
-   *  (RECORD_LIMITS); refused before the store was called, nothing was written */
+   *  (RECORD_LIMITS); refused before the store was called, nothing was written. A resume answers it by doing less
+   *  (engine.ts) and throws it only where nothing smaller helps */
   | 'store-capacity'
   /** experimental, rows test stocks only (testing.ts): the stock contradicts itself; the engine is locked and
    *  rejects every later call with this code */
