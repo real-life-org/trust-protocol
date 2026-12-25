@@ -29,6 +29,7 @@ import type { CommitResult, Store, StoreSnapshot } from './ports.js'
 import type { HolderEvent } from './events.js'
 import { InfraError } from './results.js'
 import type { RowsProof } from './rows-write.js'
+import type { CommitCapacity } from './resume-room.js'
 import type { Entropy } from './entropy.js'
 
 /** What a read found. Under the token named as known only that token: the stored state is not looked at (a
@@ -99,7 +100,18 @@ export interface PersistenceCtx { readonly entropy: Entropy, readonly subtle: Su
 /** How an engine keeps its state, chosen once before anything waits. */
 export type PersistenceOf = (ctx: PersistenceCtx) => Persistence
 
+/**
+ * Thrown by `prepareWrite` for a commit larger than the store carries, before the store was asked anything: nothing
+ * of it stands. A class of its own because a smaller commit may pass: the one refusal a resume answers by doing
+ * less (Engine.resume). To a caller it is the InfraError it extends.
+ */
+export class OverCapacity extends InfraError {
+  constructor (message?: string) { super('store-capacity', message) }
+}
+
 export interface Persistence {
+  /** How much one commit carries, where there is a bound: a resume divides its work by it (resume-room.ts) */
+  readonly capacity?: CommitCapacity
   /** The stored token, and unless the token is `known` (null: nothing is known) the stored state admitted.
    *  A failing read is InfraError('store-read'). */
   read (known: string | null): Promise<Stored>

@@ -110,6 +110,8 @@ import { triasOf } from '../state.js'
 import type { Assembly, Contact, Dec, HolderState, Relationship, SeqIn, SeqOut, StarPair, TrustClass, Tuple } from '../state.js'
 import { ADMISSION_BOUND, activeTuple, classOnToward, entryOf, entryRelationships, findContact } from './state.js'
 import { TASK_NAMESPACE } from '../task-uri.js'
+import type { WorkPiece } from '../events.js'
+import type { RowChange } from '../resume-room.js'
 
 /** The registered task type that carries star@2 (Delivery §4.4, 5640). */
 export const STAR_TYPE = TASK_NAMESPACE + 'star/0.2'
@@ -289,14 +291,31 @@ export async function chunkDocument (ctx: PrepareCtx, type: string, issuer: stri
   return { digest: await digestDoc(doc, S), envelope, type, threadId, recipient: { contactId, rkid: t.rkid, keyAgreement: t.counterpartKeyAgreement } }
 }
 
-/** The reconciliation sweep of one artifact (5.4, 5730). */
+/** The relationship once `p` is issued on it (5110): the salt taken, the view in flight. */
+function issuedOn<V, A> (art: Artifact<V, A>, state: Readonly<HolderState>, rel: Readonly<Relationship>, p: Production<V>): Relationship {
+  return {
+    ...rel,
+    tuples: rel.tuples.map((t) => {
+      if (t.ownPairLabel !== p.tuple) return t
+      const o = art.out(t)
+      return art.withOut(t, {
+        ...o, lastSalt: p.salt, exhausted: BigInt(p.salt) >= ADMISSION_BOUND,
+        // what no ack can reach any more leaves with the next production
+        inflight: { ...retainedInflight(state, o), [p.salt]: { view: p.view, viewDigest: p.viewDigest, digests: p.outbound.map((d) => d.digest), acked: [] } },
+      })
+    }),
+  }
+}
+
+/** The reconciliation sweep of one artifact (5.4, 5730). Between two recipients it may stop: what is owed to the
+ *  others is owed to them by the state alone, and the next resume computes it anew. */
 export function sweepOf<V, A> (art: Artifact<V, A>): SweepHandler<Production<V>[]> {
   return {
     pending: (state) => pendingOf(art, state),
     // contacts (views, settings), relationships (scopes), groups (the group
     // star's view) and the outbox (whether a delivery can still complete)
     reads: ['contacts', 'relationships', 'groups', 'outbox'],
-    async prepare (ctx) {
+    async prepare (ctx, room) {
       const st = ctx.snapshot
       const out: Production<V>[] = []
       for (const r of recipients(st)) {
@@ -305,6 +324,9 @@ export function sweepOf<V, A> (art: Artifact<V, A>): SweepHandler<Production<V>[
         if (!owed(art, st, r, digest)) continue
         const shared = await pairShared(ctx, r.tuple)
         if (!shared) continue
+        // (asked here, so that a recipient nothing can be issued to is none that is left)
+        const piece: WorkPiece = { work: art.kind, ref: r.rel.id, contactId: r.contact.id }
+        if (room && !room.begin(piece)) { if (room.left) break; continue }
         const own = (await ctx.keys.anchorOf(r.tuple.ownPairLabel)).anchor
         const o = art.out(r.tuple)
         const salt = inc(o.lastSalt)
@@ -314,7 +336,9 @@ export function sweepOf<V, A> (art: Artifact<V, A>): SweepHandler<Production<V>[
         const threadId = ctx.entropy.id('thread.id')
         const outbound: OutboundDraft[] = []
         for (const chunk of chunks) outbound.push(await chunkDocument(ctx, art.type, own, r.tuple, r.contact.id, threadId, chunk))
-        out.push({ relId: r.rel.id, tuple: r.tuple.ownPairLabel, contactId: r.contact.id, baseSalt: o.lastSalt, salt, view, viewDigest: digest, outbound })
+        const p: Production<V> = { relId: r.rel.id, tuple: r.tuple.ownPairLabel, contactId: r.contact.id, baseSalt: o.lastSalt, salt, view, viewDigest: digest, outbound }
+        if (room && !room.take(piece, [[['relationships', r.rel.id], r.rel, issuedOn(art, st, r.rel, p)], ...outbound.map((d): RowChange => [['outbox', d.digest], undefined, d])])) continue
+        out.push(p)
       }
       return out
     },
@@ -335,14 +359,7 @@ export function sweepOf<V, A> (art: Artifact<V, A>): SweepHandler<Production<V>[
           if (owed(art, cur, r, digest)) deferred = true
           continue
         }
-        const o = art.out(tuple)
-        const next: SeqOut<V> = {
-          ...o, lastSalt: p.salt, exhausted: BigInt(p.salt) >= ADMISSION_BOUND,
-          // what no ack can reach any more leaves with the next production
-          inflight: { ...retainedInflight(cur, o), [p.salt]: { view: p.view, viewDigest: p.viewDigest, digests: p.outbound.map((d) => d.digest), acked: [] } },
-        }
-        const tuples = rel.tuples.map((t) => (t.ownPairLabel === p.tuple ? art.withOut(t, next) : t))
-        cur = { ...cur, relationships: { ...cur.relationships, [rel.id]: { ...rel, tuples } } }
+        cur = { ...cur, relationships: { ...cur.relationships, [rel.id]: issuedOn(art, cur, rel, p) } }
         outbound.push(...p.outbound)
       }
       return { state: cur, outbound, deferred }

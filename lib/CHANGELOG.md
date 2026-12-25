@@ -18,6 +18,26 @@
 - `moveToRows` plans its stages in time linear in their number of chunks, with the same stages as before.
 - `recordTextBytes` counts well-formed text with `TextEncoder.encodeInto` where the host has it, with the same result for
   every string and nothing allocated per value, and a commit request counts each of its texts once.
+- Over a persistence that bounds a commit, one `resume` does a bounded amount of work: about a quarter of what one
+  commit carries, in bytes and in rows. Today that is the logical rows test format alone; over a `Store` a resume
+  stays one commit, as before. What is owed at once can be more than one commit carries (after one new contact the
+  star to every contact, more than 20 MB at 300 contacts). While work is left, `nextDueAt` is the time the resume was
+  called with, as it already was for work a resume had to put off: an app that runs `resume` whenever it is due needs
+  no change. Every such resume completes, so `pendingTransport` answers after the first one. Each document is issued
+  once, and what is owed to one recipient under one duty or star is never cut; after an act between two such resumes
+  a contact not served yet gets the new form alone. `duty.unsupported` is announced by the last resume of such a
+  series.
+- `resume` names the time it was called with for work that is due at once, also where the clock of the device was set
+  back. Before, it named the later time of the last commit, and an app waited for it.
+- New event `work.oversized` (`work`, `ref`, `contactId` wherever the work is toward one contact): over such a
+  persistence a piece of work that is larger than one commit carries is set aside. It is not done and stays owed; the
+  `resume` completes without it, and the transport opens. Before, one such piece, which a counterpart can bring about
+  with a star it never ends, made every resume throw, and nothing was sent. Acts and receipts that have to rewrite the
+  relationship that grew are still refused with `store-capacity`, also where they concern another contact that its
+  star names. The event comes when a piece is set aside, and once more after an opening of the holder. The type
+  `HolderEvent` gains a member; no stored state holds it.
+- Where the start of the recognition register is larger than one commit carries, the phase stays `pending` and the
+  `resume` goes on, as for its other causes; before, the resume threw.
 - The logical rows test format (`./testing`, experimental, test stocks only) derives its row keys. A record key is
   `r/<k>/<h>`, both parts HMACs under a row key the host hands in, cut short: `<k>` of the row's collection, `<h>`
   of its path. So a path cannot be read from a stored key. A stored key is a stable pseudonym of one row and shows

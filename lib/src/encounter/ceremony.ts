@@ -112,6 +112,7 @@ import { SCHEMAS } from '../schemas.js'
 import { carrierNonceHeld, withCarrierNonce, withPairNonce } from '../identity-state.js'
 import { tupleByRkid } from '../receive.js'
 import type { Channel, TaskRefusal } from '../receive.js'
+import type { WorkPiece } from '../events.js'
 import type { AckHandler, Applied, CommandDef, DecisionDef, EventDraft, HolderModule, OutboundDraft, PrepareCtx, Refusal, SweepHandler, TaskHandler } from '../engine.js'
 import type { EnactmentRecord, HeldCredential, HolderState, Millis, Prompt, Relationship, Tuple } from '../state.js'
 import { openTuple } from '../trust/continuity.js'
@@ -830,12 +831,19 @@ const deadPromptSweep: SweepHandler<null> = {
   pending: (state) => deadPrompts(state),
   reads: ['prompts', 'encounter', 'relationships', 'contacts'],
   prepare: async () => null,
-  apply (state) {
+  apply (state, _p, _when, room) {
     const dead = deadPrompts(state)
     if (!dead.length) return { state: state as HolderState }
     const prompts = { ...state.prompts }
-    for (const id of dead) delete prompts[id]
-    return { state: { ...state, prompts } }
+    let gone = false
+    for (const id of dead) {
+      const of = prompts[id].contactId, contact = of === undefined ? undefined : findContact(state, of)
+      const piece: WorkPiece = { work: 'prompt', ref: id, ...(contact ? { contactId: contact.id } : {}) }
+      if (room && (!room.begin(piece) || !room.take(piece, [[['prompts', id], prompts[id], undefined]]))) continue
+      delete prompts[id]
+      gone = true
+    }
+    return { state: gone ? { ...state, prompts } : state as HolderState }
   },
 }
 

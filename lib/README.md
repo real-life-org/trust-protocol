@@ -220,7 +220,23 @@ and expiry work (a prompt's expiry, an act's timeout or lifetime, an aging
 challenge, the retention of the effect cache, the journal, the outbox and
 the address keys) alike. The app keeps one timer at the earliest
 `nextDueAt` it was given; when it fires, it calls `tick(now)` and then
-`resume(now)`, sends the outbound and sets the timer anew.
+`resume(now)`, sends the outbound and sets the timer anew. Where a `resume`
+leaves work, its `nextDueAt` is the `now` it was given: call it again at once,
+until it names a later time or none. What it returned can be sent meanwhile;
+`pendingTransport` answers after the first.
+
+Over a `Store` one `resume` is one commit, whatever is owed. Over a store that
+bounds a commit (today the logical rows test stocks of `./testing` alone) one
+`resume` changes about a quarter of what one commit carries and leaves the
+rest. A piece of work that no commit carries (toward a contact that let its
+relationship grow too large) is set aside: it stays owed, the `resume`
+completes without it, and `pendingTransport` answers. The event
+`work.oversized` names it when it is set aside, and once more after an opening
+of the holder; it is tried again when what it rewrites has changed, and once a
+day. An act or a `receive` that has to rewrite that relationship throws
+`InfraError('store-capacity')` and changes nothing. That can be one about
+another contact: the relationship holds the ids of the contacts its
+counterpart's star names.
 
 Every act returns `{ok: true, outbound, events} | {ok: false, code, ref?}`;
 `code` is a closed union, `ref` names the rule where one applies. Every
