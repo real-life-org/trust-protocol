@@ -105,6 +105,8 @@ import { b64uOf } from '../core.js'
 import { tupleByRkid } from '../receive.js'
 import type { TaskRefusal } from '../receive.js'
 import type { Applied, CommandDef, DecisionDef, DutyHandler, EventDraft, HolderModule, OutboundDraft, PrepareCtx, Refusal, TaskHandler } from '../engine.js'
+import { expiry, goes } from '../tick-room.js'
+import type { Room } from '../resume-room.js'
 import type { Recipient } from '../ports.js'
 import type { HolderState, IntroAct, IntroAckDuty, IntroOffer, Millis, Prompt } from '../state.js'
 import { openTuple } from '../trust/continuity.js'
@@ -698,20 +700,22 @@ const voucherTask: TaskHandler<{ voucher: Artifact<VoucherBody> }, { role: 'requ
 
 // ── time: the transitions and the discard (8140, 8340, 8310) ───────────
 
-function retainActs (state: Readonly<HolderState>, when: Millis): HolderState {
+function retainActs (state: Readonly<HolderState>, when: Millis, room?: Room): HolderState {
   let out: Record<string, IntroAct> | null = null
   for (const a of Object.values(state.encounter.introductions)) {
+    const row = ['encounter', 'introductions', a.key], piece = expiry('introduction', a.key)
     if (lifetimeOver(a, when)) {
+      if (!goes(room, piece, [[row, a, undefined]])) continue
       out ??= { ...state.encounter.introductions }
       delete out[a.key]
       continue
     }
     if (a.role === 'requester') {
-      const st = requesterStatus(a, when)
-      if (st !== a.status) (out ??= { ...state.encounter.introductions })[a.key] = { ...a, status: st }
+      const st = requesterStatus(a, when), next = { ...a, status: st }
+      if (st !== a.status && goes(room, piece, [[row, a, next]])) (out ??= { ...state.encounter.introductions })[a.key] = next
     }
   }
-  // offers leave with their prompt
+  // offers leave with their prompt, in its commit: they follow from it and are not asked for (tick-room.ts)
   const offers = Object.values(state.encounter.offers).filter((o) => !Object.hasOwn(state.prompts, o.id))
   if (!out && !offers.length) return state as HolderState
   const kept = { ...state.encounter.offers }

@@ -109,6 +109,7 @@ import {
 import { tupleByRkid } from '../receive.js'
 import type { Arrival, ReceivedDocument, TaskRefusal } from '../receive.js'
 import type { Applied, CommandDef, DutyHandler, EventDraft, HolderModule, OutboundDraft, PrepareCtx, Refusal } from '../engine.js'
+import type { Room } from '../resume-room.js'
 import type { KeyRelease } from '../ports.js'
 import type { ClassOnDuty, Contact, Dec, Duty, HolderState, Millis, ReissueMappingDuty, Relationship, Setting, TrustClass, Tuple } from '../state.js'
 import { sharedConnectOriginOf } from '../state.js'
@@ -118,7 +119,7 @@ import {
 import { admitPending, entryCommands, mergeDutiesAfter, mergeDuty, settleHead, splitIfUnlinked } from './entries.js'
 import { classOnHandler, followClasses, owedOn } from './duties.js'
 import { profileIssueDuty, profileParts } from './profile.js'
-import { ASSEMBLY_LIMIT, STAR, STAR_TYPE, ackOf, rematchStars, retainInflight, starBlinds, sweepOf, taskOf } from './star.js'
+import { ASSEMBLY_LIMIT, STAR, STAR_TYPE, ackOf, inflightEnded, rematchStars, starBlinds, sweepOf, taskOf } from './star.js'
 import type { StarBlinds } from './star.js'
 import { GROUP_STAR, GROUP_STAR_TYPE } from './group-star.js'
 import { continuityParts } from './continuity.js'
@@ -618,7 +619,7 @@ export function trustModule (opts: TrustModuleOptions = {}): HolderModule {
     ownRetries: cont.ownRetries,
     keepKeys: cont.keepKeys,
     // in-flight deliveries whose outbox items are all gone leave on tick, and a kept probe after its time
-    retain: (state: Readonly<HolderState>, when: Millis) => cont.retain!(retainInflight(state), when),
+    retain: (state: Readonly<HolderState>, when: Millis, room?: Room) => cont.retain!(inflightEnded(state, room), when, room),
     deadlines: cont.deadlines,
     accepted: cont.accepted,
     alive: cont.alive,

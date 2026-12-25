@@ -78,6 +78,8 @@ import { strictlyAscending } from '../star.js'
 import { tupleByRkid } from '../receive.js'
 import type { TaskDiscarded, TaskRefusal } from '../receive.js'
 import type { AckHandler, Applied, CommandDef, DutyHandler, FailureHandler, HolderModule, OutboundDraft, PrepareCtx, Refusal, TaskHandler } from '../engine.js'
+import { expiry } from '../tick-room.js'
+import type { Room } from '../resume-room.js'
 import type { Contact, ContinuityDuty, Dec, HolderState, Millis, Relationship, Tuple } from '../state.js'
 import { emptyTuple } from '../state-builder.js'
 import { withOpening } from './openings.js'
@@ -452,21 +454,27 @@ const retiredMapping: TaskHandler<Json, null> = {
 
 /** A kept probe leaves once `when` lies after the time it completed plus
  *  KEPT_PROBE_MS; the highest completed sequence (`hwm`) stays. */
-export function retainKept (state: Readonly<HolderState>, when: Millis): HolderState {
+export function retainKept (state: Readonly<HolderState>, when: Millis, room?: Room): HolderState {
   // while the start is pending every kept probe stays: the start reads them
   if (phaseOf(state) === 'pending') return state as HolderState
-  const over = (t: Readonly<Tuple>): boolean => t.probeIn.kept !== null && t.probeIn.kept.at + KEPT_PROBE_MS < when
+  const over: Array<[string, Relationship]> = []
+  for (const rel of Object.values(state.relationships)) for (const t of rel.tuples) if (t.probeIn.kept !== null && t.probeIn.kept.at + KEPT_PROBE_MS < when) over.push([t.ownPairLabel, rel])
   // one copy of the relationships however many let a probe go (a first tick after a long pause lets many)
-  let relationships: HolderState['relationships'] | null = null
-  for (const rel of Object.values(state.relationships)) {
-    if (!rel.tuples.some(over)) continue
-    relationships ??= { ...state.relationships }
-    relationships[rel.id] = { ...rel, tuples: rel.tuples.map((t) => (over(t) ? { ...t, probeIn: { ...t.probeIn, kept: null } } : t)) }
+  const rows = new Map<string, Relationship>()
+  // a holder that keeps the recognition register forgets what a probe named with the probe, in the same state and,
+  // where a tick is cut, in the same commit: a register that names what no probe says is broken
+  let next = state as HolderState
+  for (const [label, held] of over.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const piece = expiry('probe', label, held.contactId)
+    if (room && !room.begin(piece)) continue
+    const rel = rows.get(held.id) ?? held
+    const row = { ...rel, tuples: rel.tuples.map((t) => (t.ownPairLabel === label ? { ...t, probeIn: { ...t.probeIn, kept: null } } : t)) }
+    const forgot = withForgotten(next, [label], when)
+    if (room && !room.take(piece, [[['relationships', rel.id], rel, row], ...room.changed(next, forgot)])) continue
+    rows.set(rel.id, row)
+    next = forgot
   }
-  if (relationships === null) return state as HolderState
-  // a holder that keeps the recognition register forgets what a probe named with the probe, in the same state
-  const gone = Object.values(state.relationships).flatMap((r) => r.tuples.filter(over).map((t) => t.ownPairLabel))
-  return withForgotten({ ...state, relationships }, gone, when)
+  return rows.size ? { ...next, relationships: { ...state.relationships, ...Object.fromEntries(rows) } } : state as HolderState
 }
 
 /** When retainKept lets a probe go (the timer contract). */
@@ -499,7 +507,12 @@ export function continuityParts (bound: bigint, limit: number): Pick<HolderModul
     alive: withAlive,
     // the kept probes, then (a holder with the register) the hand-overs whose document the outbox let go, and the
     // duty where a mapping is to be handed over and none stands (a state the version before wrote)
-    retain: (state, when) => withDuty(withFlightsEnded(retainKept(state, when), when), when),
+    // (a tick that left something sets that duty with the rest, on the state an undivided one sets it on. What a
+    // document that left here ends is not cut: the register names no document the outbox does not hold)
+    retain: (state, when, room) => {
+      const next = withFlightsEnded(retainKept(state, when, room), when)
+      return room?.left ? next : withDuty(next, when)
+    },
     deadlines: keptDeadlines,
     ownRetries: [CONTINUITY_PROBE_TYPE],
     keepKeys: continuityKeys,

@@ -111,7 +111,8 @@ import type { Assembly, Contact, Dec, HolderState, Relationship, SeqIn, SeqOut, 
 import { ADMISSION_BOUND, activeTuple, classOnToward, entryOf, entryRelationships, findContact } from './state.js'
 import { TASK_NAMESPACE } from '../task-uri.js'
 import type { WorkPiece } from '../events.js'
-import type { RowChange } from '../resume-room.js'
+import type { Room, RowChange } from '../resume-room.js'
+import { expiry, goes } from '../tick-room.js'
 
 /** The registered task type that carries star@2 (Delivery §4.4, 5640). */
 export const STAR_TYPE = TASK_NAMESPACE + 'star/0.2'
@@ -225,7 +226,10 @@ function retainedInflight<V> (state: Readonly<HolderState>, o: Readonly<SeqOut<V
 /** Every tuple's in-flight deliveries of both artifacts pruned to those
  *  whose outbox items are not all gone; tick's retention (the same state
  *  object where nothing is pruned). */
-export function retainInflight (state: Readonly<HolderState>): HolderState {
+export const retainInflight = (state: Readonly<HolderState>): HolderState => inflightEnded(state)
+/** The same as far as the room of a tick goes, a relationship at a time: which deliveries are over is read from the
+ *  outbox, so a later tick finds what this one left. */
+export function inflightEnded (state: Readonly<HolderState>, room?: Room): HolderState {
   let relationships: HolderState['relationships'] | null = null
   for (const rel of Object.values(state.relationships)) {
     let changed = false
@@ -235,7 +239,9 @@ export function retainInflight (state: Readonly<HolderState>): HolderState {
       changed = true
       return { ...t, starOut: { ...t.starOut, inflight: so }, groupStarOut: { ...t.groupStarOut, inflight: go } }
     })
-    if (changed) (relationships ??= { ...state.relationships })[rel.id] = { ...rel, tuples }
+    if (!changed) continue
+    const next = { ...rel, tuples }
+    if (goes(room, expiry('inflight', rel.id, rel.contactId), [[['relationships', rel.id], rel, next]])) (relationships ??= { ...state.relationships })[rel.id] = next
   }
   return relationships ? { ...state, relationships } : state as HolderState
 }

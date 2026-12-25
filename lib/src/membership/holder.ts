@@ -144,6 +144,8 @@ import type { Channel, TaskRefusal } from '../receive.js'
 import { arrival, channelTo, draft, isRefusal, no, refuse, rkidOf, sealed, signDoc, signer } from './shared.js'
 import type { Doc, Sealed } from './shared.js'
 import type { Applied, CommandDef, DecisionDef, HolderModule, PrepareCtx, Refusal, TaskHandler } from '../engine.js'
+import { expiry, goes, leaving } from '../tick-room.js'
+import type { Room } from '../resume-room.js'
 import type { Access, GroupAccess, Recipient } from '../ports.js'
 import type { Evidence, Group, HolderState, Joining, Millis, OpenInvitation, Prompt, ReceivedInvite, RosterEntry } from '../state.js'
 import { INVITE_RATE, blockedRel, rateCount, relOfRkid, withRate } from '../message/holder.js'
@@ -925,7 +927,7 @@ function memberKeys (state: Readonly<HolderState>, when: Millis): string[] {
 const untilOf = (invite: Json): Millis => Date.parse((invite as Doc).payload.invite.validUntil)
 
 /** Bounded membership state (the header): what tick lets go. */
-function retainMembership (state: Readonly<HolderState>, when: Millis): HolderState {
+function retainMembership (state: Readonly<HolderState>, when: Millis, room?: Room): HolderState {
   let changed = false
   const groups: Record<string, Group> = {}
   for (const [id, g] of Object.entries(state.groups)) {
@@ -936,13 +938,13 @@ function retainMembership (state: Readonly<HolderState>, when: Millis): HolderSt
     const same = Object.keys(invitations).length === Object.keys(g.invitations).length && Object.keys(evidence).length === Object.keys(g.evidence).length &&
       Object.keys(preludes).length === Object.keys(g.preludes).length
     const kept = same ? g : { ...g, invitations, evidence, preludes }
-    groups[id] = retainExchange(kept, when)
-    if (groups[id] !== g) changed = true
+    const next = retainExchange(kept, when)
+    if (next !== g && goes(room, expiry('group', id), [[['groups', id], g, next]])) { groups[id] = next; changed = true } else groups[id] = g
   }
   // the accept → admission → welcome chain: two deliveries, each within a give-up horizon
   const late = (i: ReceivedInvite): boolean => i.validUntil + MEMBERSHIP_SKEW + 2 * HORIZON_MAX < when
-  const invites = Object.fromEntries(Object.entries(state.joining.invites).filter(([, i]) =>
-    !(i.status === 'declined' || (i.status === 'open' && i.validUntil + MEMBERSHIP_SKEW < when) || ((i.status === 'accepted' || i.status === 'joined') && late(i)))))
+  const invites = leaving(state.joining.invites, ['joining', 'invites'], 'invite', (i) =>
+    i.status === 'declined' || (i.status === 'open' && i.validUntil + MEMBERSHIP_SKEW < when) || ((i.status === 'accepted' || i.status === 'joined') && late(i)), room)
   // a binding lives while the relationship of its tuple is current or an
   // invitation attributed to it is open or accepted (RLTP-MT-3945); tick
   // deletes it in its own serialized commit, deciding on the state it reads
@@ -952,8 +954,8 @@ function retainMembership (state: Readonly<HolderState>, when: Millis): HolderSt
   const rests = (p: Joining['preludes'][string]): boolean => Object.values(invites).some((i) =>
     i.group === p.group && (i.invite as Doc).payload.invite.issuer === p.inviter && (i.status === 'open' || i.status === 'accepted'))
   const current = (p: Joining['preludes'][string]): boolean => { const t = tupleByRkid(state, p.rkid); return t !== null && liveRel(t.rel) }
-  const preludes = Object.fromEntries(Object.entries(state.joining.preludes).filter(([, p]) => current(p) || rests(p)))
-  if (Object.keys(invites).length !== Object.keys(state.joining.invites).length || Object.keys(preludes).length !== Object.keys(state.joining.preludes).length) changed = true
+  const preludes = leaving(state.joining.preludes, ['joining', 'preludes'], 'prelude', (p) => !current(p) && !rests(p), room)
+  if (invites !== state.joining.invites || preludes !== state.joining.preludes) changed = true
   return changed ? { ...state, groups, joining: { ...state.joining, preludes, invites } } : state as HolderState
 }
 

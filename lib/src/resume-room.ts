@@ -55,6 +55,8 @@ export const ROW_MAPS: ReadonlySet<string> = new Set([
   'encounter.declarations', 'joining.preludes', 'joining.invites', 'messages.records', 'messages.inbox', 'messages.rates', 'sharedConnect.enactments',
   'logins.services', 'own.records', 'own.envelopes', 'own.acks', 'recognition.anchors', 'recognition.register.pairs',
 ])
+/** the one map of maps among them: a row is an entry of an inner map (rows-cut.ts `map2`) */
+const MAP2 = 'messages.records'
 /** what only holds such maps: `register`, `recognition`, `recognition.register`, … */
 const WRAPPERS: ReadonlySet<string> = new Set([...ROW_MAPS].flatMap((p) => p.split('.').map((_, i, all) => all.slice(0, i).join('.')).slice(1)))
 
@@ -93,6 +95,8 @@ export interface Room {
   take (piece: WorkPiece, rows: readonly RowChange[]): boolean
   /** what a piece that has begun will change, counted before it is taken as a whole */
   count (rows: readonly RowChange[]): void
+  /** the rows in which `after` is another state than `before`, by identity */
+  changed (before: Readonly<HolderState>, after: Readonly<HolderState>): RowChange[]
 }
 
 export class ResumeRoom implements Room {
@@ -127,6 +131,8 @@ export class ResumeRoom implements Room {
     this.#known = known
   }
 
+  /** whether anything bounds what is done: without, the work is one piece of any size */
+  get bounded (): boolean { return this.#bounded }
   get bytes (): number { return this.#bytes }
   get rows (): number { return this.#rows }
   /** never while nothing was taken: one piece always goes, whatever its size, so the resumes end */
@@ -196,6 +202,11 @@ function members (out: RowChange[], path: readonly string[], before: Rec, after:
     const was = memberOf(before, k), is = after[k]
     if (was === is) continue
     const here = [...path, k], tag = here.join('.')
+    if (wrapper && tag === MAP2) {
+      const olds = (was ?? NONE) as Rec, news = is as Rec
+      for (const outer of new Set([...Object.keys(olds), ...Object.keys(news)])) if (memberOf(olds, outer) !== memberOf(news, outer)) members(out, [...here, outer], (memberOf(olds, outer) ?? NONE) as Rec, (memberOf(news, outer) ?? NONE) as Rec, false)
+      continue
+    }
     const map = wrapper && ROW_MAPS.has(tag)
     if (map || (wrapper && WRAPPERS.has(tag))) members(out, here, (was ?? NONE) as Rec, is as Rec, !map)
     else out.push([here, was, is])
