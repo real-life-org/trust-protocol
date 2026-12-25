@@ -454,8 +454,7 @@ export function recognitionDuty (bound: bigint): DutyHandler<DutyPrep | null> {
         const envelope = await seal(doc, via.tuple.counterpartKeyAgreement, { ephSeed: ctx.entropy.bytes('seal.eph', 32), nonce: ctx.entropy.bytes('seal.nonce', 12) }, S)
         const digest = await digestDoc(doc, S)
         sends.push({ pair: d.pair, artifact: d.artifact, outbound: { digest, envelope, type: CONTINUITY_MAPPING_2_TYPE, threadId, recipient: { contactId: entryOf(st, via.rel)?.id ?? via.rel.contactId, rkid: via.tuple.rkid, keyAgreement: via.tuple.counterpartKeyAgreement } } })
-        room?.take(['outbox', digest], sends.at(-1)!.outbound)
-        room?.take(['recognition', 'register', 'pairs', d.pair], reg.pairs[d.pair])
+        room?.count([[['outbox', digest], undefined, sends.at(-1)!.outbound], [['recognition', 'register', 'pairs', d.pair], undefined, reg.pairs[d.pair]]])
       }
       return { anchors, read, sends }
     },

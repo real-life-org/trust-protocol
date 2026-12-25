@@ -46,6 +46,7 @@ import { emptyState } from './state.js'
 import type { HolderState } from './state.js'
 import { freezeDeep } from './util-freeze.js'
 import { InfraError } from './results.js'
+import { RECORD_LIMITS } from './record-store.js'
 import type { RecordStore } from './record-store.js'
 import { CutError } from './rows-cut.js'
 import { diff } from './rows-diff.js'
@@ -109,6 +110,7 @@ function refusalOf (p: Exclude<LogicalWritePrepared, { ok: true }>): InfraError 
 }
 
 class Logical implements Persistence {
+  readonly capacity = Object.freeze({ bytes: RECORD_LIMITS.commitBytes, rows: RECORD_LIMITS.commitRows })
   readonly #records: RecordStore
   readonly #entropy: PersistenceCtx['entropy']
   readonly #ledger: AttemptLedger

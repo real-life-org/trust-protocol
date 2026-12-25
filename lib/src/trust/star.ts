@@ -110,6 +110,7 @@ import { triasOf } from '../state.js'
 import type { Assembly, Contact, Dec, HolderState, Relationship, SeqIn, SeqOut, StarPair, TrustClass, Tuple } from '../state.js'
 import { ADMISSION_BOUND, activeTuple, classOnToward, entryOf, entryRelationships, findContact } from './state.js'
 import { TASK_NAMESPACE } from '../task-uri.js'
+import type { RowChange } from '../resume-room.js'
 
 /** The registered task type that carries star@2 (Delivery §4.4, 5640). */
 export const STAR_TYPE = TASK_NAMESPACE + 'star/0.2'
@@ -307,7 +308,7 @@ function issuedOn<V, A> (art: Artifact<V, A>, state: Readonly<HolderState>, rel:
 
 /** The reconciliation sweep of one artifact (5.4, 5730). Between two recipients it may stop: what is owed to the
  *  others is owed to them by the state alone, and the next resume computes it anew. */
-export function sweepOf<V, A> (art: Artifact<V, A>): SweepHandler<{ items: Production<V>[], more: boolean }> {
+export function sweepOf<V, A> (art: Artifact<V, A>): SweepHandler<Production<V>[]> {
   return {
     pending: (state) => pendingOf(art, state),
     // contacts (views, settings), relationships (scopes), groups (the group
@@ -316,7 +317,6 @@ export function sweepOf<V, A> (art: Artifact<V, A>): SweepHandler<{ items: Produ
     async prepare (ctx, room) {
       const st = ctx.snapshot
       const out: Production<V>[] = []
-      let more = false
       for (const r of recipients(st)) {
         if (!classOnToward(r.contact, art.cls)) continue
         const { view, digest } = viewAt(art, st, r)
@@ -324,7 +324,7 @@ export function sweepOf<V, A> (art: Artifact<V, A>): SweepHandler<{ items: Produ
         const shared = await pairShared(ctx, r.tuple)
         if (!shared) continue
         // (asked here, so that a recipient nothing can be issued to is none that is left)
-        if (room?.full) { more = true; break }
+        if (room && !room.begin()) break
         const own = (await ctx.keys.anchorOf(r.tuple.ownPairLabel)).anchor
         const o = art.out(r.tuple)
         const salt = inc(o.lastSalt)
@@ -335,19 +335,16 @@ export function sweepOf<V, A> (art: Artifact<V, A>): SweepHandler<{ items: Produ
         const outbound: OutboundDraft[] = []
         for (const chunk of chunks) outbound.push(await chunkDocument(ctx, art.type, own, r.tuple, r.contact.id, threadId, chunk))
         const p: Production<V> = { relId: r.rel.id, tuple: r.tuple.ownPairLabel, contactId: r.contact.id, baseSalt: o.lastSalt, salt, view, viewDigest: digest, outbound }
+        room?.count([[['relationships', r.rel.id], r.rel, issuedOn(art, st, r.rel, p)], ...outbound.map((d): RowChange => [['outbox', d.digest], undefined, d])])
         out.push(p)
-        if (room) {
-          room.take(['relationships', r.rel.id], issuedOn(art, st, r.rel, p))
-          for (const d of outbound) room.take(['outbox', d.digest], d)
-        }
       }
-      return { items: out, more }
+      return out
     },
     apply (state, prepared) {
       let cur = state as HolderState
       const outbound: OutboundDraft[] = []
-      let deferred = prepared.value.more
-      for (const p of prepared.value.items) {
+      let deferred = false
+      for (const p of prepared.value) {
         const rel = Object.hasOwn(cur.relationships, p.relId) ? cur.relationships[p.relId] : undefined
         const contact = findContact(cur, p.contactId)
         const tuple = rel && activeTuple(rel)

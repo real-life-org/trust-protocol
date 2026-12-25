@@ -220,11 +220,12 @@ and expiry work (a prompt's expiry, an act's timeout or lifetime, an aging
 challenge, the retention of the effect cache, the journal, the outbox and
 the address keys) alike. The app keeps one timer at the earliest
 `nextDueAt` it was given; when it fires, it calls `tick(now)` and then
-`resume(now)`, sends the outbound and sets the timer anew. One `resume`
-does as much as one commit should carry (about 8 MiB of changed state, or
-1,024 entries; a new contact, for one, makes the star due to everyone). While
-work is left, its `nextDueAt` is not after `now`: call it again at once,
-until it names a later time or none. What it returned can be sent
+`resume(now)`, sends the outbound and sets the timer anew. Where a `resume`
+leaves work, its `nextDueAt` is not after `now`: call it again at once,
+until it names a later time or none. That is so over a store that bounds a
+commit (today the logical rows test stocks of `./testing` alone), where one
+`resume` changes about a quarter of what one commit carries; over a `Store`
+one `resume` is one commit, whatever is owed. What it returned can be sent
 meanwhile; `pendingTransport` answers after the first.
 
 Every act returns `{ok: true, outbound, events} | {ok: false, code, ref?}`;

@@ -29,6 +29,7 @@ import type { CommitResult, Store, StoreSnapshot } from './ports.js'
 import type { HolderEvent } from './events.js'
 import { InfraError } from './results.js'
 import type { RowsProof } from './rows-write.js'
+import type { CommitCapacity } from './resume-room.js'
 import type { Entropy } from './entropy.js'
 
 /** What a read found. Under the token named as known only that token: the stored state is not looked at (a
@@ -100,6 +101,8 @@ export interface PersistenceCtx { readonly entropy: Entropy, readonly subtle: Su
 export type PersistenceOf = (ctx: PersistenceCtx) => Persistence
 
 export interface Persistence {
+  /** How much one commit carries, where there is a bound: a resume divides its work by it (resume-room.ts) */
+  readonly capacity?: CommitCapacity
   /** The stored token, and unless the token is `known` (null: nothing is known) the stored state admitted.
    *  A failing read is InfraError('store-read'). */
   read (known: string | null): Promise<Stored>

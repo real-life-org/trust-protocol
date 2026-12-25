@@ -834,14 +834,14 @@ const deadPromptSweep: SweepHandler<null> = {
     const dead = deadPrompts(state)
     if (!dead.length) return { state: state as HolderState }
     const prompts = { ...state.prompts }
-    let left = dead.length
+    let gone = false
     for (const id of dead) {
-      if (room?.full) break
+      if (room && !room.begin()) break
+      room?.count([[['prompts', id], prompts[id], undefined]])
       delete prompts[id]
-      left--
-      room?.take(['prompts', id], undefined)
+      gone = true
     }
-    return { state: left === dead.length ? state as HolderState : { ...state, prompts }, deferred: left > 0 }
+    return { state: gone ? { ...state, prompts } : state as HolderState }
   },
 }
 
