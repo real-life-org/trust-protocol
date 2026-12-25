@@ -320,7 +320,7 @@
 //     queue. The check is this engine's, as with handOver: one opening per
 //     store at a time is the app's to keep
 import { jcs, b64uOf } from './core.js'
-import { ANSWERS_DUE_MAX, heldOf, triasOf } from './state.js'
+import { ANSWERS_DUE_MAX, outboxEnvelope, heldOf, triasOf } from './state.js'
 import type { ActRecord, Dec, Duty, Effect, HolderState, Millis, OutboxItem, OutboxStep, Prompt, PromptChoice, PromptKind, StoredAck } from './state.js'
 import type { Access, CarrierKey, DeliveryReport, KeyProvider, KeyRelease, Log, Outbound, PreTransportReason, Recipient, RetryPolicy, Store, Via } from './ports.js'
 import type { Envelope } from './delivery.js'
@@ -1853,7 +1853,7 @@ class HolderEngine implements Engine {
     const it = this.#itemOf(state, digest)
     // the one place a journaled document is handed out again: never an adopted one
     if (it.adopted === true) throw new Error(`engine: ${digest} is adopted and is never handed out`)
-    return structuredClone({ digest, envelope: it.envelope, type: it.type, threadId: it.threadId, recipient: it.recipient, attempt: it.attempt })
+    return structuredClone({ digest, envelope: outboxEnvelope(digest, it), type: it.type, threadId: it.threadId, recipient: it.recipient, attempt: it.attempt })
   }
 
   // ── built-ins ────────────────────────────────────────────────────────
@@ -2034,7 +2034,7 @@ class HolderEngine implements Engine {
           if (!room.take(piece, [[['outbox', digest], it, again]])) continue
           outbox[digest] = again
           if (cur === state) cur = { ...state, outbox }
-          emit.push(structuredClone({ digest, envelope: it.envelope, type: it.type, threadId: it.threadId, recipient: it.recipient, attempt }))
+          emit.push(structuredClone({ digest, envelope: outboxEnvelope(digest, it), type: it.type, threadId: it.threadId, recipient: it.recipient, attempt }))
           due(nextAttemptAt)
         }
         // 2 — duties, in the plan's order, each on the state the one before
@@ -2899,7 +2899,7 @@ function transportEntryOf (state: Readonly<HolderState>, kind: 'document' | 'ack
     if (notAfter === null || when >= notAfter) return null
     const last = it.history[it.history.length - 1]
     return structuredClone({
-      digest, kind, envelope: it.envelope, type: it.type, threadId: it.threadId, recipient: it.recipient, attempt: it.attempt, since: it.history[0].at, notAfter,
+      digest, kind, envelope: outboxEnvelope(digest, it), type: it.type, threadId: it.threadId, recipient: it.recipient, attempt: it.attempt, since: it.history[0].at, notAfter,
       ...(last.status === 'awaiting-transport' ? { held: last.reason } : it.nextAttemptAt !== undefined ? { nextAttemptAt: it.nextAttemptAt } : {}),
     })
   }
@@ -2934,7 +2934,7 @@ function answerableEntries (state: Readonly<HolderState>, _when: Millis, live: (
   for (const d of Object.keys(state.outbox).sort()) {
     const it = state.outbox[d]
     if (it.adopted === true || triasOf(it) !== 'accepted' || !live(it)) continue
-    out.push(structuredClone({ digest: d, kind: 'document' as const, envelope: it.envelope, recipient: it.recipient, since: it.history[0].at, held: heldOf(it) }))
+    out.push(structuredClone({ digest: d, kind: 'document' as const, envelope: outboxEnvelope(d, it), recipient: it.recipient, since: it.history[0].at, held: heldOf(it) }))
   }
   return out
 }

@@ -1168,7 +1168,12 @@ the state as opaque JSON and gives it back; the library decodes it
   sender side held under the digest stored beside it; a state whose stored
   digest is not the digest of that view is refused. The star's view is the
   same toward every contact, so a star to N contacts adds one view and N
-  digests to the state. In the logical rows test format a view is a row of
+  digests to the state. An outbox item of a star or a group star has no
+  `envelope` once the document is delivered, late or not; every other item
+  has one, whole. An item delivered under codec 16 keeps the envelope it has
+  until it leaves the outbox. A state in which another item lacks its
+  envelope, or an envelope of the outbox lacks a member or has an empty one,
+  is refused. In the logical rows test format a view is a row of
   its own (the cut of version 3; no device has stored an earlier one).
 - **Codec 16**: codec 15, and the
   optional `from` of a continuity duty (`ContinuityDuty.from`): a probe
@@ -1317,7 +1322,8 @@ the state as opaque JSON and gives it back; the library decodes it
   Rules only the codec states: a record's id equals its key, an
   envelope's `rkid` equals its recipient's `keyAgreement`, a set of
   strings is sorted, a tuple is no candidate of itself, an adopted outbox
-  item has one of its four histories and is named by no act, what the own
+  item has one of its four histories and is named by no act, an outbox item
+  without its envelope is delivered by its last step to a status, what the own
   devices' stock holds reads, an acknowledgement fact lies under what it
   was judged on, and `legacy` is sorted, names each digest
   once and names every adopted item (as above), and a service of

@@ -12,6 +12,7 @@
 import type { Json, JsonObject } from './core.js'
 import { channelOf } from './shared-connect.js'
 import type { Envelope } from './delivery.js'
+import { TASK_NAMESPACE } from './task-uri.js'
 import type { JournaledEvent } from './events.js'
 import type { DeliveryFailure, LogHead, PreTransportReason, ReceiverRefusalCode, Recipient } from './ports.js'
 import type { Register as PairRegister } from './trust/pair-register.js'
@@ -717,8 +718,10 @@ export interface OutboxItem {
   threadId: string
   recipient: Recipient
   /** the envelope as last sent; retries resend it. Its rkid is
-   *  recipient.keyAgreement, never the own recipient.rkid. */
-  envelope: Envelope
+   *  recipient.keyAgreement, never the own recipient.rkid. Absent for a
+   *  delivered document of ENVELOPE_LEAVES (codec 17), and only there
+   *  (envelopeMayBeAbsent); a reader takes it through outboxEnvelope. */
+  envelope?: Envelope
   attempt: number
   /** history, oldest first (Delivery §6.1) */
   history: OutboxStep[]
@@ -986,6 +989,37 @@ export function triasOf (item: Readonly<OutboxItem>): OutboxStatus {
     if (s !== 'awaiting-transport') return s
   }
   return 'submitted'
+}
+
+/**
+ * The document types whose outbox item gives up its envelope with the step
+ * to `delivered` (receive.ts markDelivered; codec 17): the star and the
+ * group star. They are the weight of an outbox, one per contact and change
+ * of the view, and nothing asks for the sealed bytes of one again: it is
+ * sent to one recipient, by this holder alone, and a view that has to go
+ * out once more goes out as a new document. What a late acknowledgement
+ * and the star's completion need (digest, type, thread, recipient, history)
+ * stays. Every other type keeps its envelope until the item leaves the
+ * outbox: a message's sealed original can be asked for after its delivery
+ * (a further device of the same person takes it from the state).
+ */
+export const ENVELOPE_LEAVES: ReadonlySet<string> = new Set([
+  TASK_NAMESPACE + 'star/0.2',
+  TASK_NAMESPACE + 'group-star/0.1',
+])
+
+/** Whether an item may stand without its envelope: a delivered document,
+ *  late or not, of ENVELOPE_LEAVES. Everything open, and everything
+ *  failed, has it. */
+export const envelopeMayBeAbsent = (item: Readonly<OutboxItem>): boolean =>
+  ENVELOPE_LEAVES.has(item.type) && triasOf(item) === 'delivered'
+
+/** The envelope of an item, for whoever hands it out. Every place that
+ *  does takes it from here: an item without one is delivered and is never
+ *  handed out, so its absence is a programming error, and it throws. */
+export function outboxEnvelope (digest: string, item: Readonly<OutboxItem>): Envelope {
+  if (item.envelope === undefined) throw new Error(`outbox: ${digest} has no envelope any more and is never handed out`)
+  return item.envelope
 }
 
 /** Whether the item is `accepted` with the feature `held` (Delivery
