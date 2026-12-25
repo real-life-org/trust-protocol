@@ -256,20 +256,25 @@
 //     Over a persistence that bounds a commit a tick is cut like a resume
 //     (tick-room.ts has the pieces): it lets go what its room takes and
 //     names the caller's `when` while something over is left, and the ticks
-//     that follow at that time end in the state of an undivided one. Every
+//     that follow at that time end in the state of an undivided one, unless
+//     a piece is set aside (the times they name can be others). Every
 //     state between them holds every invariant, and a replay finds the
 //     documents of every act kept. What stands is as if the clock were
 //     behind for it alone: an act repeated meanwhile is answered from the
 //     journal, an acknowledgement is taken while its document stands. A
 //     piece larger than one commit carries is set aside and announced as a
-//     resume's is; its retention then ends late, with the next change of
-//     its row or the next try
+//     resume's is, and stays past its time until a change of its rows or a
+//     try once a day lets it go: a retired address key in it is accepted
+//     until then, a probe in it kept. A counterpart can bring this about for
+//     its own tuples, with a star that lets their relationship grow
 //   - after its own retention, tick runs every module's `retain` hook on
 //     the result (the trust module drops in-flight star deliveries whose
 //     outbox items have all been retained away); the address keys' retention
 //     comes last, its live set and keepKeys read on what the hooks left, so
 //     a key whose last claim (an act's pin, 8290) left in this tick leaves in
-//     the same tick and no passed key deadline outlives it
+//     the same tick and no passed key deadline outlives it (over a
+//     persistence that bounds a commit: the ticks that end a series, and
+//     but for a key set aside)
 //   - where the tick made address keys tombstones it then runs every
 //     module's `released` hook with their rkids, in the same commit: what
 //     a module holds about a tuple whose key is gone leaves with the key

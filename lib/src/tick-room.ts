@@ -23,6 +23,10 @@
 // The pieces are asked for in the order of an undivided tick, and once one is left for the next round no further one
 // is begun. So a later step sees all of an earlier one gone before it lets anything go: an address key stands as long
 // as anything over still claims it.
+//
+// A piece set aside stays past its time, and what it is stays in force: a retired address key is still accepted, a
+// probe still kept. Both rewrite the row of their relationship, so a relationship that grew too large for one commit
+// keeps its own; the pieces of every other one go.
 import type { WorkPiece } from './events.js'
 import type { Room, RowChange } from './resume-room.js'
 

@@ -245,7 +245,11 @@ than one commit carries. What belongs together leaves together, an act of the
 journal with the documents it alone names, an address key with its tombstone;
 between two ticks the holder is in a state like any other. What is over and
 not gone yet still counts: an act repeated then is answered from the journal.
-`work.oversized` names a piece of a `tick` with `work: 'expiry'`.
+A piece of a `tick` that no commit carries is set aside too, and
+`work.oversized` names it with `work: 'expiry'`. It stays past its time until
+it goes: a retired address key in it is still accepted, a probe still kept.
+That is so for the keys and probes of a relationship that grew too large; the
+others leave at their time.
 
 Every act returns `{ok: true, outbound, events} | {ok: false, code, ref?}`;
 `code` is a closed union, `ref` names the rule where one applies. Every

@@ -135,8 +135,9 @@ export type JournaledEvent = EventBase & (
  *  a group star the relationship. `contactId`: the entry of `contacts` the work is toward,
  *  whatever the work is; absent where it is toward none or several (a merge, a rotation, a recipient that is no
  *  contact). `expiry` is a piece of a tick, not of a resume: something whose time is over, `ref` what it is and its id
- *  (`probe:<pair label>`, `key:<rkid>`, `group:<id>`, …; `retain:<module>`: what a module's hook lets go unasked; tick-room.ts), `contactId` where the row of a relationship
- *  holds it. */
+ *  (`probe:<pair label>`, `key:<rkid>`, `group:<id>`, …; `retain:<module>`: what a module's hook lets go unasked;
+ *  tick-room.ts), `contactId` where the row of a relationship holds it. It stays past its time while it is set aside:
+ *  a retired key is accepted until it goes. */
 export interface WorkPiece { readonly work: 'document' | 'duty' | 'star' | 'groupStar' | 'prompt' | 'ack' | 'expiry', readonly ref: string, readonly contactId?: string }
 
 export type HolderEvent = JournaledEvent
