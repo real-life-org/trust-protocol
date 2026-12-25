@@ -2082,7 +2082,7 @@
       ]
     },
     "OutboxItem": {
-      "description": "an issued document; its envelope's rkid equals recipient.keyAgreement (not expressible here, checked by the codec)",
+      "description": "an issued document; its envelope's rkid equals recipient.keyAgreement (not expressible here, checked by the codec). A delivered star or group star may stand without its envelope, any other item has it (that no step after the delivery takes the item out of delivered is the codec's to check)",
       "type": "object",
       "properties": {
         "type": {
@@ -2124,7 +2124,6 @@
         "type",
         "threadId",
         "recipient",
-        "envelope",
         "attempt",
         "history"
       ],
@@ -2179,7 +2178,41 @@
             "nextAttemptAt"
           ]
         }
-      }
+      },
+      "allOf": [
+        {
+          "anyOf": [
+            {
+              "required": [
+                "envelope"
+              ]
+            },
+            {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "https://real-life.org/trust-tasks/spec/star/0.2",
+                    "https://real-life.org/trust-tasks/spec/group-star/0.1"
+                  ]
+                },
+                "history": {
+                  "contains": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "const": "delivered"
+                      }
+                    },
+                    "required": [
+                      "status"
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
     },
     "StoredAck": {
       "type": "object",

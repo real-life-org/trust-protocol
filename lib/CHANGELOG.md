@@ -24,6 +24,16 @@
   format (`./testing`, experimental) a view is a row of its own, and the cut has version 3: a test stock written
   before is not read. Over a persistence that bounds a commit, a piece of a resume that was set aside as too large is
   tried again at once when another piece wrote the view it names and it fits a commit without it.
+- **Codec 17**, the outbox: an item of the star or of the group star has no `envelope` once the document is delivered,
+  by an acknowledgement or by a report, also where it comes after a failure. Everything else of the item stays, and so
+  does what a late acknowledgement and the star's completion read. An item that is open or failed has its envelope,
+  and so has every other type, a message above all, whatever its status. Nothing hands a delivered document out;
+  where the library would have to hand out an envelope that is not there, it throws. Measured with contacts admitted
+  one after another, each star to everybody there delivered: with 10 contacts the 55 stars take 0.027 MB of the outbox
+  instead of 0.096 MB, with 100 contacts the 5,050 stars take 2.5 MB instead of 27.8 MB, until the retention takes the
+  items out. A stock of codec 16 is not trimmed: what was delivered under it keeps its envelope until it leaves. The
+  codec refuses an outbox item without its envelope anywhere else, and checks one that is there as codec 16 did. In the
+  types, `envelope` of `OutboxItem` and of `OutboxItemV17` is optional.
 - **Breaking for a `RecordStore` adapter (experimental):** the contract of the port asks for larger commits.
   `RECORD_LIMITS`, what every adapter must carry, has `commitBytes` 32 MiB (was 4 MiB) and `commitRows` 4,096 (was
   2,000), each commit in one transaction of the adapter's database: one act is one commit, and ordinary acts of an
