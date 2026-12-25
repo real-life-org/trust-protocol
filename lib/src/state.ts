@@ -57,6 +57,8 @@ export interface HolderState {
   openings: Openings
   /** keyed by group genesis digest */
   groups: Record<string, Group>
+  /** the views of the star and the group star that a tuple's baseline or in-flight delivery names, each once */
+  trustViews: TrustViews
   profile: OwnProfile
   /** completed-effect cache, keyed by document digest (Delivery §6.2 stage 4/9) */
   effects: Record<string, Effect>
@@ -419,13 +421,22 @@ export interface SeqOut<V> {
   exhausted: boolean
   /** high-water mark H, highest completed salt (5630) */
   hwm: Dec
-  /** snapshot S completed at H, or absent (5630) */
-  snapshot: V[] | null
-  /** SHA-256 hex of JCS(snapshot), null exactly when snapshot is: the
-   *  comparison key of the reconciliation (trust/star.ts viewDigest) */
+  /** the digest of the snapshot S completed at H, or null where none is (5630): SHA-256 hex of JCS(S), the
+   *  comparison key of the reconciliation (trust/star.ts viewDigest). The snapshot itself stands once in
+   *  `HolderState.trustViews`, under this digest */
   snapshotDigest: string | null
-  /** salt → the view sent under it, its digest, and its chunks' digests (5660) */
-  inflight: Record<string, { view: V[], viewDigest: string, digests: string[], acked: string[] }>
+  /** salt → the digest of the view sent under it (the view stands in `HolderState.trustViews`), and its chunks'
+   *  digests (5660) */
+  inflight: Record<string, { viewDigest: string, digests: string[], acked: string[] }>
+}
+
+/** The views the sender sides name (codec 17): per artifact, a view once under its digest (trust/star.ts
+ *  viewDigest), however many tuples and salts name it. Every digest a `SeqOut` of the artifact names is a key
+ *  here, and every key is the digest of its view. A view no scope names any more may stand: it leaves with the
+ *  next production of its artifact and with the tick (trust/star.ts namedViews). */
+export interface TrustViews {
+  star: Record<string, StarPair[]>
+  groupStar: Record<string, GroupStarItem[]>
 }
 
 /** Receiver side of one chunked sequence (5.2a): A is what an accepted
@@ -1052,6 +1063,7 @@ export function emptyState (codec: number): HolderState {
     entryOrder: { nextPos: '0', heads: [] },
     openings: { count: 0, led: {} },
     groups: {},
+    trustViews: { star: {}, groupStar: {} },
     profile: { body: null, revision: '0' },
     effects: {},
     outbox: {},

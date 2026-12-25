@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- **Codec 17**: a view of the star or of the group star is kept once in the state. `trustViews` holds each view under
+  its digest, by kind; a tuple's sender side names its baseline and every salt in flight by that digest
+  (`snapshotDigest`, `viewDigest`) and holds no content: `snapshot` and the `view` of a salt in flight are no members
+  any more. Until now every tuple kept a copy of the view for its baseline and for each salt in flight, and the star's
+  view is the same toward every contact: a star to 300 contacts wrote the view 300 times, and again with every further
+  star nobody had answered. Measured with the library's test stocks: an admission among 300 contacts changed rows of
+  21.6 MB, the fourth in a row that nobody answered 44.7 MB; they are 6.6 MB and 6.8 MB now, of which the documents to
+  send are 6.0 MB. With 50 contacts that never answer and the app opened daily for 98 days the state kept 1,400 copies
+  of views; it keeps two views. Documents, salts and their order are as they were. A state of codec 16 is read through
+  a migration (`MIGRATIONS[16]`); one whose stored digest is not the digest of the view beside it is refused. A state
+  in which a sender side names a view that does not stand, or a view stands under another digest than its own, is
+  refused on reading and on writing. A view no sender side names any more leaves with a tick, as the tick's last step
+  (`HolderModule.discard`): over a store with a bound on a commit each is a piece of the tick, counted by the rows it
+  is stored in, first the star's views in the order of their digests, then the group star's in the order of theirs;
+  the first for which the tick has no room ends the step for both kinds, and the next tick, due at once, goes on
+  there. Over a store without a bound all go at once. A `resume`, and an act or a `receive` that drops the last name
+  of one, name a time for it as for anything over (below). A rename of an entry rewrites the views a sender side names
+  and leaves the others as they stand. As with every codec, a library before this one refuses a state of codec 17 as
+  newer. `HolderStateV17` and `schemas/holder-state-v17.schema.json` describe the form. In the logical rows test
+  format (`./testing`, experimental) a view is a row of its own, and the cut has version 3: a test stock written
+  before is not read. Over a persistence that bounds a commit, a piece of a resume that was set aside as too large is
+  tried again at once when another piece wrote the view it names and it fits a commit without it.
 - **What one counterpart can make a holder store through a star it never completes is bounded at 1 MiB.** Chunks of a
   star without the last one need a relationship and nothing more, and the open assembly is part of that
   relationship's stored state. The receiver's resource limit (Trust 5365) was 1,024 chunks, about 50 MB; it is 21
@@ -42,7 +64,7 @@
 - Over a persistence that bounds a commit, one `resume` does a bounded amount of work: about a quarter of what one
   commit carries, in bytes and in rows. Today that is the logical rows test format alone; over a `Store` a resume
   stays one commit, as before. What is owed at once can be more than one commit carries (after one new contact the
-  star to every contact, more than 20 MB at 300 contacts). While work is left, `nextDueAt` is the time the resume was
+  star to every contact: 6.6 MB at 300 contacts, growing with the square of their number). While work is left, `nextDueAt` is the time the resume was
   called with, as it already was for work a resume had to put off: an app that runs `resume` whenever it is due needs
   no change. Every such resume completes, so `pendingTransport` answers after the first one. Each document is issued
   once, and what is owed to one recipient under one duty or star is never cut; after an act between two such resumes
