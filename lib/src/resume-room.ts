@@ -185,7 +185,8 @@ export class ResumeRoom implements Room {
 
 function sizeOf (value: unknown): readonly [number, number] {
   const bytes = value === undefined ? 0 : te.encode(JSON.stringify(value)).length
-  return [bytes + ROW_OVER, 1 + Math.floor(bytes / ROW_PIECE)]
+  const rows = 1 + Math.floor(bytes / ROW_PIECE)
+  return [bytes + rows * ROW_OVER, rows]
 }
 
 function members (out: RowChange[], path: readonly string[], before: Rec, after: Rec, wrapper: boolean): void {
