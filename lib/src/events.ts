@@ -137,9 +137,11 @@ export interface WorkPiece { readonly work: 'document' | 'duty' | 'star' | 'grou
 
 export type HolderEvent = JournaledEvent
   /** resume found a piece of work that is larger than one commit of the store carries, and set it aside: it is not
-   *  done and stays owed, everything else goes on. Announced once by an opening of the holder, not by every resume;
-   *  the piece is tried again when what it rewrites has changed, and once a day. No act causes it, so no journal
-   *  holds it */
+   *  done and stays owed, and the resume completes without it. An act or a document received that has to rewrite
+   *  what has grown too large is refused by the store (`store-capacity`), also one about another contact. Announced
+   *  when the piece is set aside, and once more after an opening of the holder, not by every resume; the piece is
+   *  tried again when what it rewrites has changed, and once a day. No act causes it, so no journal holds it. The
+   *  app has nothing to do about it; it may show it */
   | (EventBase & { type: 'work.oversized' } & WorkPiece)
 
 export type HolderEventType = HolderEvent['type']

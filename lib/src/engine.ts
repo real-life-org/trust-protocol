@@ -159,9 +159,13 @@
 //     (a view, a revision) goes out in its new form alone to those not served
 //     yet. A duty opened in one round is owed in the next beside what is left
 //     there, and may go before it
-//   - a piece larger than one commit carries stops nobody else: it is set
-//     aside, not done and still owed, announced once (work.oversized), and
-//     left out of "due at once". It is tried again when a row it rewrites is
+//   - a piece larger than one commit carries is set aside: not done and
+//     still owed, announced (work.oversized), and left out of "due at once".
+//     The resume completes without it and the transport opens. An act or a
+//     receipt that has to rewrite the row that grew is still refused
+//     (store-capacity), also one about another contact: a relationship holds
+//     the ids of the contacts its counterpart's star names. The piece is
+//     tried again when a row it rewrites is
 //     another one (a commit that changes one names `when`), and after
 //     ASIDE_AGAIN. What stands set aside is known to this engine alone; after
 //     a restart it is found, and announced, again. A commit refused as over
@@ -2141,7 +2145,7 @@ class HolderEngine implements Engine {
         // what was left for want of room is due at once, whoever left it; what stands set aside, in its own time
         if (room.left) due(when)
         if (room.again !== undefined) due(room.again)
-        // a piece set aside is announced once: here, or by the resume after the one whose commit was refused for it
+        // a piece is announced when it is set aside, not while it stands so: here, or by the resume after the one whose commit was refused for it
         for (const a of [...[...aside.values()].filter((x) => !x.told), ...room.aside.filter((x) => !aside.has(pieceKey(x.piece)))]) events.push({ type: 'work.oversized', ...a.piece })
         // announced once for all the resumes one amount of work takes: by the one that leaves nothing for want of
         // room

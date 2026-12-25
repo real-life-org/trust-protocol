@@ -10,8 +10,10 @@
 //
 // Two bounds, and they answer two questions. The budget (`budgetOf`) says when no further piece is begun. The
 // capacity says whether a piece that was formed is taken: one that does not fit beside what the round holds waits
-// for the next round, and one that would not fit into a commit of its own is set aside, so that it stops nobody
-// else. A piece is taken whole or not at all.
+// for the next round, and one that would not fit into a commit of its own is set aside, and the resume completes
+// without it. That is all it does: an act or a document received that has to rewrite the same row is refused by the
+// store (`store-capacity`), also one about another contact, whose id the row can hold. A piece is taken whole or not
+// at all.
 //
 // The room counts the rows the commit will change, each once, however often a piece of work rewrites it: a row
 // is one entry of a map of the state (a relationship, an outbox item), or one value that is not such a map. Its
