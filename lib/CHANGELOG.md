@@ -8,9 +8,13 @@
   chunks of up to 1,024 entries, 21,504 contacts (`ASSEMBLY_LIMIT.star`, derived from `STAR_ASSEMBLY_BYTES` in
   `trust/star.ts`, internal). Nothing else about the limit changes.
   - For a receiver: a chunk above the limit answers `discarded` with `resource-limit`, without an acknowledgement; the
-    open assembly is dropped, later chunks under that salt are refused (5366), a higher salt starts anew, and the star
-    accepted before stays. An open assembly that already holds a chunk above the limit, stored by an earlier version,
-    is read as before and goes the same way with the next authenticated chunk of its delivery or the next `tick`.
+    open assembly is dropped, later chunks under that salt are refused (5366; one acknowledged before is still answered
+    `duplicate-known` with its acknowledgement), a higher salt starts anew, and the star accepted before stays.
+  - Star data over the bound that an earlier version stored is read as before and let go, with the next chunk that
+    changes that counterpart's star or with the next `tick`; `resume` names the next full hour in `nextDueAt` while
+    there is any. An open assembly goes as at the limit. An accepted star of more than 21,504 entries goes too:
+    `sharedContacts` of that contact is then absent, as before any star, until it sends one within the limit. No event
+    says so; the star that was let go is not taken again (5150).
   - For a sender: a star of up to 21,504 contacts is received whole, as before (10,000 contacts are 10 chunks, 472 kB
     stored). A larger one, which was taken up to 1,048,576 contacts, is not taken by a receiver on this version: its
     delivery is never completed, the receiver keeps the last star it accepted, and the sender issues the star again

@@ -118,7 +118,7 @@ import {
 import { admitPending, entryCommands, mergeDutiesAfter, mergeDuty, settleHead, splitIfUnlinked } from './entries.js'
 import { classOnHandler, followClasses, owedOn } from './duties.js'
 import { profileIssueDuty, profileParts } from './profile.js'
-import { ASSEMBLY_LIMIT, STAR, STAR_TYPE, ackOf, dropOvergrown, rematchStars, retainInflight, starBlinds, sweepOf, taskOf } from './star.js'
+import { ASSEMBLY_LIMIT, STAR, STAR_TYPE, ackOf, rematchStars, retainInflight, starBlinds, starDeadlines, starsWithinBound, sweepOf, taskOf } from './star.js'
 import type { StarBlinds } from './star.js'
 import { GROUP_STAR, GROUP_STAR_TYPE } from './group-star.js'
 import { continuityParts } from './continuity.js'
@@ -618,10 +618,10 @@ export function trustModule (opts: TrustModuleOptions = {}): HolderModule {
     failures: Object.freeze({ ...cont.failures }),
     ownRetries: cont.ownRetries,
     keepKeys: cont.keepKeys,
-    // in-flight deliveries whose outbox items are all gone leave on tick, an open star assembly above the
-    // resource limit, and a kept probe after its time
-    retain: (state: Readonly<HolderState>, when: Millis) => cont.retain!(dropOvergrown(retainInflight(state), starLimit), when),
-    deadlines: cont.deadlines,
+    // in-flight deliveries whose outbox items are all gone leave on tick, star data over the bound a
+    // state of an earlier version holds, and a kept probe after its time
+    retain: (state: Readonly<HolderState>, when: Millis) => cont.retain!(starsWithinBound(retainInflight(state), starLimit), when),
+    deadlines: (state: Readonly<HolderState>, when: Millis) => [...cont.deadlines!(state, when), ...starDeadlines(state, starLimit, when)],
     accepted: cont.accepted,
     alive: cont.alive,
     heedsAlive: cont.heedsAlive,

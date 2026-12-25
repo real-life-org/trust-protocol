@@ -89,10 +89,17 @@
 //     (21 504 entries), under STAR_ASSEMBLY_BYTES in the stored state; a
 //     chunk with a higher seq discards the assembly (5365, 5366). A sender
 //     needs a relationship and no more to open one, so this is what one
-//     counterpart can make the holder keep unasked. An open assembly that
-//     holds a seq above the limit (a state written under a higher one) is
-//     discarded the same way by the next chunk of its delivery whose MAC
-//     verifies, and by the next tick (dropOvergrown)
+//     counterpart can make the holder keep unasked
+//   - star data over that bound, which a state written under a higher limit
+//     can hold, is let go, open or accepted, by the next chunk of that
+//     counterpart that changes its star's scope and by the next tick
+//     (starsWithinBound; starDeadlines names it to the host). An open
+//     assembly that holds a seq above the limit is discarded as above, by a
+//     chunk of its own delivery too. An accepted star of more entries than
+//     the limit carries leaves as if none had been accepted, its matches
+//     with it; hwm stays at its salt, so it is not taken again (5150), and
+//     the next star within the limit is. The group star and the probe have
+//     had their limits since they are received: a state holds none over them
 //   - `accepted` keeps the whole assembled union with its salt and the
 //     matches (6160): the entry ids of the holder's other contacts one of
 //     whose held anchors (the entry's anchor head, every relationship's
@@ -106,14 +113,14 @@ import { iso, jcs } from '../core.js'
 import type { Json } from '../core.js'
 import { digestDoc, xRawOfMk } from '../crypto.js'
 import { seal } from '../delivery.js'
-import { PLAINTEXT_MAX, blindAnchor, buildStarChunks, starChunkMacOk, starChunkOk, starKeyOf, strictlyAscending } from '../star.js'
+import { PLAINTEXT_MAX, STAR_CHUNK, blindAnchor, buildStarChunks, starChunkMacOk, starChunkOk, starKeyOf, strictlyAscending } from '../star.js'
 import type { StarChunk } from '../star.js'
 import { tupleByRkid } from '../receive.js'
 import { sha256Hex } from '../sha256.js'
 import type { Arrival, ReceivedDocument, TaskDiscarded, TaskRefusal } from '../receive.js'
 import type { AckHandler, Applied, EventDraft, OutboundDraft, PrepareCtx, SweepHandler, TaskHandler } from '../engine.js'
 import { triasOf } from '../state.js'
-import type { Assembly, Contact, Dec, HolderState, Relationship, SeqIn, SeqOut, StarPair, TrustClass, Tuple } from '../state.js'
+import type { Assembly, Contact, Dec, HolderState, Millis, Relationship, SeqIn, SeqOut, StarIn, StarPair, TrustClass, Tuple } from '../state.js'
 import { ADMISSION_BOUND, activeTuple, classOnToward, entryOf, entryRelationships, findContact } from './state.js'
 import { TASK_NAMESPACE } from '../task-uri.js'
 
@@ -170,6 +177,9 @@ export interface Artifact<V, A> {
   macOk (ctx: PrepareCtx, p: { shared: Uint8Array, from: string, own: string, salt: Dec, chunk: Json }): Promise<boolean>
   /** the entries a chunk body carries, in order */
   entries (body: Json): Json[]
+  /** whether an accepted delivery is over what `limit` chunks carry; absent
+   *  where the limit was never higher */
+  over? (accepted: A, limit: number): boolean
   /** the completed delivery: its union validated and evaluated */
   complete (ctx: PrepareCtx, p: { shared: Uint8Array, from: string, own: string, salt: Dec, union: Json[], rel: Readonly<Relationship>, tuple: Readonly<Tuple> }):
     Promise<{ ok: true, accepted: A, memory?: Record<string, Json> } | { ok: false, ref: string }>
@@ -418,10 +428,10 @@ export type AssemblyStep =
 /**
  * The assembly rules after the salt checks and the MAC (5250–5290, 5330,
  * 5365): a higher salt displaces the open assembly; a seq above `limit`,
- * in the chunk or already held, is the resource limit; the same digest again a repeat; another thread,
- * a repeated seq of other bytes, a second last or a seq beyond last
- * reject the delivery; otherwise the chunk is held, or completes the
- * assembly with every seq up to last present.
+ * in the chunk or already held, is the resource limit; the same digest
+ * again a repeat; another thread, a repeated seq of other bytes, a second
+ * last or a seq beyond last reject the delivery; otherwise the chunk is
+ * held, or completes the assembly with every seq up to last present.
  */
 export function assemblyStep (open: Assembly | null, salt: Dec, body: { seq: Dec, last: boolean } & Record<string, Json>, threadId: string, digest: string, limit: number): AssemblyStep {
   const base: Assembly = open && open.salt === salt ? open : { salt, chunks: {} }
@@ -510,7 +520,8 @@ export function taskOf<V, A> (art: Artifact<V, A>, limit: number): TaskHandler<J
       if (p.kind === 'repeat') return { state: state as HolderState }
       const rel = state.relationships[p.relId]
       const t = rel.tuples.find((x) => x.ownPairLabel === p.tuple)!
-      const inn = art.inn(t)
+      const held = art.inn(t)
+      const inn: SeqIn<A> = held.accepted !== null && art.over?.(held.accepted, limit) ? { ...held, accepted: null } : held
       const put = (i: SeqIn<A>, memory?: Record<string, Json>): HolderState => ({
         ...state,
         relationships: {
@@ -546,20 +557,44 @@ const closed = <I extends { lowerBound: string, assembly: { salt: string } | nul
 export const discardAssemblies = (t: Readonly<Tuple>): Tuple =>
   ({ ...t, starIn: closed(t.starIn), groupStarIn: closed(t.groupStarIn), probeIn: closed(t.probeIn) })
 
-/** Every open star assembly above the resource limit discarded (5365,
- *  5366), as the next chunk of its delivery would: tick's part, for a state
- *  written under a higher limit whose sender sends nothing more. It goes
- *  with whatever tick comes next; no deadline names it. The same state
- *  object where nothing goes. */
-export function dropOvergrown (state: Readonly<HolderState>, limit: number): HolderState {
+/** Whether an accepted star has more entries than `limit` chunks carry. */
+const starOver = (a: Readonly<{ blinded: readonly string[] }>, limit: number): boolean => a.blinded.length > limit * STAR_CHUNK
+
+const overBound = (i: Readonly<StarIn>, limit: number): boolean =>
+  overgrown(i.assembly, limit) || (i.accepted !== null && starOver(i.accepted, limit))
+
+/** One relationship without the star data over the bound (the header), on
+ *  each of its tuples; the same object where it holds none. */
+function relWithinBound (rel: Relationship, limit: number): Relationship {
+  if (!rel.tuples.some((t) => overBound(t.starIn, limit))) return rel
+  return {
+    ...rel,
+    tuples: rel.tuples.map((t) => {
+      if (!overBound(t.starIn, limit)) return t
+      const i = overgrown(t.starIn.assembly, limit) ? closed(t.starIn) : t.starIn
+      return { ...t, starIn: i.accepted !== null && starOver(i.accepted, limit) ? { ...i, accepted: null } : i }
+    }),
+  }
+}
+
+/** The star data over the bound let go, a relationship at a time: tick's
+ *  part (the same state object where there is none). */
+export function starsWithinBound (state: Readonly<HolderState>, limit: number): HolderState {
   let relationships: HolderState['relationships'] | null = null
   for (const rel of Object.values(state.relationships)) {
-    if (!rel.tuples.some((t) => overgrown(t.starIn.assembly, limit))) continue
-    relationships ??= { ...state.relationships }
-    relationships[rel.id] = { ...rel, tuples: rel.tuples.map((t) => (overgrown(t.starIn.assembly, limit) ? { ...t, starIn: closed(t.starIn) } : t)) }
+    const next = relWithinBound(rel, limit)
+    if (next === rel) continue
+    (relationships ??= { ...state.relationships })[rel.id] = next
   }
   return relationships ? { ...state, relationships } : state as HolderState
 }
+
+const HOUR = 3_600_000
+/** When a tick is to let star data over the bound go: the next full hour
+ *  while there is any. It is due already, but a time right after `when`
+ *  would call the host again and again where a tick cannot take it. */
+export const starDeadlines = (state: Readonly<HolderState>, limit: number, when: Millis): Millis[] =>
+  (Object.values(state.relationships).some((r) => r.tuples.some((t) => overBound(t.starIn, limit))) ? [(Math.floor(when / HOUR) + 1) * HOUR] : [])
 
 // ── the star ───────────────────────────────────────────────────────────
 
@@ -660,6 +695,7 @@ export const STAR: Artifact<StarPair, StarAccepted> = {
     return starChunkMacOk(await starKeyOf(p.shared, p.from, p.own, p.salt, S), p.chunk as unknown as StarChunk, S)
   },
   entries: (body) => (body as { blinded: Json[] }).blinded,
+  over: starOver,
   async complete (ctx, p) {
     const union = p.union as string[]
     if (!strictlyAscending(union)) return { ok: false, ref: 'RLTP-TRU-5300' }   // 5300 order, 5310 duplicates
