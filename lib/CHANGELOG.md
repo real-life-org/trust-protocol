@@ -62,8 +62,10 @@
   piece, and what it lets go without asking is one piece, `retain:<module>`. Over a `Store` a tick stays one commit,
   byte for byte the same.
 - For a module (`HolderOptions.modules`): its `retain`, `released`, `keepKeys` and `discard` are run by every act,
-  `receive`, `report` and `resume` as well, up to twice in one, to say whether a `tick` has something to do; nothing
-  of that is written. They have to be what they were to be before: pure, on states that may never be stored; and they
+  `receive`, `report` and `resume` as well, to say whether a `tick` has something to do; nothing of that is written.
+  One operation can run each of them several times: it can ask that question more than once, a `retain` or `discard`
+  that does not fit is run again with less room, and a commit that is refused is formed again. No number is promised.
+  They have to be what they were to be before: pure, on states that may never be stored; and they
   have to be cheap, not throw, and find nothing more to do on the state they returned. A hook that throws fails the
   `tick`; the operation that asked completes, and names a time for a `tick` once a day.
 - `nextDueAt` names expiry work that is over already, over any store. A `resume` names a time a second after its own
