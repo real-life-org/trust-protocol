@@ -114,6 +114,8 @@ import { tupleByRkid } from '../receive.js'
 import type { Channel, TaskRefusal } from '../receive.js'
 import type { WorkPiece } from '../events.js'
 import type { AckHandler, Applied, CommandDef, DecisionDef, EventDraft, HolderModule, OutboundDraft, PrepareCtx, Refusal, SweepHandler, TaskHandler } from '../engine.js'
+import { leaving } from '../tick-room.js'
+import type { Room } from '../resume-room.js'
 import type { EnactmentRecord, HeldCredential, HolderState, Millis, Prompt, Relationship, Tuple } from '../state.js'
 import { openTuple } from '../trust/continuity.js'
 import { entryOf, findContact, tupleByLabel } from '../trust/state.js'
@@ -770,12 +772,9 @@ const deliveryTask: TaskHandler<DeliveryPayload, DeliveryPrep> = {
 
 // ── retention: the aging latch's end (5200–5230) ───────────────────────
 
-function retainChallenges (state: Readonly<HolderState>, when: Millis): HolderState {
-  const aged = Object.values(state.encounter.challenges).filter((c) => challengeAged(c.tCh, when))
-  if (!aged.length) return state as HolderState
-  const challenges = { ...state.encounter.challenges }
-  for (const c of aged) delete challenges[c.value]
-  return { ...state, encounter: { ...state.encounter, challenges } }
+function retainChallenges (state: Readonly<HolderState>, when: Millis, room?: Room): HolderState {
+  const challenges = leaving(state.encounter.challenges, ['encounter', 'challenges'], 'challenge', (c) => challengeAged(c.tCh, when), room)
+  return challenges === state.encounter.challenges ? state as HolderState : { ...state, encounter: { ...state.encounter, challenges } }
 }
 
 /** Whether a further confirmation toward the contact of a record would

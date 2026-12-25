@@ -36,6 +36,8 @@
 // the app's carrier is the TSP wire, outside the holder's RLTP outbox. The persistence rule of the
 // machines holds here by construction: the snapshot is in the commit before the event is released.
 import type { HolderModule, CommandDef, DecisionDef, PrepareCtx, Applied, Refusal } from './engine.js'
+import { leaving } from './tick-room.js'
+import type { Room } from './resume-room.js'
 import type { HolderState, SharedConnectEnactment, Prompt, Millis } from './state.js'
 import { metInEnactment, petnameOf, theirChannelOf } from './state.js'
 import type { Json, JsonObject } from './core.js'
@@ -497,14 +499,11 @@ const leavesAt = (e: SharedConnectEnactment): Millis | null =>
     : e.status === 'complete' ? null
       : e.closedAt === null ? null : e.closedAt + RETENTION
 
-function retain (state: Readonly<HolderState>, when: Millis): HolderState {
+function retain (state: Readonly<HolderState>, when: Millis, room?: Room): HolderState {
   // complete enactments stay (see RETENTION); declined and failed ones leave RETENTION after they closed,
   // never answered ones RETENTION after the link expired (their prompt, if any, expires with them)
-  const gone = Object.values(state.sharedConnect.enactments).filter((e) => { const d = leavesAt(e); return d !== null && when >= d })
-  if (!gone.length) return state as HolderState
-  const enactments = { ...state.sharedConnect.enactments }
-  for (const e of gone) delete enactments[e.id]
-  return { ...state, sharedConnect: { enactments } }
+  const enactments = leaving(state.sharedConnect.enactments, ['sharedConnect', 'enactments'], 'enactment', (e) => { const d = leavesAt(e); return d !== null && when >= d }, room)
+  return enactments === state.sharedConnect.enactments ? state as HolderState : { ...state, sharedConnect: { enactments } }
 }
 
 export function sharedConnectModule (): HolderModule {

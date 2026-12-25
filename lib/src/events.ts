@@ -134,14 +134,17 @@ export type JournaledEvent = EventBase & (
  *  its digest (of an acknowledgement, that of the document it answers), of a duty or a prompt its id, of a star or
  *  a group star the relationship. `contactId`: the entry of `contacts` the work is toward,
  *  whatever the work is; absent where it is toward none or several (a merge, a rotation, a recipient that is no
- *  contact). */
-export interface WorkPiece { readonly work: 'document' | 'duty' | 'star' | 'groupStar' | 'prompt' | 'ack', readonly ref: string, readonly contactId?: string }
+ *  contact). `expiry` is a piece of a tick, not of a resume: something whose time is over, `ref` what it is and its id
+ *  (`probe:<pair label>`, `key:<rkid>`, `group:<id>`, …; `retain:<module>`: what a module's hook lets go unasked;
+ *  tick-room.ts), `contactId` where the row of a relationship holds it. It stays past its time while it is set aside:
+ *  a retired key is accepted until it goes. */
+export interface WorkPiece { readonly work: 'document' | 'duty' | 'star' | 'groupStar' | 'prompt' | 'ack' | 'expiry', readonly ref: string, readonly contactId?: string }
 
 export type HolderEvent = JournaledEvent
-  /** resume found a piece of work that is larger than one commit of the store carries, and set it aside: it is not
+  /** resume, or tick (`work: 'expiry'`), found a piece of work that is larger than one commit of the store carries, and set it aside: it is not
    *  done and stays owed, and the resume completes without it. An act or a document received that has to rewrite
    *  what has grown too large is refused by the store (`store-capacity`), also one about another contact. Announced
-   *  when the piece is set aside, and once more after an opening of the holder, not by every resume; the piece is
+   *  when the piece is set aside, and once more after an opening of the holder, not by every resume or tick; the piece is
    *  tried again when what it rewrites has changed, and once a day. No act causes it, so no journal holds it. The
    *  app has nothing to do about it; it may show it */
   | (EventBase & { type: 'work.oversized' } & WorkPiece)
