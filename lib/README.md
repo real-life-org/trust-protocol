@@ -227,7 +227,9 @@ until it names a later time or none. What it returned can be sent meanwhile;
 `nextDueAt` counts among those the timer is set to: while a `tick` has
 something to do, a `resume` names a time a second after its own, for the timer.
 So the first `resume` of an opening is enough to find what passed its time
-while the holder was closed.
+while the holder was closed. Where a `tick` fails, or the question whether one
+has something to do, the operation that asked is not touched by it: the host
+is told to `tick` once, which then says what is wrong, and again a day later.
 
 Over a `Store` one `resume` is one commit, whatever is owed. Over a store that
 bounds a commit (today the logical rows test stocks of `./testing` alone) one
@@ -1183,8 +1185,9 @@ the state as opaque JSON and gives it back; the library decodes it
   view is a piece of the tick, counted by the rows it is stored in, the
   star's in the order of their digests, then the group star's in the order
   of theirs; the first for which the tick has no room ends the step for
-  both kinds, and the next tick, due at once, goes on there. Over a store
-  without a bound all go at once. A `resume` names a time for them as for
+  both kinds, and the next tick, due at once, goes on there. One larger
+  than a commit carries is set aside like any piece and passed over (The
+  timer). Over a store without a bound all go at once. A `resume` names a time for them as for
   anything a `tick` has to do (The timer). Codec 16 is read through a
   migration that moves each view a sender side held under the digest
   stored beside it; a state whose stored digest is not the digest of that

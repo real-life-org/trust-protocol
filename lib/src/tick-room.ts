@@ -16,7 +16,8 @@
 //   group, introduction
 //              what is over in one of them: one row
 //   retain     what the hook of a module changed without asking (HolderModule.retain), whole; its id the module's name.
-//              Where it may not go nothing of that hook stands
+//              Where it does not fit beside what the hook asked for, that waits; where it may not go at all nothing of
+//              that hook stands
 //   key        an address key with its tombstone, and what the modules hold of its tuple (`released`)
 //   view       a view of the star or the group star that no sender side names (star.ts, namedViews), last of all
 //   discard    as `retain`, of a module's HolderModule.discard
@@ -31,7 +32,10 @@
 // first piece that does not stand set aside is taken, or it fits no commit and is set aside; where the store refuses
 // it alone, it is set aside too (engine.ts, #within). Taken it is gone, and set aside it is nothing to do for a day or
 // until a row of it is another one. That holds of every kind alike, since each asks the same room; so what is over
-// cannot make the tick due again and again without getting less.
+// cannot make the tick due again and again without getting less. What a hook does beside that is its module's to keep:
+// one that returns another object with the same rows did nothing (engine.ts, #tickOwed), one that throws makes the
+// host come once a day (#tickAt), and one that changes something at every call, whatever it did before, makes every
+// tick due.
 //
 // A piece set aside stays past its time, and what it is stays in force: a retired address key is still accepted, a
 // probe still kept. Both rewrite the row of their relationship, so a relationship that grew too large for one commit
