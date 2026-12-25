@@ -96,9 +96,11 @@
 //     (starsWithinBound; starDeadlines names it to the host). An open
 //     assembly that holds a seq above the limit is discarded as above, by a
 //     chunk of its own delivery too. An accepted star of more entries than
-//     the limit carries leaves as if none had been accepted, its matches
-//     with it; hwm stays at its salt, so it is not taken again (5150), and
-//     the next star within the limit is. The group star and the probe have
+//     the limit carries leaves with its matches. That is this library's own
+//     policy, no rule of the specification: 5365 speaks of an open assembly
+//     alone. hwm stays at its salt, so it is not taken again (5150), and the
+//     next star within the limit is; its sender holds it as delivered and
+//     issues another only when its own view changes. The group star and the probe have
 //     had their limits since they are received: a state holds none over them
 //   - `accepted` keeps the whole assembled union with its salt and the
 //     matches (6160): the entry ids of the holder's other contacts one of
@@ -136,8 +138,10 @@ export const STAR_TYPE = TASK_NAMESPACE + 'star/0.2'
  */
 export const STAR_ASSEMBLY_BYTES = 1_048_576
 /** The most one held star chunk takes there: 1 024 entries of 47 bytes
- *  (5200), its digest, its thread, and the longest salt; every member has a
- *  fixed form, so nothing a sender chooses makes one larger. */
+ *  (5200), its digest, its thread, and the longest salt. Every member has a
+ *  fixed form: the chunk passed the closed schema before it is held
+ *  (taskOf's decode, starChunkOk) and the thread is a UUID by the document
+ *  profile, so nothing a sender chooses makes one larger. */
 export const STAR_HELD_BYTES = 48_400
 
 /** The receiver's resource limit (5365): the highest seq an open assembly

@@ -12,13 +12,15 @@
     `duplicate-known` with its acknowledgement), a higher salt starts anew, and the star accepted before stays.
   - Star data over the bound that an earlier version stored is read as before and let go, with the next chunk that
     changes that counterpart's star or with the next `tick`; `resume` names the next full hour in `nextDueAt` while
-    there is any. An open assembly goes as at the limit. An accepted star of more than 21,504 entries goes too:
-    `sharedContacts` of that contact is then absent, as before any star, until it sends one within the limit. No event
-    says so; the star that was let go is not taken again (5150).
+    there is any. An open assembly goes as at the limit. An accepted star of more than 21,504 entries is
+    dropped too, by this library's own policy (5365 speaks of the open assembly alone), and one returns only when the
+    sender's view changes, for the sender holds the old one as delivered. Its salt stays taken (5150). The contacts it
+    matched leave `sharedContacts` of that contact, which is absent where no other star stands; the commit is announced
+    to `subscribe` like every other, with no event of its own.
   - For a sender: a star of up to 21,504 contacts is received whole, as before (10,000 contacts are 10 chunks, 472 kB
-    stored). A larger one, which was taken up to 1,048,576 contacts, is not taken by a receiver on this version: its
-    delivery is never completed, the receiver keeps the last star it accepted, and the sender issues the star again
-    under a new salt after the delivery has failed at its horizon. The sender is not told the reason.
+    stored). A larger one, which was taken up to 1,048,576 contacts, converges with no receiver on this version: its
+    delivery is never completed, and the sender issues the star again under a new salt each time one has failed at its
+    horizon. The receiver keeps the last star it accepted within the limit; the sender is not told the reason.
 - **Breaking for a `RecordStore` adapter (experimental):** the contract of the port asks for larger commits.
   `RECORD_LIMITS`, what every adapter must carry, has `commitBytes` 32 MiB (was 4 MiB) and `commitRows` 4,096 (was
   2,000), each commit in one transaction of the adapter's database: one act is one commit, and ordinary acts of an
