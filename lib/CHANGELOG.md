@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A tick that lets many kept probes go is faster: whether an event of the recognition register changed it is read from
+  what the event did, not from the text of the whole register, once per probe. Measured in Node over a store in memory,
+  300 contacts with a kept probe each, the first tick after 91 days: 19.8 s are 0.31 s over one value and 21.6 s are
+  0.48 s over the logical rows test format where every tuple keeps its candidate list (44,850 names), 1.1 s are 0.24 s
+  and 0.31 s without lists. The states are the same.
 - **Codec 17**: a view of the star or of the group star is kept once in the state. `trustViews` holds each view under
   its digest, by kind; a tuple's sender side names its baseline and every salt in flight by that digest
   (`snapshotDigest`, `viewDigest`) and holds no content: `snapshot` and the `view` of a salt in flight are no members
