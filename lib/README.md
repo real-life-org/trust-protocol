@@ -1156,7 +1156,21 @@ A holder's state is pure JSON under a codec version. The Store port takes
 the state as opaque JSON and gives it back; the library decodes it
 (`decodeState`), the adapter never migrates.
 
-- **Codec 16** is the format this library writes: codec 15, and the
+- **Codec 17** is the format this library writes: codec 16, with every view
+  of the star and of the group star kept once. `trustViews` holds each view
+  under its digest (`viewDigest`), by kind (`star`, `groupStar`); a tuple's
+  sender side (`starOut`, `groupStarOut`) names the view of its baseline
+  (`snapshotDigest`) and of every salt in flight (`viewDigest`) and holds no
+  content. Every view a sender side names stands in `trustViews`, and every
+  view there stands under the digest of its content; a state that breaks
+  either is refused. A view no sender side names may stand, and leaves with
+  the next tick. Codec 16 is read through a migration that moves each view a
+  sender side held under the digest stored beside it; a state whose stored
+  digest is not the digest of that view is refused. The star's view is the
+  same toward every contact, so a star to N contacts adds one view and N
+  digests to the state. In the logical rows test format a view is a row of
+  its own (the cut of version 3; no device has stored an earlier one).
+- **Codec 16**: codec 15, and the
   optional `from` of a continuity duty (`ContinuityDuty.from`): a probe
   duty whose probe goes out once more names the first sequence that
   fulfils it (`trust/recognition-begin.ts`); and the field `recognition`

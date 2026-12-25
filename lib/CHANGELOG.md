@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Codec 17**: a view of the star or of the group star is kept once in the state. `trustViews` holds each view under
+  its digest, by kind; a tuple's sender side names its baseline and every salt in flight by that digest
+  (`snapshotDigest`, `viewDigest`) and holds no content: `snapshot` and the `view` of a salt in flight are no members
+  any more. Until now every tuple kept a copy of the view for its baseline and for each salt in flight, and the star's
+  view is the same toward every contact: a star to 300 contacts wrote the view 300 times, and again with every further
+  star nobody had answered. Measured with the library's test stocks: an admission among 300 contacts changed rows of
+  21.6 MB, the fourth in a row that nobody answered 44.7 MB; they are 6.6 MB and 6.8 MB now, of which the documents to
+  send are 6.0 MB. With 50 contacts that never answer and the app opened daily for 98 days the state kept 1,400 copies
+  of views; it keeps two views. Documents, salts and their order are as they were. A state of codec 16 is read through
+  a migration (`MIGRATIONS[16]`); one whose stored digest is not the digest of the view beside it is refused. A state
+  in which a sender side names a view that does not stand, or a view stands under another digest than its own, is
+  refused on reading and on writing. A view no sender side names any more leaves with the next tick. As with every
+  codec, a library before this one refuses a state of codec 17 as newer. `HolderStateV17` and
+  `schemas/holder-state-v17.schema.json` describe the form. In the logical rows test format (`./testing`,
+  experimental) a view is a row of its own, and the cut has version 3: a test stock written before is not read.
 - **Breaking for a `RecordStore` adapter (experimental):** the contract of the port asks for larger commits.
   `RECORD_LIMITS`, what every adapter must carry, has `commitBytes` 32 MiB (was 4 MiB) and `commitRows` 4,096 (was
   2,000), each commit in one transaction of the adapter's database: one act is one commit, and ordinary acts of an
