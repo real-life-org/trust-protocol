@@ -152,6 +152,20 @@ export class ResumeRoom implements Room {
     return true
   }
 
+  /**
+   * Whether the round, which leaves `after`, changed a row of a piece that stands set aside when it has ended: the
+   * next one tries that piece, so it is due at once. Asked of the whole transition at its end, since a row can change
+   * after the round has passed the piece (a merge renames an acknowledgement, a later piece rewrites the same
+   * relationship). A piece set aside by this round is compared as it was formed; one from before, over this round
+   * alone, so that one nobody owes any more is not found again and again.
+   */
+  overtaken (after: Readonly<HolderState>): boolean {
+    if (this.aside.some((a) => a.rows.some(([path, was]) => other(was, at(after, path))))) return true
+    const formed = new Set(this.aside.map((a) => pieceKey(a.piece)))
+    for (const [k, a] of this.#known) if (!formed.has(k) && !this.taken.has(k) && moved(a, this.#state, after)) return true
+    return false
+  }
+
   begin (piece: WorkPiece): boolean {
     if (this.stands(piece)) return false
     if (this.full) { this.left = true; return false }
