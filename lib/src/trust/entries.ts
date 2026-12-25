@@ -100,7 +100,7 @@ import { petnameOf } from '../state.js'
 import {
   CLASSES, anchorSet, classOnToward, conflicts, entryOf, entryRelationships, feeding, findContact, husksOf, joins, lags, liveRel, newestHeads, newestOf, supersededIn, withLeads,
 } from './state.js'
-import { viewDigest } from './star.js'
+import { namedBy, viewDigest } from './star.js'
 import { dropOff, followClasses } from './duties.js'
 import { isKnownDuty } from '../codec.js'
 import { jcs } from '../core.js'
@@ -187,18 +187,27 @@ function renameView (view: StarPair[], from: (id: string) => boolean, to: string
   return view.map((p) => (from(p.member) ? { ...p, member: to } : p)).sort((a, b) => cmp(a.member, b.member))
 }
 
-/** The star's views with the members renamed, each view once: the table, and the digest every rewritten view
- *  had → the one it has now. Two views that the rename makes the same stand once. Null where no view names a
- *  renamed member. */
-function renameViews (views: Readonly<Record<string, StarPair[]>>, from: (id: string) => boolean, to: string): { views: Record<string, StarPair[]>, moved: Map<string, string> } | null {
+/** The star's views with the members renamed, each view a sender side names once: the table, and the digest
+ *  every rewritten view had → the one it has now. Two views that the rename makes the same stand once. A view
+ *  no sender side names is left as it stands, under its digest, whatever it names: nothing reads it, and it
+ *  leaves with a tick (trust/star.ts namedViews); so a rename writes no more rows than the views in use, however
+ *  many stand beside them. Null where no named view names a renamed member. */
+function renameViews (state: Readonly<HolderState>, from: (id: string) => boolean, to: string): { views: Record<string, StarPair[]>, moved: Map<string, string> } | null {
+  const views = state.trustViews.star
   const moved = new Map<string, string>()
-  const out: Record<string, StarPair[]> = {}
   const renamed: Array<[string, StarPair[]]> = []
-  for (const [d, view] of Object.entries(views)) {
-    const v = renameView(view, from, to)
-    if (v) { const nd = viewDigest(v); moved.set(d, nd); renamed.push([nd, v]) } else out[d] = view
+  for (const r of Object.values(state.relationships)) {
+    for (const t of r.tuples) {
+      for (const d of namedBy(t.starOut)) {
+        if (moved.has(d) || !Object.hasOwn(views, d)) continue
+        const v = renameView(views[d], from, to)
+        if (v) { const nd = viewDigest(v); moved.set(d, nd); renamed.push([nd, v]) }
+      }
+    }
   }
   if (!moved.size) return null
+  const out: Record<string, StarPair[]> = {}
+  for (const [d, view] of Object.entries(views)) if (!moved.has(d)) out[d] = view
   for (const [nd, v] of renamed) if (!Object.hasOwn(out, nd)) out[nd] = v
   return { views: out, moved }
 }
@@ -264,7 +273,7 @@ export function rewriteIdentity (state: Readonly<HolderState>, ids: readonly str
   const byLabel = (label: unknown): boolean => (typeof label !== 'string' ? !!opts.global : !opts.rels || labels.has(label))
   const re = (x: string | undefined, tied: boolean): boolean => x !== undefined && from(x) && tied
   // the star's views, each rewritten once; every scope that names one follows below
-  const views = opts.baselines ? renameViews(state.trustViews.star, from, to) : null
+  const views = opts.baselines ? renameViews(state, from, to) : null
   let relationships: HolderState['relationships'] | null = null
   for (const [id, r] of Object.entries(state.relationships)) {
     const mine = inRel(id)

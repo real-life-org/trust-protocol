@@ -118,6 +118,7 @@ import {
 import { admitPending, entryCommands, mergeDutiesAfter, mergeDuty, settleHead, splitIfUnlinked } from './entries.js'
 import { classOnHandler, followClasses, owedOn } from './duties.js'
 import { profileIssueDuty, profileParts } from './profile.js'
+import type { CommitCapacity } from '../resume-room.js'
 import { ASSEMBLY_LIMIT, STAR, STAR_TYPE, ackOf, namedViews, rematchStars, retainInflight, starBlinds, sweepOf, taskOf, viewDeadlines } from './star.js'
 import type { StarBlinds } from './star.js'
 import { GROUP_STAR, GROUP_STAR_TYPE } from './group-star.js'
@@ -618,8 +619,9 @@ export function trustModule (opts: TrustModuleOptions = {}): HolderModule {
     ownRetries: cont.ownRetries,
     keepKeys: cont.keepKeys,
     // in-flight deliveries whose outbox items are all gone leave on tick, and a kept probe after its time
-    // (then the views no scope names any more, a bounded number a tick)
-    retain: (state: Readonly<HolderState>, when: Millis) => cont.retain!(namedViews(retainInflight(state)), when),
+    retain: (state: Readonly<HolderState>, when: Millis) => cont.retain!(retainInflight(state), when),
+    // the views no scope names any more, as many as the tick's commit has room for
+    discard: (state: Readonly<HolderState>, _when: Millis, room: CommitCapacity | undefined) => namedViews(state, room),
     deadlines: (state: Readonly<HolderState>, when: Millis) => [...cont.deadlines!(state, when), ...viewDeadlines(state, when)],
     accepted: cont.accepted,
     alive: cont.alive,

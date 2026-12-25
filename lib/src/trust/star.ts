@@ -57,8 +57,9 @@
 //     view a scope names is there (the commit that issues a salt writes
 //     it); one that no scope names any more is left standing by the
 //     transition that dropped the last name and leaves by tick (namedViews),
-//     at most VIEWS_SWEPT a tick; while one stands the module names the next
-//     full hour as a deadline (viewDeadlines)
+//     as many as the tick's commit has room for after its other work; while
+//     one stands the module names the next full hour as a deadline
+//     (viewDeadlines)
 //   - the star goes on every live relationship of the contact (2820), the
 //     active-head tuple of each, lagging ones included (6595); a contact
 //     with no entry yet is a recipient like any other (2760: every contact)
@@ -119,7 +120,8 @@ import type { Assembly, Contact, Dec, HolderState, Relationship, SeqIn, SeqOut, 
 import { ADMISSION_BOUND, activeTuple, classOnToward, entryOf, entryRelationships, findContact } from './state.js'
 import { TASK_NAMESPACE } from '../task-uri.js'
 import type { WorkPiece } from '../events.js'
-import type { RowChange } from '../resume-room.js'
+import { deletionOf } from '../resume-room.js'
+import type { CommitCapacity, RowChange } from '../resume-room.js'
 
 /** The registered task type that carries star@2 (Delivery §4.4, 5640). */
 export const STAR_TYPE = TASK_NAMESPACE + 'star/0.2'
@@ -255,16 +257,11 @@ export function namedBy (o: Readonly<SeqOut<unknown>>): string[] {
   return out
 }
 
-/** The most views one tick takes where nothing else bounds it: what holds without a room. Each is a row a commit
- *  deletes, and a commit carries RECORD_LIMITS.commitRows of them (record-store.ts, 4 096); this is an eighth, so
- *  that the tick's other work has room beside it. A state may hold any number of views nobody names (the codec
- *  takes them), so the tick takes them over as many ticks as that needs. */
-export const VIEWS_SWEPT = 512
 /** While a view nobody names stands, the tick is due again within this time: at its next whole multiple. */
 const VIEWS_AGAIN = 3_600_000
 
-/** The views no sender side names, by kind, each kind in the order of its digests. */
-function unnamedViews (state: Readonly<HolderState>): { star: string[], groupStar: string[] } {
+/** The digests the sender sides of the state name, by kind. */
+function namedDigests (state: Readonly<HolderState>): { star: Set<string>, groupStar: Set<string> } {
   const star = new Set<string>(), groupStar = new Set<string>()
   for (const rel of Object.values(state.relationships)) {
     for (const t of rel.tuples) {
@@ -272,35 +269,61 @@ function unnamedViews (state: Readonly<HolderState>): { star: string[], groupSta
       for (const d of namedBy(t.groupStarOut)) groupStar.add(d)
     }
   }
-  const left = (views: Record<string, unknown>, named: ReadonlySet<string>): string[] => Object.keys(views).filter((d) => !named.has(d)).sort()
-  return { star: left(state.trustViews.star, star), groupStar: left(state.trustViews.groupStar, groupStar) }
+  return { star, groupStar }
+}
+
+/** The views no sender side names, by kind, each kind in the order of its digests. */
+function unnamedViews (state: Readonly<HolderState>): { star: string[], groupStar: string[] } {
+  const named = namedDigests(state)
+  const left = (views: Record<string, unknown>, by: ReadonlySet<string>): string[] => Object.keys(views).filter((d) => !by.has(d)).sort()
+  return { star: left(state.trustViews.star, named.star), groupStar: left(state.trustViews.groupStar, named.groupStar) }
 }
 
 /**
- * `state.trustViews` without the views no tuple's sender side names, at most `limit` of them: tick's retention
- * (the same state object where every view is named). The order is fixed: the star's views in the order of their
- * digests, then the group star's; what is over `limit` stays for the next tick, which `viewDeadlines` names. A
- * view a sender side names never goes. `limit` is the one number a tick's room replaces, where there is one.
+ * `state.trustViews` without the views no tuple's sender side names, as many as `room` carries: the last step of a
+ * tick (HolderModule.discard; the same state object where none goes). The order is fixed: the star's views in the
+ * order of their digests, then the group star's. Each costs the commit the rows it is stored in (a view longer than
+ * a row of the store is several), and the last view of a kind one more, for the map that is empty then; the first
+ * that does not fit whole ends the step, so what goes is a prefix of the order and none is passed over. What stays
+ * goes with a later tick, which `viewDeadlines` names. Without a `room` (a store that writes the state as one
+ * value) all go. A view a sender side names never goes.
  */
-export function namedViews (state: Readonly<HolderState>, limit: number = VIEWS_SWEPT): HolderState {
+export function namedViews (state: Readonly<HolderState>, room?: CommitCapacity): HolderState {
   const un = unnamedViews(state)
-  const star = un.star.slice(0, limit), groupStar = un.groupStar.slice(0, Math.max(0, limit - star.length))
-  if (!star.length && !groupStar.length) return state as HolderState
-  const without = <V>(views: Record<string, V[]>, gone: readonly string[]): Record<string, V[]> => {
-    if (!gone.length) return views
-    const drop = new Set(gone), out: Record<string, V[]> = {}
+  if (!un.star.length && !un.groupStar.length) return state as HolderState
+  let rows = room?.rows ?? Infinity, bytes = room?.bytes ?? Infinity
+  let full = false
+  const without = <V>(views: Record<string, V[]>, unnamed: readonly string[]): Record<string, V[]> => {
+    if (full || !unnamed.length) return views
+    const all = unnamed.length === Object.keys(views).length
+    const drop = new Set<string>()
+    for (const [i, d] of unnamed.entries()) {
+      if (room) {
+        const cost = deletionOf(views[d]), marker = all && i === unnamed.length - 1 ? deletionOf({}) : NO_COST
+        if (cost.rows + marker.rows > rows || cost.bytes + marker.bytes > bytes) { full = true; break }
+        rows -= cost.rows + marker.rows; bytes -= cost.bytes + marker.bytes
+      }
+      drop.add(d)
+    }
+    if (!drop.size) return views
+    const out: Record<string, V[]> = {}
     for (const d of Object.keys(views)) if (!drop.has(d)) out[d] = views[d]
     return out
   }
-  return { ...state, trustViews: { star: without(state.trustViews.star, star), groupStar: without(state.trustViews.groupStar, groupStar) } }
+  const star = without(state.trustViews.star, un.star), groupStar = without(state.trustViews.groupStar, un.groupStar)
+  if (star === state.trustViews.star && groupStar === state.trustViews.groupStar) return state as HolderState
+  return { ...state, trustViews: { star, groupStar } }
 }
+const NO_COST: CommitCapacity = Object.freeze({ rows: 0, bytes: 0 })
 
-/** The time at which tick's retention takes a view nobody names (HolderModule.deadlines): the next full hour after
- *  `when` while one stands, and none otherwise. Such a view costs bytes and nothing waits for it, so it need not
- *  go at once; a host that ticks when it is due takes VIEWS_SWEPT an hour until none is left. */
+/** The time at which a tick takes a view nobody names (HolderModule.deadlines): the next full hour after `when`
+ *  while one stands, and none otherwise. Such a view costs bytes and nothing waits for it, so it need not go at
+ *  once, and a tick that had no room for one is not due again before that hour. Every view a sender side names
+ *  stands (the codec's rule), so one stands unnamed exactly where a kind holds more views than are named. */
 export function viewDeadlines (state: Readonly<HolderState>, when: number): number[] {
-  const un = unnamedViews(state)
-  return un.star.length || un.groupStar.length ? [(Math.floor(when / VIEWS_AGAIN) + 1) * VIEWS_AGAIN] : []
+  const named = namedDigests(state)
+  const unnamed = Object.keys(state.trustViews.star).length > named.star.size || Object.keys(state.trustViews.groupStar).length > named.groupStar.size
+  return unnamed ? [(Math.floor(when / VIEWS_AGAIN) + 1) * VIEWS_AGAIN] : []
 }
 
 /** The state with `view` standing under `digest` among the artifact's views (the same state object where it does). */
