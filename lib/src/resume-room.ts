@@ -8,15 +8,20 @@
 // the whole state with every commit) nothing is divided and nothing is counted: dividing would only write more.
 // What is left is what the state says is owed, so nothing is kept about the rounds.
 //
-// The budget (`budgetOf`) says when no further piece is begun. A piece is taken whole, so a commit may exceed the
-// budget by its last piece.
+// Two bounds, and they answer two questions. The budget (`budgetOf`) says when no further piece is begun. The
+// capacity says whether a piece that was formed is taken: one that does not fit beside what the round holds waits
+// for the next round, and one that would not fit into a commit of its own is set aside, so that it stops nobody
+// else. A piece is taken whole or not at all.
 //
 // The room counts the rows the commit will change, each once, however often a piece of work rewrites it: a row
 // is one entry of a map of the state (a relationship, an outbox item), or one value that is not such a map. Its
 // size is the UTF-8 length of its JSON form and ROW_OVER for what a store writes beside it. It is an estimate
 // made while preparing, and no store is asked: how far it lies from the bytes of a commit is measured in
-// resume-budget.test.mjs.
+// resume-budget.test.mjs. Where it was too low after all, the store refuses the commit, and the engine goes on
+// with one piece a round (Engine.resume).
+import { jcs } from './core.js'
 import type { HolderState } from './state.js'
+import type { WorkPiece } from './events.js'
 
 /** How much one commit carries (`Persistence.capacity`), and the budget made of it. */
 export interface CommitCapacity { readonly bytes: number, readonly rows: number }
@@ -27,6 +32,13 @@ export type ResumeBudget = CommitCapacity
  *  capacity there is none. */
 export const budgetOf = (capacity: CommitCapacity | undefined): ResumeBudget | undefined =>
   capacity && { bytes: Math.floor(capacity.bytes / 4), rows: Math.floor(capacity.rows / 4) }
+
+/** One piece a round: what is left of a budget once the store refused a round the estimate had let through. */
+export const ONE_PIECE: ResumeBudget = Object.freeze({ bytes: 1, rows: 1 })
+
+/** A piece set aside is tried again when a row it rewrites is another one, and at this distance in any case: what
+ *  else its size depends on (the view it carries) shrinks rarely, and a try costs a sealed document. */
+export const ASIDE_AGAIN = 24 * 3_600_000
 
 /** the path of a row, the attempt that wrote it, an outbox item's history: about this many bytes */
 const ROW_OVER = 256
@@ -52,41 +64,100 @@ const memberOf = (o: Rec, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : u
 /** One changed row: its path (the map's path, then the key), and what it held and will hold; undefined: nothing. */
 export type RowChange = readonly [path: readonly string[], before: unknown, after: unknown]
 
+export const pieceKey = (p: WorkPiece): string => `${p.work}\n${p.ref}`
+
+/** A piece set aside: the rows it would rewrite as they were, and when it is tried again at the latest. */
+export interface SetAside { readonly piece: WorkPiece, readonly rows: readonly RowChange[], readonly again: number }
+
+const at = (state: Readonly<HolderState>, path: readonly string[]): unknown =>
+  path.reduce<unknown>((v, k) => (typeof v === 'object' && v !== null ? memberOf(v as Rec, k) : undefined), state)
+
+/** Whether a row holds something else. By identity first: a commit over rows keeps the objects it did not change,
+ *  so the texts are formed only of one that was replaced, or where the state was loaded anew. */
+const other = (a: unknown, b: unknown): boolean => a !== b && (a === undefined || b === undefined || jcs(a) !== jcs(b))
+
+/** Whether a row the piece would rewrite is another one after a commit. */
+export const moved = (a: SetAside, before: Readonly<HolderState>, after: Readonly<HolderState>): boolean => a.rows.some(([path]) => other(at(before, path), at(after, path)))
+
 /** What a handler of the resume sees of the room. */
 export interface Room {
   /** no further piece of work is begun in this resume */
   readonly full: boolean
   /** something was left for the next resume, which is due at once */
   readonly left: boolean
-  /** May this piece be begun? No: the room is full, and it is left for the next resume. */
-  begin (): boolean
-  /** what a piece that has begun will change */
+  /** May this piece be begun? No: the room is full, and it is left for the next resume, or it stands set aside. */
+  begin (piece: WorkPiece): boolean
+  /** The piece as formed: may what it changes be made? No: it is left or set aside, and nothing of it may stand. */
+  take (piece: WorkPiece, rows: readonly RowChange[]): boolean
+  /** what a piece that has begun will change, counted before it is taken as a whole */
   count (rows: readonly RowChange[]): void
 }
 
 export class ResumeRoom implements Room {
   readonly #budget: ResumeBudget
+  readonly #capacity: CommitCapacity
   /** a room without any bound counts nothing */
   readonly #bounded: boolean
+  readonly #state: Readonly<HolderState>
+  readonly #when: number
+  readonly #known: ReadonlyMap<string, SetAside>
   /** the bytes and the rows of each row counted */
   #sizes = new Map<string, readonly [number, number]>()
   #bytes = 0
   #rows = 0
+  #closed = false
   /** work was left for want of room: the resume is due again at once */
   left = false
-  constructor (budget: ResumeBudget | undefined) {
+  /** the earliest time a piece that stands set aside is tried again */
+  again: number | undefined
+  /** the pieces set aside by this resume */
+  readonly aside: SetAside[] = []
+  /** the pieces taken, as they would be set aside */
+  readonly taken = new Map<string, SetAside>()
+
+  /** `state`, `when`: of the resume; `known`: the pieces that stand set aside */
+  constructor (budget: ResumeBudget | undefined, capacity: CommitCapacity | undefined, state: Readonly<HolderState>, when: number, known: ReadonlyMap<string, SetAside> = new Map()) {
     this.#budget = budget ?? { bytes: Infinity, rows: Infinity }
-    this.#bounded = budget !== undefined
+    this.#capacity = capacity ?? { bytes: Infinity, rows: Infinity }
+    this.#bounded = budget !== undefined || capacity !== undefined
+    this.#state = state
+    this.#when = when
+    this.#known = known
   }
 
   get bytes (): number { return this.#bytes }
   get rows (): number { return this.#rows }
   /** never while nothing was taken: one piece always goes, whatever its size, so the resumes end */
-  get full (): boolean { return this.#sizes.size > 0 && (this.#bytes >= this.#budget.bytes || this.#rows >= this.#budget.rows) }
+  get full (): boolean { return this.#closed || (this.#sizes.size > 0 && (this.#bytes >= this.#budget.bytes || this.#rows >= this.#budget.rows)) }
 
-  begin (): boolean {
-    if (this.full) this.left = true
-    return !this.left
+  /** Whether the piece stands set aside, and is not tried by this resume. */
+  stands (piece: WorkPiece): boolean {
+    if (!this.#known.size) return false
+    const a = this.#known.get(pieceKey(piece))
+    if (a === undefined || this.#when >= a.again || a.rows.some(([path, was]) => other(at(this.#state, path), was))) return false
+    this.#soon(a.again)
+    return true
+  }
+
+  begin (piece: WorkPiece): boolean {
+    if (this.stands(piece)) return false
+    if (this.full) { this.left = true; return false }
+    return true
+  }
+
+  take (piece: WorkPiece, rows: readonly RowChange[]): boolean {
+    if (!this.#bounded) return true
+    const sized = rows.map((r) => [r[0].join('\n'), sizeOf(r[2])] as const)
+    const alone = new Map(sized)
+    let bytes = 0, count = 0
+    for (const [b, n] of alone.values()) { bytes += b; count += n }
+    const as: SetAside = { piece, rows, again: this.#when + ASIDE_AGAIN }
+    if (this.#over(bytes, count)) { this.aside.push(as); this.#soon(as.again); return false }
+    for (const row of alone.keys()) { const had = this.#sizes.get(row); if (had) { bytes -= had[0]; count -= had[1] } }
+    if (this.#over(this.#bytes + bytes, this.#rows + count)) { this.#closed = true; this.left = true; return false }
+    this.#put(alone)
+    this.taken.set(pieceKey(piece), as)
+    return true
   }
 
   count (rows: readonly RowChange[]): void {
@@ -100,6 +171,8 @@ export class ResumeRoom implements Room {
     return out
   }
 
+  #over (bytes: number, rows: number): boolean { return bytes > this.#capacity.bytes || rows > this.#capacity.rows }
+  #soon (t: number): void { this.again = this.again === undefined ? t : Math.min(this.again, t) }
   #put (sizes: ReadonlyMap<string, readonly [number, number]>): void {
     for (const [row, size] of sizes) {
       const had = this.#sizes.get(row)

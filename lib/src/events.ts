@@ -18,7 +18,8 @@ export interface EventBase {
   commitSeq: Dec
 }
 
-export type HolderEvent = EventBase & (
+/** The events an act may cause, and so the act journal may hold. */
+export type JournaledEvent = EventBase & (
   | { type: 'contact.added', contactId: string }
   /** a mapping verified on a relationship (6.3) */
   | { type: 'contact.verified', contactId: string, relationshipId: string }
@@ -128,5 +129,17 @@ export type HolderEvent = EventBase & (
   /** a document refused or ignored on this enactment, for the diagnostics */
   | { type: 'sharedconnect.refused', id: string, docType: string, reason: string }
 )
+
+/** A piece of the work a resume does: what it is and what it is about. `ref`: of a document or an acknowledgement
+ *  its digest (of an acknowledgement, that of the document it answers), of a duty or a prompt its id, of a star or
+ *  a group star the relationship. `contactId`: of a star, a group star, and a duty toward one contact. */
+export interface WorkPiece { readonly work: 'document' | 'duty' | 'star' | 'groupStar' | 'prompt' | 'ack', readonly ref: string, readonly contactId?: string }
+
+export type HolderEvent = JournaledEvent
+  /** resume found a piece of work that is larger than one commit of the store carries, and set it aside: it is not
+   *  done and stays owed, everything else goes on. Announced once by an opening of the holder, not by every resume;
+   *  the piece is tried again when what it rewrites has changed, and once a day. No act causes it, so no journal
+   *  holds it */
+  | (EventBase & { type: 'work.oversized' } & WorkPiece)
 
 export type HolderEventType = HolderEvent['type']

@@ -159,6 +159,15 @@
 //     (a view, a revision) goes out in its new form alone to those not served
 //     yet. A duty opened in one round is owed in the next beside what is left
 //     there, and may go before it
+//   - a piece larger than one commit carries stops nobody else: it is set
+//     aside, not done and still owed, announced once (work.oversized), and
+//     left out of "due at once". It is tried again when a row it rewrites is
+//     another one (a commit that changes one names `when`), and after
+//     ASIDE_AGAIN. What stands set aside is known to this engine alone; after
+//     a restart it is found, and announced, again. A commit refused as over
+//     the capacity although the room took it leads to the same end
+//     (#resumeWithin). The opening steps are commits of their own and are not
+//     divided: where one of them is refused, resume throws
 //   - resume runs duties after the outbox, ordered by dueAt (absent: due
 //     always, counted as 0), then id. An Applied fulfils the duty and the
 //     engine removes it in the same commit; 'not-due' and a refusal keep it
@@ -310,14 +319,14 @@ import { ANSWERS_DUE_MAX, heldOf, triasOf } from './state.js'
 import type { ActRecord, Dec, Duty, Effect, HolderState, Millis, OutboxItem, OutboxStep, Prompt, PromptChoice, PromptKind, StoredAck } from './state.js'
 import type { Access, CarrierKey, DeliveryReport, KeyProvider, KeyRelease, Log, Outbound, PreTransportReason, Recipient, RetryPolicy, Store, Via } from './ports.js'
 import type { Envelope } from './delivery.js'
-import type { HolderEvent } from './events.js'
+import type { HolderEvent, JournaledEvent, WorkPiece } from './events.js'
 import { CryptoUnavailableError, InfraError } from './results.js'
 import type { ActError, ActResult, InfraErrorCode, ReceiveResult, ReplayResult, ResumeResult } from './results.js'
 import { randomEntropy } from './entropy.js'
 import type { Entropy, PlatformRandom } from './entropy.js'
 import { ED_PKCS8, X_PKCS8 } from './keys-seed.js'
 import { freezeDeep } from './util-freeze.js'
-import { WriteRefused, oneValue } from './engine-persistence.js'
+import { OverCapacity, WriteRefused, oneValue } from './engine-persistence.js'
 import type { Candidate, Persistence, PersistenceOf, PreparedWrite, Unsettled } from './engine-persistence.js'
 import { ACK_TYPE } from './ack.js'
 import { challengeAged } from './encounter.js'
@@ -325,8 +334,8 @@ import { ackOutbound, handlerPrepared, isTaskRefusal, markDelivered, prepareRece
 import { isTaskDiscarded } from './receive.js'
 import type { Alive, Arrival, Channel, LifeEvidence, ReceivePlan, ReceivedDocument, TaskDiscarded, TaskRefusal } from './receive.js'
 import type { CommitOp } from './invariants.js'
-import { ResumeRoom, budgetOf } from './resume-room.js'
-import type { ResumeBudget, Room, RowChange } from './resume-room.js'
+import { ONE_PIECE, ResumeRoom, budgetOf, moved, pieceKey } from './resume-room.js'
+import type { ResumeBudget, Room, RowChange, SetAside } from './resume-room.js'
 import type { Fetched, Transport } from './login/transport.js'
 export type { Arrival, Channel, ReceivedDocument, TaskDiscarded, TaskFailure, TaskRefusal } from './receive.js'
 
@@ -510,7 +519,7 @@ export interface DutyHandler<P = any> {
  * other than resume whose commit adds a key names `when` as its
  * nextDueAt, the app's cue to call resume (engine.ts header). `room` is
  * what this resume still takes: a sweep asks it before each piece whether
- * to begin it, and tells it what the piece changes (resume-room.ts).
+ * to begin it, and, once it is formed, whether it is taken (resume-room.ts).
  */
 export interface SweepHandler<P = any> {
   pending: (state: Readonly<HolderState>, when: Millis) => string[]
@@ -1080,6 +1089,9 @@ interface GateRun {
 }
 /** A built-in's end without a commit, lastWhen included, carrying its answer. */
 interface Halt { halt: true, detail: unknown }
+/** One forming of a resume: `onePiece` asked of it; its time and its room, set by its preparation. */
+interface Round { readonly onePiece: boolean, at: Millis, room?: ResumeRoom }
+
 interface InternalDef {
   human: boolean
   /** a step that changes nothing commits nothing, whatever the time (an opening step: the resume that follows
@@ -1150,6 +1162,10 @@ class HolderEngine implements Engine {
   readonly #builtins: Readonly<Record<typeof BUILTIN[number], InternalDef>>
   readonly #check?: EngineOptions['check']
   readonly #budget: ResumeBudget | undefined
+  /** the pieces of a resume's work that are larger than one commit carries, by pieceKey; `told`: announced */
+  readonly #aside = new Map<string, SetAside & { told: boolean }>()
+  /** a resume was refused as over the capacity: one piece a round until nothing is left */
+  #onePiece = false
   readonly #accessFrom?: EngineOptions['accessFrom']
   readonly #gate?: Gate
   readonly #listeners = new Set<CommitListener>()
@@ -1637,7 +1653,7 @@ class HolderEngine implements Engine {
         duties[d.id] = d
       }
       const acts = def.human
-        ? { ...r.state.acts, [actId!]: { actId: actId!, inputHash: inputHash!, commitSeq: seq, outboundDigests: outbound.map((o) => o.digest), events, at } }
+        ? { ...r.state.acts, [actId!]: { actId: actId!, inputHash: inputHash!, commitSeq: seq, outboundDigests: outbound.map((o) => o.digest), events: events as JournaledEvent[], at } }
         : r.state.acts
       const effects = r.renames?.length ? renameAcks(r.state.effects, r.renames) : r.state.effects
       const next: HolderState = { ...r.state, effects, commitSeq: seq, lastWhen: at, outbox, duties, acts }
@@ -1705,6 +1721,8 @@ class HolderEngine implements Engine {
     const x = had === null ? undefined : this.#nextExpiry(after, when, (t) => !had.has(t))
     const d = d0 === undefined ? x : x === undefined ? d0 : Math.min(d0, x)
     if (d === when || before === after) return d
+    // a piece set aside whose rows this commit changed may fit now
+    for (const a of this.#aside.values()) if (moved(a, before, after)) return when
     for (const sw of this.#sweeps.values()) {
       // a sweep whose declared inputs are untouched (by reference) cannot have new pending keys
       if (sw.reads && sw.reads.every((k) => before[k] === after[k])) continue
@@ -1916,17 +1934,19 @@ class HolderEngine implements Engine {
     const failed = (st: HolderState, digests: readonly string[], when: Millis) => this.#failed(st, digests, when)
     const ownRetries = (): ReadonlySet<string> => this.#ownRetries
     const giveUp = (it: Readonly<OutboxItem>, when: Millis) => this.#giveUp(it, when)
-    const budget = this.#budget
+    const budget = this.#budget, capacity = this.#persistence.capacity, aside = this.#aside
     return {
       human: false,
       // The whole transition is formed here, piece by piece: each duty and each sweep is prepared against the
       // snapshot and applied right after, because how much a piece changes is known only then, and that says
       // whether another one is begun (resume-room.ts). It is the transition of exactly this snapshot: a
       // preparation sees the snapshot alone, no handler's apply waits, and the commit is CAS on its version.
-      async prepare (ctx, _input, version): Promise<InternalApplied> {
+      async prepare (ctx, round: Round, version): Promise<InternalApplied> {
         const state = ctx.snapshot, when = ctx.when
         const p = policy()
-        const room = new ResumeRoom(budget)
+        const room = new ResumeRoom(round.onePiece ? ONE_PIECE : budget, capacity, state, when, aside)
+        round.at = when
+        round.room = room
         const bound = (value: unknown): Prepared => Object.freeze({ value, version, commitSeq: state.commitSeq })
         let outbox: Record<string, OutboxItem> = { ...state.outbox }
         // the state so far: the snapshot itself until something changes, then over the one working copy of the outbox
@@ -1951,14 +1971,15 @@ class HolderEngine implements Engine {
           // again (Delivery 6110, 6115)
           const why = giveUp(it, when)
           if (why) {
-            if (!room.begin()) continue
+            const piece: WorkPiece = { work: 'document', ref: digest }
+            if (!room.begin(piece)) continue
             const { nextAttemptAt: _, ...rest } = it
             const over: OutboxItem = { ...rest, history: [...it.history, { status: 'failed', at: when, reason: why }] }
             outbox[digest] = over
             const before: HolderState = cur === state ? { ...state, outbox } : cur
             // with its failure handler, in one transaction and one piece
             const f = failed(before, [digest], when)
-            room.count([[['outbox', digest], it, over], ...room.changed(before, f.state)])
+            if (!room.take(piece, [[['outbox', digest], it, over], ...room.changed(before, f.state)])) { outbox[digest] = it; continue }
             cur = f.state
             if (cur.outbox !== outbox) cur = { ...cur, outbox: (outbox = { ...cur.outbox }) }
             events.push({ type: 'delivery.status', digest, threadId: it.threadId, status: 'failed' })
@@ -1977,11 +1998,12 @@ class HolderEngine implements Engine {
           // a type its module re-issues itself is never reproduced (Trust 6710)
           if (ownRetries().has(it.type)) continue
           if (it.nextAttemptAt !== undefined && it.nextAttemptAt > when) { due(it.nextAttemptAt); continue }
-          if (!room.begin()) continue
+          const piece: WorkPiece = { work: 'document', ref: digest }
+          if (!room.begin(piece)) continue
           const attempt = it.attempt + 1
           const nextAttemptAt = dueAt(when, p.backoff(attempt))
           const again: OutboxItem = { ...it, attempt, nextAttemptAt, history: [...it.history, { status: 'submitted', at: when, attempt }] }
-          room.count([[['outbox', digest], it, again]])
+          if (!room.take(piece, [[['outbox', digest], it, again]])) continue
           outbox[digest] = again
           if (cur === state) cur = { ...state, outbox }
           emit.push(structuredClone({ digest, envelope: it.envelope, type: it.type, threadId: it.threadId, recipient: it.recipient, attempt }))
@@ -2002,6 +2024,8 @@ class HolderEngine implements Engine {
         const fulfilled: string[] = []
         // ran and stayed (not-due, refused): id → its record as it ran
         const kept = new Map<string, string>()
+        // larger than one commit carries: tried again in its own time
+        const laid = new Set<string>()
         /** the rows a transition from `before` to `after` changes, its documents among them */
         const rowsOf = (before: Readonly<HolderState>, after: Readonly<HolderState>, r: Applied): RowChange[] => [
           ...room.changed(before, after),
@@ -2011,6 +2035,9 @@ class HolderEngine implements Engine {
         ]
         for (const { duty, h } of run) {
           if (room.full) break                                              // the final pass names what is runnable still
+          const contactId = 'contactId' in duty && typeof duty.contactId === 'string' ? duty.contactId : undefined
+          const piece: WorkPiece = { work: 'duty', ref: duty.id, ...(contactId !== undefined ? { contactId } : {}) }
+          if (room.stands(piece)) { laid.add(duty.id); continue }
           const value = h.prepare ? await h.prepare(ctx, duty, room) : undefined
           if (!Object.hasOwn(cur.duties, duty.id)) continue                 // fulfilled or dropped meanwhile
           const now = cur.duties[duty.id]
@@ -2026,7 +2053,11 @@ class HolderEngine implements Engine {
           delete left[duty.id]
           for (const d of r.duties ?? []) if (!Object.hasOwn(left, d.id)) left[d.id] = d
           const next: HolderState = { ...r.state, duties: left }
-          room.count(rowsOf(cur, next, r))
+          if (!room.take(piece, rowsOf(cur, next, r))) {
+            if (room.full) break
+            laid.add(duty.id)
+            continue
+          }
           cur = next
           fulfilled.push(duty.id)
           drafts.push(...(r.outbound ?? []))
@@ -2066,7 +2097,7 @@ class HolderEngine implements Engine {
         // its run — changed by a later duty, it counts like any other
         for (const d of Object.values(cur.duties)) {
           const h = handlers().get(d.kind)
-          if (!h || d.v !== h.v || kept.get(d.id) === jcs(d)) continue
+          if (!h || d.v !== h.v || kept.get(d.id) === jcs(d) || laid.has(d.id)) continue
           if (dutyDue(d) > when) due(dutyDue(d))
           else if (dutyRunnable(d, h, cur, when)) due(when)
         }
@@ -2085,30 +2116,33 @@ class HolderEngine implements Engine {
           const a = cur.effects[d].ack
           if (!a || a.sent) continue
           const expiry = Math.min(a.at + p.horizonMs, Number.MAX_SAFE_INTEGER)
+          const piece: WorkPiece = { work: 'ack', ref: d }
           if (when >= expiry) {
-            if (!room.begin()) continue
+            if (!room.begin(piece)) continue
             const { nextAttemptAt: _, held: _h, ...rest } = a
             const ended: HolderState['effects'][string] = { ...cur.effects[d], ack: { ...rest, sent: true, sentBy: 'horizon' } }
-            room.count([[['effects', d], cur.effects[d], ended]])
-            ;(effects ??= { ...cur.effects })[d] = ended
+            if (room.take(piece, [[['effects', d], cur.effects[d], ended]])) (effects ??= { ...cur.effects })[d] = ended
             continue
           }
           due(expiry)
           // held: the adapter has it (awaiting-transport); pendingTransport offers it
           if (a.held !== undefined) continue
           if (a.nextAttemptAt !== undefined && a.nextAttemptAt > when) { due(a.nextAttemptAt); continue }
-          if (!room.begin()) continue
+          if (!room.begin(piece)) continue
           const attempt = a.attempt + 1
           const nextAttemptAt = dueAt(when, p.backoff(attempt))
           const again: HolderState['effects'][string] = { ...cur.effects[d], ack: { ...a, attempt, nextAttemptAt } }
-          room.count([[['effects', d], cur.effects[d], again]])
+          if (!room.take(piece, [[['effects', d], cur.effects[d], again]])) continue
           ;(effects ??= { ...cur.effects })[d] = again
           release.push(ackOutbound(a, attempt, a.via))
           due(nextAttemptAt)
         }
         if (effects) cur = { ...cur, effects }
-        // what was left for want of room is due at once, whoever left it
+        // what was left for want of room is due at once, whoever left it; what stands set aside, in its own time
         if (room.left) due(when)
+        if (room.again !== undefined) due(room.again)
+        // a piece set aside is announced once: here, or by the resume after the one whose commit was refused for it
+        for (const a of [...[...aside.values()].filter((x) => !x.told), ...room.aside.filter((x) => !aside.has(pieceKey(x.piece)))]) events.push({ type: 'work.oversized', ...a.piece })
         // announced once for all the resumes one amount of work takes: by the one that leaves nothing for want of
         // room
         if (!(room.full && nextDueAt === when)) events.splice(unsupportedAt, 0, ...unsupported.map((d): EventDraft => ({ type: 'duty.unsupported', dutyId: d.id, kind: d.kind, v: d.v })))
@@ -2571,12 +2605,41 @@ class HolderEngine implements Engine {
         before.push(...o.events)
         if (o.nextDueAt !== undefined) due = due === undefined ? o.nextDueAt : Math.min(due, o.nextDueAt)
       }
-      const r = await this.#run(this.#builtins.resume, { kind: 'resume' }, null, when)
-      if (isHalt(r) || !r.ok) throw new Error('engine: resume does not refuse')
+      const { r } = await this.#resumeWithin(when)
       this.#resumed = true
       const nextDueAt = r.nextDueAt === undefined ? due : due === undefined ? r.nextDueAt : Math.min(r.nextDueAt, due)
       return { outbound: r.outbound, events: before.length ? freezeDeep([...before, ...r.events]) : r.events, ...(nextDueAt !== undefined ? { nextDueAt } : {}) }
     }).catch((e) => { this.#resumed = false; throw e })
+  }
+
+  /**
+   * The resume's one commit. The room only estimates: where the store refuses the commit as larger than it carries,
+   * nothing of it stands, and the resume is formed again with one piece. A piece refused alone is set aside, and
+   * the resume goes on without it; each turn sets another one aside, so the turns end. The resumes that follow
+   * take one piece each until nothing is left.
+   */
+  async #resumeWithin (when: Millis): Promise<{ r: Extract<RunResult, { ok: true }>, at: Millis }> {
+    for (;;) {
+      const round: Round = { onePiece: this.#onePiece, at: when }
+      let r: RunResult
+      try { r = await this.#run(this.#builtins.resume, { kind: 'resume' }, round, when) } catch (e) {
+        if (!(e instanceof OverCapacity) || round.room === undefined) throw e
+        if (!round.onePiece) { this.#onePiece = true; continue }
+        const [refused] = round.room.taken
+        if (refused === undefined) throw e                      // no piece in it: nothing smaller can be tried
+        this.#aside.set(refused[0], { ...refused[1], told: this.#aside.get(refused[0])?.told ?? false })
+        continue
+      }
+      if (isHalt(r) || !r.ok) throw new Error('engine: resume does not refuse')
+      const room = round.room!
+      for (const k of room.taken.keys()) this.#aside.delete(k)
+      // one whose time came and that no resume asked for any more is owed no longer
+      if (!room.left) for (const [k, a] of this.#aside) if (round.at >= a.again) this.#aside.delete(k)
+      for (const a of this.#aside.values()) a.told = true
+      for (const a of room.aside) this.#aside.set(pieceKey(a.piece), { ...a, told: true })
+      if (!room.left) this.#onePiece = false
+      return { r, at: round.at }
+    }
   }
 
   report (report: DeliveryReport, when: Millis): Promise<ActResult> {

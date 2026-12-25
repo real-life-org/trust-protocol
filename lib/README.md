@@ -225,7 +225,10 @@ leaves work, its `nextDueAt` is not after `now`: call it again at once,
 until it names a later time or none. That is so over a store that bounds a
 commit (today the logical rows test stocks of `./testing` alone), where one
 `resume` changes about a quarter of what one commit carries; over a `Store`
-one `resume` is one commit, whatever is owed. What it returned can be sent
+one `resume` is one commit, whatever is owed. There too, work that is larger
+than one commit carries (a relationship its counterpart let grow) stops
+nothing else: it stays owed, the event `work.oversized` names it once, and it
+is tried again when what it rewrites has changed, and once a day. What it returned can be sent
 meanwhile; `pendingTransport` answers after the first.
 
 Every act returns `{ok: true, outbound, events} | {ok: false, code, ref?}`;

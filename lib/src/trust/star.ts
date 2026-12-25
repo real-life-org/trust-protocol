@@ -110,6 +110,7 @@ import { triasOf } from '../state.js'
 import type { Assembly, Contact, Dec, HolderState, Relationship, SeqIn, SeqOut, StarPair, TrustClass, Tuple } from '../state.js'
 import { ADMISSION_BOUND, activeTuple, classOnToward, entryOf, entryRelationships, findContact } from './state.js'
 import { TASK_NAMESPACE } from '../task-uri.js'
+import type { WorkPiece } from '../events.js'
 import type { RowChange } from '../resume-room.js'
 
 /** The registered task type that carries star@2 (Delivery §4.4, 5640). */
@@ -324,7 +325,8 @@ export function sweepOf<V, A> (art: Artifact<V, A>): SweepHandler<Production<V>[
         const shared = await pairShared(ctx, r.tuple)
         if (!shared) continue
         // (asked here, so that a recipient nothing can be issued to is none that is left)
-        if (room && !room.begin()) break
+        const piece: WorkPiece = { work: art.kind, ref: r.rel.id, contactId: r.contact.id }
+        if (room && !room.begin(piece)) { if (room.left) break; continue }
         const own = (await ctx.keys.anchorOf(r.tuple.ownPairLabel)).anchor
         const o = art.out(r.tuple)
         const salt = inc(o.lastSalt)
@@ -335,7 +337,7 @@ export function sweepOf<V, A> (art: Artifact<V, A>): SweepHandler<Production<V>[
         const outbound: OutboundDraft[] = []
         for (const chunk of chunks) outbound.push(await chunkDocument(ctx, art.type, own, r.tuple, r.contact.id, threadId, chunk))
         const p: Production<V> = { relId: r.rel.id, tuple: r.tuple.ownPairLabel, contactId: r.contact.id, baseSalt: o.lastSalt, salt, view, viewDigest: digest, outbound }
-        room?.count([[['relationships', r.rel.id], r.rel, issuedOn(art, st, r.rel, p)], ...outbound.map((d): RowChange => [['outbox', d.digest], undefined, d])])
+        if (room && !room.take(piece, [[['relationships', r.rel.id], r.rel, issuedOn(art, st, r.rel, p)], ...outbound.map((d): RowChange => [['outbox', d.digest], undefined, d])])) continue
         out.push(p)
       }
       return out

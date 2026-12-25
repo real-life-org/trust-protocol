@@ -11,6 +11,11 @@
   once, and what is owed to one recipient under one duty or star is never cut; after an act between two such resumes
   a contact not served yet gets the new form alone. `duty.unsupported` is announced by the last resume of such a
   series.
+- New event `work.oversized` (`work`, `ref`, `contactId` where the work is toward one contact): over such a persistence
+  a piece of work that is larger than one commit carries is set aside. It is not done and stays owed; everything else
+  goes on, and the transport opens. Before, one such piece, which a counterpart can bring about with a star it never
+  ends, stopped every resume, and so everything that is sent. The event comes once for each opening of the holder. The
+  type `HolderEvent` gains a member; no stored state holds it.
 - The logical rows test format (`./testing`, experimental, test stocks only) derives its row keys. A record key is
   `r/<k>/<h>`, both parts HMACs under a row key the host hands in, cut short: `<k>` of the row's collection, `<h>`
   of its path. So a path cannot be read from a stored key. A stored key is a stable pseudonym of one row and shows

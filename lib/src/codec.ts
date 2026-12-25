@@ -86,7 +86,7 @@ import { ANSWERS_DUE_MAX, adoptedStands, petnameOf } from './state.js'
 import { ackFactKey, ownRecordOf, uncheckedVersionOf } from './own/holder.js'
 import { OWN_LOG } from './own-log/record.js'
 import { serviceViolations } from './login/state.js'
-import type { HolderEventType } from './events.js'
+import type { JournaledEvent } from './events.js'
 import { pairOf, tuplesOf } from './trust/recognition.js'
 import { CUT } from './rows-cut.js'
 import type { CutPart } from './rows-cut.js'
@@ -598,7 +598,7 @@ const dutyOf = (n: number): V => {
   }
 }
 
-const EVENT_FIELDS: Record<HolderEventType, [Record<string, V>, Record<string, V>?]> = {
+const EVENT_FIELDS: Record<JournaledEvent['type'], [Record<string, V>, Record<string, V>?]> = {
   'contact.added': [{ contactId: str }],
   'contact.verified': [{ contactId: str, relationshipId: str }],
   'contact.chained': [{ contactId: str, from: str, into: str }],
@@ -657,7 +657,7 @@ const eventOf = (n: number): V => (x, p) => {
   if (!isObj(x)) fail(p, 'object expected')
   const t = (x as Record<string, unknown>).type
   if (typeof t !== 'string' || !Object.hasOwn(EVENT_FIELDS, t) || (t === 'own.assignment' && n < 13)) fail(`${p}.type`, 'unknown event type')
-  const [req, opt = {}] = EVENT_FIELDS[t as HolderEventType]
+  const [req, opt = {}] = EVENT_FIELDS[t as JournaledEvent['type']]
   const more: Record<string, V> = n >= 4 && t === 'delivery.status' ? { held: lit(true) } : {}
   obj({ type: str, eventId: str, commitSeq: dec, ...req }, { actId: str, ...opt, ...more })(x, p)
   if (t === 'own.assignment') {

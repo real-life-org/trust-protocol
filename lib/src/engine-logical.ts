@@ -57,6 +57,7 @@ import type { LogicalBase, LogicalLoad, LogicalWritePrepared } from './rows-logi
 import { RowKeys } from './rows-key.js'
 import type { RowKeyOptions } from './rows-key.js'
 import { AttemptLedger, formatErrors, isDamage } from './rows-attempts.js'
+import { OverCapacity } from './engine-persistence.js'
 import type { Candidate, Opened, Persistence, PersistenceCtx, PreparedWrite, Stored, Unsettled } from './engine-persistence.js'
 
 export interface LogicalOptions extends RowKeyOptions {
@@ -104,9 +105,11 @@ const admitJoined = (state: HolderState): Readonly<HolderState> => admitFrozenCa
 /** The refusals of a write before the store is called, as the engine's error. */
 function refusalOf (p: Exclude<LogicalWritePrepared, { ok: true }>): InfraError {
   if (p.reason === 'taken') return damaged(`a new row's key ${p.key} is one another row stands at`)
-  return new InfraError('store-capacity', p.reason === 'capacity'
+  // no smaller commit lists fewer attempts
+  if (p.reason === 'attempts') return new InfraError('store-capacity', `logical: the head would list ${p.listed} attempts`)
+  return new OverCapacity(p.reason === 'capacity'
     ? `logical: a commit of ${p.bytes} bytes in ${p.rows} rows is over what a record store carries`
-    : p.reason === 'attempts' ? `logical: the head would list ${p.listed} attempts` : `logical: the path of a row is over what its envelope carries (${PATH_BYTES} bytes): ${p.path}`)
+    : `logical: the path of a row is over what its envelope carries (${PATH_BYTES} bytes): ${p.path}`)
 }
 
 class Logical implements Persistence {

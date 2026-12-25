@@ -242,7 +242,8 @@ export type InfraErrorCode =
   | 'store-read'
   | 'store-commit'
   /** experimental, rows test stocks only (testing.ts): a commit would be larger than a record store carries
-   *  (RECORD_LIMITS); refused before the store was called, nothing was written */
+   *  (RECORD_LIMITS); refused before the store was called, nothing was written. A resume answers it by doing less
+   *  (engine.ts) and throws it only where nothing smaller helps */
   | 'store-capacity'
   /** experimental, rows test stocks only (testing.ts): the stock contradicts itself; the engine is locked and
    *  rejects every later call with this code */

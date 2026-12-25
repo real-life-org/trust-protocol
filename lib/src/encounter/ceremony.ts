@@ -112,6 +112,7 @@ import { SCHEMAS } from '../schemas.js'
 import { carrierNonceHeld, withCarrierNonce, withPairNonce } from '../identity-state.js'
 import { tupleByRkid } from '../receive.js'
 import type { Channel, TaskRefusal } from '../receive.js'
+import type { WorkPiece } from '../events.js'
 import type { AckHandler, Applied, CommandDef, DecisionDef, EventDraft, HolderModule, OutboundDraft, PrepareCtx, Refusal, SweepHandler, TaskHandler } from '../engine.js'
 import type { EnactmentRecord, HeldCredential, HolderState, Millis, Prompt, Relationship, Tuple } from '../state.js'
 import { openTuple } from '../trust/continuity.js'
@@ -836,8 +837,8 @@ const deadPromptSweep: SweepHandler<null> = {
     const prompts = { ...state.prompts }
     let gone = false
     for (const id of dead) {
-      if (room && !room.begin()) break
-      room?.count([[['prompts', id], prompts[id], undefined]])
+      const piece: WorkPiece = { work: 'prompt', ref: id }
+      if (room && (!room.begin(piece) || !room.take(piece, [[['prompts', id], prompts[id], undefined]]))) continue
       delete prompts[id]
       gone = true
     }
