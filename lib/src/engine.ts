@@ -625,8 +625,10 @@ export interface HolderModule {
    *  neither the addresses nor the effect cache */
   released?: (state: Readonly<HolderState>, rkids: readonly string[], when: Millis) => HolderState
   /** the times at which the module's `retain` (run by tick) changes the
-   *  state: counted into nextDueAt (the timer contract, the header) */
-  deadlines?: (state: Readonly<HolderState>) => Iterable<Millis>
+   *  state: counted into nextDueAt (the timer contract, the header).
+   *  `when`: the time of the operation that asks; a time not after it is
+   *  not named */
+  deadlines?: (state: Readonly<HolderState>, when: Millis) => Iterable<Millis>
   /** at most one handler per prompt kind across all modules; collected by
    *  createHolder for the prompts module (prompts.ts) */
   decisions?: Partial<Record<PromptKind, DecisionHandler>>
@@ -1179,7 +1181,7 @@ class HolderEngine implements Engine {
   readonly #changed: ReadonlyArray<NonNullable<HolderModule['changed']>>
   readonly #withholds: ReadonlyArray<NonNullable<HolderModule['withholds']>>
   readonly #elsewhere: ElsewhereAcks | null
-  readonly #deadlines: ReadonlyArray<(state: Readonly<HolderState>) => Iterable<Millis>>
+  readonly #deadlines: ReadonlyArray<(state: Readonly<HolderState>, when: Millis) => Iterable<Millis>>
   readonly #builtins: Readonly<Record<typeof BUILTIN[number], InternalDef>>
   readonly #check?: EngineOptions['check']
   readonly #budget: ResumeBudget | undefined
@@ -1298,7 +1300,7 @@ class HolderEngine implements Engine {
     const changed: Array<NonNullable<HolderModule['changed']>> = []
     const withholds: Array<NonNullable<HolderModule['withholds']>> = []
     let elsewhere: ElsewhereAcks | null = null
-    const deadlines: Array<(state: Readonly<HolderState>) => Iterable<Millis>> = []
+    const deadlines: Array<(state: Readonly<HolderState>, when: Millis) => Iterable<Millis>> = []
     const names = new Set<string>()
     for (const m of modules) {
       if (!m || typeof m.name !== 'string' || !m.name) throw new TypeError('a module needs a name')
@@ -1720,7 +1722,7 @@ class HolderEngine implements Engine {
    *  or AT_ONCE where a sweep's pending keys gained one. */
   /** Every time at which tick's expiry and retention change `state`: the
    *  engine's own and the modules' `deadlines` (the timer contract). */
-  #expiries (state: Readonly<HolderState>): Millis[] {
+  #expiries (state: Readonly<HolderState>, when: Millis): Millis[] {
     const retention = this.#policy.retentionMs
     const out: Millis[] = []
     for (const p of Object.values(state.prompts)) if (p.expiresAt !== undefined) out.push(p.expiresAt)
@@ -1731,26 +1733,27 @@ class HolderEngine implements Engine {
       if ((t === 'delivered' || t === 'failed') && it.history.length) out.push(it.history[it.history.length - 1].at + retention)
     }
     for (const k of Object.values(state.addresses.keys)) out.push(k.lastShown + retention)
-    for (const f of this.#deadlines) for (const t of f(state)) out.push(t)
+    for (const f of this.#deadlines) for (const t of f(state, when)) out.push(t)
     return out.filter((t) => Number.isSafeInteger(t))
   }
 
   /** The earliest expiry deadline after `when`, among those `only` admits. */
   #nextExpiry (state: Readonly<HolderState>, when: Millis, only: (t: Millis) => boolean = () => true): Millis | undefined {
     let next: Millis | undefined
-    for (const t of this.#expiries(state)) if (t > when && only(t) && (next === undefined || t < next)) next = t
+    for (const t of this.#expiries(state, when)) if (t > when && only(t) && (next === undefined || t < next)) next = t
     return next
   }
 
   #wake (before: Readonly<HolderState>, after: Readonly<HolderState>, added: readonly Duty[], when: Millis): Millis | undefined {
     const d0 = this.#dutyWake(before, after, added, when)
     // a deadline the commit introduced (a prompt opened, an act started, …)
-    const had = before === after ? null : new Set(this.#expiries(before))
+    const had = before === after ? null : new Set(this.#expiries(before, when))
     const x = had === null ? undefined : this.#nextExpiry(after, when, (t) => !had.has(t))
     const d = d0 === undefined ? x : x === undefined ? d0 : Math.min(d0, x)
     if (d === AT_ONCE || before === after) return d
     // a piece set aside whose rows this commit changed may fit now
-    for (const a of this.#aside.values()) if (moved(a, before, after)) return AT_ONCE
+    const capacity = this.#persistence.capacity
+    if (capacity) for (const a of this.#aside.values()) if (moved(a, before, after, capacity)) return AT_ONCE
     for (const sw of this.#sweeps.values()) {
       // a sweep whose declared inputs are untouched (by reference) cannot have new pending keys
       if (sw.reads && sw.reads.every((k) => before[k] === after[k])) continue

@@ -13,10 +13,14 @@
   of views; it keeps two views. Documents, salts and their order are as they were. A state of codec 16 is read through
   a migration (`MIGRATIONS[16]`); one whose stored digest is not the digest of the view beside it is refused. A state
   in which a sender side names a view that does not stand, or a view stands under another digest than its own, is
-  refused on reading and on writing. A view no sender side names any more leaves with the next tick. As with every
+  refused on reading and on writing. A view no sender side names any more leaves with a tick: one tick takes at most 512 of them, and while one stands
+  `nextDueAt` is no later than the next full hour. As with every
   codec, a library before this one refuses a state of codec 17 as newer. `HolderStateV17` and
   `schemas/holder-state-v17.schema.json` describe the form. In the logical rows test format (`./testing`,
   experimental) a view is a row of its own, and the cut has version 3: a test stock written before is not read.
+  `HolderModule.deadlines` is called with the time of the operation that asks, as its second argument. Over a
+  persistence that bounds a commit, a piece of a resume that was set aside as too large is tried again at once when
+  another piece wrote the view it names and it fits a commit without it.
 - **Breaking for a `RecordStore` adapter (experimental):** the contract of the port asks for larger commits.
   `RECORD_LIMITS`, what every adapter must carry, has `commitBytes` 32 MiB (was 4 MiB) and `commitRows` 4,096 (was
   2,000), each commit in one transaction of the adapter's database: one act is one commit, and ordinary acts of an
