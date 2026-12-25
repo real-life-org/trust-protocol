@@ -86,6 +86,9 @@ const other = (a: unknown, b: unknown): boolean => a !== b && (a === undefined |
 /** Whether a row the piece would rewrite is another one after a commit. */
 export const moved = (a: SetAside, before: Readonly<HolderState>, after: Readonly<HolderState>): boolean => a.rows.some(([path]) => other(at(before, path), at(after, path)))
 
+/** Whether a row of the piece is another one in `state` than it was when the piece was formed: it may fit now. */
+export const stale = (a: SetAside, state: Readonly<HolderState>): boolean => a.rows.some(([path, was]) => other(was, at(state, path)))
+
 /** What a handler of the resume sees of the room. */
 export interface Room {
   /** no further piece of work is begun in this resume */
@@ -147,7 +150,7 @@ export class ResumeRoom implements Room {
   stands (piece: WorkPiece): boolean {
     if (!this.#known.size) return false
     const a = this.#known.get(pieceKey(piece))
-    if (a === undefined || this.#when >= a.again || a.rows.some(([path, was]) => other(at(this.#state, path), was))) return false
+    if (a === undefined || this.#when >= a.again || stale(a, this.#state)) return false
     this.#soon(a.again)
     return true
   }
@@ -160,10 +163,17 @@ export class ResumeRoom implements Room {
    * alone, so that one nobody owes any more is not found again and again.
    */
   overtaken (after: Readonly<HolderState>): boolean {
-    if (this.aside.some((a) => a.rows.some(([path, was]) => other(was, at(after, path))))) return true
+    if (this.aside.some((a) => stale(a, after))) return true
     const formed = new Set(this.aside.map((a) => pieceKey(a.piece)))
     for (const [k, a] of this.#known) if (!formed.has(k) && !this.taken.has(k) && moved(a, this.#state, after)) return true
     return false
+  }
+
+  /** The pieces known as set aside that a round which left nothing would have tried, had they been asked for: a row of
+   *  theirs was another one when it began, and it neither took them nor set them aside. Nobody owes them any more. */
+  unasked (): string[] {
+    const formed = new Set(this.aside.map((a) => pieceKey(a.piece)))
+    return [...this.#known].filter(([k, a]) => !formed.has(k) && !this.taken.has(k) && stale(a, this.#state)).map(([k]) => k)
   }
 
   begin (piece: WorkPiece): boolean {
