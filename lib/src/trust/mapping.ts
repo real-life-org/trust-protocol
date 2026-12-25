@@ -118,7 +118,7 @@ import {
 import { admitPending, entryCommands, mergeDutiesAfter, mergeDuty, settleHead, splitIfUnlinked } from './entries.js'
 import { classOnHandler, followClasses, owedOn } from './duties.js'
 import { profileIssueDuty, profileParts } from './profile.js'
-import { ASSEMBLY_LIMIT, STAR, STAR_TYPE, ackOf, rematchStars, retainInflight, starBlinds, sweepOf, taskOf } from './star.js'
+import { ASSEMBLY_LIMIT, STAR, STAR_TYPE, ackOf, dropOvergrown, rematchStars, retainInflight, starBlinds, sweepOf, taskOf } from './star.js'
 import type { StarBlinds } from './star.js'
 import { GROUP_STAR, GROUP_STAR_TYPE } from './group-star.js'
 import { continuityParts } from './continuity.js'
@@ -586,6 +586,7 @@ export function trustModule (opts: TrustModuleOptions = {}): HolderModule {
   if (typeof bound !== 'bigint' || bound < 0n || bound > ADMISSION_BOUND) throw new RangeError('admissionBound must be a bigint within [0, 10^18 − 1]')
   const limit = opts.assemblyLimit
   if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw new RangeError('assemblyLimit must be a positive integer')
+  const starLimit = limit ?? ASSEMBLY_LIMIT.star
   const cont = continuityParts(bound, limit ?? ASSEMBLY_LIMIT.probe)
   return Object.freeze({
     name: 'trust',
@@ -597,7 +598,7 @@ export function trustModule (opts: TrustModuleOptions = {}): HolderModule {
     }),
     tasks: Object.freeze({
       [ANCHOR_MAPPING_TYPE]: mappingTask(bound),
-      [STAR_TYPE]: taskOf(STAR, limit ?? ASSEMBLY_LIMIT.star),
+      [STAR_TYPE]: taskOf(STAR, starLimit),
       [GROUP_STAR_TYPE]: taskOf(GROUP_STAR, limit ?? ASSEMBLY_LIMIT.groupStar),
       ...profileParts.tasks,
       ...cont.tasks,
@@ -617,8 +618,9 @@ export function trustModule (opts: TrustModuleOptions = {}): HolderModule {
     failures: Object.freeze({ ...cont.failures }),
     ownRetries: cont.ownRetries,
     keepKeys: cont.keepKeys,
-    // in-flight deliveries whose outbox items are all gone leave on tick, and a kept probe after its time
-    retain: (state: Readonly<HolderState>, when: Millis) => cont.retain!(retainInflight(state), when),
+    // in-flight deliveries whose outbox items are all gone leave on tick, an open star assembly above the
+    // resource limit, and a kept probe after its time
+    retain: (state: Readonly<HolderState>, when: Millis) => cont.retain!(dropOvergrown(retainInflight(state), starLimit), when),
     deadlines: cont.deadlines,
     accepted: cont.accepted,
     alive: cont.alive,

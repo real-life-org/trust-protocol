@@ -84,9 +84,15 @@
 // star.accepted, all in its ack's transaction.
 //
 // Choices on the receiver side:
-//   - the resource limit is a bound on seq: an open assembly holds at most
-//     ASSEMBLY_LIMIT.star = 1024 chunks (≤ 1 048 576 entries); a chunk
-//     with a higher seq discards the assembly (5365, 5366)
+//   - the resource limit is a bound on seq, and by it on bytes: an open
+//     assembly of a star holds at most ASSEMBLY_LIMIT.star = 21 chunks
+//     (21 504 entries), under STAR_ASSEMBLY_BYTES in the stored state; a
+//     chunk with a higher seq discards the assembly (5365, 5366). A sender
+//     needs a relationship and no more to open one, so this is what one
+//     counterpart can make the holder keep unasked. An open assembly that
+//     holds a seq above the limit (a state written under a higher one) is
+//     discarded the same way by the next chunk of its delivery whose MAC
+//     verifies, and by the next tick (dropOvergrown)
 //   - `accepted` keeps the whole assembled union with its salt and the
 //     matches (6160): the entry ids of the holder's other contacts one of
 //     whose held anchors (the entry's anchor head, every relationship's
@@ -114,9 +120,24 @@ import { TASK_NAMESPACE } from '../task-uri.js'
 /** The registered task type that carries star@2 (Delivery §4.4, 5640). */
 export const STAR_TYPE = TASK_NAMESPACE + 'star/0.2'
 
+/**
+ * What the open star assembly of one tuple may take in the stored state, in
+ * bytes. The largest honest star measured (test/measure-star-assembly.mjs),
+ * all its chunks held at once: 300 contacts, 1 chunk, 14 308 bytes; 1 000,
+ * 1 chunk, 47 208; 3 000, 3 chunks, 141 580; 10 000, 10 chunks, 471 884.
+ * 1 MiB is twice the star of 10 000 contacts, with room.
+ */
+export const STAR_ASSEMBLY_BYTES = 1_048_576
+/** The most one held star chunk takes there: 1 024 entries of 47 bytes
+ *  (5200), its digest, its thread, and the longest salt; every member has a
+ *  fixed form, so nothing a sender chooses makes one larger. */
+export const STAR_HELD_BYTES = 48_400
+
 /** The receiver's resource limit (5365): the highest seq an open assembly
- *  takes, per artifact. */
-export const ASSEMBLY_LIMIT = Object.freeze({ star: 1024, groupStar: 64, probe: 64 })
+ *  takes, per artifact. The star's follows from its bytes: 21 chunks. The
+ *  others are at most 2.4 MB (group star) and 0.8 MB (probe) in the stored
+ *  state. */
+export const ASSEMBLY_LIMIT = Object.freeze({ star: Math.floor(STAR_ASSEMBLY_BYTES / STAR_HELD_BYTES), groupStar: 64, probe: 64 })
 
 const te = new TextEncoder()
 const inc = (d: Dec): Dec => (BigInt(d) + 1n).toString()
@@ -380,6 +401,11 @@ export function ackOf<V, A> (art: Artifact<V, A>): AckHandler {
 /** An assembly chunk as held: the document's digest and thread, the body. */
 interface Held { digest: string, threadId: string, body: { seq: Dec, last: boolean } & Record<string, Json> }
 
+/** Whether an open assembly holds a chunk above the resource limit: one
+ *  written under a higher limit. Within it, it is within the bytes too. */
+const overgrown = (a: Readonly<Assembly> | null, limit: number): boolean =>
+  a !== null && Object.keys(a.chunks).some((seq) => Number(seq) > limit)
+
 /** What one authenticated chunk does to its tuple's open assembly of one
  *  artifact (5.2a; the probe under 6790 with `probe` as the salt). */
 export type AssemblyStep =
@@ -391,8 +417,8 @@ export type AssemblyStep =
 
 /**
  * The assembly rules after the salt checks and the MAC (5250–5290, 5330,
- * 5365): a higher salt displaces the open assembly; a seq above `limit`
- * is the resource limit; the same digest again a repeat; another thread,
+ * 5365): a higher salt displaces the open assembly; a seq above `limit`,
+ * in the chunk or already held, is the resource limit; the same digest again a repeat; another thread,
  * a repeated seq of other bytes, a second last or a seq beyond last
  * reject the delivery; otherwise the chunk is held, or completes the
  * assembly with every seq up to last present.
@@ -400,7 +426,7 @@ export type AssemblyStep =
 export function assemblyStep (open: Assembly | null, salt: Dec, body: { seq: Dec, last: boolean } & Record<string, Json>, threadId: string, digest: string, limit: number): AssemblyStep {
   const base: Assembly = open && open.salt === salt ? open : { salt, chunks: {} }
   const seq = BigInt(body.seq)
-  if (seq > BigInt(limit)) return { kind: 'limit' }
+  if (seq > BigInt(limit) || overgrown(base, limit)) return { kind: 'limit' }
   const held = Object.values(base.chunks) as unknown as Held[]
   const same = Object.hasOwn(base.chunks, body.seq) ? base.chunks[body.seq] as unknown as Held : undefined
   if (same && same.digest === digest) return { kind: 'repeat' }                       // 5250
@@ -507,15 +533,32 @@ export function taskOf<V, A> (art: Artifact<V, A>, limit: number): TaskHandler<J
   }
 }
 
+/** A receiver scope with its open assembly dropped: what it was collecting
+ *  is the lower bound from then on (5366). */
+const closed = <I extends { lowerBound: string, assembly: { salt: string } | null }>(i: I): I =>
+  (i.assembly === null ? i : { ...i, assembly: null, lowerBound: maxDec(i.lowerBound, i.assembly.salt) })
+
 /** A tuple with its open assemblies dropped, as its deactivation leaves
  *  it (5360): for chaining, a head that moves and departure. What an open
  *  assembly was collecting is its lower bound from then on (5366): a tuple
  *  can lead again (trust/unite.ts lead), and a later chunk of a delivery
  *  whose first chunks were dropped here must not complete it. */
-export const discardAssemblies = (t: Readonly<Tuple>): Tuple => {
-  const closed = <I extends { lowerBound: string, assembly: { salt: string } | null }>(i: I): I =>
-    (i.assembly === null ? i : { ...i, assembly: null, lowerBound: BigInt(i.assembly.salt) > BigInt(i.lowerBound) ? i.assembly.salt : i.lowerBound })
-  return { ...t, starIn: closed(t.starIn), groupStarIn: closed(t.groupStarIn), probeIn: closed(t.probeIn) }
+export const discardAssemblies = (t: Readonly<Tuple>): Tuple =>
+  ({ ...t, starIn: closed(t.starIn), groupStarIn: closed(t.groupStarIn), probeIn: closed(t.probeIn) })
+
+/** Every open star assembly above the resource limit discarded (5365,
+ *  5366), as the next chunk of its delivery would: tick's part, for a state
+ *  written under a higher limit whose sender sends nothing more. It goes
+ *  with whatever tick comes next; no deadline names it. The same state
+ *  object where nothing goes. */
+export function dropOvergrown (state: Readonly<HolderState>, limit: number): HolderState {
+  let relationships: HolderState['relationships'] | null = null
+  for (const rel of Object.values(state.relationships)) {
+    if (!rel.tuples.some((t) => overgrown(t.starIn.assembly, limit))) continue
+    relationships ??= { ...state.relationships }
+    relationships[rel.id] = { ...rel, tuples: rel.tuples.map((t) => (overgrown(t.starIn.assembly, limit) ? { ...t, starIn: closed(t.starIn) } : t)) }
+  }
+  return relationships ? { ...state, relationships } : state as HolderState
 }
 
 // ── the star ───────────────────────────────────────────────────────────

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **What one counterpart can make a holder store through a star it never completes is bounded at 1 MiB.** Chunks of a
+  star without the last one need a relationship and nothing more, and the open assembly is part of that
+  relationship's stored state. The receiver's resource limit (Trust 5365) was 1,024 chunks, about 50 MB; it is 21
+  chunks of up to 1,024 entries, 21,504 contacts (`ASSEMBLY_LIMIT.star`, derived from `STAR_ASSEMBLY_BYTES` in
+  `trust/star.ts`, internal). Nothing else about the limit changes.
+  - For a receiver: a chunk above the limit answers `discarded` with `resource-limit`, without an acknowledgement; the
+    open assembly is dropped, later chunks under that salt are refused (5366), a higher salt starts anew, and the star
+    accepted before stays. An open assembly that already holds a chunk above the limit, stored by an earlier version,
+    is read as before and goes the same way with the next authenticated chunk of its delivery or the next `tick`.
+  - For a sender: a star of up to 21,504 contacts is received whole, as before (10,000 contacts are 10 chunks, 472 kB
+    stored). A larger one, which was taken up to 1,048,576 contacts, is not taken by a receiver on this version: its
+    delivery is never completed, the receiver keeps the last star it accepted, and the sender issues the star again
+    under a new salt after the delivery has failed at its horizon. The sender is not told the reason.
 - **Breaking for a `RecordStore` adapter (experimental):** the contract of the port asks for larger commits.
   `RECORD_LIMITS`, what every adapter must carry, has `commitBytes` 32 MiB (was 4 MiB) and `commitRows` 4,096 (was
   2,000), each commit in one transaction of the adapter's database: one act is one commit, and ordinary acts of an
