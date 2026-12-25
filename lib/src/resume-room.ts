@@ -78,8 +78,14 @@ const at = (state: Readonly<HolderState>, path: readonly string[]): unknown =>
  *  so the texts are formed only of one that was replaced, or where the state was loaded anew. */
 const other = (a: unknown, b: unknown): boolean => a !== b && (a === undefined || b === undefined || jcs(a) !== jcs(b))
 
+/** The maps whose entries stand under the digest of their content: such a row is the same whichever piece writes it. */
+const BY_DIGEST: ReadonlySet<string> = new Set(['trustViews.star', 'trustViews.groupStar'])
+/** Whether the row is a piece's own. One under the digest of its content is not: a piece names it so that it is
+ *  counted, and its arrival by another piece changes nothing of what this one would write. */
+const own = (path: readonly string[]): boolean => !BY_DIGEST.has(path.slice(0, -1).join('.'))
+
 /** Whether a row the piece would rewrite is another one after a commit. */
-export const moved = (a: SetAside, before: Readonly<HolderState>, after: Readonly<HolderState>): boolean => a.rows.some(([path]) => other(at(before, path), at(after, path)))
+export const moved = (a: SetAside, before: Readonly<HolderState>, after: Readonly<HolderState>): boolean => a.rows.some(([path]) => own(path) && other(at(before, path), at(after, path)))
 
 /** What a handler of the resume sees of the room. */
 export interface Room {
@@ -149,7 +155,7 @@ export class ResumeRoom implements Room {
    * alone, so that one nobody owes any more is not found again and again.
    */
   overtaken (after: Readonly<HolderState>): boolean {
-    if (this.aside.some((a) => a.rows.some(([path, was]) => other(was, at(after, path))))) return true
+    if (this.aside.some((a) => a.rows.some(([path, was]) => own(path) && other(was, at(after, path))))) return true
     const formed = new Set(this.aside.map((a) => pieceKey(a.piece)))
     for (const [k, a] of this.#known) if (!formed.has(k) && !this.taken.has(k) && moved(a, this.#state, after)) return true
     return false
