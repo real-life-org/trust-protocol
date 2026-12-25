@@ -737,7 +737,8 @@ export interface OutboxItem {
    *  retained, and are never handed out: resume does not re-emit one,
    *  pendingTransport and the answerable set do not name it, a report of it
    *  is refused. It is given up as any item is, and a valid acknowledgement
-   *  makes it delivered, late after that. */
+   *  makes it delivered, late after that, by the step every item takes
+   *  (receive.ts markDelivered; ENVELOPE_LEAVES holds for it too). */
   adopted?: true
 }
 

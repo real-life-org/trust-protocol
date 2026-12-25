@@ -1180,11 +1180,11 @@ the state as opaque JSON and gives it back; the library decodes it
   same toward every contact, so a star to N contacts adds one view and N
   digests to the state. An outbox item of a star or a group star has no
   `envelope` once the document is delivered, late or not; every other item
-  has one, whole. An item delivered under codec 16 keeps the envelope it has
+  has one. An item delivered under codec 16 keeps the envelope it has
   until it leaves the outbox. A state in which another item lacks its
-  envelope, or an envelope of the outbox lacks a member or has an empty one,
-  is refused. In the logical rows test format a view is a row of
-  its own (the cut of version 3; no device has stored an earlier one).
+  envelope is refused; an envelope that is there is checked as in
+  codec 16. In the logical rows test format a view is a row of its own (the
+  cut of version 3; no device has stored an earlier one).
 - **Codec 16**: codec 15, and the
   optional `from` of a continuity duty (`ContinuityDuty.from`): a probe
   duty whose probe goes out once more names the first sequence that

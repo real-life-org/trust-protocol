@@ -16,7 +16,7 @@
 // (`snapshotDigest`, and `viewDigest` per in-flight salt), where codec 16 held the view itself at every tuple and
 // salt. Beyond the shape, the codec checks that every digest a sender side names is a key of its artifact's views and
 // that every key is the digest of its view (viewsStand). An outbox item of a star or a group star that is delivered
-// may stand without its `envelope`; every other item has it, and none has one with an empty member.
+// may stand without its `envelope`; every other item has it, and one that is there is read as codec 16 read it.
 // MIGRATIONS[16] leaves the outbox as it is (an item delivered under codec 16 keeps its envelope until it leaves),
 // moves each view of a codec-16 state under
 // the digest stored beside it and refuses a state in which that digest is not the view's. Its fixtures are
@@ -465,11 +465,6 @@ const setting = lit('default', 'on', 'off')
 const trustClass = lit('star', 'groupStar', 'anchorMapping', 'sealedGroupStar', 'profile')
 const recipient = obj({ contactId: str, rkid: str, keyAgreement: str }, { anchor: str, via: str })
 const envelope = obj({ rkid: str, epk: str, nonce: str, ciphertext: str })
-/** the envelope of an outbox item from codec 17 on: absent or whole, never emptied */
-const outboxEnvelope17: V = (x, p) => {
-  envelope(x, p)
-  for (const k of ['epk', 'nonce', 'ciphertext']) if ((x as Record<string, string>)[k] === '') fail(`${p}.${k}`, 'a non-empty string expected')
-}
 const assembly = obj({ salt: dec, chunks: rec(json) })
 const seqOutShape = (item: V): V => obj({
   lastSalt: dec, exhausted: bool, hwm: dec, snapshot: nullable(arr(item)), snapshotDigest: nullable(str),
@@ -586,11 +581,11 @@ const outboxStepOf = (n: number): V => (x, p) => {
 /** an outbox item with its sender lifetime (expiresAt);
  *  the envelope is sealed to the counterpart key, never to the own rkid.
  *  From codec 17 on a delivered star or group star may stand without its
- *  envelope (state.ts envelopeMayBeAbsent); any other item has it, whole */
+ *  envelope (state.ts envelopeMayBeAbsent); one that is there is judged as before */
 const outboxItemOf = (n: number): V => {
   const shape = obj({
     type: str, threadId: str, recipient, ...(n < 17 ? { envelope } : {}), attempt: positive, history: arr(outboxStepOf(n)),
-  }, { ...(n >= 17 ? { envelope: outboxEnvelope17 } : {}), nextAttemptAt: millis, expiresAt: millis, ...(n >= 10 ? { adopted: lit(true) } : {}) })
+  }, { ...(n >= 17 ? { envelope } : {}), nextAttemptAt: millis, expiresAt: millis, ...(n >= 10 ? { adopted: lit(true) } : {}) })
   return (x, p) => {
     shape(x, p)
     const o = x as { recipient: { keyAgreement: string }, envelope?: { rkid: string }, adopted?: true, attempt: number, nextAttemptAt?: number, history: Array<{ status: string }> }
