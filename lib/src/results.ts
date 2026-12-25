@@ -10,7 +10,7 @@ import type { Outbound } from './ports.js'
 
 /** What resume(when) hands out: retries and due duties, in the engine's
  *  fixed order, and when to call again (absent: nothing is due). While work is
- *  left it names the time it was called with (the holder's own, where that is later), and is to be called again at once:
+ *  left it names the time it was called with, and is to be called again at once:
  *  over a store that bounds a commit, one resume does no more than fits into one. */
 export interface ResumeResult { outbound: Outbound[], events: HolderEvent[], nextDueAt?: number }
 

@@ -2605,9 +2605,12 @@ class HolderEngine implements Engine {
         before.push(...o.events)
         if (o.nextDueAt !== undefined) due = due === undefined ? o.nextDueAt : Math.min(due, o.nextDueAt)
       }
-      const { r } = await this.#resumeWithin(when)
+      const { r, at } = await this.#resumeWithin(when)
       this.#resumed = true
-      const nextDueAt = r.nextDueAt === undefined ? due : due === undefined ? r.nextDueAt : Math.min(r.nextDueAt, due)
+      let nextDueAt = r.nextDueAt === undefined ? due : due === undefined ? r.nextDueAt : Math.min(r.nextDueAt, due)
+      // "at once" is said in the caller's time: with a clock behind the last commit's, the engine's own time lies
+      // ahead of it, and the caller would wait for it
+      if (nextDueAt === at) nextDueAt = when
       return { outbound: r.outbound, events: before.length ? freezeDeep([...before, ...r.events]) : r.events, ...(nextDueAt !== undefined ? { nextDueAt } : {}) }
     }).catch((e) => { this.#resumed = false; throw e })
   }
