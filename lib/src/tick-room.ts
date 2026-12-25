@@ -14,6 +14,7 @@
 //   probe      the probe kept on one tuple, with its names in the recognition register
 //   group, introduction
 //              what is over in one of them: one row
+//   offer      an introduction offered whose prompt went before this tick
 //   retain     what the hook of a module changed without asking (HolderModule.retain), whole; its id the module's name.
 //              Where it does not fit beside what the hook asked for, that waits; where it may not go at all nothing of
 //              that hook stands
@@ -21,7 +22,10 @@
 //   view       a view of the star or the group star that no sender side names (star.ts, namedViews), last of all
 //   discard    as `retain`, of a module's HolderModule.discard
 // What only follows from a piece is not asked for: a pair of the recognition register whose document left ends with
-// it, and an offer goes with its prompt. The hook that writes it says so to the room (`count`).
+// it, and an offer goes with its prompt. The hook that writes it says so to the room (`count`). What a hook finds to do
+// whatever else goes does not follow, though it is found beside a piece: an offer that lost its prompt before, a duty
+// of recognition that is missing. Counted, it would be blamed on the last piece of the round, which would be set aside
+// for it, or the tick would fail where there is none; so it is asked for, or left unnamed (`retain`).
 //
 // The pieces are asked for in the order of an undivided tick, and once one is left for the next round no further one
 // is begun. So a later step sees all of an earlier one gone before it lets anything go: an address key stands as long
@@ -42,7 +46,7 @@
 import type { WorkPiece } from './events.js'
 import type { Room, RowChange } from './resume-room.js'
 
-export type Expiring = 'act' | 'item' | 'effect' | 'prompt' | 'message' | 'ready' | 'challenge' | 'enactment' | 'invite' | 'prelude' | 'ownAck' | 'inflight' | 'probe' | 'group' | 'introduction' | 'retain' | 'key' | 'view' | 'discard'
+export type Expiring = 'act' | 'item' | 'effect' | 'prompt' | 'message' | 'ready' | 'challenge' | 'enactment' | 'invite' | 'prelude' | 'ownAck' | 'inflight' | 'probe' | 'group' | 'introduction' | 'retain' | 'offer' | 'key' | 'view' | 'discard'
 
 /** A piece of a tick: what lets something go, by its id; `contactId` where it stands in the row of a relationship. */
 export const expiry = (what: Expiring, id: string, contactId?: string): WorkPiece =>

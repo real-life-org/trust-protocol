@@ -511,11 +511,14 @@ export function continuityParts (bound: bigint, limit: number): Pick<HolderModul
     // no document the outbox does not hold. A tick that left something does not set that duty: with a probe that
     // stands only for want of room the register can have a mapping to hand over that it has not once the probe is
     // gone, and a duty set is ended by its handler alone. What writes the register sets the duty itself
+    // A hand-over that ends follows from the document (`count`), and with it the duty that its write sets: no commit
+    // writes the register and leaves a mapping to hand over without one (invariants.ts). Where no hand-over ends a
+    // duty that is missing was missing before, whatever else goes: the hook says nothing of it, so it is a piece of
+    // its own (`retain:trust`)
     retain: (state, when, room) => {
-      const kept = retainKept(state, when, room), next = withFlightsEnded(kept, when)
-      const last = room?.left ? next : withDuty(next, when)
-      room?.count(room.changed(kept, last))
-      return last
+      const kept = retainKept(state, when, room), ended = withFlightsEnded(kept, when)
+      room?.count(room.changed(kept, ended))
+      return room?.left ? ended : withDuty(ended, when)
     },
     deadlines: keptDeadlines,
     ownRetries: [CONTINUITY_PROBE_TYPE],

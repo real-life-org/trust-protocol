@@ -28,8 +28,9 @@
 // pieces and was counted after them (`count`). Neither is bounded by the budget. No piece is taken past the capacity;
 // what follows is not asked, so the room can hold more than one commit carries. The budget is a quarter of the
 // capacity for that: the library's own pieces of a tick have at most one row follow from each (the offer of a prompt,
-// the pair of a document in the recognition register) and a duty from all of them, so a round holds about twice its
-// budget and one piece at most, and passes the capacity only by a piece of about half of it. Whatever the room holds, no commit is over the capacity:
+// the pair of a document in the recognition register) and the duty of recognition from the documents together, so a
+// round holds about twice its budget and one piece at most, and passes the capacity only by a piece of about half of
+// it. Whatever the room holds, no commit is over the capacity:
 // the port measures the whole request and refuses it before the store is asked.
 import { jcs } from './core.js'
 import { fragmentsOf, FRAGMENT_BYTES } from './rows-cut.js'
@@ -137,8 +138,12 @@ export interface Room {
   begin (piece: WorkPiece): boolean
   /** The piece as formed: may what it changes be made? No: it is left or set aside, and nothing of it may stand. */
   take (piece: WorkPiece, rows: readonly RowChange[]): boolean
-  /** what a piece that has begun will change, counted before it is taken as a whole */
+  /** What changes with a piece whatever becomes of it: what one that has begun will change, before it is taken as a
+   *  whole, or what a piece taken makes necessary. It is refused by nothing here, and where the store refuses the
+   *  commit the piece is blamed for it. So never what would change without the piece as well: that is asked for. */
   count (rows: readonly RowChange[]): void
+  /** whether this round changes the row: what tells a hook that what it finds follows from a piece of the round */
+  holds (path: readonly string[]): boolean
   /** the rows in which `after` is another state than `before`, by identity */
   changed (before: Readonly<HolderState>, after: Readonly<HolderState>): RowChange[]
 }
@@ -239,6 +244,8 @@ export class ResumeRoom implements Room {
   count (rows: readonly RowChange[]): void {
     if (this.#bounded) this.#put(new Map(rows.map((r) => [r[0].join('\n'), this.#size(r)] as const)))
   }
+
+  holds (path: readonly string[]): boolean { return this.#sizes.has(path.join('\n')) }
 
   /** every row in which `after` is another object than `before` */
   changed (before: Readonly<HolderState>, after: Readonly<HolderState>): RowChange[] {
