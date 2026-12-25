@@ -31,8 +31,10 @@ export interface CommitCapacity { readonly bytes: number, readonly rows: number 
 export type ResumeBudget = CommitCapacity
 
 /** The budget over a persistence: a quarter of what one commit of it carries, in bytes and in rows. So a round that
- *  is not yet full takes almost any next piece without coming near the capacity, and there are few rounds. Without a
- *  capacity there is none. */
+ *  is not yet full takes almost any next piece without coming near the capacity, and there are few rounds. A tick
+ *  needs the distance in rows: a long row that goes is deleted in several records and counted as one, and an offer
+ *  is counted only after its prompt, so a commit can have twice the rows of the budget. Without a capacity there is
+ *  none. */
 export const budgetOf = (capacity: CommitCapacity | undefined): ResumeBudget | undefined =>
   capacity && { bytes: Math.floor(capacity.bytes / 4), rows: Math.floor(capacity.rows / 4) }
 
