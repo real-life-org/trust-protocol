@@ -1010,6 +1010,9 @@ function viaOf (opts: unknown): Via | undefined {
 }
 
 /** when + ceil(delay), clamped to safe integer milliseconds. */
+/** Among the times #run works with: there is work to do now. It is earlier than every deadline and equal to none,
+ *  so no deadline is taken for it; the result of a call names the call's time in its place. */
+const AT_ONCE = -Infinity
 const dueAt = (when: Millis, delay: number): Millis => {
   const d = Number.isNaN(delay) ? 0 : Math.max(0, Math.ceil(delay))
   return Math.min(when + d, Number.MAX_SAFE_INTEGER)
@@ -1648,7 +1651,9 @@ class HolderEngine implements Engine {
       // resume computes its own timer; every other operation names the duty
       // work it opened or unblocked, the app's cue to call resume
       // (on the state with the documents closed: each has its retention deadline from this commit on)
-      const wake = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, Object.keys(closed).length ? { ...r.state, outbox: { ...r.state.outbox, ...closed } } : r.state, newDuties, at))
+      const due = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, Object.keys(closed).length ? { ...r.state, outbox: { ...r.state.outbox, ...closed } } : r.state, newDuties, at))
+      // (a resume, and an opening step, which is part of one, say AT_ONCE to `resume`, which knows the caller's time)
+      const wake = due === AT_ONCE && def !== this.#builtins.resume && def.still !== true ? at : due
       const extra = { ...(wake !== undefined ? { nextDueAt: wake } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) }
       if (!def.human && r.state === state && !r.renames?.length && (at === state.lastWhen || def.still === true) && !drafts.length && !eventDrafts.length && !newDuties.length && !emit.length) {
         return { ok: true, outbound: [...release], events: [], ...extra }
@@ -1710,7 +1715,7 @@ class HolderEngine implements Engine {
   }
 
   /** The work an operation opened or unblocked: its duty work (#dutyWake),
-   *  or `when` where a sweep's pending keys gained one. */
+   *  or AT_ONCE where a sweep's pending keys gained one. */
   /** Every time at which tick's expiry and retention change `state`: the
    *  engine's own and the modules' `deadlines` (the timer contract). */
   #expiries (state: Readonly<HolderState>): Millis[] {
@@ -1741,20 +1746,20 @@ class HolderEngine implements Engine {
     const had = before === after ? null : new Set(this.#expiries(before))
     const x = had === null ? undefined : this.#nextExpiry(after, when, (t) => !had.has(t))
     const d = d0 === undefined ? x : x === undefined ? d0 : Math.min(d0, x)
-    if (d === when || before === after) return d
+    if (d === AT_ONCE || before === after) return d
     // a piece set aside whose rows this commit changed may fit now
-    for (const a of this.#aside.values()) if (moved(a, before, after)) return when
+    for (const a of this.#aside.values()) if (moved(a, before, after)) return AT_ONCE
     for (const sw of this.#sweeps.values()) {
       // a sweep whose declared inputs are untouched (by reference) cannot have new pending keys
       if (sw.reads && sw.reads.every((k) => before[k] === after[k])) continue
       const had = new Set(sw.pending(before, when))
-      if (sw.pending(after, when).some((k) => !had.has(k))) return when
+      if (sw.pending(after, when).some((k) => !had.has(k))) return AT_ONCE
     }
     return d
   }
 
   /** The duty work an operation opened or unblocked: over the duties that
-   *  are new, changed, or runnable now but not before, `when` where one
+   *  are new, changed, or runnable now but not before, AT_ONCE where one
    *  is runnable now, else the earliest future dueAt; undefined where none. */
   #dutyWake (before: Readonly<HolderState>, after: Readonly<HolderState>, added: readonly Duty[], when: Millis): Millis | undefined {
     let wake: Millis | undefined
@@ -1764,7 +1769,7 @@ class HolderEngine implements Engine {
       const prev = Object.hasOwn(before.duties, d.id) ? before.duties[d.id] : undefined
       const runnable = dutyRunnable(d, h, after, when)
       if (prev !== undefined && jcs(prev) === jcs(d) && (!runnable || dutyRunnable(prev, h, before, when))) continue
-      const t = runnable ? when : dutyDue(d) > when ? dutyDue(d) : undefined
+      const t = runnable ? AT_ONCE : dutyDue(d) > when ? dutyDue(d) : undefined
       if (t !== undefined) wake = wake === undefined ? t : Math.min(wake, t)
     }
     return wake
@@ -2100,7 +2105,7 @@ class HolderEngine implements Engine {
           room.count(rowsOf(before, cur, r))
           drafts.push(...(r.outbound ?? []))
           events.push(...(r.events ?? []))
-          if (r.deferred) due(when)
+          if (r.deferred) due(AT_ONCE)
         }
         // work a sweep owes now but did not prepare: a divergence the outbox
         // step (a give-up at the horizon) or a duty of this resume created —
@@ -2108,7 +2113,7 @@ class HolderEngine implements Engine {
         if (cur !== state) {
           for (const sw of sweeps().values()) {
             const had = new Set(sw.pending(state, when))
-            if (sw.pending(cur, when).some((k) => !had.has(k))) { due(when); break }
+            if (sw.pending(cur, when).some((k) => !had.has(k))) { due(AT_ONCE); break }
           }
         }
         // the timer from the final duty set, new duties included: a future
@@ -2120,7 +2125,7 @@ class HolderEngine implements Engine {
           const h = handlers().get(d.kind)
           if (!h || d.v !== h.v || kept.get(d.id) === jcs(d) || laid.has(d.id)) continue
           if (dutyDue(d) > when) due(dutyDue(d))
-          else if (dutyRunnable(d, h, cur, when)) due(when)
+          else if (dutyRunnable(d, h, cur, when)) due(AT_ONCE)
         }
         // the duties' new documents enter the outbox in #run, due at backoff(1)
         if (drafts.length) due(dueAt(when, p.backoff(1)))
@@ -2160,13 +2165,13 @@ class HolderEngine implements Engine {
         }
         if (effects) cur = { ...cur, effects }
         // what was left for want of room is due at once, whoever left it; what stands set aside, in its own time
-        if (room.left) due(when)
+        if (room.left) due(AT_ONCE)
         if (room.again !== undefined) due(room.again)
         // a piece is announced when it is set aside, not while it stands so: here, or by the resume after the one whose commit was refused for it
         for (const a of [...[...aside.values()].filter((x) => !x.told), ...room.aside.filter((x) => !aside.has(pieceKey(x.piece)))]) events.push({ type: 'work.oversized', ...a.piece })
         // announced once for all the resumes one amount of work takes: by the one that leaves nothing for want of
         // room
-        if (!(room.full && nextDueAt === when)) events.splice(unsupportedAt, 0, ...unsupported.map((d): EventDraft => ({ type: 'duty.unsupported', dutyId: d.id, kind: d.kind, v: d.v })))
+        if (!(room.full && nextDueAt === AT_ONCE)) events.splice(unsupportedAt, 0, ...unsupported.map((d): EventDraft => ({ type: 'duty.unsupported', dutyId: d.id, kind: d.kind, v: d.v })))
         // the expiry work tick does (the timer contract, the header)
         const ex = expiryAfter(cur, when)
         if (ex !== undefined) due(ex)
@@ -2632,12 +2637,12 @@ class HolderEngine implements Engine {
         before.push(...o.events)
         if (o.nextDueAt !== undefined) due = due === undefined ? o.nextDueAt : Math.min(due, o.nextDueAt)
       }
-      const { r, at } = await this.#resumeWithin(when)
+      const r = await this.#resumeWithin(when)
       this.#resumed = true
       let nextDueAt = r.nextDueAt === undefined ? due : due === undefined ? r.nextDueAt : Math.min(r.nextDueAt, due)
       // "at once" is said in the caller's time: with a clock behind the last commit's, the engine's own time lies
       // ahead of it, and the caller would wait for it
-      if (nextDueAt === at) nextDueAt = when
+      if (nextDueAt === AT_ONCE) nextDueAt = when
       return { outbound: r.outbound, events: before.length ? freezeDeep([...before, ...r.events]) : r.events, ...(nextDueAt !== undefined ? { nextDueAt } : {}) }
     }).catch((e) => { this.#resumed = false; throw e })
   }
@@ -2648,7 +2653,7 @@ class HolderEngine implements Engine {
    * the resume goes on without it; each turn sets another one aside, so the turns end. The resumes that follow
    * take one piece each until nothing is left.
    */
-  async #resumeWithin (when: Millis): Promise<{ r: Extract<RunResult, { ok: true }>, at: Millis }> {
+  async #resumeWithin (when: Millis): Promise<Extract<RunResult, { ok: true }>> {
     const refusedNow = new Set<string>()
     for (;;) {
       const round: Round = { onePiece: this.#onePiece, at: when }
@@ -2671,7 +2676,7 @@ class HolderEngine implements Engine {
       for (const a of this.#aside.values()) a.told = true
       for (const a of room.aside) this.#aside.set(pieceKey(a.piece), { ...a, told: true })
       if (!room.left) this.#onePiece = false
-      return { r, at: round.at }
+      return r
     }
   }
 
