@@ -192,14 +192,17 @@ function renameView (view: StarPair[], from: (id: string) => boolean, to: string
  *  no sender side names is left as it stands, under its digest, whatever it names: nothing reads it, and it
  *  leaves with a tick (trust/star.ts namedViews); so a rename writes no more rows than the views in use, however
  *  many stand beside them. Null where no named view names a renamed member. */
-function renameViews (state: Readonly<HolderState>, from: (id: string) => boolean, to: string): { views: Record<string, StarPair[]>, moved: Map<string, string> } | null {
+export function renameViews (state: Readonly<HolderState>, from: (id: string) => boolean, to: string): { views: Record<string, StarPair[]>, moved: Map<string, string> } | null {
   const views = state.trustViews.star
   const moved = new Map<string, string>()
   const renamed: Array<[string, StarPair[]]> = []
+  // each named view is looked through once, however many sender sides name it and whether or not it changes
+  const seen = new Set<string>()
   for (const r of Object.values(state.relationships)) {
     for (const t of r.tuples) {
       for (const d of namedBy(t.starOut)) {
-        if (moved.has(d) || !Object.hasOwn(views, d)) continue
+        if (seen.has(d) || !Object.hasOwn(views, d)) continue
+        seen.add(d)
         const v = renameView(views[d], from, to)
         if (v) { const nd = viewDigest(v); moved.set(d, nd); renamed.push([nd, v]) }
       }

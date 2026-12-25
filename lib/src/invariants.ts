@@ -967,9 +967,30 @@ type Views = Readonly<Record<string, readonly unknown[]>>
 const viewOf = (views: Views, digest: string): readonly unknown[] | undefined => (Object.hasOwn(views, digest) ? views[digest] : undefined)
 
 /** A star view renamed only (2100, 2140): the same anchor heads, members renamed. */
-const renamedOnly = (a: readonly unknown[], b: readonly unknown[]): boolean => {
+const renamedOnlyRead = (a: readonly unknown[], b: readonly unknown[]): boolean => {
   const heads = (x: readonly unknown[]): string => jcs(x.map((y) => (y as { head?: unknown }).head ?? null).sort())
   return a.length === b.length && a.every((y) => (y as { head?: unknown }).head !== undefined) && heads(a) === heads(b)
+}
+
+// A view is shared by every tuple and salt that names it: what the check reads of one (its digest, whether it is
+// another renamed) is read once per view, not once per sender side. Only of a frozen view, which cannot have
+// changed since (the engine's states are frozen); any other is read every time.
+const deepFrozen = (view: readonly unknown[]): boolean => Object.isFrozen(view) && view.every((y) => Object.isFrozen(y))
+const DIGESTS = new WeakMap<readonly unknown[], string>()
+const digestOnce = (view: readonly unknown[]): string => {
+  if (!deepFrozen(view)) return viewDigest(view)
+  let d = DIGESTS.get(view)
+  if (d === undefined) { d = viewDigest(view); DIGESTS.set(view, d) }
+  return d
+}
+const RENAMED = new WeakMap<readonly unknown[], WeakMap<readonly unknown[], boolean>>()
+const renamedOnly = (a: readonly unknown[], b: readonly unknown[]): boolean => {
+  if (!deepFrozen(a) || !deepFrozen(b)) return renamedOnlyRead(a, b)
+  let m = RENAMED.get(a)
+  if (!m) { m = new WeakMap(); RENAMED.set(a, m) }
+  let r = m.get(b)
+  if (r === undefined) { r = renamedOnlyRead(a, b); m.set(b, r) }
+  return r
 }
 
 /**
@@ -998,7 +1019,7 @@ function seqOutTransition (v: Violation[], where: string, b: Readonly<SeqOut<unk
     if (!was) {
       if (big(s) <= big(b.lastSalt)) v.push({ invariant: 'salts', detail: `${where}: salt ${s} issued again (lastSalt was ${b.lastSalt})` })
       const view = viewOf(viewsAfter, e.viewDigest)
-      if (view === undefined || e.viewDigest !== viewDigest(view)) v.push({ invariant: 'salts', detail: `${where}: salt ${s} issued with a viewDigest not of a view that stands` })
+      if (view === undefined || e.viewDigest !== digestOnce(view)) v.push({ invariant: 'salts', detail: `${where}: salt ${s} issued with a viewDigest not of a view that stands` })
       if (e.acked.length) v.push({ invariant: 'salts', detail: `${where}: salt ${s} issued already acked` })
       continue
     }
