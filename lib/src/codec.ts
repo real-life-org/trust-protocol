@@ -11,6 +11,15 @@
 // versions and the codec are independent; a migration never re-issues
 // stored documents, outbound or acks.
 //
+// Codec 17 keeps every view of the star and the group star once: `trustViews`, per artifact a view under its
+// digest (trust/star.ts viewDigest), and a tuple's sender side (`starOut`, `groupStarOut`) names digests alone
+// (`snapshotDigest`, and `viewDigest` per in-flight salt), where codec 16 held the view itself at every tuple and
+// salt. Beyond the shape, the codec checks that every digest a sender side names is a key of its artifact's views and
+// that every key is the digest of its view (viewsStand). MIGRATIONS[16] moves each view of a codec-16 state under
+// the digest stored beside it and refuses a state in which that digest is not the view's. Its fixtures are
+// lib/test/fixtures/state-v17*.json (test/fixtures/gen-state-v17.mjs); those of codec 16 are kept as written and
+// decode through the migration.
+//
 // Codec 16 is codec 15 plus the optional `from` of a continuity duty (the probe that goes out once more,
 // trust/recognition-begin.ts), and `recognition` made a required field with a phase (trust/recognition-holder.ts):
 // `pending`, the start of the register is pending (what an absent field becomes: a state of a version that kept
@@ -88,11 +97,12 @@ import { OWN_LOG } from './own-log/record.js'
 import { serviceViolations } from './login/state.js'
 import type { JournaledEvent } from './events.js'
 import { pairOf, tuplesOf } from './trust/recognition.js'
+import { viewDigest } from './trust/star.js'
 import { CUT } from './rows-cut.js'
 import type { CutPart } from './rows-cut.js'
 
 /** The codec this library writes. */
-export const CODEC = 16
+export const CODEC = 17
 
 /**
  * Migrations keyed by the codec they read: MIGRATIONS[n] maps a valid
@@ -115,6 +125,8 @@ export const CODEC = 16
  * 15 → 16 sets the version and gives `recognition` its phase: absent becomes `off`, present becomes `active` with the
  * same register and anchors, and turns a stored ack's `answerDue` into `due: [{ n: answers }]` (codec 16 also adds
  * the optional `from` of a continuity duty and the optional `via` of a stored ack).
+ * 16 → 17 moves the views of the star and the group star out of the tuples: each stands once in `trustViews`
+ * under its digest, and a sender side keeps the digests (viewsOf16).
  */
 export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.freeze({
   3: (state: any) => ({ ...state, codec: 4 }),
@@ -173,6 +185,8 @@ export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.
     recognition: state.recognition === undefined ? { phase: 'pending' } : { phase: 'active', register: state.recognition.register, anchors: state.recognition.anchors },
     effects: dueOf15(state.effects),
   }),
+  // codec 17: a view of the star or the group star stands once, under its digest
+  16: (state: any) => viewsOf16(state),
   // codec 9 (lib 0.43.0): a tuple keeps its candidates as opened and the counterpart's completed probe
   8: (state: any) => {
     // the labels of the held tuples by counterpart anchor, built once
@@ -189,6 +203,45 @@ export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.
     }
   },
 })
+
+/** A codec-16 state as codec 17 keeps it (MIGRATIONS[16]): every view a sender side holds (its baseline, its
+ *  in-flight deliveries) stands once in `trustViews` under the digest stored beside it, and the sender side keeps
+ *  the digest. A digest that is not the digest of its view is refused: under it the view could not be told from
+ *  another one. The digest of a text is formed once, however many tuples hold the view. */
+function viewsOf16 (state: any): any {
+  const digests = new Map<string, string>()
+  const digestOf = (view: unknown[]): string => {
+    const text = jcs(view)
+    let d = digests.get(text)
+    if (d === undefined) digests.set(text, (d = viewDigest(view)))
+    return d
+  }
+  const trustViews: Record<'star' | 'groupStar', Record<string, unknown[]>> = { star: {}, groupStar: {} }
+  const move = (kind: 'star' | 'groupStar', view: unknown[], stored: string, path: string): void => {
+    if (digestOf(view) !== stored) fail(path, 'the stored digest is not the digest of the view')
+    // (a digest, so an ordinary key)
+    if (!Object.hasOwn(trustViews[kind], stored)) trustViews[kind][stored] = view
+  }
+  const out = (kind: 'star' | 'groupStar', o: any, path: string): any => {
+    const { snapshot, ...rest } = o
+    if (snapshot !== null) move(kind, snapshot, o.snapshotDigest, `${path}.snapshotDigest`)
+    const inflight = Object.fromEntries(Object.entries(o.inflight as Record<string, any>).map(([salt, f]) => {
+      move(kind, f.view, f.viewDigest, `${path}.inflight.${salt}.viewDigest`)
+      const { view: _view, ...kept } = f
+      return [salt, kept]
+    }))
+    return { ...rest, inflight }
+  }
+  const relationships = Object.fromEntries(Object.entries(state.relationships as Record<string, any>).map(([id, r]) => [id, {
+    ...r,
+    tuples: (r.tuples as any[]).map((t, i) => ({
+      ...t,
+      starOut: out('star', t.starOut, `$.relationships.${id}.tuples[${i}].starOut`),
+      groupStarOut: out('groupStar', t.groupStarOut, `$.relationships.${id}.tuples[${i}].groupStarOut`),
+    })),
+  }]))
+  return { ...state, codec: 17, relationships, trustViews }
+}
 
 /** The effects of a codec-15 state with every stored ack's `answerDue` turned into `due` (MIGRATIONS[15]): the
  *  same object where no ack has one; a digest is set as an own data property, whatever its name. */
@@ -413,8 +466,8 @@ const seqOutShape = (item: V): V => obj({
   lastSalt: dec, exhausted: bool, hwm: dec, snapshot: nullable(arr(item)), snapshotDigest: nullable(str),
   inflight: rec(obj({ view: arr(item), viewDigest: str, digests: arr(str), acked: arr(str) })),
 })
-/** the snapshot and its digest are present together */
-const seqOut = (item: V): V => {
+/** a sender side up to codec 16: it holds its views; the snapshot and its digest are present together */
+const seqOut16 = (item: V): V => {
   const shape = seqOutShape(item)
   return (x, p) => {
     shape(x, p)
@@ -422,15 +475,20 @@ const seqOut = (item: V): V => {
     if ((o.snapshot === null) !== (o.snapshotDigest === null)) fail(`${p}.snapshotDigest`, 'null exactly when snapshot is')
   }
 }
+/** a sender side from codec 17 on: it names its views by their digests (they stand in `trustViews`) */
+const seqOut17: V = obj({
+  lastSalt: dec, exhausted: bool, hwm: dec, snapshotDigest: nullable(str),
+  inflight: rec(obj({ viewDigest: str, digests: arr(str), acked: arr(str) })),
+})
 const seqIn = (accepted: V): V => obj({ hwm: dec, lowerBound: dec, assembly: nullable(assembly), accepted: nullable(accepted) })
 const starPair = obj({ member: str, head: str })
 const groupStarItem: V = (x, p) => {
   if (isObj(x) && x.mode === 'sealed') return obj({ group: str, mode: str, member: str, memberOp: str })(x, p)
   obj({ group: str, mode: lit('digest') })(x, p)
 }
-const starOut = seqOut(starPair)
+const starOut16 = seqOut16(starPair)
 const starIn = seqIn(obj({ salt: dec, blinded: arr(str), matches: arr(str) }))
-const groupStarOut = seqOut(groupStarItem)
+const groupStarOut16 = seqOut16(groupStarItem)
 const groupStarIn = seqIn(obj({ salt: dec, entries: arr(obj({ d: str, c: str })), groups: arr(str) }))
 const continuityDue: V = (x, p) => {
   if (isObj(x) && x.kind === 'choice') return obj({ kind: str, prior: str, alts: arr(str) })(x, p)
@@ -464,7 +522,7 @@ const tupleShape = (n: number): V => obj({
   ownPairLabel: str, counterpartAnchor: str, counterpartKeyAgreement: str, rkid: str, entryId: str,
   priorCandidates: arr(obj({ ownPairLabel: str, counterpartAnchor: str }, { replaces: arr(str) })),
   ...(n >= 9 && n < 15 ? { candidates: sortedSet } : {}),
-  starOut, starIn, groupStarOut, groupStarIn,
+  starOut: n >= 17 ? seqOut17 : starOut16, starIn, groupStarOut: n >= 17 ? seqOut17 : groupStarOut16, groupStarIn,
   probeOut: obj({ seq: dec, inflight: rec(obj({ digests: arr(str), acked: arr(str) })), done: bool }),
   probeIn: obj({ hwm: dec, lowerBound: dec, assembly: nullable(assembly), ...(n >= 9 ? { kept: nullable(obj({ probe: dec, blinded: sortedSet, at: millis })) } : {}) }),
   continuityOut: obj({ rev: dec, body: json, proof: json, sent: arr(str), align: bool, chosen: nullable(str), reported: nullable(str), aligned: bool, due: nullable(continuityDue) }),
@@ -929,6 +987,8 @@ const codecShape = (n: number): V => obj({
   // codec 15: the openings (trust/openings.ts); what they say against the relationships the invariants hold
   ...(n >= 15 ? { openings: obj({ count: natural, led: rec((x, p) => { arr(positive)(x, p); if ((x as unknown[]).length < 1) fail(p, 'the number of an opening expected') }) }) } : {}),
   groups: keyed(n >= 5 ? group5 : group, 'id'),
+  // codec 17: the views of the star and the group star, each once under its digest (viewsStand holds the keys)
+  ...(n >= 17 ? { trustViews: obj({ star: rec(arr(starPair)), groupStar: rec(arr(groupStarItem)) }) } : {}),
   profile: obj({ body: json, revision: dec }),
   effects: rec(obj({ ack: nullable(storedAckOf(n)), expiresAt: millis })),
   outbox: rec(outboxItemOf(n)),
@@ -1016,6 +1076,7 @@ const codec13 = codecShape(13)
 const codec14 = codecShape(14)
 const codec15 = codecShape(15)
 const codec16 = codecShape(16)
+const codec17 = codecShape(17)
 /** codec 10 on: no act names an adopted item among the documents it issued.
  *  An act's documents are handed out again when the act is repeated; an
  *  adopted one was issued by no act of this holder. */
@@ -1071,23 +1132,52 @@ export const VALIDATORS: Readonly<Record<number, StateValidator>> = Object.freez
   13: (raw: unknown) => { codec13(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 13) },
   14: (raw: unknown) => { codec14(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 14) },
   15: (raw: unknown) => { codec15(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 15) },
-  16: (raw: unknown) => { codec16Whole(raw, false) },
+  16: (raw: unknown) => { codec16(raw, '$'); adoptedNotJournaled(raw, '$'); ownStockReads(raw, '$', 16) },
+  17: (raw: unknown) => { codec17Whole(raw, false) },
 })
 
 /** per pair (acts, outbox) and (own, outbox) of frozen slices, the pairs that passed the cross-check */
 const ADOPTED_PASSED = new WeakMap<object, WeakSet<object>>()
 const OWN_PASSED = new WeakMap<object, WeakSet<object>>()
-/** a compile-time guard: codec16Whole and the memo's tree (the cut of codec 15 and 16) are of the codec this
+const VIEWS_PASSED = new WeakMap<object, WeakSet<object>>()
+/** a compile-time guard: codec17Whole and the memo's tree (the cut of codec 17) are of the codec this
  *  library writes; a new codec gives its own whole-state validator to VALIDATORS and to admitFrozenCanonical */
-const WHOLE_CODEC: 16 = CODEC
-/** The whole-state validator of codec 16: the shape, then the cross-checks. `memo`: inside a memoising
+const WHOLE_CODEC: 17 = CODEC
+/** The whole-state validator of codec 17: the shape, then the cross-checks. `memo`: inside a memoising
  *  admission (`admitFrozenCanonical`), a cross-check is skipped for a pair of slice objects that already passed
- *  it: `adoptedNotJournaled` reads `acts` and `outbox` alone, `ownStockReads` `own` and `outbox` alone. */
-function codec16Whole (raw: unknown, memo: boolean): void {
-  codec16(raw, '$')
-  const s = raw as { acts: unknown, outbox: unknown, own: unknown }
+ *  it: `adoptedNotJournaled` reads `acts` and `outbox` alone, `ownStockReads` `own` and `outbox` alone,
+ *  `viewsStand` `relationships` and `trustViews` alone. */
+function codec17Whole (raw: unknown, memo: boolean): void {
+  codec17(raw, '$')
+  const s = raw as { acts: unknown, outbox: unknown, own: unknown, relationships: unknown, trustViews: unknown }
   oncePerPair(memo ? ADOPTED_PASSED : null, s.acts, s.outbox, () => adoptedNotJournaled(raw, '$'))
-  oncePerPair(memo ? OWN_PASSED : null, s.own, s.outbox, () => ownStockReads(raw, '$', 16))
+  oncePerPair(memo ? OWN_PASSED : null, s.own, s.outbox, () => ownStockReads(raw, '$', 17))
+  oncePerPair(memo ? VIEWS_PASSED : null, s.relationships, s.trustViews, () => viewsStand(raw, '$', memo))
+}
+
+/** per view of a deep-frozen tree (a memoising admission), its digest: such a view cannot change */
+const VIEW_DIGESTS = new WeakMap<object, string>()
+/** codec 17 on: every key of `trustViews` is the digest of its view, and every digest a tuple's sender side
+ *  names (its baseline, its in-flight deliveries) is a key of its artifact's views. A view that no sender side
+ *  names may stand (trust/star.ts namedViews). `memo`: the tree is deep frozen, and a view's digest is formed once. */
+function viewsStand (raw: unknown, path: string, memo = false): void {
+  const s = raw as { relationships: Record<string, { tuples: Array<Record<'starOut' | 'groupStarOut', { snapshotDigest: string | null, inflight: Record<string, { viewDigest: string }> }>> }>, trustViews: Record<'star' | 'groupStar', Record<string, unknown[]>> }
+  for (const kind of ['star', 'groupStar'] as const) {
+    for (const [d, view] of Object.entries(s.trustViews[kind])) {
+      let is = memo ? VIEW_DIGESTS.get(view) : undefined
+      if (is === undefined) { is = viewDigest(view); if (memo) VIEW_DIGESTS.set(view, is) }
+      if (is !== d) fail(`${path}.trustViews.${kind}.${d}`, 'a view stands under its digest')
+    }
+  }
+  for (const [id, r] of Object.entries(s.relationships)) {
+    r.tuples.forEach((t, i) => {
+      for (const [kind, member] of [['star', 'starOut'], ['groupStar', 'groupStarOut']] as const) {
+        const o = t[member], views = s.trustViews[kind], at = `${path}.relationships.${id}.tuples[${i}].${member}`
+        if (o.snapshotDigest !== null && !Object.hasOwn(views, o.snapshotDigest)) fail(`${at}.snapshotDigest`, 'the view named is not among trustViews')
+        for (const [salt, f] of Object.entries(o.inflight)) if (!Object.hasOwn(views, f.viewDigest)) fail(`${at}.inflight.${salt}.viewDigest`, 'the view named is not among trustViews')
+      }
+    })
+  }
 }
 
 // ── the codec ──────────────────────────────────────────────────────────
@@ -1226,7 +1316,7 @@ export function admitFrozenCanonical (tree: unknown): HolderState {
   if (!Object.isFrozen(tree)) return admitCanonical(tree)
   // the validators are synchronous: the position is set for this call alone, and reset however it ends
   position = MEMO_ROOT
-  try { codec16Whole(tree, true) } finally { position = null }
+  try { codec17Whole(tree, true) } finally { position = null }
   refuseEarlierTypeUris(tree, '$', true)
   return tree as unknown as HolderState
 }

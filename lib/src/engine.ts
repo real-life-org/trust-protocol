@@ -245,7 +245,9 @@
 //   - a failure handler gets the retry backoff, so a failure can make work
 //     due no earlier than its schedule allows
 //   - the timer contract: tick does the time-driven work (expiry,
-//     retention, the modules' `retain`), resume the delivery work (retries,
+//     retention, the modules' `retain`, and last their `discard`, which
+//     takes what the rest left of the commit and for which no tick fails:
+//     Engine.tick), resume the delivery work (retries,
 //     due duties, sweeps, acks). nextDueAt names the earliest of both: on
 //     resume, the earliest future deadline of the expiry work (prompt
 //     expiresAt, effect expiry, the act journal's, a terminal outbox item's
@@ -340,8 +342,8 @@ import { ackOutbound, handlerPrepared, isTaskRefusal, markDelivered, prepareRece
 import { isTaskDiscarded } from './receive.js'
 import type { Alive, Arrival, Channel, LifeEvidence, ReceivePlan, ReceivedDocument, TaskDiscarded, TaskRefusal } from './receive.js'
 import type { CommitOp } from './invariants.js'
-import { ONE_PIECE, ResumeRoom, budgetOf, moved, pieceKey } from './resume-room.js'
-import type { ResumeBudget, Room, RowChange, SetAside } from './resume-room.js'
+import { ONE_PIECE, ResumeRoom, budgetOf, leftOf, moved, pieceKey } from './resume-room.js'
+import type { CommitCapacity, ResumeBudget, Room, RowChange, SetAside } from './resume-room.js'
 import type { Fetched, Transport } from './login/transport.js'
 export type { Arrival, Channel, ReceivedDocument, TaskDiscarded, TaskFailure, TaskRefusal } from './receive.js'
 
@@ -617,6 +619,14 @@ export interface HolderModule {
   /** the module's own retention, run by tick after the engine's: pure and
    *  synchronous, returning the same state object where nothing goes */
   retain?: (state: Readonly<HolderState>, when: Millis) => HolderState
+  /** what the module holds that nothing needs any more and that may wait: tick's last step, after everything
+   *  else the tick does, in the same commit. `room`: the rows and bytes that commit has left for it, counted as
+   *  a store of rows stores them (resume-room.ts `leftOf`); the hook takes no more, and what does not fit stays
+   *  for a later tick, which the module names in `deadlines`. Absent: the persistence has no bound on a commit,
+   *  and all goes. It only removes; a tick never fails for it: where the store refuses the commit all the same,
+   *  the tick is made again without this step (Engine.tick). Pure and synchronous, returning the same state
+   *  object where nothing goes; it writes neither the addresses nor the effect cache */
+  discard?: (state: Readonly<HolderState>, when: Millis, room: CommitCapacity | undefined) => HolderState
   /** run by tick after the address retention, in the same commit, where
    *  the tick made address keys tombstones: with the rkids it just made
    *  tombstones (a member key that left without one is not among them),
@@ -624,9 +634,11 @@ export interface HolderModule {
    *  whose key is gone, it lets go here. Pure and synchronous; it writes
    *  neither the addresses nor the effect cache */
   released?: (state: Readonly<HolderState>, rkids: readonly string[], when: Millis) => HolderState
-  /** the times at which the module's `retain` (run by tick) changes the
-   *  state: counted into nextDueAt (the timer contract, the header) */
-  deadlines?: (state: Readonly<HolderState>) => Iterable<Millis>
+  /** the times at which the module's `retain` or `discard` (run by tick)
+   *  changes the state: counted into nextDueAt (the timer contract, the header).
+   *  `when`: the time of the operation that asks; a time not after it is
+   *  not named */
+  deadlines?: (state: Readonly<HolderState>, when: Millis) => Iterable<Millis>
   /** at most one handler per prompt kind across all modules; collected by
    *  createHolder for the prompts module (prompts.ts) */
   decisions?: Partial<Record<PromptKind, DecisionHandler>>
@@ -1108,6 +1120,8 @@ interface GateRun {
 }
 /** A built-in's end without a commit, lastWhen included, carrying its answer. */
 interface Halt { halt: true, detail: unknown }
+/** One forming of a tick: whether its last step (the modules' `discard`) is made, and whether it took anything. */
+interface TickRound { readonly discard: boolean, discarded: boolean }
 /** One forming of a resume: `onePiece` asked of it; its time and its room, set by its preparation. */
 interface Round { readonly onePiece: boolean, at: Millis, room?: ResumeRoom }
 
@@ -1173,13 +1187,14 @@ class HolderEngine implements Engine {
   readonly #keepKeys: ReadonlyArray<(state: Readonly<HolderState>, when: Millis) => Iterable<string>>
   readonly #released: ReadonlyArray<(state: Readonly<HolderState>, rkids: readonly string[], when: Millis) => HolderState>
   readonly #retain: ReadonlyArray<(state: Readonly<HolderState>, when: Millis) => HolderState>
+  readonly #discard: ReadonlyArray<(state: Readonly<HolderState>, when: Millis, room: CommitCapacity | undefined) => HolderState>
   readonly #accepted: ReadonlyArray<NonNullable<HolderModule['accepted']>>
   readonly #alive: ReadonlyArray<NonNullable<HolderModule['alive']>>
   readonly #heeds: ReadonlyArray<(state: Readonly<HolderState>) => boolean>
   readonly #changed: ReadonlyArray<NonNullable<HolderModule['changed']>>
   readonly #withholds: ReadonlyArray<NonNullable<HolderModule['withholds']>>
   readonly #elsewhere: ElsewhereAcks | null
-  readonly #deadlines: ReadonlyArray<(state: Readonly<HolderState>) => Iterable<Millis>>
+  readonly #deadlines: ReadonlyArray<(state: Readonly<HolderState>, when: Millis) => Iterable<Millis>>
   readonly #builtins: Readonly<Record<typeof BUILTIN[number], InternalDef>>
   readonly #check?: EngineOptions['check']
   readonly #budget: ResumeBudget | undefined
@@ -1292,13 +1307,14 @@ class HolderEngine implements Engine {
     const keepKeys: Array<(state: Readonly<HolderState>, when: Millis) => Iterable<string>> = []
     const released: Array<(state: Readonly<HolderState>, rkids: readonly string[], when: Millis) => HolderState> = []
     const retain: Array<(state: Readonly<HolderState>, when: Millis) => HolderState> = []
+    const discard: Array<(state: Readonly<HolderState>, when: Millis, room: CommitCapacity | undefined) => HolderState> = []
     const accepted: Array<NonNullable<HolderModule['accepted']>> = []
     const alive: Array<NonNullable<HolderModule['alive']>> = []
     const heeds: Array<(state: Readonly<HolderState>) => boolean> = []
     const changed: Array<NonNullable<HolderModule['changed']>> = []
     const withholds: Array<NonNullable<HolderModule['withholds']>> = []
     let elsewhere: ElsewhereAcks | null = null
-    const deadlines: Array<(state: Readonly<HolderState>) => Iterable<Millis>> = []
+    const deadlines: Array<(state: Readonly<HolderState>, when: Millis) => Iterable<Millis>> = []
     const names = new Set<string>()
     for (const m of modules) {
       if (!m || typeof m.name !== 'string' || !m.name) throw new TypeError('a module needs a name')
@@ -1369,6 +1385,10 @@ class HolderEngine implements Engine {
         if (typeof m.retain !== 'function') throw new TypeError(`retain (module ${m.name}) must be a function`)
         retain.push(m.retain)
       }
+      if (m.discard !== undefined) {
+        if (typeof m.discard !== 'function') throw new TypeError(`discard (module ${m.name}) must be a function`)
+        discard.push(m.discard)
+      }
       if (m.deadlines !== undefined) {
         if (typeof m.deadlines !== 'function') throw new TypeError(`deadlines (module ${m.name}) must be a function`)
         deadlines.push(m.deadlines)
@@ -1418,6 +1438,7 @@ class HolderEngine implements Engine {
     this.#released = Object.freeze(released)
     this.#deadlines = Object.freeze(deadlines)
     this.#retain = Object.freeze(retain)
+    this.#discard = Object.freeze(discard)
     this.#accepted = Object.freeze(accepted)
     this.#alive = Object.freeze(alive)
     this.#heeds = Object.freeze(heeds)
@@ -1720,7 +1741,7 @@ class HolderEngine implements Engine {
    *  or AT_ONCE where a sweep's pending keys gained one. */
   /** Every time at which tick's expiry and retention change `state`: the
    *  engine's own and the modules' `deadlines` (the timer contract). */
-  #expiries (state: Readonly<HolderState>): Millis[] {
+  #expiries (state: Readonly<HolderState>, when: Millis): Millis[] {
     const retention = this.#policy.retentionMs
     const out: Millis[] = []
     for (const p of Object.values(state.prompts)) if (p.expiresAt !== undefined) out.push(p.expiresAt)
@@ -1731,26 +1752,27 @@ class HolderEngine implements Engine {
       if ((t === 'delivered' || t === 'failed') && it.history.length) out.push(it.history[it.history.length - 1].at + retention)
     }
     for (const k of Object.values(state.addresses.keys)) out.push(k.lastShown + retention)
-    for (const f of this.#deadlines) for (const t of f(state)) out.push(t)
+    for (const f of this.#deadlines) for (const t of f(state, when)) out.push(t)
     return out.filter((t) => Number.isSafeInteger(t))
   }
 
   /** The earliest expiry deadline after `when`, among those `only` admits. */
   #nextExpiry (state: Readonly<HolderState>, when: Millis, only: (t: Millis) => boolean = () => true): Millis | undefined {
     let next: Millis | undefined
-    for (const t of this.#expiries(state)) if (t > when && only(t) && (next === undefined || t < next)) next = t
+    for (const t of this.#expiries(state, when)) if (t > when && only(t) && (next === undefined || t < next)) next = t
     return next
   }
 
   #wake (before: Readonly<HolderState>, after: Readonly<HolderState>, added: readonly Duty[], when: Millis): Millis | undefined {
     const d0 = this.#dutyWake(before, after, added, when)
     // a deadline the commit introduced (a prompt opened, an act started, …)
-    const had = before === after ? null : new Set(this.#expiries(before))
+    const had = before === after ? null : new Set(this.#expiries(before, when))
     const x = had === null ? undefined : this.#nextExpiry(after, when, (t) => !had.has(t))
     const d = d0 === undefined ? x : x === undefined ? d0 : Math.min(d0, x)
     if (d === AT_ONCE || before === after) return d
     // a piece set aside whose rows this commit changed may fit now
-    for (const a of this.#aside.values()) if (moved(a, before, after)) return AT_ONCE
+    const capacity = this.#persistence.capacity
+    if (capacity) for (const a of this.#aside.values()) if (moved(a, before, after, capacity)) return AT_ONCE
     for (const sw of this.#sweeps.values()) {
       // a sweep whose declared inputs are untouched (by reference) cannot have new pending keys
       if (sw.reads && sw.reads.every((k) => before[k] === after[k])) continue
@@ -1863,9 +1885,13 @@ class HolderEngine implements Engine {
     const retainers = () => this.#retain
     const keepers = () => this.#keepKeys
     const releasers = () => this.#released
+    const discarders = () => this.#discard
+    const capacity = (): CommitCapacity | undefined => this.#persistence.capacity
     return {
       human: false,
-      apply (state, _p, _input, when) {
+      apply (state, _p, input, when) {
+        const round = input as TickRound
+        round.discarded = false
         const retention = policy().retentionMs
         let dropped = false
         const keep = <T>(rec: Record<string, T>, live: (x: T, key: string) => boolean): Record<string, T> => {
@@ -1928,6 +1954,18 @@ class HolderEngine implements Engine {
           for (const r of releasers()) {
             const after = r(Object.freeze(next), rkids, when)
             if (after.addresses !== addresses || after.effects !== effects) throw new Error('engine: a module\'s released wrote the addresses or the effect cache')
+            next = after
+          }
+        }
+        // last, what may wait: it takes what the tick's other changes left of the commit, and nothing where the
+        // tick is made again after the store refused it (Engine.tick)
+        if (round.discard) {
+          const bound = capacity()
+          const addresses = next.addresses, effects = next.effects
+          for (const d of discarders()) {
+            const after = d(next, when, bound && leftOf(bound, state, next))
+            if (after.addresses !== addresses || after.effects !== effects) throw new Error('engine: a module\'s discard wrote the addresses or the effect cache')
+            if (after !== next) round.discarded = true
             next = after
           }
         }
@@ -2618,7 +2656,16 @@ class HolderEngine implements Engine {
   tick (when: Millis): Promise<ActResult> {
     try { checkWhen(when) } catch (e) { return Promise.reject(e) }
     return this.#enqueue(async () => {
-      return actResult(await this.#run(this.#builtins.tick, { kind: 'tick' }, null, when))
+      // what may wait goes last and takes the room the rest left (#tickDef). That room is counted, and a store may
+      // carry less than the count says: where it refuses the commit of a tick that discarded something, the tick
+      // is made again without that step. So a tick that goes through without it always goes through
+      const round: TickRound = { discard: true, discarded: false }
+      try {
+        return actResult(await this.#run(this.#builtins.tick, { kind: 'tick' }, round, when))
+      } catch (e) {
+        if (!(e instanceof OverCapacity) || !round.discarded) throw e
+      }
+      return actResult(await this.#run(this.#builtins.tick, { kind: 'tick' }, { discard: false, discarded: false } satisfies TickRound, when))
     })
   }
 

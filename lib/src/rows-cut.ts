@@ -54,9 +54,11 @@ import { cutByBytes } from './rows-format.js'
 import type { HolderState } from './state.js'
 
 /** The version of the cut this library writes and reads. It is the one number for everything a reader of state rows must
- *  know, the version of the family `r` of the logical rows (rows-logical.ts), and rises with any of it: version 2 cuts
- *  as version 1 did and binds the rows by the root of a tree. No device has stored version 1; it is unknown here. */
-export const CUT_VERSION = 2
+ *  know, the version of the family `r` of the logical rows (rows-logical.ts), and rises with any of it: version 3 is
+ *  the cut of codec 17, whose state has the views of the star and the group star as parts of their own
+ *  (`trustViews`); its rows are bound by the root of a tree, as those of version 2 were (the cut of codecs 15 and
+ *  16). No device has stored version 1 or 2; they are unknown here. */
+export const CUT_VERSION = 3
 /** The most bytes of UTF-8 a row's text carries (a value of the record store carries 256 KiB). */
 export const FRAGMENT_BYTES = 192 * 1024
 
@@ -112,7 +114,7 @@ const ARRAY = { shape: 'array' } as const
 const RECORD = { shape: 'record' } as const
 const OPT = { optional: true } as const
 
-/** The cut of version 2 (codec 15 and 16: every field of state.ts). */
+/** The cut of version 3 (codec 17: every field of state.ts). */
 export const CUT: readonly CutPart[] = Object.freeze([
   part('codec', 'scalar'),
   part('commitSeq', 'scalar'),
@@ -133,6 +135,9 @@ export const CUT: readonly CutPart[] = Object.freeze([
   part('openings.count', 'scalar'),
   part('openings.led', 'map'),
   part('groups', 'map', { id: 'id' }),
+  // a view once, under its digest: the row a delivery to many recipients shares
+  part('trustViews.star', 'map'),
+  part('trustViews.groupStar', 'map'),
   part('effects', 'map'),
   part('outbox', 'map'),
   part('duties', 'map', { id: 'id' }),

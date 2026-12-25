@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- **Codec 17**: a view of the star or of the group star is kept once in the state. `trustViews` holds each view under
+  its digest, by kind; a tuple's sender side names its baseline and every salt in flight by that digest
+  (`snapshotDigest`, `viewDigest`) and holds no content: `snapshot` and the `view` of a salt in flight are no members
+  any more. Until now every tuple kept a copy of the view for its baseline and for each salt in flight, and the star's
+  view is the same toward every contact: a star to 300 contacts wrote the view 300 times, and again with every further
+  star nobody had answered. Measured with the library's test stocks: an admission among 300 contacts changed rows of
+  21.6 MB, the fourth in a row that nobody answered 44.7 MB; they are 6.6 MB and 6.8 MB now, of which the documents to
+  send are 6.0 MB. With 50 contacts that never answer and the app opened daily for 98 days the state kept 1,400 copies
+  of views; it keeps two views. Documents, salts and their order are as they were. A state of codec 16 is read through
+  a migration (`MIGRATIONS[16]`); one whose stored digest is not the digest of the view beside it is refused. A state
+  in which a sender side names a view that does not stand, or a view stands under another digest than its own, is
+  refused on reading and on writing. A view no sender side names any more leaves with a tick, as the tick's last step
+  (`HolderModule.discard`): over a store with a bound on a commit it takes the rows the tick's other changes left of
+  the commit, each view counted by the rows it is stored in: first the star's views in the order of their digests,
+  then the group star's in the order of theirs. The first view that does not fit whole ends the step for both kinds,
+  even where a smaller one after it would fit; what is left stays for a later tick. Over a store without a bound all
+  go at once. A tick does not fail for it: where the store
+  refuses the commit all the same, the tick is made again without that step. While such a view stands, `resume`
+  names a `nextDueAt` no later than the next full hour after the holder's logical time (the later of the time it is
+  called with and the time of the last commit); an act or a tick made while one stands names no time for
+  it. A rename of an entry rewrites the views a sender side names and leaves the others as they stand. As with every
+  codec, a library before this one refuses a state of codec 17 as newer. `HolderStateV17` and
+  `schemas/holder-state-v17.schema.json` describe the form. In the logical rows test format (`./testing`,
+  experimental) a view is a row of its own, and the cut has version 3: a test stock written before is not read.
+  `HolderModule.deadlines` is called with the time of the operation that asks, as its second argument. Over a
+  persistence that bounds a commit, a piece of a resume that was set aside as too large is tried again at once when
+  another piece wrote the view it names and it fits a commit without it.
 - **Breaking for a `RecordStore` adapter (experimental):** the contract of the port asks for larger commits.
   `RECORD_LIMITS`, what every adapter must carry, has `commitBytes` 32 MiB (was 4 MiB) and `commitRows` 4,096 (was
   2,000), each commit in one transaction of the adapter's database: one act is one commit, and ordinary acts of an
@@ -21,7 +48,7 @@
 - Over a persistence that bounds a commit, one `resume` does a bounded amount of work: about a quarter of what one
   commit carries, in bytes and in rows. Today that is the logical rows test format alone; over a `Store` a resume
   stays one commit, as before. What is owed at once can be more than one commit carries (after one new contact the
-  star to every contact, more than 20 MB at 300 contacts). While work is left, `nextDueAt` is the time the resume was
+  star to every contact: 6.6 MB at 300 contacts, growing with the square of their number). While work is left, `nextDueAt` is the time the resume was
   called with, as it already was for work a resume had to put off: an app that runs `resume` whenever it is due needs
   no change. Every such resume completes, so `pendingTransport` answers after the first one. Each document is issued
   once, and what is owed to one recipient under one duty or star is never cut; after an act between two such resumes
