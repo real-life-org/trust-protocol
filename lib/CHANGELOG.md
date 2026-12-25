@@ -35,10 +35,14 @@
   its tombstone, a kept probe with its names in the recognition register. What is let go, and when it is over, does
   not change. A piece larger than one commit carries is set aside, as for `resume`, and `work.oversized` names it with
   the new value `expiry` of `work`. It stays past its time until it goes: a retired address key of a relationship that
-  grew too large is accepted until then, and a probe on it kept. Once a row it rewrites has changed it is due: a tick,
-  an act or a receipt that changed one names the present, a `resume` a time a second after its own, which is the app's
-  timer's, and so `tick`'s. A module's `retain` is handed the room of the tick: it asks before each piece, and
-  what it lets go without asking is one piece, `retain:<module>`. Over a `Store` a tick stays one commit, byte for byte the same.
+  grew too large is accepted until then, and a probe on it kept. Once a row it rewrites has changed it is due like
+  anything over, if a commit carries it. A module's `retain` is handed the room of the tick: it asks before each
+  piece, and what it lets go without asking is one piece, `retain:<module>`. Over a `Store` a tick stays one commit,
+  byte for byte the same.
+- `nextDueAt` names expiry work that is over already, over any store. A `resume` names a time a second after its own
+  while a `tick` has something to do, so what passed its time while the holder was closed is let go right after the
+  first `resume` of the next opening, where the timer is kept as the README says. An act or a `receive` that makes
+  something over at once names its own time: a contact removed leaves an address key that is past its retention.
 - `resume` names the time it was called with for work that is due at once, also where the clock of the device was set
   back. Before, it named the later time of the last commit, and an app waited for it.
 - New event `work.oversized` (`work`, `ref`, `contactId` wherever the work is toward one contact): over such a

@@ -224,9 +224,10 @@ the address keys) alike. The app keeps one timer at the earliest
 leaves work, its `nextDueAt` is the `now` it was given: call it again at once,
 until it names a later time or none. What it returned can be sent meanwhile;
 `pendingTransport` answers after the first. The same holds of a `tick`, whose
-`nextDueAt` counts among those the timer is set to: a `resume` does not name
-what a `tick` left, except where it changed what a piece the `tick` set aside
-rewrites. Then it names a time a second after its own, for the timer.
+`nextDueAt` counts among those the timer is set to: while a `tick` has
+something to do, a `resume` names a time a second after its own, for the timer.
+So the first `resume` of an opening is enough to find what passed its time
+while the holder was closed.
 
 Over a `Store` one `resume` is one commit, whatever is owed. Over a store that
 bounds a commit (today the logical rows test stocks of `./testing` alone) one
