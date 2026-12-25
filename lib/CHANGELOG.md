@@ -10,13 +10,15 @@
   - For a receiver: a chunk above the limit answers `discarded` with `resource-limit`, without an acknowledgement; the
     open assembly is dropped, later chunks under that salt are refused (5366; one acknowledged before is still answered
     `duplicate-known` with its acknowledgement), a higher salt starts anew, and the star accepted before stays.
-  - Star data over the bound that an earlier version stored is read as before and let go, with the next chunk that
-    changes that counterpart's star or with the next `tick`; `resume` names the next full hour in `nextDueAt` while
-    there is any. An open assembly goes as at the limit. An accepted star of more than 21,504 entries is
-    dropped too, by this library's own policy (5365 speaks of the open assembly alone), and one returns only when the
-    sender's view changes, for the sender holds the old one as delivered. Its salt stays taken (5150). The contacts it
-    matched leave `sharedContacts` of that contact, which is absent where no other star stands; the commit is announced
-    to `subscribe` like every other, with no event of its own.
+  - Star data over the bound that an earlier version stored is read as before and let go, by the next chunk that
+    changes that counterpart's star or by a `tick`, like anything over: a `resume` names a time for it, and over a
+    store that bounds a commit it goes a relationship at a time, over several ticks where one commit does not carry all
+    of it. What is left of a relationship that no commit carries stands set aside (`work.oversized`, `work: 'expiry'`),
+    as below. An open assembly goes as at the limit. An accepted star of more than 21,504 entries is dropped too, by
+    this library's own policy (5365 speaks of the open assembly alone), and one returns only when the sender's view
+    changes, for the sender holds the old one as delivered. Its salt stays taken (5150). The contacts it matched leave
+    `sharedContacts` of that contact, which is absent where no other star stands; the commit is announced to
+    `subscribe` like every other, with no event of its own.
   - For a sender: a star of up to 21,504 contacts is received whole, as before (10,000 contacts are 10 chunks, 472 kB
     stored). A larger one, which was taken up to 1,048,576 contacts, converges with no receiver on this version: its
     delivery is never completed, and the sender issues the star again under a new salt each time one has failed at its
@@ -46,6 +48,22 @@
   once, and what is owed to one recipient under one duty or star is never cut; after an act between two such resumes
   a contact not served yet gets the new form alone. `duty.unsupported` is announced by the last resume of such a
   series.
+- `tick` is bounded in the same way over such a persistence. After a long absence more can be over than one commit
+  carries (4,400 rows at 300 contacts after 91 days, 10,400 with 5,000 sent messages that ended), and the tick was
+  refused with `store-capacity` each time it was called. It now lets go what a quarter of a commit takes and names the
+  time it was called with as `nextDueAt` while something over is left: an app that sets its timer by the `nextDueAt`
+  of a `tick` too needs no change. An act of the journal leaves with the documents it alone names, an address key with
+  its tombstone, a kept probe with its names in the recognition register. What is let go, and when it is over, does
+  not change. A piece larger than one commit carries is set aside, as for `resume`, and `work.oversized` names it with
+  the new value `expiry` of `work`. It stays past its time until it goes: a retired address key of a relationship that
+  grew too large is accepted until then, and a probe on it kept. Once a row it rewrites has changed it is due like
+  anything over, if a commit carries it. A module's `retain` is handed the room of the tick: it asks before each
+  piece, and what it lets go without asking is one piece, `retain:<module>`. Over a `Store` a tick stays one commit,
+  byte for byte the same.
+- `nextDueAt` names expiry work that is over already, over any store. A `resume` names a time a second after its own
+  while a `tick` has something to do, so what passed its time while the holder was closed is let go right after the
+  first `resume` of the next opening, where the timer is kept as the README says. An act or a `receive` that makes
+  something over at once names its own time: a contact removed leaves an address key that is past its retention.
 - `resume` names the time it was called with for work that is due at once, also where the clock of the device was set
   back. Before, it named the later time of the last commit, and an app waited for it.
 - New event `work.oversized` (`work`, `ref`, `contactId` wherever the work is toward one contact): over such a

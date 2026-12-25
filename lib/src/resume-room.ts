@@ -1,5 +1,6 @@
-// resume-room — how much one resume may change before it commits (engine.ts, #resumeDef). Private: in no entry
-// point.
+// resume-room — how much one resume, or one tick, may change before it commits (engine.ts, #resumeDef, #tickDef).
+// Private: in no entry point. What follows is said of the resume and holds of the tick, whose pieces tick-room.ts
+// names.
 //
 // What is owed at one moment can be more than one commit carries: after one new contact the star goes to every
 // contact, and each delivery rewrites a relationship. A persistence that has a bound on a commit says it
@@ -20,7 +21,7 @@
 // size is the UTF-8 length of its JSON form and ROW_OVER for what a store writes beside it. It is an estimate
 // made while preparing, and no store is asked: how far it lies from the bytes of a commit is measured in
 // resume-budget.test.mjs. Where it was too low after all, the store refuses the commit, and the engine goes on
-// with one piece a round (Engine.resume).
+// with one piece a round (engine.ts, #within).
 import { jcs } from './core.js'
 import type { HolderState } from './state.js'
 import type { WorkPiece } from './events.js'
@@ -30,8 +31,10 @@ export interface CommitCapacity { readonly bytes: number, readonly rows: number 
 export type ResumeBudget = CommitCapacity
 
 /** The budget over a persistence: a quarter of what one commit of it carries, in bytes and in rows. So a round that
- *  is not yet full takes almost any next piece without coming near the capacity, and there are few rounds. Without a
- *  capacity there is none. */
+ *  is not yet full takes almost any next piece without coming near the capacity, and there are few rounds. A tick
+ *  needs the distance in rows: a long row that goes is deleted in several records and counted as one, and an offer
+ *  is counted only after its prompt, so a commit can have twice the rows of the budget. Without a capacity there is
+ *  none. */
 export const budgetOf = (capacity: CommitCapacity | undefined): ResumeBudget | undefined =>
   capacity && { bytes: Math.floor(capacity.bytes / 4), rows: Math.floor(capacity.rows / 4) }
 
@@ -55,6 +58,8 @@ export const ROW_MAPS: ReadonlySet<string> = new Set([
   'encounter.declarations', 'joining.preludes', 'joining.invites', 'messages.records', 'messages.inbox', 'messages.rates', 'sharedConnect.enactments',
   'logins.services', 'own.records', 'own.envelopes', 'own.acks', 'recognition.anchors', 'recognition.register.pairs',
 ])
+/** the one map of maps among them: a row is an entry of an inner map (rows-cut.ts `map2`) */
+const MAP2 = 'messages.records'
 /** what only holds such maps: `register`, `recognition`, `recognition.register`, … */
 const WRAPPERS: ReadonlySet<string> = new Set([...ROW_MAPS].flatMap((p) => p.split('.').map((_, i, all) => all.slice(0, i).join('.')).slice(1)))
 
@@ -81,6 +86,9 @@ const other = (a: unknown, b: unknown): boolean => a !== b && (a === undefined |
 /** Whether a row the piece would rewrite is another one after a commit. */
 export const moved = (a: SetAside, before: Readonly<HolderState>, after: Readonly<HolderState>): boolean => a.rows.some(([path]) => other(at(before, path), at(after, path)))
 
+/** Whether a row of the piece is another one in `state` than it was when the piece was formed: it may fit now. */
+const stale = (a: SetAside, state: Readonly<HolderState>): boolean => a.rows.some(([path, was]) => other(was, at(state, path)))
+
 /** What a handler of the resume sees of the room. */
 export interface Room {
   /** no further piece of work is begun in this resume */
@@ -93,6 +101,8 @@ export interface Room {
   take (piece: WorkPiece, rows: readonly RowChange[]): boolean
   /** what a piece that has begun will change, counted before it is taken as a whole */
   count (rows: readonly RowChange[]): void
+  /** the rows in which `after` is another state than `before`, by identity */
+  changed (before: Readonly<HolderState>, after: Readonly<HolderState>): RowChange[]
 }
 
 export class ResumeRoom implements Room {
@@ -105,6 +115,8 @@ export class ResumeRoom implements Room {
   readonly #known: ReadonlyMap<string, SetAside>
   /** the bytes and the rows of each row counted */
   #sizes = new Map<string, readonly [number, number]>()
+  /** the rows counted since a hook began (`through`) */
+  #named = new Set<string>()
   #bytes = 0
   #rows = 0
   #closed = false
@@ -114,6 +126,9 @@ export class ResumeRoom implements Room {
   again: number | undefined
   /** the pieces set aside by this resume */
   readonly aside: SetAside[] = []
+  /** the pieces known as set aside that this round came to, also inside a hook of which nothing stands: each is
+   *  still owed, whatever became of it */
+  readonly asked = new Set<string>()
   /** the pieces taken, as they would be set aside */
   readonly taken = new Map<string, SetAside>()
 
@@ -127,6 +142,8 @@ export class ResumeRoom implements Room {
     this.#known = known
   }
 
+  /** whether anything bounds what is done: without, the work is one piece of any size */
+  get bounded (): boolean { return this.#bounded }
   get bytes (): number { return this.#bytes }
   get rows (): number { return this.#rows }
   /** never while nothing was taken: one piece always goes, whatever its size, so the resumes end */
@@ -135,8 +152,9 @@ export class ResumeRoom implements Room {
   /** Whether the piece stands set aside, and is not tried by this resume. */
   stands (piece: WorkPiece): boolean {
     if (!this.#known.size) return false
-    const a = this.#known.get(pieceKey(piece))
-    if (a === undefined || this.#when >= a.again || a.rows.some(([path, was]) => other(at(this.#state, path), was))) return false
+    const key = pieceKey(piece), a = this.#known.get(key)
+    if (a !== undefined) this.asked.add(key)
+    if (a === undefined || this.#when >= a.again || stale(a, this.#state)) return false
     this.#soon(a.again)
     return true
   }
@@ -149,7 +167,7 @@ export class ResumeRoom implements Room {
    * alone, so that one nobody owes any more is not found again and again.
    */
   overtaken (after: Readonly<HolderState>): boolean {
-    if (this.aside.some((a) => a.rows.some(([path, was]) => other(was, at(after, path))))) return true
+    if (this.aside.some((a) => stale(a, after))) return true
     const formed = new Set(this.aside.map((a) => pieceKey(a.piece)))
     for (const [k, a] of this.#known) if (!formed.has(k) && !this.taken.has(k) && moved(a, this.#state, after)) return true
     return false
@@ -187,10 +205,37 @@ export class ResumeRoom implements Room {
     return out
   }
 
+  /**
+   * The state a module's hook makes of `state`. A hook names what it changes: the pieces it asks for, and with
+   * `count` what follows from a piece and cannot be refused. What it changed without a word is a piece of its own,
+   * `piece`, begun and taken after the others of the hook. Where that may not go, nothing of the hook stands, what it
+   * asked for included, and the room is as it was before it: the piece is left, or set aside where no commit carries
+   * it (or none carries it beside what the hook asked for in an empty room: no later round would do more).
+   */
+  through (piece: WorkPiece, state: Readonly<HolderState>, hook: () => HolderState): HolderState {
+    if (!this.#bounded) return hook()
+    const had = { sizes: new Map(this.#sizes), bytes: this.#bytes, rows: this.#rows, closed: this.#closed, left: this.left, again: this.again, aside: this.aside.length, taken: new Map(this.taken), full: this.full }
+    this.#named = new Set()
+    const next = hook(), rows = this.changed(state, next)
+    const unnamed = rows.filter(([path, was, is]) => !this.#named.has(path.join('\n')) && other(was, is))
+    const stands = unnamed.length > 0 && this.stands(piece)
+    // (in what the hook named only the size can be another one by now)
+    if (!unnamed.length || (!stands && !had.full && this.take(piece, unnamed))) { this.count(rows); return next }
+    const never = this.aside.some((a) => a.piece === piece) || had.sizes.size === 0
+    this.#sizes = had.sizes; this.#bytes = had.bytes; this.#rows = had.rows; this.#closed = had.closed
+    this.left = had.left; this.again = had.again; this.aside.length = had.aside
+    this.taken.clear(); for (const [k, a] of had.taken) this.taken.set(k, a)
+    if (stands) this.stands(piece)
+    else if (never) { this.aside.push({ piece, rows: unnamed, again: this.#when + ASIDE_AGAIN }); this.#soon(this.#when + ASIDE_AGAIN) }
+    else { this.#closed = true; this.left = true }
+    return state as HolderState
+  }
+
   #over (bytes: number, rows: number): boolean { return bytes > this.#capacity.bytes || rows > this.#capacity.rows }
   #soon (t: number): void { this.again = this.again === undefined ? t : Math.min(this.again, t) }
   #put (sizes: ReadonlyMap<string, readonly [number, number]>): void {
     for (const [row, size] of sizes) {
+      this.#named.add(row)
       const had = this.#sizes.get(row)
       this.#bytes += size[0] - (had?.[0] ?? 0)
       this.#rows += size[1] - (had?.[1] ?? 0)
@@ -210,6 +255,11 @@ function members (out: RowChange[], path: readonly string[], before: Rec, after:
     const was = memberOf(before, k), is = after[k]
     if (was === is) continue
     const here = [...path, k], tag = here.join('.')
+    if (wrapper && tag === MAP2) {
+      const olds = (was ?? NONE) as Rec, news = is as Rec
+      for (const outer of new Set([...Object.keys(olds), ...Object.keys(news)])) if (memberOf(olds, outer) !== memberOf(news, outer)) members(out, [...here, outer], (memberOf(olds, outer) ?? NONE) as Rec, (memberOf(news, outer) ?? NONE) as Rec, false)
+      continue
+    }
     const map = wrapper && ROW_MAPS.has(tag)
     if (map || (wrapper && WRAPPERS.has(tag))) members(out, here, (was ?? NONE) as Rec, is as Rec, !map)
     else out.push([here, was, is])

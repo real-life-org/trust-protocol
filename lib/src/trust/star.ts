@@ -92,8 +92,8 @@
 //     counterpart can make the holder keep unasked
 //   - star data over that bound, which a state written under a higher limit
 //     can hold, is let go, open or accepted, by the next chunk of that
-//     counterpart that changes its star's scope and by the next tick
-//     (starsWithinBound; starDeadlines names it to the host). An open
+//     counterpart that changes its star's scope and by a tick, one
+//     relationship a piece (starsWithinBound; tick-room.ts). An open
 //     assembly that holds a seq above the limit is discarded as above, by a
 //     chunk of its own delivery too. An accepted star of more entries than
 //     the limit carries leaves with its matches. That is this library's own
@@ -122,11 +122,12 @@ import { sha256Hex } from '../sha256.js'
 import type { Arrival, ReceivedDocument, TaskDiscarded, TaskRefusal } from '../receive.js'
 import type { AckHandler, Applied, EventDraft, OutboundDraft, PrepareCtx, SweepHandler, TaskHandler } from '../engine.js'
 import { triasOf } from '../state.js'
-import type { Assembly, Contact, Dec, HolderState, Millis, Relationship, SeqIn, SeqOut, StarIn, StarPair, TrustClass, Tuple } from '../state.js'
+import type { Assembly, Contact, Dec, HolderState, Relationship, SeqIn, SeqOut, StarIn, StarPair, TrustClass, Tuple } from '../state.js'
 import { ADMISSION_BOUND, activeTuple, classOnToward, entryOf, entryRelationships, findContact } from './state.js'
 import { TASK_NAMESPACE } from '../task-uri.js'
 import type { WorkPiece } from '../events.js'
-import type { RowChange } from '../resume-room.js'
+import type { Room, RowChange } from '../resume-room.js'
+import { expiry, goes } from '../tick-room.js'
 
 /** The registered task type that carries star@2 (Delivery §4.4, 5640). */
 export const STAR_TYPE = TASK_NAMESPACE + 'star/0.2'
@@ -260,7 +261,10 @@ function retainedInflight<V> (state: Readonly<HolderState>, o: Readonly<SeqOut<V
 /** Every tuple's in-flight deliveries of both artifacts pruned to those
  *  whose outbox items are not all gone; tick's retention (the same state
  *  object where nothing is pruned). */
-export function retainInflight (state: Readonly<HolderState>): HolderState {
+export const retainInflight = (state: Readonly<HolderState>): HolderState => inflightEnded(state)
+/** The same as far as the room of a tick goes, a relationship at a time: which deliveries are over is read from the
+ *  outbox, so a later tick finds what this one left. */
+export function inflightEnded (state: Readonly<HolderState>, room?: Room): HolderState {
   let relationships: HolderState['relationships'] | null = null
   for (const rel of Object.values(state.relationships)) {
     let changed = false
@@ -270,7 +274,9 @@ export function retainInflight (state: Readonly<HolderState>): HolderState {
       changed = true
       return { ...t, starOut: { ...t.starOut, inflight: so }, groupStarOut: { ...t.groupStarOut, inflight: go } }
     })
-    if (changed) (relationships ??= { ...state.relationships })[rel.id] = { ...rel, tuples }
+    if (!changed) continue
+    const next = { ...rel, tuples }
+    if (goes(room, expiry('inflight', rel.id, rel.contactId), [[['relationships', rel.id], rel, next]])) (relationships ??= { ...state.relationships })[rel.id] = next
   }
   return relationships ? { ...state, relationships } : state as HolderState
 }
@@ -599,23 +605,16 @@ function relWithinBound (rel: Relationship, limit: number): Relationship {
 }
 
 /** The star data over the bound let go, a relationship at a time: tick's
- *  part (the same state object where there is none). */
-export function starsWithinBound (state: Readonly<HolderState>, limit: number): HolderState {
+ *  part, as far as its room goes (the same state object where there is none). */
+export function starsWithinBound (state: Readonly<HolderState>, limit: number, room?: Room): HolderState {
   let relationships: HolderState['relationships'] | null = null
   for (const rel of Object.values(state.relationships)) {
     const next = relWithinBound(rel, limit)
-    if (next === rel) continue
-    (relationships ??= { ...state.relationships })[rel.id] = next
+    if (next === rel || !goes(room, expiry('star', rel.id, rel.contactId), [[['relationships', rel.id], rel, next]])) continue
+    ;(relationships ??= { ...state.relationships })[rel.id] = next
   }
   return relationships ? { ...state, relationships } : state as HolderState
 }
-
-const HOUR = 3_600_000
-/** When a tick is to let star data over the bound go: the next full hour
- *  while there is any. It is due already, but a time right after `when`
- *  would call the host again and again where a tick cannot take it. */
-export const starDeadlines = (state: Readonly<HolderState>, limit: number, when: Millis): Millis[] =>
-  (Object.values(state.relationships).some((r) => r.tuples.some((t) => overBound(t.starIn, limit))) ? [(Math.floor(when / HOUR) + 1) * HOUR] : [])
 
 // ── the star ───────────────────────────────────────────────────────────
 
