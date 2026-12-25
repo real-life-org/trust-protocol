@@ -132,7 +132,9 @@ export type JournaledEvent = EventBase & (
 
 /** A piece of the work a resume does: what it is and what it is about. `ref`: of a document or an acknowledgement
  *  its digest (of an acknowledgement, that of the document it answers), of a duty or a prompt its id, of a star or
- *  a group star the relationship. `contactId`: of a star, a group star, and a duty toward one contact. */
+ *  a group star the relationship. `contactId`: the entry of `contacts` the work is toward,
+ *  whatever the work is; absent where it is toward none or several (a merge, a rotation, a recipient that is no
+ *  contact). */
 export interface WorkPiece { readonly work: 'document' | 'duty' | 'star' | 'groupStar' | 'prompt' | 'ack', readonly ref: string, readonly contactId?: string }
 
 export type HolderEvent = JournaledEvent

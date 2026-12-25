@@ -13,7 +13,7 @@
   series.
 - `resume` names the time it was called with for work that is due at once, also where the clock of the device was set
   back. Before, it named the later time of the last commit, and an app waited for it.
-- New event `work.oversized` (`work`, `ref`, `contactId` where the work is toward one contact): over such a persistence
+- New event `work.oversized` (`work`, `ref`, `contactId` wherever the work is toward one contact): over such a persistence
   a piece of work that is larger than one commit carries is set aside. It is not done and stays owed; the
   `resume` completes without it, and the transport opens. Before, one such piece, which a counterpart can bring about
   with a star it never ends, made every resume throw, and nothing was sent. Acts and receipts that have to rewrite the

@@ -837,7 +837,8 @@ const deadPromptSweep: SweepHandler<null> = {
     const prompts = { ...state.prompts }
     let gone = false
     for (const id of dead) {
-      const piece: WorkPiece = { work: 'prompt', ref: id }
+      const of = prompts[id].contactId, contact = of === undefined ? undefined : findContact(state, of)
+      const piece: WorkPiece = { work: 'prompt', ref: id, ...(contact ? { contactId: contact.id } : {}) }
       if (room && (!room.begin(piece) || !room.take(piece, [[['prompts', id], prompts[id], undefined]]))) continue
       delete prompts[id]
       gone = true

@@ -334,6 +334,7 @@ import { OverCapacity, WriteRefused, oneValue } from './engine-persistence.js'
 import type { Candidate, Persistence, PersistenceOf, PreparedWrite, Unsettled } from './engine-persistence.js'
 import { ACK_TYPE } from './ack.js'
 import { challengeAged } from './encounter.js'
+import { findContact } from './trust/state.js'
 import { ackOutbound, handlerPrepared, isTaskRefusal, markDelivered, prepareReceive } from './receive.js'
 import { isTaskDiscarded } from './receive.js'
 import type { Alive, Arrival, Channel, LifeEvidence, ReceivePlan, ReceivedDocument, TaskDiscarded, TaskRefusal } from './receive.js'
@@ -1049,6 +1050,14 @@ function renameAcks (effects: HolderState['effects'], renames: readonly Identity
     if (a !== e.ack) (out ??= { ...effects })[d] = { ...e, ack: a }
   }
   return out ?? effects
+}
+
+/** Whom a piece of work is toward: the one entry that every id of `ids` names. None where they name several, or
+ *  one that is no entry (a member of a group nobody met, a contact removed). */
+function toward (state: Readonly<HolderState>, ids: readonly string[]): { contactId?: string } {
+  const found = new Set(ids.map((id) => findContact(state, id)?.id))
+  const [one] = found
+  return found.size === 1 && one !== undefined ? { contactId: one } : {}
 }
 
 const closedError = (): InfraError => new InfraError('closed', 'the holder was closed')
@@ -1975,7 +1984,7 @@ class HolderEngine implements Engine {
           // again (Delivery 6110, 6115)
           const why = giveUp(it, when)
           if (why) {
-            const piece: WorkPiece = { work: 'document', ref: digest }
+            const piece: WorkPiece = { work: 'document', ref: digest, ...toward(cur, [it.recipient.contactId]) }
             if (!room.begin(piece)) continue
             const { nextAttemptAt: _, ...rest } = it
             const over: OutboxItem = { ...rest, history: [...it.history, { status: 'failed', at: when, reason: why }] }
@@ -2002,7 +2011,7 @@ class HolderEngine implements Engine {
           // a type its module re-issues itself is never reproduced (Trust 6710)
           if (ownRetries().has(it.type)) continue
           if (it.nextAttemptAt !== undefined && it.nextAttemptAt > when) { due(it.nextAttemptAt); continue }
-          const piece: WorkPiece = { work: 'document', ref: digest }
+          const piece: WorkPiece = { work: 'document', ref: digest, ...toward(cur, [it.recipient.contactId]) }
           if (!room.begin(piece)) continue
           const attempt = it.attempt + 1
           const nextAttemptAt = dueAt(when, p.backoff(attempt))
@@ -2039,9 +2048,7 @@ class HolderEngine implements Engine {
         ]
         for (const { duty, h } of run) {
           if (room.full) break                                              // the final pass names what is runnable still
-          const contactId = 'contactId' in duty && typeof duty.contactId === 'string' ? duty.contactId : undefined
-          const piece: WorkPiece = { work: 'duty', ref: duty.id, ...(contactId !== undefined ? { contactId } : {}) }
-          if (room.stands(piece)) { laid.add(duty.id); continue }
+          if (room.stands({ work: 'duty', ref: duty.id })) { laid.add(duty.id); continue }
           const value = h.prepare ? await h.prepare(ctx, duty, room) : undefined
           if (!Object.hasOwn(cur.duties, duty.id)) continue                 // fulfilled or dropped meanwhile
           const now = cur.duties[duty.id]
@@ -2057,7 +2064,9 @@ class HolderEngine implements Engine {
           delete left[duty.id]
           for (const d of r.duties ?? []) if (!Object.hasOwn(left, d.id)) left[d.id] = d
           const next: HolderState = { ...r.state, duties: left }
-          if (!room.take(piece, rowsOf(cur, next, r))) {
+          // toward the contact it names, or whom its documents go to
+          const to = 'contactId' in duty && typeof duty.contactId === 'string' ? [duty.contactId] : (r.outbound ?? []).map((o) => o.recipient.contactId)
+          if (!room.take({ work: 'duty', ref: duty.id, ...toward(cur, to) }, rowsOf(cur, next, r))) {
             if (room.full) break
             laid.add(duty.id)
             continue
@@ -2120,7 +2129,7 @@ class HolderEngine implements Engine {
           const a = cur.effects[d].ack
           if (!a || a.sent) continue
           const expiry = Math.min(a.at + p.horizonMs, Number.MAX_SAFE_INTEGER)
-          const piece: WorkPiece = { work: 'ack', ref: d }
+          const piece: WorkPiece = { work: 'ack', ref: d, ...toward(cur, [a.recipient.contactId]) }
           if (when >= expiry) {
             if (!room.begin(piece)) continue
             const { nextAttemptAt: _, held: _h, ...rest } = a
