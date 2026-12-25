@@ -36,7 +36,7 @@
 - Over a persistence that bounds a commit, one `resume` does a bounded amount of work: about a quarter of what one
   commit carries, in bytes and in rows. Today that is the logical rows test format alone; over a `Store` a resume
   stays one commit, as before. What is owed at once can be more than one commit carries (after one new contact the
-  star to every contact, more than 20 MB at 300 contacts). While work is left, `nextDueAt` is the time the resume was
+  star to every contact: 6.6 MB at 300 contacts, growing with the square of their number). While work is left, `nextDueAt` is the time the resume was
   called with, as it already was for work a resume had to put off: an app that runs `resume` whenever it is due needs
   no change. Every such resume completes, so `pendingTransport` answers after the first one. Each document is issued
   once, and what is owed to one recipient under one duty or star is never cut; after an act between two such resumes
