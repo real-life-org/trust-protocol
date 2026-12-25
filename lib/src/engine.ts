@@ -2080,7 +2080,8 @@ class HolderEngine implements Engine {
           // toward the contact it names, or whom its documents go to
           const to = 'contactId' in duty && typeof duty.contactId === 'string' ? [duty.contactId] : (r.outbound ?? []).map((o) => o.recipient.contactId)
           if (!room.take({ work: 'duty', ref: duty.id, ...toward(cur, to) }, rowsOf(cur, next, r))) {
-            if (room.full) break
+            // left for the next resume; else set aside (also where what the duty counted has filled the room)
+            if (room.left) break
             laid.add(duty.id)
             continue
           }
@@ -2125,7 +2126,9 @@ class HolderEngine implements Engine {
           const h = handlers().get(d.kind)
           if (!h || d.v !== h.v || kept.get(d.id) === jcs(d) || laid.has(d.id)) continue
           if (dutyDue(d) > when) due(dutyDue(d))
-          else if (dutyRunnable(d, h, cur, when)) due(AT_ONCE)
+          // runnable and not done, among them every one behind the duty a full room ended the loop at: left, unless
+          // it stands set aside
+          else if (dutyRunnable(d, h, cur, when) && !room.stands({ work: 'duty', ref: d.id })) room.left = true
         }
         // the duties' new documents enter the outbox in #run, due at backoff(1)
         if (drafts.length) due(dueAt(when, p.backoff(1)))
