@@ -38,8 +38,9 @@ export const budgetOf = (capacity: CommitCapacity | undefined): ResumeBudget | u
 /** One piece a round: what is left of a budget once the store refused a round the estimate had let through. */
 export const ONE_PIECE: ResumeBudget = Object.freeze({ bytes: 1, rows: 1 })
 
-/** A piece set aside is tried again when a row it rewrites is another one, and at this distance in any case: what
- *  else its size depends on (the view it carries) shrinks rarely, and a try costs a sealed document. */
+/** A piece set aside is tried again when a row of its own is another one, when a view it names was written by
+ *  another piece and it fits a commit without it (`moved`), and at this distance in any case: a try costs a sealed
+ *  document. */
 export const ASIDE_AGAIN = 24 * 3_600_000
 
 /** the path of a row, the attempt that wrote it, an outbox item's history: about this many bytes */
@@ -81,11 +82,33 @@ const other = (a: unknown, b: unknown): boolean => a !== b && (a === undefined |
 /** The maps whose entries stand under the digest of their content: such a row is the same whichever piece writes it. */
 const BY_DIGEST: ReadonlySet<string> = new Set(['trustViews.star', 'trustViews.groupStar'])
 /** Whether the row is a piece's own. One under the digest of its content is not: a piece names it so that it is
- *  counted, and its arrival by another piece changes nothing of what this one would write. */
+ *  counted, and its arrival by another piece changes nothing of what this one would write but its size. */
 const own = (path: readonly string[]): boolean => !BY_DIGEST.has(path.slice(0, -1).join('.'))
 
-/** Whether a row the piece would rewrite is another one after a commit. */
-export const moved = (a: SetAside, before: Readonly<HolderState>, after: Readonly<HolderState>): boolean => a.rows.some(([path]) => own(path) && other(at(before, path), at(after, path)))
+/** Whether a piece set aside would be taken into a commit of its own once the rows under the digest of their
+ *  content that stand in `state` are left out of it: it was set aside for its size alone (ResumeRoom.take). */
+function fitsWithout (a: SetAside, state: Readonly<HolderState>, capacity: CommitCapacity): boolean {
+  const alone = new Map<string, readonly [number, number]>()
+  for (const [path, , is] of a.rows) if (own(path) || at(state, path) === undefined) alone.set(path.join('\n'), sizeOf(is))
+  let bytes = 0, rows = 0
+  for (const [b, n] of alone.values()) { bytes += b; rows += n }
+  return bytes <= capacity.bytes && rows <= capacity.rows
+}
+
+/**
+ * Whether a piece set aside is to be tried again after a commit that led from `before` to `after`: a row of its
+ * own is another one, or a row under the digest of its content that it would have written stands now and the
+ * piece fits a commit without it. Where it is too large without that row as well, the row's arrival is no reason:
+ * the try would set it aside again (it is tried in its own time, ASIDE_AGAIN, or when a row of its own changes).
+ */
+export const moved = (a: SetAside, before: Readonly<HolderState>, after: Readonly<HolderState>, capacity: CommitCapacity): boolean => {
+  let arrived = false
+  for (const [path] of a.rows) {
+    const was = at(before, path), is = at(after, path)
+    if (own(path)) { if (other(was, is)) return true } else if (was === undefined && is !== undefined) arrived = true
+  }
+  return arrived && fitsWithout(a, after, capacity)
+}
 
 /** What a handler of the resume sees of the room. */
 export interface Room {
@@ -155,9 +178,11 @@ export class ResumeRoom implements Room {
    * alone, so that one nobody owes any more is not found again and again.
    */
   overtaken (after: Readonly<HolderState>): boolean {
-    if (this.aside.some((a) => a.rows.some(([path, was]) => own(path) && other(was, at(after, path))))) return true
+    // (a piece of this round: against the rows as it was formed; the row under a digest it named did not stand then)
+    if (this.aside.some((a) => a.rows.some(([path, was]) => own(path) && other(was, at(after, path))) ||
+      (a.rows.some(([path, was]) => !own(path) && was === undefined && at(after, path) !== undefined) && fitsWithout(a, after, this.#capacity)))) return true
     const formed = new Set(this.aside.map((a) => pieceKey(a.piece)))
-    for (const [k, a] of this.#known) if (!formed.has(k) && !this.taken.has(k) && moved(a, this.#state, after)) return true
+    for (const [k, a] of this.#known) if (!formed.has(k) && !this.taken.has(k) && moved(a, this.#state, after, this.#capacity)) return true
     return false
   }
 

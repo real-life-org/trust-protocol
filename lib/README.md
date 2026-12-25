@@ -1164,7 +1164,8 @@ the state as opaque JSON and gives it back; the library decodes it
   content. Every view a sender side names stands in `trustViews`, and every
   view there stands under the digest of its content; a state that breaks
   either is refused. A view no sender side names may stand, and leaves with
-  the next tick. Codec 16 is read through a migration that moves each view a
+  a tick, at most 512 of them a tick; while one stands, `nextDueAt` is no
+  later than the next full hour. Codec 16 is read through a migration that moves each view a
   sender side held under the digest stored beside it; a state whose stored
   digest is not the digest of that view is refused. The star's view is the
   same toward every contact, so a star to N contacts adds one view and N
