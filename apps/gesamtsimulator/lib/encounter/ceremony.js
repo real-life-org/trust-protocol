@@ -108,6 +108,7 @@ import { BUNDLE_TYPE, CEREMONY, CHALLENGE_MAX_AGE, SKEW_TOLERANCE, DELIVERY_TYPE
 import { SCHEMAS } from '../schemas.js';
 import { carrierNonceHeld, withCarrierNonce, withPairNonce } from '../identity-state.js';
 import { tupleByRkid } from '../receive.js';
+import { leaving } from '../tick-room.js';
 import { openTuple } from '../trust/continuity.js';
 import { entryOf, findContact, tupleByLabel } from '../trust/state.js';
 export { BUNDLE_TYPE, DELIVERY_TYPE };
@@ -751,14 +752,9 @@ const deliveryTask = {
     },
 };
 // ── retention: the aging latch's end (5200–5230) ───────────────────────
-function retainChallenges(state, when) {
-    const aged = Object.values(state.encounter.challenges).filter((c) => challengeAged(c.tCh, when));
-    if (!aged.length)
-        return state;
-    const challenges = { ...state.encounter.challenges };
-    for (const c of aged)
-        delete challenges[c.value];
-    return { ...state, encounter: { ...state.encounter, challenges } };
+function retainChallenges(state, when, room) {
+    const challenges = leaving(state.encounter.challenges, ['encounter', 'challenges'], 'challenge', (c) => challengeAged(c.tCh, when), room);
+    return challenges === state.encounter.challenges ? state : { ...state, encounter: { ...state.encounter, challenges } };
 }
 /** Whether a further confirmation toward the contact of a record would
  *  change nothing: the contact shows verified both ways by records of this
@@ -816,14 +812,21 @@ const deadPromptSweep = {
     pending: (state) => deadPrompts(state),
     reads: ['prompts', 'encounter', 'relationships', 'contacts'],
     prepare: async () => null,
-    apply(state) {
+    apply(state, _p, _when, room) {
         const dead = deadPrompts(state);
         if (!dead.length)
             return { state: state };
         const prompts = { ...state.prompts };
-        for (const id of dead)
+        let gone = false;
+        for (const id of dead) {
+            const of = prompts[id].contactId, contact = of === undefined ? undefined : findContact(state, of);
+            const piece = { work: 'prompt', ref: id, ...(contact ? { contactId: contact.id } : {}) };
+            if (room && (!room.begin(piece) || !room.take(piece, [[['prompts', id], prompts[id], undefined]])))
+                continue;
             delete prompts[id];
-        return { state: { ...state, prompts } };
+            gone = true;
+        }
+        return { state: gone ? { ...state, prompts } : state };
     },
 };
 // ── the own credential acknowledged ────────────────────────────────────

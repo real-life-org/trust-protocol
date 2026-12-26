@@ -1,5 +1,6 @@
 // GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
+import { expiry, goes } from '../tick-room.js';
 import { activeTuple, entryOf, findContact, joinedSince, liveRel, needIfJoined, tupleByLabel, tupleIndex } from '../trust/state.js';
 import { tupleByRkid } from '../receive.js';
 import { calOK, iso } from '../core.js';
@@ -302,25 +303,26 @@ function markReady(state, doc, arr) {
  *  tuple keeps its record for H (4340 lets it go earlier and asks for
  *  nothing): a tuple can lead again (trust/unite.ts lead), and a message
  *  it took before must not be taken a second time within its lifetime. */
-function retainMessages(state, when) {
+function retainMessages(state, when, room) {
     let changed = false;
     const tuples = tupleIndex(state);
     const records = {};
     for (const [label, rec] of Object.entries(state.messages.records)) {
         const t = tupleByLabel(state, label, tuples);
-        if (!t) {
-            changed = true;
-            continue;
-        }
-        const keep = Object.entries(rec).filter(([, e]) => !(e.sentAt + MESSAGE_LIFETIME_MS < when));
-        if (keep.length !== Object.keys(rec).length)
+        const keep = Object.entries(rec).filter(([mid, e]) => !((!t || e.sentAt + MESSAGE_LIFETIME_MS < when) && goes(room, expiry('message', `${label}:${mid}`), [[['messages', 'records', label, mid], e, undefined]])));
+        // (a record of a tuple that is gone goes with its last entry, also one that holds none)
+        if (keep.length !== Object.keys(rec).length || (!t && !keep.length))
             changed = true;
         if (keep.length)
             records[label] = Object.fromEntries(keep);
     }
-    const ready = state.messages.ready.filter((l) => tupleByLabel(state, l, tuples) !== null);
-    if (ready.length !== state.messages.ready.length)
-        changed = true;
+    let ready = state.messages.ready.filter((l) => tupleByLabel(state, l, tuples) !== null);
+    if (ready.length !== state.messages.ready.length) {
+        if (goes(room, expiry('ready', ''), [[['messages', 'ready'], state.messages.ready, ready]]))
+            changed = true;
+        else
+            ready = state.messages.ready;
+    }
     return changed ? { ...state, messages: { ...state.messages, records, ready } } : state;
 }
 /** When retainMessages lets an entry go by time (the timer contract). */
