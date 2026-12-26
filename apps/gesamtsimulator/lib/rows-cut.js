@@ -34,7 +34,7 @@
 // exactly one valid fragmentation of a text; `join` holds the fragments to it.
 //
 // Path encoding. `pathText` (canonical JSON of [tag, ...key]) and `fragText` (canonical JSON of
-// [[tag, ...key], i, n]) are the one encoding of a logical path; a later step derives the physical key from it.
+// [[tag, ...key], i, n]) are the one encoding of a logical path; rows-key.ts derives the physical key of a row from it.
 //
 // `cut` runs on the ORIGINAL object and checks, before it projects anything, what a flat table would erase:
 // unknown and missing members, a record that is an array and the other way round, symbol keys, non-enumerable
@@ -53,8 +53,12 @@
 // or a version this cut does not know, in a row or a member that is otherwise well-formed JSON.
 import { jcs } from './core.js';
 import { cutByBytes } from './rows-format.js';
-/** The version of the cut this library writes and reads. */
-export const CUT_VERSION = 1;
+/** The version of the cut this library writes and reads. It is the one number for everything a reader of state rows must
+ *  know, the version of the family `r` of the logical rows (rows-logical.ts), and rises with any of it: version 3 is
+ *  the cut of codec 17, whose state has the views of the star and the group star as parts of their own
+ *  (`trustViews`); its rows are bound by the root of a tree, as those of version 2 were (the cut of codecs 15 and
+ *  16). No device has stored version 1 or 2; they are unknown here. */
+export const CUT_VERSION = 3;
 /** The most bytes of UTF-8 a row's text carries (a value of the record store carries 256 KiB). */
 export const FRAGMENT_BYTES = 192 * 1024;
 const UNKNOWN = new Set(['version-unknown', 'unknown-member', 'unknown-tag']);
@@ -76,7 +80,7 @@ const part = (tag, kind, extra = {}) => Object.freeze({ tag, at: Object.freeze(t
 const ARRAY = { shape: 'array' };
 const RECORD = { shape: 'record' };
 const OPT = { optional: true };
-/** The cut of version 1 (codec 15 and 16: every field of state.ts). */
+/** The cut of version 3 (codec 17: every field of state.ts). */
 export const CUT = Object.freeze([
     part('codec', 'scalar'),
     part('commitSeq', 'scalar'),
@@ -97,6 +101,9 @@ export const CUT = Object.freeze([
     part('openings.count', 'scalar'),
     part('openings.led', 'map'),
     part('groups', 'map', { id: 'id' }),
+    // a view once, under its digest: the row a delivery to many recipients shares
+    part('trustViews.star', 'map'),
+    part('trustViews.groupStar', 'map'),
     part('effects', 'map'),
     part('outbox', 'map'),
     part('duties', 'map', { id: 'id' }),
@@ -168,7 +175,7 @@ function tableOf(parts) {
         throw new TypeError('rows-cut: a tag stands twice');
     return { root: build([]), byTag };
 }
-const TABLES = new Map([[1, tableOf(CUT)]]);
+const TABLES = new Map([[CUT_VERSION, tableOf(CUT)]]);
 /** The table of a cut version; `version-unknown` for any other value. For rows-diff.ts. */
 export function tableFor(version) {
     // the version is never formatted: it may be anything

@@ -1,6 +1,7 @@
 // GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
 import { channelOf } from './shared-connect.js';
+import { TASK_NAMESPACE } from './task-uri.js';
 /** The structural state as the opaque one, for the store and the facade. */
 export const toOpaque = (s) => s;
 /**
@@ -29,6 +30,34 @@ export function triasOf(item) {
             return s;
     }
     return 'submitted';
+}
+/**
+ * The document types whose outbox item gives up its envelope with the step
+ * to `delivered` (receive.ts markDelivered; codec 17): the star and the
+ * group star. They are the weight of an outbox, one per contact and change
+ * of the view, and nothing asks for the sealed bytes of one again: it is
+ * sent to one recipient, by this holder alone, and a view that has to go
+ * out once more goes out as a new document. What a late acknowledgement
+ * and the star's completion need (digest, type, thread, recipient, history)
+ * stays. Every other type keeps its envelope until the item leaves the
+ * outbox: a message's sealed original can be asked for after its delivery
+ * (a further device of the same person takes it from the state).
+ */
+export const ENVELOPE_LEAVES = new Set([
+    TASK_NAMESPACE + 'star/0.2',
+    TASK_NAMESPACE + 'group-star/0.1',
+]);
+/** Whether an item may stand without its envelope: a delivered document,
+ *  late or not, of ENVELOPE_LEAVES. Everything open, and everything
+ *  failed, has it. */
+export const envelopeMayBeAbsent = (item) => ENVELOPE_LEAVES.has(item.type) && triasOf(item) === 'delivered';
+/** The envelope of an item, for whoever hands it out. Every place that
+ *  does takes it from here: an item without one is delivered and is never
+ *  handed out, so its absence is a programming error, and it throws. */
+export function outboxEnvelope(digest, item) {
+    if (item.envelope === undefined)
+        throw new Error(`outbox: ${digest} has no envelope any more and is never handed out`);
+    return item.envelope;
 }
 /** Whether the item is `accepted` with the feature `held` (Delivery
  *  RLTP-DEL-6140): no horizon ends it, only a valid acknowledgement or a
@@ -70,6 +99,7 @@ export function emptyState(codec) {
         entryOrder: { nextPos: '0', heads: [] },
         openings: { count: 0, led: {} },
         groups: {},
+        trustViews: { star: {}, groupStar: {} },
         profile: { body: null, revision: '0' },
         effects: {},
         outbox: {},

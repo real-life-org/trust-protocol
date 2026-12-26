@@ -426,6 +426,7 @@
   "visibility.PLAINTEXT_MAX",
   "visibility.PROBE_CHUNK",
   "visibility.STAR_CHUNK",
+  "visibility.STAR_STEP",
   "visibility.ackDocument",
   "visibility.ackInfo",
   "visibility.ackKeyOf",

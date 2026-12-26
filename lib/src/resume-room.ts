@@ -16,14 +16,20 @@
 // store (`store-capacity`), also one about another contact, whose id the row can hold. A piece is taken whole or not
 // at all.
 //
-// The room counts the rows the commit will change, each once, however often a piece of work rewrites it: a row
+// The room counts the rows the commit will write, each once, however often a piece of work rewrites it: a row
 // is one entry of a map of the state (a relationship, an outbox item), one element of a list the cut takes apart, what
-// the facts of recognition say of one tuple or one pair, or one value that is none of these. A long
+// the facts of recognition say of one tuple or one pair, or one value that is none of these. It is
+// written where its canonical text is another one than when the round began, as the rows format decides it
+// (rows-diff.ts): one that is another object with the same text costs nothing, whoever made it. A long
 // one is several in the store, so it is counted by its fragments, as the rows format makes them, and one that goes by
 // every fragment it was stored in. Its size is the UTF-8 length of its JSON form and ROW_OVER for what a store writes
-// beside each. It is an estimate made while preparing, and no store is asked: how far it lies from the bytes of a
-// commit is measured in resume-budget.test.mjs. Where it was too low after all, the store refuses the commit, and
-// the engine forms the round again with less of it, down to one piece (engine.ts, #within).
+// beside each. The room is asked once per piece of work, also where every piece rewrites the same large row, so it
+// forms no text for the answer (json-size.ts). It is an estimate made while preparing, and no store is asked: how far
+// it lies from the bytes of a commit is measured in resume-budget.test.mjs, and that it holds every row of one in
+// resume-room-count.test.mjs. Not counted are the number and the time of the commit, its head and its attempts, the
+// markers of maps that are empty, and some bytes that a new document gets at the commit (its attempt, its first entry of history), which ROW_OVER covers.
+// Where it was too low after all, the store refuses the commit, and the engine forms the round again with less of it,
+// down to one piece (engine.ts, #within).
 //
 // How far a round goes past its budget, by construction: by the last piece it began, and by what followed from its
 // pieces and was counted after them (`count`). Neither is bounded by the budget. No piece is taken past the capacity;
@@ -34,7 +40,8 @@
 // it. Whatever the room holds, no commit is over the capacity:
 // the port measures the whole request and refuses it before the store is asked.
 import { jcs } from './core.js'
-import { CUT, FACTS, FACT_PARTS, FRAGMENT_BYTES, changedEntries, changedFacts, elementsOf, factsBy, fragmentsOf, isList, sameEntry } from './rows-cut.js'
+import { jsonBytes, sameJson } from './json-size.js'
+import { CUT, FACTS, FACT_PARTS, FRAGMENT_BYTES, changedEntries, changedFacts, elementsOf, factsBy, fragmentsOf, isList } from './rows-cut.js'
 import type { FactPart, Facts, ListPart } from './rows-cut.js'
 import type { HolderState } from './state.js'
 import type { WorkPiece } from './events.js'
@@ -77,7 +84,6 @@ const ROW_LISTS: ReadonlyMap<string, ListPart> = new Map(CUT.filter(isList).map(
 /** what only holds such maps and lists: `register`, `recognition`, `recognition.register`, … */
 const WRAPPERS: ReadonlySet<string> = new Set([...ROW_MAPS, ...ROW_LISTS.keys()].flatMap((p) => p.split('.').map((_, i, all) => all.slice(0, i).join('.')).slice(1)))
 
-const te = new TextEncoder()
 type Rec = Record<string, unknown>
 const NONE: Rec = Object.freeze({})
 const memberOf = (o: Rec, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : undefined)
@@ -114,9 +120,6 @@ export function rowsIn (state: Readonly<HolderState>): Rows {
 const elementsAt = (list: ListPart, v: unknown): ReadonlyMap<string, unknown> => (v === undefined ? new Map() : elementsOf(list, v))
 const entriesAt = (part: FactPart, facts: unknown): ReadonlyMap<string, unknown> => (facts === undefined ? new Map() : factsBy(facts as Facts, part))
 
-/** Whether a row holds something else. By identity first: a commit over rows keeps the objects it did not change. */
-const other = (a: unknown, b: unknown): boolean => !sameEntry(a, b)
-
 /** The maps whose entries stand under the digest of their content: such a row is the same whichever piece writes it. */
 const BY_DIGEST: ReadonlySet<string> = new Set(['trustViews.star', 'trustViews.groupStar'])
 /** Whether the row is a piece's own. One under the digest of its content is not: a piece names it so that it is
@@ -134,7 +137,7 @@ function may (a: SetAside, was: (row: RowChange) => unknown, now: Rows, capacity
   let arrived = false
   for (const row of a.rows) {
     const before = was(row), is = now(row[0])
-    if (own(row[0])) { if (other(before, is)) return true } else if (before === undefined && is !== undefined) arrived = true
+    if (own(row[0])) { if (!sameJson(before, is)) return true } else if (before === undefined && is !== undefined) arrived = true
   }
   if (!arrived) return false
   const alone = new Map<string, readonly [number, number]>()
@@ -152,7 +155,7 @@ const stale = (a: SetAside, now: Rows, capacity: CommitCapacity): boolean => may
 
 /** Whether two states hold something else in some row: what a commit of the one over the other would write. */
 export const differ = (before: Readonly<HolderState>, after: Readonly<HolderState>): boolean =>
-  before !== after && rowsBetween(before, after).some(([, was, is]) => other(was, is))
+  before !== after && rowsBetween(before, after).length > 0
 
 /** What a handler of the resume sees of the room. */
 export interface Room {
@@ -170,7 +173,7 @@ export interface Room {
   count (rows: readonly RowChange[]): void
   /** whether this round changes the row: what tells a hook that what it finds follows from a piece of the round */
   holds (path: readonly string[]): boolean
-  /** the rows in which `after` is another state than `before`, by identity */
+  /** the rows that hold something else in `after` than in `before` */
   changed (before: Readonly<HolderState>, after: Readonly<HolderState>): RowChange[]
 }
 
@@ -274,7 +277,6 @@ export class ResumeRoom implements Room {
 
   holds (path: readonly string[]): boolean { return this.#sizes.has(path.join('\n')) }
 
-  /** every row in which `after` is another object than `before` */
   changed (before: Readonly<HolderState>, after: Readonly<HolderState>): RowChange[] {
     return this.#bounded && before !== after ? rowsBetween(before, after) : []
   }
@@ -297,7 +299,7 @@ export class ResumeRoom implements Room {
       this.#most = most
       const next = hook(), rows = this.changed(state, next)
       this.#most = Infinity
-      const unnamed = rows.filter(([path, was, is]) => !this.#named.has(path.join('\n')) && other(was, is))
+      const unnamed = rows.filter(([path]) => !this.#named.has(path.join('\n')))
       // (run again it has to do something: a hook that changes only what it may ask for is no way on)
       const does = most === Infinity || rows.length > 0 || this.aside.length > had.aside
       const stands = unnamed.length > 0 && this.stands(piece)
@@ -334,31 +336,36 @@ export class ResumeRoom implements Room {
       const had = this.#sizes.get(row)
       this.#bytes += size[0] - (had?.[0] ?? 0)
       this.#rows += size[1] - (had?.[1] ?? 0)
-      this.#sizes.set(row, size)
+      // (a row that is again what it was is not written)
+      if (size[1] === 0) this.#sizes.delete(row); else this.#sizes.set(row, size)
     }
   }
 }
 
 /** How many rows a store of rows holds a value in: one, or the fragments the rows format cuts it into (rows-cut.ts
- *  `fragmentsOf`, the function that makes them). `text`: its JSON form, where the caller has it. */
-export function storedRows (value: unknown, text?: string): number {
+ *  `fragmentsOf`). `bytes`: the length of its text, where the caller has it. */
+export function storedRows (value: unknown, bytes?: number): number {
   if (value === undefined) return 0
-  const t = text ?? JSON.stringify(value)
-  // (the rule of the cut itself: a text of at most a third of the limit in UTF-16 units is cut nowhere)
-  return t.length * 3 <= FRAGMENT_BYTES ? 1 : fragmentsOf(jcs(value)).length
+  const n = bytes ?? jsonBytes(value)
+  if (n <= FRAGMENT_BYTES) return 1
+  // The cut ends a fragment where the next character does not fit, and one takes at most four bytes: every fragment
+  // but the last holds FRAGMENT_BYTES or up to three less. Only where these two leave more than one number, a few
+  // bytes past a multiple, does the text decide
+  const least = Math.ceil(n / FRAGMENT_BYTES), most = Math.ceil(n / (FRAGMENT_BYTES - 3))
+  return least === most ? least : fragmentsOf(jcs(value)).length
 }
 
 /** What the change of a row costs a commit, in bytes and rows: the text written; every fragment it is written in, and
- *  every one it was stored in where their number is another one or the row goes. */
+ *  every one it was stored in where their number is another one or the row goes; nothing where the text is the same. */
 function sizeOf (was: unknown, is: unknown): readonly [number, number] {
+  if (sameJson(was, is)) return [0, 0]
   if (is === undefined) { const gone = storedRows(was); return [gone * ROW_OVER, gone] }
-  const text = JSON.stringify(is), now = storedRows(is, text), had = storedRows(was)
+  const bytes = jsonBytes(is), now = storedRows(is, bytes), had = storedRows(was)
   const rows = now === had ? now : now + had
-  return [te.encode(text).length + rows * ROW_OVER, rows]
+  return [bytes + rows * ROW_OVER, rows]
 }
 
-/** every row in which `after` is another object than `before`; of a list and of the facts, every row that says
- *  something else */
+/** every row that holds something else in `after` than in `before` */
 function rowsBetween (before: Readonly<HolderState>, after: Readonly<HolderState>): RowChange[] {
   const out: RowChange[] = []
   members(out, [], before as unknown as Rec, after as unknown as Rec, true)
@@ -380,12 +387,12 @@ function members (out: RowChange[], path: readonly string[], before: Rec, after:
     if (wrapper && tag === FACTS) {
       for (const part of FACT_PARTS) for (const [x, a, b] of was === undefined ? changedEntries(new Map(), entriesAt(part, is)) : changedFacts(was as Facts, is as Facts, part)) out.push([[...here, part, x], a, b])
       const had = was === undefined ? undefined : (was as Facts).chainHeads, has = (is as Facts).chainHeads
-      if (other(had, has)) out.push([[...here, 'chainHeads'], had, has])
+      if (!sameJson(had, has)) out.push([[...here, 'chainHeads'], had, has])
       continue
     }
     const map = wrapper && ROW_MAPS.has(tag)
     if (map || (wrapper && WRAPPERS.has(tag))) members(out, here, (was ?? NONE) as Rec, is as Rec, !map)
-    else out.push([here, was, is])
+    else if (!sameJson(was, is)) out.push([here, was, is])
   }
-  for (const k of Object.keys(before)) if (!Object.hasOwn(after, k)) out.push([[...path, k], before[k], undefined])
+  for (const k of Object.keys(before)) if (!Object.hasOwn(after, k) && before[k] !== undefined) out.push([[...path, k], before[k], undefined])
 }

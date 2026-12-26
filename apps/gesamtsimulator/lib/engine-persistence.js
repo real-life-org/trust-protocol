@@ -50,6 +50,14 @@ export class WriteRefused extends Error {
     error;
     constructor(error) { super(error.message); this.name = 'WriteRefused'; this.error = error; }
 }
+/**
+ * Thrown by `prepareWrite` for a commit larger than the store carries, before the store was asked anything: nothing
+ * of it stands. A class of its own because a smaller commit may pass: the one refusal a resume and a tick answer by
+ * doing less (engine.ts, #within). To a caller it is the InfraError it extends.
+ */
+export class OverCapacity extends InfraError {
+    constructor(message) { super('store-capacity', message); }
+}
 /** The whole state as one value in a `Store`, under one token. */
 class OneValue {
     #store;

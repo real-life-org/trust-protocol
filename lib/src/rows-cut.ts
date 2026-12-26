@@ -78,6 +78,7 @@
 // value it threw is never looked at), and judge only that. `unknown` is one verdict (`Verdict`): a tag, a member
 // or a version this cut does not know, in a row or a member that is otherwise well-formed JSON.
 import { jcs } from './core.js'
+import { sameJson } from './json-size.js'
 import { cutByBytes } from './rows-format.js'
 import type { HolderState } from './state.js'
 import { drained } from './util-turn.js'
@@ -557,7 +558,7 @@ function changedOf (form: EntryForm, was: Members, is: Members): Changed[] {
   for (const name of form.carried) {
     if (was[name] === is[name]) continue
     const a = was[name] as Record<string, unknown>, b = is[name] as Record<string, unknown>
-    for (const k of Object.keys(a)) if (!Object.hasOwn(b, k) || !sameEntry(a[k], b[k])) names.add(k)
+    for (const k of Object.keys(a)) if (!Object.hasOwn(b, k) || !sameJson(a[k], b[k])) names.add(k)
     for (const k of Object.keys(b)) if (!Object.hasOwn(a, k)) names.add(k)
   }
   if (names.size === 0) return []
@@ -656,17 +657,9 @@ function factsOf (view: Record<string, unknown>, verdict: Verdict): Record<strin
  *  entry whose members are the same objects is not read. For rows-diff.ts and resume-room.ts. */
 export function changedEntries (before: ReadonlyMap<string, unknown>, after: ReadonlyMap<string, unknown>): Changed[] {
   const out: Changed[] = []
-  for (const [k, is] of after) if (!before.has(k)) out.push([k, undefined, is]); else if (!sameEntry(before.get(k), is)) out.push([k, before.get(k), is])
+  for (const [k, is] of after) if (!before.has(k)) out.push([k, undefined, is]); else if (!sameJson(before.get(k), is)) out.push([k, before.get(k), is])
   for (const [k, was] of before) if (!after.has(k)) out.push([k, was, undefined])
   return out
-}
-/** Whether two values of a state are the same JSON. What is the same object is not read, and no text is formed: after a
- *  stock was loaded anew every list a tuple carries is another object. For resume-room.ts too. */
-export function sameEntry (a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
-  const ka = Object.keys(a)
-  return ka.length === Object.keys(b).length && ka.every((k) => Object.hasOwn(b, k) && sameEntry((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
 }
 
 // ── cut ────────────────────────────────────────────────────────────────

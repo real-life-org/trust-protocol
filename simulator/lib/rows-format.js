@@ -3,8 +3,8 @@
 // rows-format — the TEST format of a holder state in a `RecordStore`
 // (record-store.ts). Private: not exported from any entry point, and nothing
 // in the library uses it yet. It is a throwaway format for test stocks only,
-// because the canonical text of the whole state is cut into chunks while a
-// value carries 256 KiB and a commit 4 MiB; a real state is split by
+// because the canonical text of the whole state is cut into chunks and what a
+// value and a commit carry is bounded (RECORD_LIMITS); a real state is split by
 // collection in a later format, under another `format` mark.
 //
 // Rows of revision <rev>:
@@ -100,7 +100,9 @@ export function cutByBytes(text, limit) {
 }
 export const joinChunks = (chunks) => chunks.join('');
 const MEMBERS = ['attempts', 'chunks', 'codec', 'commitSeq', 'digest', 'format', 'mode', 'rev'];
-const ATTEMPT = /^[A-Za-z0-9_.-]{1,238}$/; // the part after 'a/' of a key
+/** The most characters of an attempt id: what a key (RECORD_LIMITS.keyLength) has after 'a/'. */
+export const ATTEMPT_ID_MAX = 238;
+const ATTEMPT = new RegExp(`^[A-Za-z0-9_.-]{1,${ATTEMPT_ID_MAX}}$`);
 /** Whether `x` is an attempt id the head may list: the part after 'a/' of a key. */
 export const isAttemptId = (x) => typeof x === 'string' && ATTEMPT.test(x);
 const DEC = /^(0|[1-9][0-9]{0,17})$/;

@@ -1,0 +1,376 @@
+// GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
+// Source of truth: lib/src/*.ts. CI enforces freshness (--check).
+// resume-room — how much one resume, or one tick, may change before it commits (engine.ts, #resumeDef, #tickDef).
+// Private: in no entry point. What follows is said of the resume and holds of the tick, whose pieces tick-room.ts
+// names.
+//
+// What is owed at one moment can be more than one commit carries: after one new contact the star goes to every
+// contact, and each delivery rewrites a relationship. A persistence that has a bound on a commit says it
+// (`Persistence.capacity`), and a resume over it prepares work until its room is full, commits that, and names
+// itself due again at once while work is left. Over a persistence without one (the store of one value, which writes
+// the whole state with every commit) nothing is divided and nothing is counted: dividing would only write more.
+// What is left is what the state says is owed, so nothing is kept about the rounds.
+//
+// Two bounds, and they answer two questions. The budget (`budgetOf`) says when no further piece is begun. The
+// capacity says whether a piece that was formed is taken: one that does not fit beside what the round holds waits
+// for the next round, and one that would not fit into a commit of its own is set aside, and the resume completes
+// without it. That is all it does: an act or a document received that has to rewrite the same row is refused by the
+// store (`store-capacity`), also one about another contact, whose id the row can hold. A piece is taken whole or not
+// at all.
+//
+// The room counts the rows the commit will write, each once, however often a piece of work rewrites it: a row
+// is one entry of a map of the state (a relationship, an outbox item), or one value that is not such a map. It is
+// written where its canonical text is another one than when the round began, as the rows format decides it
+// (rows-diff.ts): one that is another object with the same text costs nothing, whoever made it. A long
+// one is several in the store, so it is counted by its fragments, as the rows format makes them, and one that goes by
+// every fragment it was stored in. Its size is the UTF-8 length of its JSON form and ROW_OVER for what a store writes
+// beside each. The room is asked once per piece of work, also where every piece rewrites the same large row, so it
+// forms no text for the answer (json-size.ts). It is an estimate made while preparing, and no store is asked: how far
+// it lies from the bytes of a commit is measured in resume-budget.test.mjs, and that it holds every row of one in
+// resume-room-count.test.mjs. Not counted are the number and the time of the commit, its head and its attempts, the
+// markers of maps that are empty, and some bytes that a new document gets at the commit (its attempt, its first entry of history), which ROW_OVER covers.
+// Where it was too low after all, the store refuses the commit, and the engine forms the round again with less of it,
+// down to one piece (engine.ts, #within).
+//
+// How far a round goes past its budget, by construction: by the last piece it began, and by what followed from its
+// pieces and was counted after them (`count`). Neither is bounded by the budget. No piece is taken past the capacity;
+// what follows is not asked, so the room can hold more than one commit carries. The budget is a quarter of the
+// capacity for that: the library's own pieces of a tick have at most one row follow from each (the offer of a prompt,
+// the pair of a document in the recognition register) and the duty of recognition from the documents together, so a
+// round holds about twice its budget and one piece at most, and passes the capacity only by a piece of about half of
+// it. Whatever the room holds, no commit is over the capacity:
+// the port measures the whole request and refuses it before the store is asked.
+import { jcs } from './core.js';
+import { jsonBytes, sameJson } from './json-size.js';
+import { fragmentsOf, FRAGMENT_BYTES } from './rows-cut.js';
+/** The budget over a persistence: a quarter of what one commit of it carries, in bytes and in rows. So a round that
+ *  is not yet full takes almost any next piece without coming near the capacity, and there are few rounds. The
+ *  distance also carries what is not counted: the head and the attempt rows of the request, the marker of a map that
+ *  becomes or ceases to be empty, and what follows from a tick's last piece. Without a capacity there is none. */
+export const budgetOf = (capacity) => capacity && { bytes: Math.floor(capacity.bytes / 4), rows: Math.floor(capacity.rows / 4) };
+/** One piece a round: the least there is. */
+export const ONE_PIECE = Object.freeze({ bytes: 1, rows: 1 });
+/** A piece set aside is tried again when a row of its own is another one, when a view it names was written by
+ *  another piece and it fits a commit without it (`moved`), and at this distance in any case: a try costs a sealed
+ *  document. */
+export const ASIDE_AGAIN = 24 * 3_600_000;
+/** the path of a row, the attempt that wrote it, an outbox item's history: about this many bytes */
+const ROW_OVER = 256;
+/** The maps of the state whose entries are rows, by dotted path (the maps of rows-cut.ts `CUT`; the two are held
+ *  together by resume-budget.test.mjs). Everything else is one value. */
+export const ROW_MAPS = new Set([
+    'register.pairNonces', 'register.carriers', 'addresses.keys', 'contacts', 'relationships', 'openings.led', 'groups', 'trustViews.star', 'trustViews.groupStar', 'effects', 'outbox', 'duties',
+    'rotations', 'prompts', 'acts', 'encounter.challenges', 'encounter.records', 'encounter.introductions', 'encounter.offers', 'encounter.designators',
+    'encounter.declarations', 'joining.preludes', 'joining.invites', 'messages.records', 'messages.inbox', 'messages.rates', 'sharedConnect.enactments',
+    'logins.services', 'own.records', 'own.envelopes', 'own.acks', 'recognition.anchors', 'recognition.register.pairs',
+]);
+/** the one map of maps among them: a row is an entry of an inner map (rows-cut.ts `map2`) */
+const MAP2 = 'messages.records';
+/** what only holds such maps: `register`, `recognition`, `recognition.register`, … */
+const WRAPPERS = new Set([...ROW_MAPS].flatMap((p) => p.split('.').map((_, i, all) => all.slice(0, i).join('.')).slice(1)));
+const NONE = Object.freeze({});
+const memberOf = (o, k) => (Object.hasOwn(o, k) ? o[k] : undefined);
+export const pieceKey = (p) => `${p.work}\n${p.ref}`;
+const at = (state, path) => path.reduce((v, k) => (typeof v === 'object' && v !== null ? memberOf(v, k) : undefined), state);
+/** The maps whose entries stand under the digest of their content: such a row is the same whichever piece writes it. */
+const BY_DIGEST = new Set(['trustViews.star', 'trustViews.groupStar']);
+/** Whether the row is a piece's own. One under the digest of its content is not: a piece names it so that it is
+ *  counted, and its arrival by another piece changes nothing of what this one would write but its size. */
+const own = (path) => !BY_DIGEST.has(path.slice(0, -1).join('.'));
+/**
+ * Whether a piece set aside may fit a commit now, in `state`: a row of its own is another one than it was (`was`), or a
+ * row under the digest of its content that it would have written has come to stand and the piece fits a commit without
+ * the rows that stand (it was set aside for its size alone: ResumeRoom.take). Where it is too large without them as
+ * well, their arrival is no reason: the try would set it aside again. It is tried in its own time then (ASIDE_AGAIN).
+ */
+function may(a, was, state, capacity) {
+    let arrived = false;
+    for (const row of a.rows) {
+        const before = was(row), is = at(state, row[0]);
+        if (own(row[0])) {
+            if (!sameJson(before, is))
+                return true;
+        }
+        else if (before === undefined && is !== undefined)
+            arrived = true;
+    }
+    if (!arrived)
+        return false;
+    const alone = new Map();
+    for (const [path, before, is] of a.rows)
+        if (own(path) || at(state, path) === undefined)
+            alone.set(path.join('\n'), sizeOf(before, is));
+    let bytes = 0, rows = 0;
+    for (const [b, n] of alone.values()) {
+        bytes += b;
+        rows += n;
+    }
+    return bytes <= capacity.bytes && rows <= capacity.rows;
+}
+/** Whether a piece set aside may fit now because of a commit that led from `before` to `after`. */
+export const moved = (a, before, after, capacity) => may(a, ([path]) => at(before, path), after, capacity);
+/** Whether it may fit in `state` because of whatever came since the piece was formed. */
+const stale = (a, state, capacity) => may(a, ([, was]) => was, state, capacity);
+/** Whether two states hold something else in some row: what a commit of the one over the other would write. */
+export const differ = (before, after) => before !== after && rowsBetween(before, after).length > 0;
+export class ResumeRoom {
+    #budget;
+    #capacity;
+    /** a room without any bound counts nothing */
+    #bounded;
+    #state;
+    #when;
+    #known;
+    /** the bytes and the rows of each row counted */
+    #sizes = new Map();
+    /** what each row held when the round began */
+    #first = new Map();
+    /** the rows counted since a hook began (`through`) */
+    #named = new Set();
+    #bytes = 0;
+    #rows = 0;
+    #closed = false;
+    /** no further piece is begun once so many are taken (`through`) */
+    #most = Infinity;
+    /** work was left for want of room: the resume is due again at once */
+    left = false;
+    /** the earliest time a piece that stands set aside is tried again */
+    again;
+    /** the pieces set aside by this resume */
+    aside = [];
+    /** the pieces known as set aside that this round came to, also inside a hook of which nothing stands: each is
+     *  still owed, whatever became of it */
+    asked = new Set();
+    /** the pieces taken, as they would be set aside */
+    taken = new Map();
+    /** `state`, `when`: of the resume; `known`: the pieces that stand set aside */
+    constructor(budget, capacity, state, when, known = new Map()) {
+        this.#budget = budget ?? { bytes: Infinity, rows: Infinity };
+        this.#capacity = capacity ?? { bytes: Infinity, rows: Infinity };
+        this.#bounded = budget !== undefined || capacity !== undefined;
+        this.#state = state;
+        this.#when = when;
+        this.#known = known;
+    }
+    /** whether anything bounds what is done: without, the work is one piece of any size */
+    get bounded() { return this.#bounded; }
+    get bytes() { return this.#bytes; }
+    get rows() { return this.#rows; }
+    /** never while nothing was taken: one piece always goes, whatever its size, so the resumes end */
+    get full() { return this.#closed || this.taken.size >= this.#most || (this.#sizes.size > 0 && (this.#bytes >= this.#budget.bytes || this.#rows >= this.#budget.rows)); }
+    /** Whether the piece stands set aside, and is not tried by this resume. */
+    stands(piece) {
+        if (!this.#known.size)
+            return false;
+        const key = pieceKey(piece), a = this.#known.get(key);
+        if (a !== undefined)
+            this.asked.add(key);
+        if (a === undefined || this.#when >= a.again || stale(a, this.#state, this.#capacity))
+            return false;
+        this.#soon(a.again);
+        return true;
+    }
+    /**
+     * Whether the round, which leaves `after`, changed a row of a piece that stands set aside when it has ended: the
+     * next one tries that piece, so it is due at once. Asked of the whole transition at its end, since a row can change
+     * after the round has passed the piece (a merge renames an acknowledgement, a later piece rewrites the same
+     * relationship). A piece set aside by this round is compared as it was formed; one from before, over this round
+     * alone, so that one nobody owes any more is not found again and again.
+     */
+    overtaken(after) {
+        if (this.aside.some((a) => stale(a, after, this.#capacity)))
+            return true;
+        const formed = new Set(this.aside.map((a) => pieceKey(a.piece)));
+        for (const [k, a] of this.#known)
+            if (!formed.has(k) && !this.taken.has(k) && moved(a, this.#state, after, this.#capacity))
+                return true;
+        return false;
+    }
+    begin(piece) {
+        if (this.stands(piece))
+            return false;
+        if (this.full) {
+            this.left = true;
+            return false;
+        }
+        return true;
+    }
+    take(piece, rows) {
+        if (!this.#bounded)
+            return true;
+        const sized = rows.map((r) => [r[0].join('\n'), this.#size(r)]);
+        const alone = new Map(sized);
+        let bytes = 0, count = 0;
+        for (const [b, n] of alone.values()) {
+            bytes += b;
+            count += n;
+        }
+        const as = { piece, rows, again: this.#when + ASIDE_AGAIN };
+        if (this.#over(bytes, count)) {
+            this.aside.push(as);
+            this.#soon(as.again);
+            return false;
+        }
+        for (const row of alone.keys()) {
+            const had = this.#sizes.get(row);
+            if (had) {
+                bytes -= had[0];
+                count -= had[1];
+            }
+        }
+        if (this.#over(this.#bytes + bytes, this.#rows + count)) {
+            this.#closed = true;
+            this.left = true;
+            return false;
+        }
+        this.#put(alone);
+        this.taken.set(pieceKey(piece), as);
+        return true;
+    }
+    count(rows) {
+        if (this.#bounded)
+            this.#put(new Map(rows.map((r) => [r[0].join('\n'), this.#size(r)])));
+    }
+    holds(path) { return this.#sizes.has(path.join('\n')); }
+    changed(before, after) {
+        return this.#bounded && before !== after ? rowsBetween(before, after) : [];
+    }
+    /**
+     * The state a module's hook makes of `state`. A hook names what it changes: the pieces it asks for, and with
+     * `count` what follows from a piece and cannot be refused. What it changed without a word is a piece of its own,
+     * `piece`, begun and taken after the others of the hook. Where that does not fit beside them, the hook is run again
+     * and may ask for one piece, and then for none: what it asks for waits then, and what it changes unasked goes. Where
+     * nothing of that may go, nothing of the hook stands and the room is as it was before it: the piece is left for a
+     * later round if the room held something before the hook, and set aside if it was empty, since no round has more
+     * room, or if no commit carries it alone.
+     */
+    through(piece, state, hook) {
+        if (!this.#bounded)
+            return hook();
+        const had = { sizes: new Map(this.#sizes), bytes: this.#bytes, rows: this.#rows, closed: this.#closed, left: this.left, again: this.again, aside: this.aside.length, taken: new Map(this.taken), full: this.full };
+        let never = true, unasked = [];
+        for (const most of had.full ? [Infinity] : [Infinity, had.taken.size + 1, had.taken.size]) {
+            this.#named = new Set();
+            this.#most = most;
+            const next = hook(), rows = this.changed(state, next);
+            this.#most = Infinity;
+            const unnamed = rows.filter(([path]) => !this.#named.has(path.join('\n')));
+            // (run again it has to do something: a hook that changes only what it may ask for is no way on)
+            const does = most === Infinity || rows.length > 0 || this.aside.length > had.aside;
+            const stands = unnamed.length > 0 && this.stands(piece);
+            // (in what the hook named only the size can be another one by now)
+            if (does && (!unnamed.length || (!stands && !had.full && this.take(piece, unnamed)))) {
+                this.count(rows);
+                // (what waits, waits: no later step begins anything before it)
+                if (most !== Infinity && this.left)
+                    this.#closed = true;
+                return next;
+            }
+            if (unnamed.length) {
+                unasked = unnamed;
+                never &&= this.aside.at(-1)?.piece === piece;
+            }
+            this.#sizes = new Map(had.sizes);
+            this.#bytes = had.bytes;
+            this.#rows = had.rows;
+            this.#closed = had.closed;
+            this.left = had.left;
+            this.again = had.again;
+            this.aside.length = had.aside;
+            this.taken.clear();
+            for (const [k, a] of had.taken)
+                this.taken.set(k, a);
+            if (stands) {
+                this.stands(piece);
+                return state;
+            }
+        }
+        if (never || had.sizes.size === 0) {
+            this.aside.push({ piece, rows: unasked, again: this.#when + ASIDE_AGAIN });
+            this.#soon(this.#when + ASIDE_AGAIN);
+        }
+        else {
+            this.#closed = true;
+            this.left = true;
+        }
+        return state;
+    }
+    /** what a row costs the commit: from what it held before the first change of it, not before the last */
+    #size([path, was, is]) {
+        const row = path.join('\n');
+        if (!this.#first.has(row))
+            this.#first.set(row, was);
+        return sizeOf(this.#first.get(row), is);
+    }
+    #over(bytes, rows) { return bytes > this.#capacity.bytes || rows > this.#capacity.rows; }
+    #soon(t) { this.again = this.again === undefined ? t : Math.min(this.again, t); }
+    #put(sizes) {
+        for (const [row, size] of sizes) {
+            this.#named.add(row);
+            const had = this.#sizes.get(row);
+            this.#bytes += size[0] - (had?.[0] ?? 0);
+            this.#rows += size[1] - (had?.[1] ?? 0);
+            // (a row that is again what it was is not written)
+            if (size[1] === 0)
+                this.#sizes.delete(row);
+            else
+                this.#sizes.set(row, size);
+        }
+    }
+}
+/** How many rows a store of rows holds a value in: one, or the fragments the rows format cuts it into (rows-cut.ts
+ *  `fragmentsOf`). `bytes`: the length of its text, where the caller has it. */
+export function storedRows(value, bytes) {
+    if (value === undefined)
+        return 0;
+    const n = bytes ?? jsonBytes(value);
+    if (n <= FRAGMENT_BYTES)
+        return 1;
+    // The cut ends a fragment where the next character does not fit, and one takes at most four bytes: every fragment
+    // but the last holds FRAGMENT_BYTES or up to three less. Only where these two leave more than one number, a few
+    // bytes past a multiple, does the text decide
+    const least = Math.ceil(n / FRAGMENT_BYTES), most = Math.ceil(n / (FRAGMENT_BYTES - 3));
+    return least === most ? least : fragmentsOf(jcs(value)).length;
+}
+/** What the change of a row costs a commit, in bytes and rows: the text written; every fragment it is written in, and
+ *  every one it was stored in where their number is another one or the row goes; nothing where the text is the same. */
+function sizeOf(was, is) {
+    if (sameJson(was, is))
+        return [0, 0];
+    if (is === undefined) {
+        const gone = storedRows(was);
+        return [gone * ROW_OVER, gone];
+    }
+    const bytes = jsonBytes(is), now = storedRows(is, bytes), had = storedRows(was);
+    const rows = now === had ? now : now + had;
+    return [bytes + rows * ROW_OVER, rows];
+}
+/** every row that holds something else in `after` than in `before` */
+function rowsBetween(before, after) {
+    const out = [];
+    members(out, [], before, after, true);
+    return out;
+}
+function members(out, path, before, after, wrapper) {
+    for (const k of Object.keys(after)) {
+        const was = memberOf(before, k), is = after[k];
+        if (was === is)
+            continue;
+        const here = [...path, k], tag = here.join('.');
+        if (wrapper && tag === MAP2) {
+            const olds = (was ?? NONE), news = is;
+            for (const outer of new Set([...Object.keys(olds), ...Object.keys(news)]))
+                if (memberOf(olds, outer) !== memberOf(news, outer))
+                    members(out, [...here, outer], (memberOf(olds, outer) ?? NONE), (memberOf(news, outer) ?? NONE), false);
+            continue;
+        }
+        const map = wrapper && ROW_MAPS.has(tag);
+        if (map || (wrapper && WRAPPERS.has(tag)))
+            members(out, here, (was ?? NONE), is, !map);
+        else if (!sameJson(was, is))
+            out.push([here, was, is]);
+    }
+    for (const k of Object.keys(before))
+        if (!Object.hasOwn(after, k) && before[k] !== undefined)
+            out.push([[...path, k], before[k], undefined]);
+}

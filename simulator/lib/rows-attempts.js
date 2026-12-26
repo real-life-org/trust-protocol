@@ -19,7 +19,7 @@
 import { InfraError } from './results.js';
 import { RecordStoreError } from './record-store.js';
 import { attemptFree, attemptId, writerMark } from './rows-write.js';
-import { RowsDamaged, attemptUnused, settleRows, settledOwn } from './rows-settle.js';
+import { HeadRefused, RowsDamaged, attemptUnused, settleRows, settledOwn } from './rows-settle.js';
 import { WriteRefused } from './engine-persistence.js';
 export function formatErrors(label) {
     return {
@@ -34,16 +34,14 @@ export const isDamage = (e) => e instanceof RowsDamaged || (e instanceof RecordS
 export class AttemptLedger {
     #errors;
     #predecessorEnded;
-    #attemptsOf;
     #writer = null;
     #counter = 0;
     /** own attempts whose outcome is known: deleted with their list entry by the next own write */
     #known = new Set();
     /** the ids listed at the opening, taken over (only with predecessorEnded) */
     #orphaned = new Set();
-    constructor(errors, attemptsOf, predecessorEnded) {
+    constructor(errors, predecessorEnded) {
         this.#errors = errors;
-        this.#attemptsOf = attemptsOf;
         this.#predecessorEnded = predecessorEnded;
     }
     /** Draw the writer mark: once, when the opening begins, before anything waits. */
@@ -90,8 +88,9 @@ export class AttemptLedger {
     /**
      * The engine's commit of a prepared write: `call` starts the adapter's commit in the first step, and nothing
      * before it. Its ends: `ok` (the settled ids are gone, the fresh one is known, `landed` installs the new base),
-     * a conflict, a confirmed `failed` or `damaged` (WriteRefused: nothing stands), an `exists` on the fresh attempt
-     * row (damage), and every other throw an unknown outcome (`lost` drops the base; the engine settles).
+     * a conflict, a confirmed `failed` or `damaged` (WriteRefused: nothing stands), an `exists` (damage, nothing
+     * written: under the token of the base neither the fresh attempt row nor a new row of the format can stand), and
+     * every other throw an unknown outcome (`lost` drops the base; the engine settles).
      */
     bind(call, start, landed, lost) {
         const errors = this.#errors;
@@ -119,19 +118,22 @@ export class AttemptLedger {
             }
             if (res.reason === 'conflict')
                 return { ok: false, reason: 'conflict' };
-            throw new WriteRefused(errors.damaged(`the add of ${res.key} met a row: a fresh attempt never does`));
+            throw new WriteRefused(errors.damaged(`the add of ${res.key} met a row where the stock as it was read has none`));
         };
     }
-    /** Whether a commit that threw landed, from the store alone (rows-settle.ts). Known either way afterwards. */
-    async settle(records, u) {
+    /** Whether a commit that threw landed, from the store alone (rows-settle.ts), the head read by `attemptsOf`. Known
+     *  either way afterwards. */
+    async settle(records, u, attemptsOf) {
         if (u.proof.kind !== 'rows')
             throw new Error(`${this.#errors.label}: an unsettled commit without its attempt`);
         const proof = u.proof.rows;
         let end;
         try {
-            end = await settleRows(records, proof, this.#attemptsOf);
+            end = await settleRows(records, proof, attemptsOf);
         }
         catch (e) {
+            if (e instanceof HeadRefused)
+                throw e.error;
             if (isDamage(e))
                 throw this.#errors.damaged(`settling the attempt ${proof.attempt}: ${e.message}`, e);
             throw this.#errors.unreadable(`the outcome of the attempt ${proof.attempt} could not be read now; it stays open`, e);
