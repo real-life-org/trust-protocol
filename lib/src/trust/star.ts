@@ -142,8 +142,10 @@ export const STAR_TYPE = TASK_NAMESPACE + 'star/0.2'
 /**
  * What the open star assembly of one tuple may take in the stored state, in
  * bytes. The largest honest star measured (test/measure-star-assembly.mjs),
- * all its chunks held at once: 300 contacts, 1 chunk, 14 308 bytes; 1 000,
- * 1 chunk, 47 208; 3 000, 3 chunks, 141 580; 10 000, 10 chunks, 471 884.
+ * all its chunks held at once: 300 contacts, 1 chunk, 24 272 bytes; 1 000,
+ * 1 chunk, 48 336; 3 000, 3 chunks, 144 964; 10 000, 10 chunks, 483 164.
+ * The entries it carries are a multiple of the step a star is padded to
+ * (star.ts), so padding moves no star over the limit.
  * 1 MiB is twice the star of 10 000 contacts, with room.
  */
 export const STAR_ASSEMBLY_BYTES = 1_048_576
@@ -764,7 +766,7 @@ export const STAR: Artifact<StarPair, StarAccepted> = {
   async build (ctx, p) {
     const S = ctx.crypto.subtle
     const k = await starKeyOf(p.shared, p.own, p.tuple.counterpartAnchor, p.salt, S)
-    return (await buildStarChunks(k, p.salt, p.view.map((v) => v.head), S)) as unknown as Json[]
+    return (await buildStarChunks(k, p.salt, p.view.map((v) => v.head), () => ctx.entropy.bytes('pad', 32), S)) as unknown as Json[]
   },
   chunkOk: starChunkOk,
   async macOk (ctx, p) {

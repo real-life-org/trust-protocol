@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **A star is padded.** Its entries are filled up with random values of the same form to the next positive multiple of
+  256 (`STAR_STEP`), sorted together and cut into chunks as before. A star goes to every contact at once, and its
+  length told whoever carries it the number of contacts, the same at every account of one person: accounts could be
+  put together by it. Every sender with up to 256 contacts now sends stars of one length. What stays visible is the
+  step, so whether somebody has more than 256, and the moment of sending. The form on the wire is the same: a
+  library without this change takes a padded star, and the view, its digest and the baseline of the sender know no
+  padding, so nothing is sent again because of it. The library departs here from RLTP-TRU-5040, by which a star is
+  exactly the deliverable set. Price: a star to every contact is 0.54 MB on the way out instead of 0.12 MB with 30
+  contacts, 1.8 MB instead of 0.8 MB with 100, 10.2 MB instead of 6.2 MB with 300, and a holder keeps at least 256
+  entries, about 12 KB, of the last star of every contact. The figures under 0.53.0 were measured before this change.
+- **Breaking** in `visibility`: `buildStarChunks` takes `pad`, the source of 32 random bytes a call, before
+  `subtle`, as `buildProbeChunks` does. The star of `vectors/visibility.json` is padded.
+
 ## 0.53.0
 
 - A tick that lets many kept probes go is faster: whether an event of the recognition register changed it is read from
