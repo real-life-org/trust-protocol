@@ -414,10 +414,19 @@ export interface Holder {
    *  the batch's.
    *  A refused report (`unknown-digest`) is a result and stops nothing. `taken` says how many were taken, from the
    *  front: at most `REPORT_BATCH_MAX`, and fewer where one commit of the store does not carry them all (then the
-   *  first half, a quarter, and so on: not necessarily as many as would fit). Hand the rest in again.
-   *  It rejects, with nothing committed, where `report` would for one of the reports: something that is no report
-   *  (the caller's error), or a first report that alone is larger than a commit (`store-capacity`), or a store that
-   *  fails. `report`, one by one, then says which it is; a report applied twice changes nothing the second time.
+   *  first half, a quarter, and so on: not necessarily as many as would fit). Hand the rest in again. The size is that
+   *  of the one commit: `accepted` and `delivered` of a star whose row alone is too large are taken together, where
+   *  `report` refuses the `accepted`.
+   *  It rejects, with nothing committed, where one of the first `REPORT_BATCH_MAX` is no report (the caller's error;
+   *  what stands after them is not looked at, and rejects the call it is handed in with), where no commit carries even
+   *  the first report (`store-capacity`), or where the store fails. `report`, one by one, then says which it is. After a
+   *  commit of unknown outcome the batch is handed in again: what was committed is not announced again and lets nothing
+   *  grow.
+   *  Where another opening of the store commits meanwhile, the whole batch is formed again, a limited number of times
+   *  (`commit-conflict` then), which is one more reason for small ones.
+   *  Where the question whether a tick has something to do fails (a module's hook throws) the holder remembers it for
+   *  a day; one that fails only between two reports of a batch is not remembered, so a later report may name the
+   *  present where after single reports it would name that day's end.
    *  The reports of a batch are applied without a pause, in a time that grows with their number and with the number
    *  of contacts: an app that has to stay responsive meanwhile hands in batches of 10 to 25 and
    *  lets its event loop turn between them, which saves most of what one large batch saves */

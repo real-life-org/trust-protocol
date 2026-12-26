@@ -2571,7 +2571,10 @@ class HolderEngine implements Engine {
             throw new TypeError(`unknown report status ${String((report as { status?: unknown }).status)}`)
         }
         const base = step.status === 'awaiting-transport' ? it : (({ nextAttemptAt: _, ...rest }) => rest)(it)
-        const outbox = { ...state.outbox, [report.digest]: { ...base, history: [...it.history, step] } }
+        // where the document waits is one step, the adapter's last word: another reason takes the place of the one
+        // before, so that an adapter that goes to and fro, or reports made again, let no history grow
+        const said = step.status === 'awaiting-transport' ? it.history.slice(0, it.history.findLastIndex((x) => x.status !== 'awaiting-transport') + 1) : it.history
+        const outbox = { ...state.outbox, [report.digest]: { ...base, history: [...said, step] } }
         const events: EventDraft[] = step.status === 'awaiting-transport' ? [] : [{
           type: 'delivery.status', digest: report.digest, threadId: it.threadId, status: step.status,
           ...(step.status === 'accepted' && step.held === true ? { held: true as const } : {}),

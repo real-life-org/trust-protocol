@@ -701,7 +701,8 @@ import type { Via } from './ports.js'
 export type OutboxStatus = 'submitted' | 'accepted' | 'delivered' | 'failed'
 
 /** One step of an item's history. `awaiting-transport` is a pre-transport
- *  report, not a trias state (Delivery §6.1). The holder's own give-up
+ *  report, not a trias state (Delivery §6.1); another one after it takes
+ *  its place, so a history holds one before each outcome. The holder's own give-up
  *  (RetryPolicy) is recorded as failed(expired-by-adapter-policy). */
 export type OutboxStep =
   | { status: 'submitted', at: Millis, attempt: number }

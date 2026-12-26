@@ -30,13 +30,20 @@
   reports made one by one with `report` at that time; the batch has one `commitSeq`, under which its events are
   numbered on, and one announcement to subscribers. The result (`ReportBatchResult`) has one entry per report taken and
   `taken`, their number: at most `REPORT_BATCH_MAX` (256), and fewer where one commit of the store does not carry them
-  all, then the rest is handed in again. A value that is no report rejects the whole batch with nothing committed.
+  all, then the rest is handed in again. A value among the first 256 that is no report rejects the whole batch with
+  nothing committed.
   Whether a `tick` has something to do is asked once a batch: work that one report makes and a later one undoes is
   named by no `nextDueAt`. `report` answers and commits as before. Measured in Node over a store in memory, 100
-  `accepted` reports at 300 contacts: 0.39 s instead of 9.4 s over one value; 0.34 s instead of 0.67 s over the
-  logical rows test format, where what a persistent store adds to each of 100 commits is not in the figure. The
-  reports of a batch are applied without a pause, so an app that has to stay responsive hands in 10 to 25 at a time:
-  in batches of 25 the same take 0.69 s and 0.34 s, the longest block 0.18 s and 0.09 s instead of 0.39 s and 0.33 s.
+  `accepted` reports at 300 contacts: 0.4 to 0.5 s instead of about 10 s over one value; 0.3 to 0.4 s instead of 0.7 s
+  over the logical rows test format, where what a persistent store adds to each of 100 commits is not in the figure.
+  The reports of a batch are applied without a pause, so an app that has to stay responsive hands in 10 to 25 at a
+  time: in batches of 25 the same take 0.7 to 0.8 s and 0.3 to 0.4 s, the longest block 0.2 to 0.45 s and about 0.1 s,
+  where that of one batch is as long as the whole.
+- Where an unsent document waits (`awaiting-transport`) is one step of its history, the adapter's last word: another
+  reason takes the place of the one before, for `report` and `reportBatch`. Until now each change of the reason added
+  a step, so an adapter that went to and fro between `offline` and `transport-unreachable`, or two such reports handed
+  in again and again, let the history grow without a bound until the document was taken. What the views and
+  `pendingTransport` say is as it was; a history that grew before is cut to its last reason by the next other one.
 
 ## 0.53.0
 
