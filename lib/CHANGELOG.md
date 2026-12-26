@@ -43,7 +43,8 @@
   padding, so nothing is sent again because of it. The library departs here from RLTP-TRU-5040, by which a star is
   exactly the deliverable set. Price: a star to every contact is 0.54 MB on the way out instead of 0.12 MB with 30
   contacts, 1.8 MB instead of 0.8 MB with 100, 10.2 MB instead of 6.2 MB with 300, and a holder keeps at least 256
-  entries, about 12 KB, of the last star of every contact.
+  entries, about 12 KB, of the last star of every contact. The figures of the entries on codec 17 above were measured
+  before this change.
 - **Breaking** in `visibility`: `buildStarChunks` takes `pad`, the source of 32 random bytes a call, before
   `subtle`, as `buildProbeChunks` does. The star of `vectors/visibility.json` is padded.
 - **Breaking for a `RecordStore` adapter (experimental):** the contract of the port asks for larger commits.
