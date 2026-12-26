@@ -798,6 +798,11 @@
   "standsAlone",
   "wireOf"
  ],
+ "./rows": [
+  "clearMoveToRecords",
+  "createHolderOnRecords",
+  "moveToRecords"
+ ],
  "./testing": [
   "InMemoryRecordStore",
   "InMemoryStore",

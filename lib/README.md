@@ -240,7 +240,7 @@ day later. That time reaches the app by its calls alone, so the `resume` after
 a failed `tick` is what keeps the timer.
 
 Over a `Store` one `resume` is one commit, whatever is owed. Over a store that
-bounds a commit (today the logical rows test stocks of `./testing` alone) one
+bounds a commit (the rows of `./rows` and of `./testing`, experimental) one
 `resume` changes about a quarter of what one commit carries and leaves the
 rest. A piece of work that no commit carries (toward a contact that let its
 relationship grow too large) is set aside: it stays owed, the `resume`
@@ -437,7 +437,7 @@ journal, and acting anew is the human's decision. Custody:
   `InfraError`, `CryptoUnavailableError`, `HolderEvent`.
 - The state as an opaque type (`HolderState`), `decodeState`, `CODEC`,
   `StateCodecError`, and `storeContract`, the suite a Store adapter passes.
-- Experimental: the record store, the port the engine will write through (not yet used by it): `RecordStore`
+- Experimental: the record store, the port of a holder opened through `./rows`: `RecordStore`
   and its types (`RecordKey`, `RecordRow`, `RecordHead`, `RecordChange`, …), `RecordStoreError`,
   `RECORD_LIMITS`, the checks of a request (`recordCommitRequest`, `recordGetRequest`, `recordScanRequest`,
   `recordKindFits`) and `recordTextBytes`. See [State, codec and storage](#state-codec-and-storage).
@@ -459,6 +459,7 @@ Other entry points:
 | Entry point | What it holds |
 |---|---|
 | `./testing` | `InMemoryStore`, `memoryLog`, `scriptedEntropy`, `storeContract`, `InMemoryRecordStore` and `recordStoreContract` (experimental), `createRowsHolder`, `createRowsEngine`, `rowsStock`, `moveToRows` and `clearMove` (experimental, test stocks only: a holder on the rows test format in a record store the factory creates, the explicit move of such a stock's one value into that format, and the clearing of a move whose mover has ended, at the version observed), `createLogicalHolder`, `createLogicalEngine`, `logicalStock`, `logicalStockFrom`, `createLogicalHolderOn`, `writeLogicalStockFrom`, `moveToLogicalRows` and `clearMoveOn` (experimental, test stocks only, the last four over a record store the caller gives, the last two the explicit move of a one-value stock into the format and the clearing of a move whose mover has ended; a result of the move says itself what the call did, and in `stock` what stands now: `inForce`, which stock; `next`, whether another call or an opening can help, with `why` where it is `stop`; `leftover`, whether a clearing is due: the logical rows test format, a record row per row of the cut, where a commit writes the rows the act changed; `logicalStock()` makes an empty stock and takes nothing; every other one but `clearMoveOn`, and the `state` of a stock, takes the host's row key, a non-extractable WebCrypto key for HMAC with SHA-256 of at least 256 bits, from which the keys of the rows are derived; a stock whose head this library has no rule for is refused as `store-unsupported`, one in which a state row is missing, too many or older than its head as `store-damaged`; not noticed are an earlier stock put back whole (its head and its rows together, the rows changed since being enough), a row's text changed under its unchanged id, and a stock emptied), `emptyState`, `stateBuilder`, `freezeDeep`, `sampleState`, `openPromptModule`, the invariant checks, `forgeMapping` (deniability, Trust 6.1), `SCHEMAS` and the generated `wire` types. For tests, vectors and adapter authors; not for production holders. |
+| `./rows` | Experimental; the format has a test name. A holder over the rows of a `RecordStore` instead of the one value of a `Store`: `createHolderOnRecords`, `moveToRecords`, `clearMoveToRecords` and the types of their options and results. See [A holder over rows](#a-holder-over-rows-experimental). |
 | `./internal` | The structural `HolderState`, `encodeState` and the codec chain, the engine's module types, the pure view functions, the modules' factories and pure reads. For the library's own modules and tests; not an app contract. |
 | `./did-log` | Experimental. A did:webvh-format log of a login identifier: `create`, `rotate`, `deactivate` (signing through a `Signer`, never a private key; what they return verifies under the same profile), `verify`, `toJsonl`, `fromJsonl`, `loginKeys`, `didOf`, `didDocument`, `multikey`, `rawOfMultikey`, `keyHash`, and the profiles `vh`, `scidVh`, `webvh(host)`, `webvhSyntax`. See [A did:webvh-format log](#a-didwebvh-format-log-experimental). |
 | `./login` | Experimental. The building blocks of the wallet side of a login, without the flow: the compact JWS (`jwsSignWith`, `jwsRead`, `jwsVerify`, `edVerify`; EdDSA only), the verified service (`locate`, `verifyService`, `serviceOf`, `isVerifiedService`) and `keyContext`, the profile (`readLink`, `checkRequestObject`, `checkWindow`, `windowHolds`, `subjectSupported`, `onOrigin` and its constants) and the transport (`limitedTransport`, `fetchSend`, `LOGIN_LIMITS`). See [The login's building blocks](#the-logins-building-blocks-experimental). |
@@ -1133,6 +1134,7 @@ Bare four-digit numbers are RLTP-TRU rules; the other layers name theirs.
 | `login/holder` | none (experimental, as above) | the login on the holder: `open` (two fetches, the checks of `login/profile` and `login/state`, the handle), the attempt and its decision in the act journal, the gated acts `login.confirm` (the person's identifier, the ID token, name and picture by `profileGiven`), `login.cancel` and `login.deactivated`, `readReply`, the view `logins()` |
 | `login/issue`, `login/token`, `login/given`, `login/http` | none (experimental, as above) | the service's side: `windowFrom`, `signRequestObject` and `loginLink`, each with the wallet side's reader as its postcondition; `checkIdToken` (the token against a verified head, without the time) and `tokenWindowHolds`; the one rule for a name and a picture that go with a login (`givenOf`: the form of a picture, its content as a single still picture of the kind named, read from the header of a JPEG, a WebP or a PNG, and its size), which `profileGiven` of the holder and `readProfileClaims` both decide by; `loginResponseHeaders` (CORS and caching of the three answers a wallet reads) |
 | `record-store`, `record-store-memory`, `record-store-contract` | none (experimental) | `RecordStore` (rows under text keys behind one head with the compare-and-swap: one fresh token per commit, the token before `exists`, all or nothing, three ends, copies before the first wait, one complete stock per read, the legacy stock and its move, the lock, a damaged stock) with the checks of a request, the reference `InMemoryRecordStore` and the suite `recordStoreContract` |
+| `rows` | none (experimental) | the entry `./rows`: a holder over a `RecordStore` in the logical rows test format, the move of a one-value stock into it and the clearing of a move whose mover has ended |
 | `login/store`, `login/store-contract`, `login/verifier` | none (experimental, as above) | `LoginStore` (a transaction over named rows: ordered per row, the last run written, all or nothing, three ends) with `memoryLoginStock` and the suite `loginStoreContract`; `step`, which reads the clock and decides inside that transaction; the verifier of a service: one copy of each identifier's log (did:vh, Applying Peer-to-Peer Updates: same, continued, stale, a fork kept as evidence and contested for good), a login admitted in one step that spends its nonce |
 | `login/self` | none (experimental, as above) | the service's own did:webvh log in one row of its store: installed once from the log the operator wrote, continued by a key change or the deactivation (did:webvh 1.0, Update, Deactivate, under pre-rotation) in a step that holds the row against the head the change was built on; the keys held against the head before anything signs; the calls of one instance in one order |
 | `login/attempts` | none (experimental, as above) | the attempts of a service: a reservation (the starts of 300 s in slices of 30 s, one row, and the serial of every attempt), a Request Object signed under the head read (`signRequestObject`, SIOPv2, OpenID4VP 1.0 Client Identifier Prefixes), four rows in a step that holds the service's log against that reading and the window against its time; `requestObject` (RFC 9101 5.2: the request behind `request_uri`); `receive` and `receiveForm` (OpenID4VP 1.0 Response Mode `direct_post`: the answer and the error answer, read off the form and answered as the JSON the wallet reads; the login decided in the verifier's step with the attempt's rows in it) and `forget`; one rule for an attempt that is open; `collect` and `redeem` (the admitted login handed out once, in a step that asks the verifier whether the identifier still stands) |
@@ -1440,6 +1442,81 @@ What the suite cannot force from outside (an error after an accepted write
 in the database, an abort after the last request's success, a real quota
 end, a lost connection, a restart, sealed rows moved between keys, real
 exclusivity of the host) an adapter tests against its database.
+
+### A holder over rows (experimental)
+
+`createHolder` keeps the state as one value and writes it whole at every
+commit. The entry point `./rows` opens the same holder over a `RecordStore`,
+where a commit writes the rows an act changed. It holds none of the helpers of
+`./testing`.
+
+**The format has a test name** (`test-logical-4`). A stock written with it is
+not read by a library with a later cut of the rows or with another name of the
+format: that library refuses it (`store-unsupported`) and writes nothing. There
+is no migration between test formats and none back into the one value. Put no
+stock into rows that you cannot do without.
+
+The order is: state of the stock, move, open. Keep every other writer of the
+stock out meanwhile.
+
+```ts
+import type { KeyProvider, RecordStore } from '@real-life/trust-protocol'
+import { clearMoveToRecords, createHolderOnRecords, moveToRecords } from '@real-life/trust-protocol/rows'
+
+/** The holder over rows, or null: the one value stays in force and is opened with `createHolder` as before. */
+export async function openOverRows (records: RecordStore, rowKey: CryptoKey, keys: KeyProvider) {
+  const head = await records.readHead()
+  if (head.kind === 'moving') {
+    // rows of an earlier move beside the one value; its mover has ended: the app holds the lock of the stock
+    const cleared = await clearMoveToRecords(records, { expectedMovingVersion: head.version, predecessorEnded: true })
+    if (cleared.kind !== 'cleared') return null
+  }
+  if (head.kind === 'moving' || head.kind === 'legacy') {
+    const { stock } = await moveToRecords(records, { rowKey, onProgress: (p) => console.log(p.phase) })
+    if (stock.inForce === 'old-value') return null
+    if (stock.next !== 'open-rows') throw new Error(stock.why ?? 'the stock could not be read: ask again later')
+  }
+  return createHolderOnRecords(records, { rowKey }, { keys })
+}
+```
+
+- **The state** is what the port says: `records.readHead()` answers `empty`
+  (an opening creates the stock), `records` (open), `legacy` (the one value) or
+  `moving` (the one value in force, rows of a move beside it). Over `legacy`
+  and `moving` an opening rejects with `store-read`; it never moves by itself.
+- **The row key** is the host's: a non-extractable WebCrypto key for HMAC with
+  SHA-256 of at least 256 bits. The keys of the rows are derived from it. One
+  key serves a stock for its whole life; without it the stock cannot be opened.
+  Under another key an opening rejects with `store-row-key`, and a move is
+  refused with the reason `row-key`; nothing is written. The library has no
+  default and does not derive it.
+- **`moveToRecords`** leaves the one value in force until the one commit that
+  activates the rows. Before that commit it reads the rows back, joins them and
+  compares the result with the old value. Everything the stock can cause is a
+  result: `kind` says what the call did (`moved`, `already`, `refused`, `busy`,
+  `fault`), `stock` what stands now. Go by `stock`:
+  - `inForce`: `old-value` (it can be opened as before, whatever else the
+    result says), `rows`, `none` or `unknown`.
+  - `next`: `open-rows`, open the holder over rows; `later`, another call at a
+    later start may succeed; `stop`, another call or an opening of the rows
+    would be refused on this stock, for the reason in `why`.
+  - `leftover`: rows of a move may stand beside the old value. Clear them,
+    once their mover has ended, before the next move.
+- **Do not poll with it.** A result `refused` with the reason `moving` has
+  decoded the whole old value to say `next`: about a second for 40 MB, and the
+  memory for it. Call again at a later start of the app.
+- **`clearMoveToRecords`** clears the move observed at one version, and
+  nothing else: any write in between makes it `refused` or `stopped`, and the
+  host observes again. That the mover has ended is the host's statement
+  (`predecessorEnded: true`); the version cannot establish it.
+- **`predecessorEnded: true`** of an opening says that the opening before it on
+  this stock has ended, so what that one left of its attempts is taken out by
+  the first write. By default it is carried on.
+
+An older library refuses a stock in rows as newer than itself. What an opening
+does not notice: an earlier state of the whole stock put back, a row's text
+changed under its unchanged id, a stock emptied. Who can write to the store is
+for the adapter to say.
 
 ## Invariants and the generator
 

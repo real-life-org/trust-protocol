@@ -1,5 +1,6 @@
 // rows-logical-testing — EXPERIMENTAL, TEST STOCKS ONLY: holders and engines over the logical rows test format
-// (engine-logical.ts, rows-logical.ts) in an `InMemoryRecordStore`, exported from `./testing` and nowhere else.
+// (engine-logical.ts, rows-logical.ts) in an `InMemoryRecordStore`, exported from `./testing` and nowhere else. What a host
+// needs over its own record store is in `./rows` (rows.ts).
 //
 // The boundary is that of rows-testing.ts: `createHolder` and `createEngine` refuse a record store; the factories
 // here take no record store from their caller, only a stock handle this module made (`logicalStock()`,
@@ -22,7 +23,8 @@
 // The exceptions to that boundary, for an app's measuring harness on its own adapter (an IndexedDB adapter
 // against `recordStoreContract`): `writeLogicalStockFrom` writes a state as `logicalStockFrom` does into a record
 // store the caller gives, which must be empty, and `createLogicalHolderOn` opens a holder on the format over a
-// record store the caller gives; `moveToLogicalRows` and `clearMoveOn` move and clear in one. An installation whose value is
+// record store the caller gives (`createHolderOnRecords` of `./rows`, its arguments in another order); `moveToLogicalRows`
+// and `clearMoveOn` move and clear in one, as `./rows` does, with sizes of a page that a test may set. An installation whose value is
 // moved by them has a stock no released library opens. Test stocks only, as everything here: the format is no format a device keeps.
 import { decodeState, encodeKeeping } from './codec.js'
 import { platformSubtle } from './crypto.js'
@@ -35,7 +37,7 @@ import { clearMoveRows } from './rows-clear.js'
 import type { ClearOptions, ClearResult } from './rows-clear.js'
 import { RowKeys } from './rows-key.js'
 import type { RowKeyOptions } from './rows-key.js'
-import { logicalRows } from './engine-logical.js'
+import { logicalOptions, logicalRows } from './engine-logical.js'
 import type { LogicalOptions } from './engine-logical.js'
 import { logged } from './rows-testing.js'
 import type { RowsCall } from './rows-testing.js'
@@ -44,6 +46,7 @@ import type { Engine, EngineOptions, EnginePorts, HolderModule } from './engine.
 import { createHolderOn } from './holder-api.js'
 import type { Holder, HolderOptions } from './holder-api.js'
 import type { RecordStore } from './record-store.js'
+import { createHolderOnRecords } from './rows.js'
 
 /** EXPERIMENTAL, test stocks only: a stock of the logical rows test format, made by `logicalStock()` or `logicalStockFrom()`. */
 export interface LogicalStock {
@@ -117,8 +120,7 @@ export async function writeLogicalStockFrom (records: RecordStore, state: unknow
  * for its measuring harness) instead of a stock this module made. Its calls are not recorded.
  */
 export async function createLogicalHolderOn (records: RecordStore, ports: Omit<EnginePorts, 'store'>, opts: HolderOptions | undefined, options: LogicalOptions): Promise<Holder> {
-  // ports that name a store or a record store are refused by createEngineOn, the one place that judges them
-  return createHolderOn(logicalRows(records, optionsOf(options)), ports, opts)
+  return createHolderOnRecords(records, options, ports, opts)
 }
 
 /**
@@ -142,9 +144,6 @@ export async function clearMoveOn (records: RecordStore, options: ClearOptions):
   return clearMoveRows(records, options)
 }
 
-/** the options of the format out of what a caller gave: read once; a missing row key is refused by `RowKeys` */
-const optionsOf = (o: LogicalOptions | undefined): LogicalOptions => ({ rowKey: o?.rowKey as CryptoKey, predecessorEnded: o?.predecessorEnded === true })
-
 function openingOf (ports: unknown, opening: LogicalOpening): { stock: LogicalStock, records: RecordStore, options: LogicalOptions } {
   if (ports === null || typeof ports !== 'object') throw new TypeError('logical: the ports are an object')
   if ('store' in ports || 'records' in ports) throw new TypeError('logical: the test factories create their record store themselves; the ports name no store')
@@ -152,7 +151,7 @@ function openingOf (ports: unknown, opening: LogicalOpening): { stock: LogicalSt
   const own = STOCKS.get(stock)
   if (own === undefined) throw new TypeError('logical: a stock is one logicalStock() or logicalStockFrom() made')
   const records = logged(own.root.connect(), own.calls, ++own.openings)
-  return { stock, records, options: optionsOf(opening) }
+  return { stock, records, options: logicalOptions(opening) }
 }
 
 /** EXPERIMENTAL, test stocks only: `createEngine` over the logical rows test format of a stock this module made. */

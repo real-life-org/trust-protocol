@@ -66,6 +66,8 @@
 //                     emptyState, stateBuilder, freezeDeep, sampleState,
 //                     openPromptModule, the invariants, forgeMapping, SCHEMAS
 //                     and the generated wire types
+//   ./rows            experimental: a holder over the rows of a RecordStore, the
+//                     move of a one-value stock into them and its clearing
 //   ./internal        the structural state, encodeState and the codec chain,
 //                     the engine's module types, the pure view functions, the
 //                     modules' factories and pure reads — for the library's
@@ -130,7 +132,7 @@ export type { DeviceKeyResult } from './identity-state.js'
 export type { ContactView, RelationshipView, CarrierBindingView, ClassView, SealedClassView, ClassesView, ContactProfileView, GroupView, PendingJoinView, ProfileView, PromptView, InboxMessageView, DeliveryItemView, DeliveryStatusView } from './views.js'
 export type { EnginePorts, CommitListener, CryptoHandle, TransportEntry, TransportView, TransportRefusal, AnswerableEntry } from './engine.js'
 export type { ContractHarness } from './store-contract.js'
-// experimental: the record store, the port the engine will write through (record-store.ts)
+// experimental: the record store, the port of a holder over rows (record-store.ts; `./rows` opens it)
 export { RecordStoreError, RECORD_LIMITS, recordCommitRequest, recordGetRequest, recordScanRequest, recordKindFits, recordTextBytes } from './record-store.js'
 export type {
   RecordStore, RecordKey, RecordRow, RecordHead, RecordChange, RecordScanRange, RecordGetResult, RecordScanResult, RecordCommitResult,

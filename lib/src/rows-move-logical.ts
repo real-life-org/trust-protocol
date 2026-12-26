@@ -1,7 +1,8 @@
 // rows-move-logical — the move of a one-value stock into the logical rows TEST format (rows-logical.ts), in place.
-// Private: reachable only through `moveToLogicalRows` of `./testing` (rows-logical-testing.ts). A separate call, made
-// before a holder is opened, never automatic: an opening keeps refusing `legacy` and `moving`. A move left behind by a
-// mover that has ended is cleared by a call of its own (rows-clear.ts), bound to the version at which it was observed.
+// Private: reachable through `moveToRecords` of `./rows` (rows.ts) and `moveToLogicalRows` of `./testing`
+// (rows-logical-testing.ts). A separate call, made before a holder is opened, never automatic: an opening keeps refusing
+// `legacy` and `moving`. A move left behind by a mover that has ended is cleared by a call of its own (rows-clear.ts), bound
+// to the version at which it was observed.
 //
 // THE RULES. Until `activate` lands the old value is the stock: it is never written, it can be read and written through
 // the old port, and a write through the old port ends the move's right to activate, because the token of a stock with a

@@ -1,8 +1,7 @@
 // engine-logical — the engine's state in the LOGICAL rows test format (rows-logical.ts) of a `RecordStore`: a
 // persistence behind the seam (engine-persistence.ts) whose commit writes only the rows of the cut that the act
-// changed. Private: reachable only through the test factories of testing.ts (rows-logical-testing.ts), over an
-// `InMemoryRecordStore` they create themselves. What the format does not do and does not find is said in the head of
-// rows-logical.ts.
+// changed. Private: opened through `createHolderOnRecords` of `./rows` (rows.ts) and the test factories of `./testing`
+// (rows-logical-testing.ts). What the format does not do and does not find is said in the head of rows-logical.ts.
 //
 // The seam, as it is used here:
 //   - admit (before, next): `diff(before, next)` (rows-diff.ts) gives the changes and the next snapshot in one walk;
@@ -221,5 +220,8 @@ class Logical implements Persistence {
   }
 }
 
-/** The logical rows test format over `records` (testing.ts only). */
+/** The options of an opening out of what a caller gave: read once; a missing row key is refused by `RowKeys`. */
+export const logicalOptions = (o: LogicalOptions | undefined): LogicalOptions => ({ rowKey: o?.rowKey as CryptoKey, predecessorEnded: o?.predecessorEnded === true })
+
+/** The logical rows test format over `records`. */
 export const logicalRows = (records: RecordStore, options: LogicalOptions) => (ctx: PersistenceCtx): Persistence => new Logical(records, ctx, options)
