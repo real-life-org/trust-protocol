@@ -31,17 +31,19 @@
   it in between ends the move's right to activate, and the move begins again with the new value. Before the activation
   every row is read back and compared with what was staged, and the rows read are joined the way an opening joins them
   and compared, as canonical text, with the decoded old value: a difference of either kind takes the rows out again and
-  is a `fault` (`readback`, `join`). Every result says what is in force (`inForce`: `old-value`, `rows`, `none`,
-  `unknown`), whether another call can help (`next`: `open-rows`, `later`, `stop`) and whether rows of a move may stand
-  beside the old value (`leftover`), from a reading of the head that is the last thing the call asks the store. The work
-  over the stock is done in pieces between which the event loop turns, and of the old value's canonical text only the
-  length and a SHA-256 are kept. `onProgress` reports the phase and the stages the store has accepted, of how many.
-  A stock that is found damaged after the activation is a `fault` where that is proven under the activation's own
-  token; found at a later one the result is `moved`. `next` speaks of the stock last read alone: a finding counts only at
-  the token it was made under, so a stock that a later commit has made whole is `open-rows` beside the `fault`.
-  A move whose mover has ended is not continued: `clearMoveOn(records, { expectedMovingVersion, predecessorEnded: true })`
-  clears it at the version observed. Types `LogicalMoveOptions`, `LogicalMoveProgress`, `LogicalMoveReason`,
-  `LogicalMoveResult`. A stock moved is refused by an older library as newer.
+  is a `fault` (`readback`, `join`). A result says itself what the call did (`kind`, `check`, `reason`, `why`), and in
+  `stock` what stands now, from a reading of the head that is the last thing the call asks the store: what is in force
+  (`inForce`: `old-value`, `rows`, `none`, `unknown`), whether another call or an opening can help (`next`:
+  `open-rows`, `later`, `stop`, the last with a `why` of its own) and whether rows of a move may stand beside the old
+  value (`leftover`). The work over the stock is done in pieces between which the event loop turns, and of the old
+  value's canonical text only the length and a SHA-256 are kept. `onProgress` reports the phase and the stages the
+  store has accepted, of how many. A stock that is found damaged after the activation is a `fault` where that is proven
+  under the activation's own token; found at a later one the result is `moved`. `stock` speaks of the head last read
+  alone: a finding counts only at the token it was made under, so a stock that a later commit has made whole is
+  `open-rows` beside the `fault`. A move whose mover has ended is not continued:
+  `clearMoveOn(records, { expectedMovingVersion, predecessorEnded: true })` clears it at the version observed.
+  Types `LogicalMoveOptions`, `LogicalMoveProgress`, `LogicalMoveReason`, `LogicalMoveResult`,
+  `LogicalMoveStock`. A stock moved is refused by an older library as newer.
 
 ## 0.53.0
 

@@ -33,7 +33,7 @@
 //                          kind (a head no reader acts on, a row missing or too many, rows that do not join, no records
 //                          stock at all): `fault` `damaged`
 //        at a later token  it says nothing of this activation: `moved`, `check: 'moved-on'`, whatever was found. What
-//                          an opening would refuse there is told in `next` and `why`, unless the stock has moved on again
+//                          an opening would refuse there is told in `stock`, unless the stock has moved on again
 //        not known         a load that failed, a WebCrypto that fails, a stock that moved under every load: `moved`,
 //                          `moved-on`. A failed read is no damage
 //      The store's own `damaged` names no token. The head is read once more: at the activation's token, or at the one the
@@ -53,10 +53,11 @@
 //
 // WHAT A HOST DOES WITH A RESULT. A result says two things, and neither is made from the other:
 //
-// THE VERDICT on what this call did: `kind`, `reason`, `check`. What this call activated is judged at the activation's own
-// token (rule 5), and nothing another writes afterwards changes it.
+// THE VERDICT on what this call did, the members of the result itself: `kind`, `check`, `reason` and, of a `refused` or a
+// `fault`, `why`. What this call activated is judged at the activation's own token (rule 5), and nothing another writes
+// afterwards changes it.
 //
-// THE ADVICE on the stock that stands, three members on every result:
+// THE ADVICE on the stock that stands, in `stock`, on every result:
 //
 //   inForce    `old-value`, `rows`, `none` (empty), or `unknown` where the store does not say. With `old-value` a host may
 //              open the one value as it always did, whatever else the result says: rows of a move beside it are not read, and
@@ -65,6 +66,7 @@
 //              start; `stop`: another call, or an opening of the rows, would be refused on this stock
 //   leftover   rows of a move may stand beside the old value: before the next call they have to be cleared, by the cleaner,
 //              once their mover has ended
+//   why        what makes `next` a `stop`: there with every `stop`, and with nothing else
 //
 // The advice is made from one reading of the head, the last thing the call asks the store (`finish` reads it once more where
 // the call ended on anything else), and from what this call found out about the stock at exactly the token of that head
@@ -79,8 +81,6 @@
 // `rows`, for no change leads back from `records`, and what the confirmation found under the last head it read still counts.
 // Where the store says at the last reading that it is damaged: `unknown` and `stop`. What another does after that reading
 // no result can say.
-//
-// `why` is the reason of a `refused` or a `fault`, and on any result what makes `next` a `stop` where that is not said yet.
 //
 // A call that meets another's move (`refused`, `moving`) decodes the whole old value too, to say `next`: at 40 MB about
 // a second, and the memory for it. So a host calls again at a later start, and does not poll with this call.
@@ -157,30 +157,32 @@ export type LogicalMoveReason =
   | 'empty' | 'format' | 'row-key' | 'codec' | 'damaged' | 'undecodable' | 'uncuttable' | 'capacity' | 'moving' | 'already'
   | 'failed' | 'crypto' | 'unknown' | 'exists' | 'readback' | 'join' | 'postcondition'
 
-/** The advice on the stock that stands, beside the verdict on what the call did (see the head of this file). */
-export interface LogicalMoveOutlook {
+/** The advice: what stands now, from the head last read (see the head of this file). `why`: of a `stop`, and only of it. */
+export interface LogicalMoveStock {
   readonly inForce: 'old-value' | 'rows' | 'none' | 'unknown'
   readonly next: 'open-rows' | 'later' | 'stop'
   readonly leftover: boolean
+  readonly why?: string
 }
 
+/** The verdict: what the call did. */
 type End =
   /** this call's activation landed. `check`: `text`, the stock loaded under the activation's token and joined to the text
    *  of the old value; `attempt`, an `unknown` activation recognised by this call's attempt and its row; `moved-on`, the
    *  stock was no longer at the activation's token when it was looked at, or could not be read: see rule 5. `stages`: the
    *  stages this call wrote in all; `rows`: the state rows of the stock activated */
-  | { readonly kind: 'moved', readonly version: string, readonly rows: number, readonly stages: number, readonly restarts: number, readonly check: 'text' | 'attempt' | 'moved-on', readonly why?: string }
+  | { readonly kind: 'moved', readonly version: string, readonly rows: number, readonly stages: number, readonly restarts: number, readonly check: 'text' | 'attempt' | 'moved-on' }
   /** the head is one of this format this opening acts on, and not by an activation of this call that it knows of */
-  | { readonly kind: 'already', readonly version: string, readonly why?: string }
+  | { readonly kind: 'already', readonly version: string }
   /** a stock this call does not move; it changed nothing */
   | { readonly kind: 'refused', readonly reason: 'empty' | 'format' | 'row-key' | 'codec' | 'damaged' | 'undecodable' | 'uncuttable' | 'capacity' | 'moving', readonly why: string }
   /** a bound was met */
-  | { readonly kind: 'busy', readonly restarts: number, readonly why?: string }
+  | { readonly kind: 'busy', readonly restarts: number }
   /** the call stopped. A reason `refused` has, or `already`: what would have been that result, had this call not changed
    *  the stock before (`changed`) */
   | { readonly kind: 'fault', readonly reason: LogicalMoveReason, readonly why: string, readonly changed?: true, readonly cause?: unknown }
 
-export type LogicalMoveResult = End & LogicalMoveOutlook
+export type LogicalMoveResult = End & { readonly stock: LogicalMoveStock }
 
 /** The progress text of a staged move, in the store: a label for who looks at the stock, not a proof of whose it is. */
 const stageProgress = (move: string, root: string, staged: number, stages: number): string =>
@@ -212,7 +214,6 @@ function* taken (rows: Row[]): Generator<Row, void, void> {
   for (let r = rows.pop(); r !== undefined; r = rows.pop()) yield r
 }
 
-const EMPTY = 'the stock is empty'
 const AGAIN = Symbol('decide from the head')
 type Step = typeof AGAIN | End
 
@@ -473,7 +474,7 @@ export async function moveLogical (records: RecordStore, options: LogicalMoveOpt
   const step = async (): Promise<Step> => {
     let top: RecordHead | null = last = await store.readHead()
     rights.headRead(top.kind)
-    if (top.kind === 'empty') return { kind: 'refused', reason: 'empty', why: `${EMPTY}: there is nothing to move` }
+    if (top.kind === 'empty') return { kind: 'refused', reason: 'empty', why: 'an empty stock has nothing to move' }
     if (top.kind === 'records') return finished(top.head, top.version)
     const { version } = top
     if (top.kind === 'moving') { top = null; return clear(version) }
@@ -512,8 +513,8 @@ export async function moveLogical (records: RecordStore, options: LogicalMoveOpt
   }
 
   /** `next` on the stock whose head was read as `now`, and why where it is `stop`. */
-  const nextOn = async (now: RecordHead): Promise<{ readonly next: LogicalMoveOutlook['next'], readonly why?: string }> => {
-    if (now.kind === 'empty') return { next: 'stop', why: EMPTY }
+  const nextOn = async (now: RecordHead): Promise<Pick<LogicalMoveStock, 'next' | 'why'>> => {
+    if (now.kind === 'empty') return { next: 'stop', why: 'the stock is empty' }
     const here = known?.version === now.version ? known : null
     if (here !== null && here.against !== null) return { next: 'stop', why: here.against }
     if (now.kind === 'records') {
@@ -521,7 +522,7 @@ export async function moveLogical (records: RecordStore, options: LogicalMoveOpt
         const v = judgeHead(now.head, await keys.check())
         return v.kind === 'ok' ? { next: 'open-rows' } : { next: 'stop', why: v.refusal.message }
       } catch (x) {
-        if (x instanceof InfraError) return { next: 'later', why: x.message } // the key gives no check value now: whether the rows open is not known
+        if (x instanceof InfraError) return { next: 'later' } // the key gives no check value now: whether the rows open is not known
         throw x
       }
     }
@@ -535,20 +536,19 @@ export async function moveLogical (records: RecordStore, options: LogicalMoveOpt
   }
 
   /** The advice: from the head last read and `known`, and from nothing the verdict says (see the head of this file). */
-  const outlook = async (): Promise<{ readonly told: LogicalMoveOutlook, readonly why?: string }> => {
+  const outlook = async (): Promise<LogicalMoveStock> => {
     let now = last
     if (now === null) {
       try { now = await store.readHead() } catch (x) {
         if (!(x instanceof RecordStoreError)) throw x
-        if (x.code === 'damaged') return { told: { inForce: 'unknown', next: 'stop', leftover: !landed }, why: x.message }
-        if (!landed) return { told: { inForce: 'unknown', next: 'later', leftover: true } }
+        if (x.code === 'damaged') return { inForce: 'unknown', next: 'stop', leftover: !landed, why: x.message }
+        if (!landed) return { inForce: 'unknown', next: 'later', leftover: true }
         // the rows are in force; `known` is of the last head the confirmation read
         const against = known?.against ?? null
-        return against === null ? { told: { inForce: 'rows', next: 'open-rows', leftover: false } } : { told: { inForce: 'rows', next: 'stop', leftover: false }, why: against }
+        return { inForce: 'rows', leftover: false, ...(against === null ? { next: 'open-rows' } : { next: 'stop', why: against }) }
       }
     }
-    const { next, why } = await nextOn(now)
-    return { told: { inForce: now.kind === 'records' ? 'rows' : now.kind === 'empty' ? 'none' : 'old-value', next, leftover: now.kind === 'moving' }, ...(why === undefined ? {} : { why }) }
+    return { inForce: now.kind === 'records' ? 'rows' : now.kind === 'empty' ? 'none' : 'old-value', leftover: now.kind === 'moving', ...await nextOn(now) }
   }
 
   /** the one place a result leaves the call */
@@ -561,13 +561,7 @@ export async function moveLogical (records: RecordStore, options: LogicalMoveOpt
       const [reason, why] = e.kind === 'already' ? ['already' as const, `the stock was activated by another (${e.version})`] : [e.reason, e.why]
       e = { kind: 'fault', reason, why: `${why}; this call had changed the stock before (rows staged or discarded)`, changed: true }
     }
-    const { told, why } = await outlook()
-    if (why !== undefined) {
-      const said = 'why' in e ? e.why : undefined
-      if (said === undefined) e = { ...e, why }
-      else if (!said.includes(why)) e = { ...e, why: `${said}; ${why}` }
-    }
-    return { ...e, ...told }
+    return { ...e, stock: await outlook() }
   }
 
   return finish(await run())
