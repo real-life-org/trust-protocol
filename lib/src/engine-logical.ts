@@ -48,8 +48,6 @@ import { freezeDeep } from './util-freeze.js'
 import { InfraError } from './results.js'
 import { RECORD_LIMITS } from './record-store.js'
 import type { RecordStore } from './record-store.js'
-import { CutError } from './rows-cut.js'
-import { diff } from './rows-diff.js'
 import { PATH_BYTES } from './rows-envelope.js'
 import type { Diff } from './rows-diff.js'
 import { loadLogical, logicalCreate, logicalHeadAttempts, logicalWrite } from './rows-logical.js'
@@ -57,7 +55,7 @@ import type { LogicalBase, LogicalLoad, LogicalWritePrepared } from './rows-logi
 import { RowKeys } from './rows-key.js'
 import type { RowKeyOptions } from './rows-key.js'
 import { AttemptLedger, formatErrors, isDamage } from './rows-attempts.js'
-import { OverCapacity } from './engine-persistence.js'
+import { OverCapacity, steppedTo } from './engine-persistence.js'
 import type { Candidate, Opened, Persistence, PersistenceCtx, PreparedWrite, Stored, Unsettled } from './engine-persistence.js'
 
 export interface LogicalOptions extends RowKeyOptions {
@@ -79,21 +77,12 @@ export class LogicalCandidate implements Candidate {
 }
 
 /**
- * The admission of a next state (see the head of this file): diff, then the codec's checks on the diff's state.
+ * The admission of a next state (see the head of this file): diff, then the codec's checks on the diff's state
+ * (engine-persistence.ts `steppedTo`).
  * Exported for the measurement and the tests of its refusals.
  */
 export function admitLogical (before: Readonly<HolderState>, next: HolderState): LogicalCandidate {
-  let d: Diff
-  try { d = diff(before, next) } catch (e) {
-    // today's refusal of the same state, where the codec has one: its error and path
-    if (e instanceof CutError) encodeKeeping(next)
-    throw e
-  }
-  // the diff's state is deep frozen and shares every unchanged subtree with `before`, which an earlier admission
-  // (this one, or the cold load's) admitted: only what the act changed is validated again (codec.ts
-  // `admitFrozenCanonical`, the same verdict as `admitCanonical`)
-  admitFrozenCanonical(d.state)
-  return new LogicalCandidate(before, d)
+  return new LogicalCandidate(before, steppedTo(before, next))
 }
 
 /** The admission of a joined state of the current codec (a cold load): frozen, then the codec's checks in their

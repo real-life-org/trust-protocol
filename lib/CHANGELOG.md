@@ -59,6 +59,16 @@
   once, and what is owed to one recipient under one duty or star is never cut; after an act between two such resumes
   a contact not served yet gets the new form alone. `duty.unsupported` is announced by the last resume of such a
   series.
+- `reportBatch(reports, when)` on the holder: several delivery reports applied in order and committed together, for an
+  app whose transport reports many at once. The state, each report's answer and the events are those of the same
+  reports made one by one with `report` at that time; the batch has one `commitSeq`, under which its events are
+  numbered on, and one announcement to subscribers. The result (`ReportBatchResult`) has one entry per report taken and
+  `taken`, their number: at most `REPORT_BATCH_MAX` (256), and fewer where one commit of the store does not carry them
+  all, then the rest is handed in again. A value that is no report rejects the whole batch with nothing committed.
+  `report` answers and commits as before. Measured in Node over a store in memory, 100 `accepted` reports at 300
+  contacts: 0.6 s instead of 7.8 s over one value; 0.5 s instead of 0.8 s over the logical rows test format, where
+  what a persistent store adds to each of 100 commits is not in the figure. The reports of a batch are applied
+  without a pause.
 - `tick` is bounded in the same way over such a persistence. After a long absence more can be over than one commit
   carries (4,400 rows at 300 contacts after 91 days, 10,400 with 5,000 sent messages that ended), and the tick was
   refused with `store-capacity` each time it was called. It now lets go what a quarter of a commit takes and names the

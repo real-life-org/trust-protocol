@@ -269,6 +269,43 @@ Every act returns `{ok: true, outbound, events} | {ok: false, code, ref?}`;
 `recipient`, `attempt`); the app delivers it to the device holding
 `envelope.rkid` and reports what its transport saw by `digest`.
 
+A transport that has many outcomes at once, as after a `resume` that owed
+something to every contact, reports them in one commit:
+
+```ts
+import { REPORT_BATCH_MAX, type DeliveryReport, type Holder } from '@real-life/trust-protocol'
+
+async function reportAll (holder: Holder, reports: DeliveryReport[], when: number, size = REPORT_BATCH_MAX): Promise<number | undefined> {
+  let due: number | undefined
+  while (reports.length > 0) {
+    const { taken, results } = await holder.reportBatch(reports.slice(0, size), when)
+    for (const r of results) if (r.ok && r.nextDueAt !== undefined) due = Math.min(due ?? Infinity, r.nextDueAt)
+    reports = reports.slice(taken)   // taken is at least 1
+  }
+  return due                         // for the app's timer
+}
+```
+
+`reportBatch(reports, when)` applies the reports in order, all at `when`,
+and commits them together. The state is that of the same reports made one
+by one with `report` at that time, each entry of `results` says what
+`report` would have answered in that place, and the events are the same in
+the same order. What differs: the batch is one commit with one `commitSeq`,
+so the numbers in `eventId` and `commitSeq` of the events are others;
+subscribers are called once, with the events of all; and no act, document
+or read of the holder comes between two reports of a batch. A report the
+holder refuses (`unknown-digest`) is an entry of `results` and stops
+nothing. `taken` says how many were taken, from the front: at most
+`REPORT_BATCH_MAX` (256), and fewer where the store's one commit does not
+carry them all. The rest is not applied; the app hands it in again. The
+call rejects, with nothing committed, where `report` would reject for one
+of its reports: a value that is no report, a first report that alone is
+larger than a commit (`store-capacity`), or a store that fails. `report`,
+one by one, then says which it is; a report made twice changes nothing the
+second time. The reports of a batch are applied without a pause, in a time
+that grows with their number and with the number of contacts: an app that
+has to stay responsive meanwhile hands in smaller batches.
+
 The human acts: `show`, `scan`, `captureSentCard`, `counter` (the encounter),
 `decide` (a prompt: confirm an encounter, which is asked only while a
 confirmation would change something: not for a later meeting of two who
@@ -290,7 +327,7 @@ made of something else than it was then (an entry merged in, a
 relationship chained on, or one that left), one that restricts runs
 anyway. The mark holds no history: where what was joined in has left
 again, it is the mark from before and the act runs. Not
-human: `receive`, `report`, `resume`, `tick`, `recover`, `takeMessages`,
+human: `receive`, `report`, `reportBatch`, `resume`, `tick`, `recover`, `takeMessages`,
 `syncGroups` (ask the group's members for the log when the app comes back
 online), and, experimental, `takeOwn` (`own.take`: records of the own
 devices and original envelopes go into the holder's stock, see
