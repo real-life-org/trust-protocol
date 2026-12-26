@@ -111,11 +111,12 @@
 //     receivable (3815), as the registry of Delivery 0.85 §4.4 lists them:
 //     both are registered here, /0.2 is the one issued. Evidence for a
 //     group this holder holds no state for is refused validation-failed
-//     (the refusal names 3755), where 3750 disposes it incomplete(missing:
+//     without a rule reference, where 3750 disposes it incomplete(missing:
 //     group-state), a pending disposition this engine does not have; a
 //     relayer that is not on the roster of a group in phase `member` is
-//     refused validation-failed (the refusal names 3750; its key is
-//     unknown, so the document cannot be acknowledged)
+//     refused validation-failed without a rule reference (the text names
+//     no rule for it; its key is unknown, so the document cannot be
+//     acknowledged)
 //   - the accept's candidacy is false (the decision carries only accept
 //     or decline); surfacing a candidacy (3765) is not built
 //   - the in-library Access (localAccess): where createHolder gets no
@@ -407,8 +408,11 @@ const preludeReplyTask = {
         });
         const invite = await signDoc(ctx, g.memberLabel, g.memberAnchor, cred, at);
         const inviteDoc = { id: ctx.entropy.id('doc.id'), type: INVITE_TYPE, issuer: g.memberAnchor, recipient: card.anchor, threadId, issuedAt: at, payload: { invite } };
-        if (!membershipSchemaOk('payload-membership-invite.schema.json', inviteDoc.payload) || !withinBudget(inviteDoc))
-            return refuse('validation-failed', 'RLTP-MT-2220');
+        // its own payload schema (no rule of the text names the sender's check), then the size
+        if (!membershipSchemaOk('payload-membership-invite.schema.json', inviteDoc.payload))
+            return refuse('validation-failed');
+        if (!withinBudget(inviteDoc))
+            return refuse('validation-failed', 'RLTP-MT-2210');
         const out = await sealed(ctx, inviteDoc, { contactId: a.contactId, rkid: rkidOf(s, g.memberLabel) ?? '', keyAgreement: card.keyAgreement, anchor: card.anchor, via: arr.rkid });
         return { ...out, invitee: card.anchor, credDigest: await digestDoc(invite, S), invite: inviteDoc, validUntil: until };
     },
@@ -546,7 +550,7 @@ const acceptDecision = {
         };
         const doc = await signDoc(ctx, r.memberLabel, me.anchor, body, at);
         if (!withinBudget(doc))
-            return no('unknown-group', 'RLTP-MT-2220');
+            return no('unknown-group', 'RLTP-MT-2210');
         const out = await sealed(ctx, doc, { contactId: r.contactId ?? 'member:' + inv.issuer, rkid: rkidOf(ctx.snapshot, r.memberLabel) ?? '', keyAgreement: inv.credentialSubject.card.keyAgreement, anchor: inv.issuer, ...(r.rkid !== undefined ? { via: r.rkid } : {}) });
         return { ...out, acceptDigest: await digestDoc(doc, ctx.crypto.subtle) };
     },
@@ -559,8 +563,9 @@ const acceptDecision = {
         const p = prepared.value;
         if (p === null || isRefusal(p))
             return p ?? no('unknown-group');
+        // beside the prompt's expiry (prompts.ts): a stored prompt may lack expiresAt (the codec takes one)
         if (when > r.validUntil + MEMBERSHIP_SKEW)
-            return no('prompt-expired', 'RLTP-MT-3270');
+            return no('prompt-expired');
         if (!p.recipient.rkid)
             throw new Error(`membership: no address key for ${r.memberLabel}`);
         return {
@@ -691,11 +696,14 @@ const evidenceTask = (schema) => ({
     channel(state, doc, rkid) {
         const inv = doc.payload.evidence.invite.payload.invite;
         const g = groupOfLabel(state, state.addresses.keys[rkid]?.label);
-        if (!g || g.phase !== 'member' || !sameDigest(g.id, inv.credentialSubject.genesisDigest))
+        // no group state for the key: 3750 would hold it pending, which this engine does not have (the header)
+        if (!g)
+            return refuse('validation-failed');
+        if (g.phase !== 'member' || !sameDigest(g.id, inv.credentialSubject.genesisDigest))
             return refuse('validation-failed', 'RLTP-MT-3755');
         const m = g.roster[doc.issuer];
         if (!m)
-            return refuse('validation-failed', 'RLTP-MT-3750');
+            return refuse('validation-failed'); // no rule of the text names an unknown relayer
         return { keyAgreement: m.keyAgreement, ...contactOfMember(m) };
     },
     async prepare(ctx, doc, arr) {
@@ -828,13 +836,17 @@ const welcomeTask = {
     },
     async prepare(ctx, doc) {
         const S = ctx.crypto.subtle;
+        // the proof under its issuer: 2130 names the accept's proof; no rule of the text names this library's welcome form
         if (!(await diVerify(doc, doc.issuer, S)))
-            return refuse('validation-failed', 'RLTP-MT-2130');
+            return refuse('validation-failed');
         const i = acceptedInvite(ctx.snapshot, doc);
         const w = doc.payload;
         const opened = await openLog(w.genesis, i.invite.payload.invite.credentialSubject.genesisDigest, S);
-        if ('problem' in opened || w.genesis.group !== w.group)
+        if ('problem' in opened)
             return refuse('validation-failed', 'RLTP-ACC-3070');
+        // the welcome's group DID is the genesis's: no rule of the text names this library's welcome form
+        if (w.genesis.group !== w.group)
+            return refuse('validation-failed');
         const log = storedLog({ log: opened.log, repairs: {} });
         // the first request, where a channel leads to the issuer
         let sync = null;
