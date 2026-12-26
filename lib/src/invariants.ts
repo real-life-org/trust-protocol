@@ -135,7 +135,11 @@
 //               receive of its document, with its record entry, and leaves
 //               only by the take-over (4420)
 //   outbox      `accepted` appears only through report; a new item starts
-//               submitted (Delivery §6.1, note §4.3)
+//               submitted (Delivery §6.1, note §4.3); an item that is open
+//               or failed has its envelope, and an envelope never changes:
+//               it leaves in the commit that delivers a star or a group
+//               star, there always, and nowhere else (state.ts
+//               ENVELOPE_LEAVES)
 //   effects     a new cache entry only through a unique receive, one, the
 //               document's digest; entries leave only by tick (Delivery
 //               4.2)
@@ -199,7 +203,7 @@ import { MESSAGE_LIFETIME_MS } from './message.js'
 import { jcs } from './core.js'
 import { ackAlive, ackFactKey, uncheckedVersionOf } from './own/holder.js'
 import { OWN_LOG_VERSIONS } from './own-log/record.js'
-import { adoptedStands, triasOf } from './state.js'
+import { ENVELOPE_LEAVES, adoptedStands, envelopeMayBeAbsent, triasOf } from './state.js'
 import type { Contact, Duty, HolderState, Relationship, SeqIn, SeqOut, Tuple } from './state.js'
 import { groups as recognitionGroups, heads as recognitionHeads, noRest, outstanding as recognitionOutstanding, relationships, reprobes, tuplesOf as pairTuples, withHits, withUpgrade } from './trust/recognition.js'
 import { CONTINUITY_MAPPING_2_TYPE, RECOGNITION_DUTY, nextHandOver, termsFor } from './trust/recognition-wire.js'
@@ -420,6 +424,8 @@ export function stateViolations (state: Readonly<HolderState>): Violation[] {
   recognitionViolations(v, state)
   // a block names a relationship the holder holds (Message Tasks 6010)
   for (const r of state.messages.blocked) if (!Object.hasOwn(state.relationships, r)) v.push({ invariant: 'messages', detail: `blocked ${r} names no relationship` })
+  // what may still be handed out has what is handed out
+  for (const [d, it] of Object.entries(state.outbox)) if (it.envelope === undefined && !envelopeMayBeAbsent(it)) v.push({ invariant: 'outbox', detail: `${d}: ${triasOf(it)}, and it has no envelope` })
   socialViolations(v, state)
   for (const detail of loginViolations(state.logins)) v.push({ invariant: 'login-state', detail })
   const contacts = Object.values(state.contacts)
@@ -1275,11 +1281,14 @@ export function transitionViolations (before: Readonly<HolderState>, after: Read
     const n = (x: typeof it): number => x.history.filter((s) => s.status === 'accepted').length
     if (n(it) > n(was) && op.kind !== 'report') v.push({ invariant: 'outbox', detail: `${digest}: accepted without a report (${op.kind})` })
     if (triasOf(was) === 'delivered' && triasOf(it) !== 'delivered') v.push({ invariant: 'outbox', detail: `${digest}: stepped back from delivered` })
+    // the envelope: gone with the step to delivered of a type that gives it up, otherwise as it was
+    const leaves = ENVELOPE_LEAVES.has(it.type) && triasOf(was) !== 'delivered' && triasOf(it) === 'delivered'
+    if (leaves ? it.envelope !== undefined : it.envelope !== was.envelope && jcs((it.envelope ?? null) as never) !== jcs((was.envelope ?? null) as never)) v.push({ invariant: 'outbox', detail: `${digest}: ${leaves ? 'delivered, and its envelope stayed' : it.envelope === undefined ? 'its envelope left without its delivery' : 'its envelope changed'}` })
     // an act ends a document of the holder's own in two places: where the recognition register begins, a mapping
     // 0.1 still under way; failed(task-expired), its envelope and what its history said kept, its retry gone
     if (op.kind === 'act' && triasOf(was) !== 'failed' && triasOf(it) === 'failed') {
       const last = it.history[it.history.length - 1] as { status: string, reason?: string }
-      const kept = jcs(it.envelope as never) === jcs(was.envelope as never) && it.history.length === was.history.length + 1 && jcs(it.history.slice(0, -1) as never) === jcs(was.history as never)
+      const kept = jcs((it.envelope ?? null) as never) === jcs((was.envelope ?? null) as never) && it.history.length === was.history.length + 1 && jcs(it.history.slice(0, -1) as never) === jcs(was.history as never)
       const start = settles(before, op) && it.type === CONTINUITY_MAPPING_TYPE
       // or where a relationship departs at a holder with the register: a mapping 0.2 of a pair with an end that left
       const left = op.command === 'trust.depart' && storedRecognitionOf(before) !== null && it.type === CONTINUITY_MAPPING_2_TYPE && departed(storedRecognitionOf(before)!.register, departedLabels(before, after)).docs.includes(digest)

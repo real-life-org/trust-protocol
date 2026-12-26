@@ -19,21 +19,26 @@
   a migration (`MIGRATIONS[16]`); one whose stored digest is not the digest of the view beside it is refused. A state
   in which a sender side names a view that does not stand, or a view stands under another digest than its own, is
   refused on reading and on writing. A view no sender side names any more leaves with a tick, as the tick's last step
-  (`HolderModule.discard`): over a store with a bound on a commit it takes the rows the tick's other changes left of
-  the commit, each view counted by the rows it is stored in: first the star's views in the order of their digests,
-  then the group star's in the order of theirs. The first view that does not fit whole ends the step for both kinds,
-  even where a smaller one after it would fit; what is left stays for a later tick. Over a store without a bound all
-  go at once. A tick does not fail for it: where the store
-  refuses the commit all the same, the tick is made again without that step. While such a view stands, `resume`
-  names a `nextDueAt` no later than the next full hour after the holder's logical time (the later of the time it is
-  called with and the time of the last commit); an act or a tick made while one stands names no time for
-  it. A rename of an entry rewrites the views a sender side names and leaves the others as they stand. As with every
-  codec, a library before this one refuses a state of codec 17 as newer. `HolderStateV17` and
-  `schemas/holder-state-v17.schema.json` describe the form. In the logical rows test format (`./testing`,
-  experimental) a view is a row of its own, and the cut has version 3: a test stock written before is not read.
-  `HolderModule.deadlines` is called with the time of the operation that asks, as its second argument. Over a
-  persistence that bounds a commit, a piece of a resume that was set aside as too large is tried again at once when
-  another piece wrote the view it names and it fits a commit without it.
+  (`HolderModule.discard`): over a store with a bound on a commit each is a piece of the tick, counted by the rows it
+  is stored in, first the star's views in the order of their digests, then the group star's in the order of theirs;
+  the first for which the tick has no room ends the step for both kinds, and the next tick, due at once, goes on
+  there; one larger than a commit carries is set aside like any piece of a tick (below) and passed over. Over a store without a bound all go at once. A `resume`, and an act or a `receive` that drops the last name
+  of one, name a time for it as for anything over (below). A rename of an entry rewrites the views a sender side names
+  and leaves the others as they stand. As with every codec, a library before this one refuses a state of codec 17 as
+  newer. `HolderStateV17` and `schemas/holder-state-v17.schema.json` describe the form. In the logical rows test
+  format (`./testing`, experimental) a view is a row of its own, and the cut has version 3: a test stock written
+  before is not read. Over a persistence that bounds a commit, a piece of a resume that was set aside as too large is
+  tried again at once when another piece wrote the view it names and it fits a commit without it.
+- **Codec 17**, the outbox: an item of the star or of the group star has no `envelope` once the document is delivered,
+  by an acknowledgement or by a report, also where it comes after a failure. Everything else of the item stays, and so
+  does what a late acknowledgement and the star's completion read. An item that is open or failed has its envelope,
+  and so has every other type, a message above all, whatever its status. Nothing hands a delivered document out;
+  where the library would have to hand out an envelope that is not there, it throws. Measured with contacts admitted
+  one after another, each star to everybody there delivered: with 10 contacts the 55 stars take 0.027 MB of the outbox
+  instead of 0.096 MB, with 100 contacts the 5,050 stars take 2.5 MB instead of 27.8 MB, until the retention takes the
+  items out. A stock of codec 16 is not trimmed: what was delivered under it keeps its envelope until it leaves. The
+  codec refuses an outbox item without its envelope anywhere else, and checks one that is there as codec 16 did. In the
+  types, `envelope` of `OutboxItem` and of `OutboxItemV17` is optional.
 - **Breaking for a `RecordStore` adapter (experimental):** the contract of the port asks for larger commits.
   `RECORD_LIMITS`, what every adapter must carry, has `commitBytes` 32 MiB (was 4 MiB) and `commitRows` 4,096 (was
   2,000), each commit in one transaction of the adapter's database: one act is one commit, and ordinary acts of an
@@ -59,6 +64,29 @@
   once, and what is owed to one recipient under one duty or star is never cut; after an act between two such resumes
   a contact not served yet gets the new form alone. `duty.unsupported` is announced by the last resume of such a
   series.
+- `tick` is bounded in the same way over such a persistence. After a long absence more can be over than one commit
+  carries (4,400 rows at 300 contacts after 91 days, 10,400 with 5,000 sent messages that ended), and the tick was
+  refused with `store-capacity` each time it was called. It now lets go what a quarter of a commit takes and names the
+  time it was called with as `nextDueAt` while something over is left: an app that sets its timer by the `nextDueAt`
+  of a `tick` too needs no change. An act of the journal leaves with the documents it alone names, an address key with
+  its tombstone, a kept probe with its names in the recognition register. What is let go, and when it is over, does
+  not change. A piece larger than one commit carries is set aside, as for `resume`, and `work.oversized` names it with
+  the new value `expiry` of `work`. It stays past its time until it goes: a retired address key of a relationship that
+  grew too large is accepted until then, and a probe on it kept. Once a row it rewrites has changed it is due like
+  anything over, if a commit carries it. A module's `retain` is handed the room of the tick: it asks before each
+  piece, and what it lets go without asking is one piece, `retain:<module>`. Over a `Store` a tick stays one commit,
+  byte for byte the same.
+- For a module (`HolderOptions.modules`): its `retain`, `released`, `keepKeys` and `discard` are run by every act,
+  `receive`, `report` and `resume` as well, to say whether a `tick` has something to do; nothing of that is written.
+  One operation can run each of them several times: it can ask that question more than once, a `retain` or `discard`
+  that does not fit is run again with less room, and a commit that is refused is formed again. No number is promised.
+  They have to be what they were to be before: pure, on states that may never be stored; and they
+  have to be cheap, not throw, and find nothing more to do on the state they returned. A hook that throws fails the
+  `tick`; the operation that asked completes, and names a time for a `tick` once a day.
+- `nextDueAt` names expiry work that is over already, over any store. A `resume` names a time a second after its own
+  while a `tick` has something to do, so what passed its time while the holder was closed is let go right after the
+  first `resume` of the next opening, where the timer is kept as the README says. An act or a `receive` that makes
+  something over at once names its own time: a contact removed leaves an address key that is past its retention.
 - `resume` names the time it was called with for work that is due at once, also where the clock of the device was set
   back. Before, it named the later time of the last commit, and an app waited for it.
 - New event `work.oversized` (`work`, `ref`, `contactId` wherever the work is toward one contact): over such a

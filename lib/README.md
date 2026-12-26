@@ -220,10 +220,24 @@ and expiry work (a prompt's expiry, an act's timeout or lifetime, an aging
 challenge, the retention of the effect cache, the journal, the outbox and
 the address keys) alike. The app keeps one timer at the earliest
 `nextDueAt` it was given; when it fires, it calls `tick(now)` and then
-`resume(now)`, sends the outbound and sets the timer anew. Where a `resume`
-leaves work, its `nextDueAt` is the `now` it was given: call it again at once,
+`resume(now)`, sends the outbound and sets the timer anew. A `tick` can fail,
+and the library sets no timer of its own: catch its error apart from the
+`resume`, call `resume(now)` all the same, send what it returns and set the
+timer to the time it names. An app that lets the error end the round reaches
+neither, and nothing wakes it again. Where the `resume` fails too, no time is
+named: the app tries again after a pause of its own.
+
+Where a `resume` leaves work, its `nextDueAt` is the `now` it was given: call it again at once,
 until it names a later time or none. What it returned can be sent meanwhile;
-`pendingTransport` answers after the first.
+`pendingTransport` answers after the first. The same holds of a `tick`, whose
+`nextDueAt` counts among those the timer is set to: while a `tick` has
+something to do, a `resume` names a time a second after its own, for the timer.
+So the first `resume` of an opening is enough to find what passed its time
+while the holder was closed. Where a `tick` fails, or the question whether one
+has something to do, no other operation is touched by it: the `nextDueAt` they
+return asks for one `tick`, which then says what is wrong, and for the next a
+day later. That time reaches the app by its calls alone, so the `resume` after
+a failed `tick` is what keeps the timer.
 
 Over a `Store` one `resume` is one commit, whatever is owed. Over a store that
 bounds a commit (today the logical rows test stocks of `./testing` alone) one
@@ -237,6 +251,17 @@ day. An act or a `receive` that has to rewrite that relationship throws
 `InfraError('store-capacity')` and changes nothing. That can be one about
 another contact: the relationship holds the ids of the contacts its
 counterpart's star names.
+
+A `tick` is bounded in the same way: after a long absence more can be over
+than one commit carries. What belongs together leaves together, an act of the
+journal with the documents it alone names, an address key with its tombstone;
+between two ticks the holder is in a state like any other. What is over and
+not gone yet still counts: an act repeated then is answered from the journal.
+A piece of a `tick` that no commit carries is set aside too, and
+`work.oversized` names it with `work: 'expiry'`. It stays past its time until
+it goes: a retired address key in it is still accepted, a probe still kept.
+That is so for the keys and probes of a relationship that grew too large; the
+others leave at their time.
 
 Every act returns `{ok: true, outbound, events} | {ok: false, code, ref?}`;
 `code` is a closed union, `ref` names the rule where one applies. Every
@@ -1164,22 +1189,25 @@ the state as opaque JSON and gives it back; the library decodes it
   content. Every view a sender side names stands in `trustViews`, and every
   view there stands under the digest of its content; a state that breaks
   either is refused. A view no sender side names may stand, and leaves with
-  a tick, as its last step. Over a store with a bound on a commit the step
-  takes the star's views in the order of their digests, then the group
-  star's in the order of theirs, each counted by the rows it is stored in,
-  while they fit into what the tick's other changes left of the commit;
-  the first view that does not fit whole ends the step for both kinds,
-  also where a smaller one after it would fit. Over a store without a
-  bound all go at once. A tick never fails for it. While such a view
-  stands, `resume` names a `nextDueAt` no later than the next full hour
-  after the holder's logical time (the later of the time it is called
-  with and the time of the last commit); an act or a tick made while one
-  stands names no time for it, so the host's timer follows `resume`. Codec 16 is read through a migration that moves each view a
-  sender side held under the digest stored beside it; a state whose stored
-  digest is not the digest of that view is refused. The star's view is the
-  same toward every contact, so a star to N contacts adds one view and N
-  digests to the state. In the logical rows test format a view is a row of
-  its own (the cut of version 3; no device has stored an earlier one).
+  a tick, as its last step. Over a store with a bound on a commit each
+  view is a piece of the tick, counted by the rows it is stored in, the
+  star's in the order of their digests, then the group star's in the order
+  of theirs; the first for which the tick has no room ends the step for
+  both kinds, and the next tick, due at once, goes on there. One larger
+  than a commit carries is set aside like any piece and passed over (The
+  timer). Over a store without a bound all go at once. A `resume` names a time for them as for
+  anything a `tick` has to do (The timer). Codec 16 is read through a
+  migration that moves each view a sender side held under the digest
+  stored beside it; a state whose stored digest is not the digest of that
+  view is refused. The star's view is the same toward every contact, so a
+  star to N contacts adds one view and N digests to the state. An outbox item of a star or a group star has no
+  `envelope` once the document is delivered, late or not; every other item
+  has one. An item delivered under codec 16 keeps the envelope it has
+  until it leaves the outbox. A state in which another item lacks its
+  envelope is refused; an envelope that is there is checked as in
+  codec 16. In the
+  logical rows test format a view is a row of its own (the cut of version
+  3; no device has stored an earlier one).
 - **Codec 16**: codec 15, and the
   optional `from` of a continuity duty (`ContinuityDuty.from`): a probe
   duty whose probe goes out once more names the first sequence that
@@ -1327,7 +1355,8 @@ the state as opaque JSON and gives it back; the library decodes it
   Rules only the codec states: a record's id equals its key, an
   envelope's `rkid` equals its recipient's `keyAgreement`, a set of
   strings is sorted, a tuple is no candidate of itself, an adopted outbox
-  item has one of its four histories and is named by no act, what the own
+  item has one of its four histories and is named by no act, an outbox item
+  without its envelope is delivered by its last step to a status, what the own
   devices' stock holds reads, an acknowledgement fact lies under what it
   was judged on, and `legacy` is sorted, names each digest
   once and names every adopted item (as above), and a service of

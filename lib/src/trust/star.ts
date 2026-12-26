@@ -56,10 +56,8 @@
 //     every tuple and salt that names it: a scope holds digests only. A
 //     view a scope names is there (the commit that issues a salt writes
 //     it); one that no scope names any more is left standing by the
-//     transition that dropped the last name and leaves by tick (namedViews),
-//     as many as the tick's commit has room for after its other work; while
-//     one stands the module names the next full hour as a deadline
-//     (viewDeadlines)
+//     transition that dropped the last name and leaves by tick, as its last
+//     step (namedViews)
 //   - the star goes on every live relationship of the contact (2820), the
 //     active-head tuple of each, lagging ones included (6595); a contact
 //     with no entry yet is a recipient like any other (2760: every contact)
@@ -120,8 +118,8 @@ import type { Assembly, Contact, Dec, HolderState, Relationship, SeqIn, SeqOut, 
 import { ADMISSION_BOUND, activeTuple, classOnToward, entryOf, entryRelationships, findContact } from './state.js'
 import { TASK_NAMESPACE } from '../task-uri.js'
 import type { WorkPiece } from '../events.js'
-import { deletionOf } from '../resume-room.js'
-import type { CommitCapacity, RowChange } from '../resume-room.js'
+import type { Room, RowChange } from '../resume-room.js'
+import { expiry, goes, without } from '../tick-room.js'
 
 /** The registered task type that carries star@2 (Delivery §4.4, 5640). */
 export const STAR_TYPE = TASK_NAMESPACE + 'star/0.2'
@@ -235,7 +233,10 @@ function retainedInflight<V> (state: Readonly<HolderState>, o: Readonly<SeqOut<V
 /** Every tuple's in-flight deliveries of both artifacts pruned to those
  *  whose outbox items are not all gone; tick's retention (the same state
  *  object where nothing is pruned). */
-export function retainInflight (state: Readonly<HolderState>): HolderState {
+export const retainInflight = (state: Readonly<HolderState>): HolderState => inflightEnded(state)
+/** The same as far as the room of a tick goes, a relationship at a time: which deliveries are over is read from the
+ *  outbox, so a later tick finds what this one left. */
+export function inflightEnded (state: Readonly<HolderState>, room?: Room): HolderState {
   let relationships: HolderState['relationships'] | null = null
   for (const rel of Object.values(state.relationships)) {
     let changed = false
@@ -245,7 +246,9 @@ export function retainInflight (state: Readonly<HolderState>): HolderState {
       changed = true
       return { ...t, starOut: { ...t.starOut, inflight: so }, groupStarOut: { ...t.groupStarOut, inflight: go } }
     })
-    if (changed) (relationships ??= { ...state.relationships })[rel.id] = { ...rel, tuples }
+    if (!changed) continue
+    const next = { ...rel, tuples }
+    if (goes(room, expiry('inflight', rel.id, rel.contactId), [[['relationships', rel.id], rel, next]])) (relationships ??= { ...state.relationships })[rel.id] = next
   }
   return relationships ? { ...state, relationships } : state as HolderState
 }
@@ -256,9 +259,6 @@ export function namedBy (o: Readonly<SeqOut<unknown>>): string[] {
   if (o.snapshotDigest !== null) out.push(o.snapshotDigest)
   return out
 }
-
-/** While a view nobody names stands, the tick is due again within this time: at its next whole multiple. */
-const VIEWS_AGAIN = 3_600_000
 
 /** The digests the sender sides of the state name, by kind. */
 function namedDigests (state: Readonly<HolderState>): { star: Set<string>, groupStar: Set<string> } {
@@ -272,58 +272,23 @@ function namedDigests (state: Readonly<HolderState>): { star: Set<string>, group
   return { star, groupStar }
 }
 
-/** The views no sender side names, by kind, each kind in the order of its digests. */
-function unnamedViews (state: Readonly<HolderState>): { star: string[], groupStar: string[] } {
-  const named = namedDigests(state)
-  const left = (views: Record<string, unknown>, by: ReadonlySet<string>): string[] => Object.keys(views).filter((d) => !by.has(d)).sort()
-  return { star: left(state.trustViews.star, named.star), groupStar: left(state.trustViews.groupStar, named.groupStar) }
-}
-
 /**
- * `state.trustViews` without the views no tuple's sender side names, as many as `room` carries: the last step of a
- * tick (HolderModule.discard; the same state object where none goes). The order is fixed: the star's views in the
- * order of their digests, then the group star's. Each costs the commit the rows it is stored in (a view longer than
- * a row of the store is several), and the last view of a kind one more, for the map that is empty then; the first
- * that does not fit whole ends the step, so what goes is a prefix of the order and none is passed over. What stays
- * goes with a later tick, which `viewDeadlines` names. Without a `room` (a store that writes the state as one
- * value) all go. A view a sender side names never goes.
+ * `state.trustViews` without the views no tuple's sender side names: the last step of a tick (HolderModule.discard; the
+ * same state object where none goes). Each view is a piece, in a fixed order: the star's in the order of their digests,
+ * then the group star's. The first the room of the tick has no room for ends the step, so what goes is a prefix of the
+ * order, but for a view that stands set aside, which is passed over (tick-room.ts); a later tick takes the rest. Without a room all go. A view a sender side names never goes.
  */
-export function namedViews (state: Readonly<HolderState>, room?: CommitCapacity): HolderState {
-  const un = unnamedViews(state)
-  if (!un.star.length && !un.groupStar.length) return state as HolderState
-  let rows = room?.rows ?? Infinity, bytes = room?.bytes ?? Infinity
-  let full = false
-  const without = <V>(views: Record<string, V[]>, unnamed: readonly string[]): Record<string, V[]> => {
-    if (full || !unnamed.length) return views
-    const all = unnamed.length === Object.keys(views).length
-    const drop = new Set<string>()
-    for (const [i, d] of unnamed.entries()) {
-      if (room) {
-        const cost = deletionOf(views[d]), marker = all && i === unnamed.length - 1 ? deletionOf({}) : NO_COST
-        if (cost.rows + marker.rows > rows || cost.bytes + marker.bytes > bytes) { full = true; break }
-        rows -= cost.rows + marker.rows; bytes -= cost.bytes + marker.bytes
-      }
-      drop.add(d)
-    }
-    if (!drop.size) return views
-    const out: Record<string, V[]> = {}
-    for (const d of Object.keys(views)) if (!drop.has(d)) out[d] = views[d]
-    return out
-  }
-  const star = without(state.trustViews.star, un.star), groupStar = without(state.trustViews.groupStar, un.groupStar)
-  if (star === state.trustViews.star && groupStar === state.trustViews.groupStar) return state as HolderState
-  return { ...state, trustViews: { star, groupStar } }
-}
-const NO_COST: CommitCapacity = Object.freeze({ rows: 0, bytes: 0 })
-
-/** The time at which a tick takes a view nobody names (HolderModule.deadlines): the next full hour after `when`
- *  while one stands, and none otherwise. Such a view costs bytes and nothing waits for it, so it need not go at
- *  once, and a tick that had no room for one is not due again before that hour. Every view a sender side names
- *  stands (the codec's rule), so one stands unnamed exactly where a kind holds more views than are named. */
-export function viewDeadlines (state: Readonly<HolderState>, when: number): number[] {
+export function namedViews (state: Readonly<HolderState>, room?: Room): HolderState {
   const named = namedDigests(state)
-  const unnamed = Object.keys(state.trustViews.star).length > named.star.size || Object.keys(state.trustViews.groupStar).length > named.groupStar.size
-  return unnamed ? [(Math.floor(when / VIEWS_AGAIN) + 1) * VIEWS_AGAIN] : []
+  const kept = <V>(kind: 'star' | 'groupStar', views: Record<string, V[]>): Record<string, V[]> => {
+    const gone = new Set<string>()
+    for (const d of Object.keys(views).sort()) {
+      if (!named[kind].has(d) && goes(room, expiry('view', `${kind}.${d}`), [[['trustViews', kind, d], views[d], undefined]])) gone.add(d)
+    }
+    return without(views, gone)
+  }
+  const star = kept('star', state.trustViews.star), groupStar = kept('groupStar', state.trustViews.groupStar)
+  return star === state.trustViews.star && groupStar === state.trustViews.groupStar ? state as HolderState : { ...state, trustViews: { star, groupStar } }
 }
 
 /** The state with `view` standing under `digest` among the artifact's views (the same state object where it does). */

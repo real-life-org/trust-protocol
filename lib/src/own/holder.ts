@@ -102,6 +102,8 @@
 // budgets of their own, so that what cannot be completed yet does not take
 // the room of what can.
 import type { CommandDef, ElsewhereAcks, EventDraft, HolderModule, Refusal } from '../engine.js'
+import { leaving } from '../tick-room.js'
+import type { Room } from '../resume-room.js'
 import type { HolderState, Millis, OwnAck, OwnStored, OwnState, OutboxStatus } from '../state.js'
 import { triasOf } from '../state.js'
 import type { Envelope } from '../delivery.js'
@@ -340,10 +342,10 @@ const elsewhere: ElsewhereAcks = {
 }
 
 /** tick: the facts that are not alive go (the header). */
-function retainAcks (state: Readonly<HolderState>, when: Millis): HolderState {
+function retainAcks (state: Readonly<HolderState>, when: Millis, room?: Room): HolderState {
   const { names } = readingOf(state.own.records)
-  const keep = Object.entries(state.own.acks).filter(([, f]) => named(f, names) || waiting(f, names, when))
-  return keep.length === Object.keys(state.own.acks).length ? state as HolderState : { ...state, own: { ...state.own, acks: Object.fromEntries(keep) } }
+  const acks = leaving(state.own.acks, ['own', 'acks'], 'ownAck', (f) => !named(f, names) && !waiting(f, names, when), room)
+  return acks === state.own.acks ? state as HolderState : { ...state, own: { ...state.own, acks } }
 }
 function ackDeadlines (state: Readonly<HolderState>): Millis[] {
   const { names } = readingOf(state.own.records)

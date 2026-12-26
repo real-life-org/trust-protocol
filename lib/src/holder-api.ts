@@ -83,7 +83,8 @@
 // adapter's reports (on an ack's digest: accepted or delivered marks it
 // sent, failed gives it up, awaiting-transport records that the adapter
 // holds it); `resume` re-emits, runs due duties and re-emits unsent acks;
-// `tick` expires and retains (engine.ts).
+// `tick` expires and retains (engine.ts), and names its own time as
+// nextDueAt while it left something for want of room in one commit.
 //
 // Custody (Delivery 0.84 RLTP-DEL-6120 to 6135): the holder keeps every
 // outbound document until a service takes it or the holder gives it up,
@@ -474,8 +475,9 @@ export async function createHolder (ports: EnginePorts, opts: HolderOptions = {}
 }
 
 /** Internal, in no entry point: a holder over a persistence of this library other than the store port (the
- *  rows test factories of testing.ts). `resumeBudget`: another budget of one resume, for tests. */
-export async function createHolderOn (persistence: PersistenceOf, ports: Omit<EnginePorts, 'store'>, opts: HolderOptions = {}, engine: Pick<EngineOptions, 'resumeBudget'> = {}): Promise<Holder> {
+ *  rows test factories of testing.ts). `resumeBudget`, `tickBudget`: another budget of one resume, of one
+ *  tick, for tests. */
+export async function createHolderOn (persistence: PersistenceOf, ports: Omit<EnginePorts, 'store'>, opts: HolderOptions = {}, engine: Pick<EngineOptions, 'resumeBudget' | 'tickBudget'> = {}): Promise<Holder> {
   return holderOver((m, o) => createEngineOn(persistence, ports, m, { ...o, ...engine }), ports, opts)
 }
 
