@@ -20,8 +20,11 @@
 // `oneValue` is the store port of ports.ts: the whole state as one value under one token. `rows`
 // (engine-rows.ts) is the rows test format in a record store, reachable only through testing.ts.
 import { jcs } from './core.js'
-import { CODEC, decodeState, encodeKeeping } from './codec.js'
+import { CODEC, admitFrozenCanonical, decodeState, encodeKeeping } from './codec.js'
 import type { Encoded } from './codec.js'
+import { CutError } from './rows-cut.js'
+import { diff } from './rows-diff.js'
+import type { Diff } from './rows-diff.js'
 import { freezeDeep } from './util-freeze.js'
 import { emptyState, toOpaque } from './state.js'
 import type { Dec, HolderState } from './state.js'
@@ -66,6 +69,25 @@ export class Whole implements Candidate {
   /** validates; an invalid next state is a programming error and throws here */
   constructor (next: HolderState) { this.next = next; this.encoded = encodeKeeping(next) }
   snapshot (): Readonly<HolderState> { return freezeDeep(this.encoded.decoded()) }
+}
+
+/**
+ * The next state of an attempt taken over by what differs from `before` (an admitted snapshot): the state is canonical,
+ * deep-frozen, detached from `next` and validated, the state `Whole` would give, at the cost of what changed. The
+ * admission of the logical rows format (engine-logical.ts), and in every format that of the states between the reports
+ * of one batch (engine.ts, #runReports), which no store sees.
+ */
+export function steppedTo (before: Readonly<HolderState>, next: HolderState): Diff {
+  let d: Diff
+  try { d = diff(before, next) } catch (e) {
+    // the codec's refusal of the same state, where it has one: its error and path
+    if (e instanceof CutError) encodeKeeping(next)
+    throw e
+  }
+  // the diff's state shares every unchanged subtree with `before`, which an earlier admission admitted: only what
+  // changed is validated again (codec.ts `admitFrozenCanonical`, the same verdict as `admitCanonical`)
+  admitFrozenCanonical(d.state)
+  return d
 }
 
 /** What tells a commit of unknown outcome apart, kept from before the commit was called: the canonical text

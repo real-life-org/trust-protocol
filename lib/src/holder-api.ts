@@ -82,7 +82,7 @@
 // dispatches through the task register (receive.ts); `report` takes the
 // adapter's reports (on an ack's digest: accepted or delivered marks it
 // sent, failed gives it up, awaiting-transport records that the adapter
-// holds it); `resume` re-emits, runs due duties and re-emits unsent acks;
+// holds it), `reportBatch` several of them in one commit; `resume` re-emits, runs due duties and re-emits unsent acks;
 // `tick` expires and retains (engine.ts), and names its own time as
 // nextDueAt while it left something for want of room in one commit.
 //
@@ -112,7 +112,7 @@ import type { HolderLogin, LoginPorts, LoginView } from './login/holder.js'
 import type { CommitListener, Engine, EngineOptions, EnginePorts, HolderModule, TransportEntry, TransportRefusal, TransportView } from './engine.js'
 import type { DeliveryReport, Via } from './ports.js'
 import { DECIDE, collectDecisions, promptsModule } from './prompts.js'
-import type { ActResult, ReceiveResult, ReplayResult, ResumeResult } from './results.js'
+import type { ActResult, ReceiveResult, ReplayResult, ReportBatchResult, ResumeResult } from './results.js'
 import { InfraError } from './results.js'
 import { commitViolations } from './invariants.js'
 import type { CommitOp } from './invariants.js'
@@ -405,7 +405,42 @@ export interface Holder {
   deviceKey (name: string, contextLabel: string): Promise<DeviceKeyResult>
   tick (when: Millis): Promise<ActResult>
   resume (when: Millis): Promise<ResumeResult>
+  /** the transport's report about one document. A value that is not of the form of a `DeliveryReport` rejects with a
+   *  TypeError, whatever document it names: a status, a reason, a refusal's code outside their sets, `held` that is not
+   *  true, a `late` that is no boolean (it may be missing), a `resend` that is no positive whole number. Members the form
+   *  does not know are ignored. A report of a document the holder has no entry for is the result `unknown-digest` */
   report (report: DeliveryReport, when: Millis): Promise<ActResult>
+  /** several reports in one commit, for an app whose transport reports many at once: applied in order, all at `when`,
+   *  each with the result `report` would have given it in that place, and with the same events. Two things that only
+   *  stood between two reports are not said: a waiting reason (`awaiting-transport`) whose next report in the batch
+   *  about the same document is a waiting reason again is answered `ok`, and the rest is as if it had not been
+   *  reported: the last one counts, and a module derives no event from the others; and a tick's work that one report
+   *  makes and a later one of the batch undoes is named by no `nextDueAt`. What differs from as
+   *  many calls of `report`: one commitSeq for all (the events' ids count on under it), one announcement to
+   *  subscribers, and nothing of the holder runs in between. Each result names its own `nextDueAt`; the earliest is
+   *  the batch's.
+   *  A refused report (`unknown-digest`) is a result and stops nothing. `taken` says how many were taken, from the
+   *  front: at most `REPORT_BATCH_MAX`, and fewer where one commit of the store does not carry them all (then the
+   *  first half, a quarter, and so on: not necessarily as many as would fit). Hand the rest in again. The size is that
+   *  of the one commit: `accepted` and `delivered` of a star whose row alone is too large are taken together, where
+   *  `report` refuses the `accepted`.
+   *  It rejects, with nothing committed, where one of the first `REPORT_BATCH_MAX` is no report, as `report` does,
+   *  whatever document it names and before anything is applied (the caller's error;
+   *  what stands after them is not looked at, and rejects the call it is handed in with), where no commit carries even
+   *  the first report (`store-capacity`), or where the store fails. `report`, one by one, then says which it is. After a
+   *  commit of unknown outcome (`unknown-commit-outcome`) the same batch is handed in again, at the same time or a
+   *  later one: if it was committed, its events are announced once, before the second one runs, and the
+   *  second one has no events for what was committed, those a module derives included. That is said of the same reports in
+   *  the same order handed in as a batch; handed in one by one instead, the reasons a batch passed over are said.
+   *  Where another opening of the store commits meanwhile, the whole batch is formed again, a limited number of times
+   *  (`commit-conflict` then), which is one more reason for small ones.
+   *  Where the question whether a tick has something to do fails (a module's hook throws) the holder remembers it for
+   *  a day; one that fails only between two reports of a batch is not remembered, so a later report may name the
+   *  present where after single reports it would name that day's end.
+   *  The reports of a batch are applied without a pause, in a time that grows with their number and with the number
+   *  of contacts: an app that has to stay responsive meanwhile hands in batches of 10 to 25 and
+   *  lets its event loop turn between them, which saves most of what one large batch saves */
+  reportBatch (reports: readonly DeliveryReport[], when: Millis): Promise<ReportBatchResult>
   /** an arriving envelope, as the app's transport delivered it (non-human,
    *  no actId; idempotent over the document digest) */
   /** `opts.via`: the line the envelope arrived on (engine.ts `receive`) */
@@ -565,6 +600,7 @@ async function holderOver (engineOf: (modules: HolderModule[], o: EngineOptions)
     tick: (when: Millis) => engine.tick(when),
     resume: (when: Millis) => engine.resume(when),
     report: (report: DeliveryReport, when: Millis) => engine.report(report, when),
+    reportBatch: (reports: readonly DeliveryReport[], when: Millis) => engine.reportBatch(reports, when),
     receive: (env: unknown, when: Millis, opts?: { via?: Via }) => engine.receive(env, when, opts),
     subscribe: (listener: CommitListener) => engine.subscribe(listener),
     snapshot: async (): Promise<HolderSnapshot> => {

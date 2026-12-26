@@ -16,7 +16,8 @@
 // Errors, all InfraError: a read that fails or keeps conflicting is `store-read` (transient, nothing locks); a
 // stock that contradicts itself, a head that is no longer this format, an `exists` on a fresh attempt row is
 // `store-damaged` (the engine locks); a commit the store confirms as not written is `store-commit`; a request
-// over RECORD_LIMITS or over ATTEMPTS_MAX attempts is `store-capacity`, before the store is called.
+// over RECORD_LIMITS or over ATTEMPTS_MAX attempts is `store-capacity`, before the store is called; the first is
+// `OverCapacity`, since a smaller commit may pass.
 import { CODEC, decodeState, encodeKeeping } from './codec.js'
 import { emptyState } from './state.js'
 import type { HolderState } from './state.js'
@@ -30,7 +31,7 @@ import { attemptKey, baseOf, prepareRowsWrite } from './rows-write.js'
 import type { RowsBase } from './rows-write.js'
 import { rowsHeadAttempts } from './rows-settle.js'
 import { AttemptLedger, formatErrors, isDamage } from './rows-attempts.js'
-import { Whole } from './engine-persistence.js'
+import { OverCapacity, Whole } from './engine-persistence.js'
 import type { Opened, Persistence, PersistenceCtx, PreparedWrite, Stored, Unsettled } from './engine-persistence.js'
 
 export interface RowsOptions {
@@ -143,9 +144,9 @@ class Rows implements Persistence {
     // the request first (no store call): a request over capacity is refused before the store is asked anything
     const prepared = await prepareRowsWrite({ records, base, encoded, codec: next.codec, commitSeq: next.commitSeq, attempt: start.id, settled: start.settled, subtle: this.#subtle })
     if (!prepared.ok) {
-      throw new InfraError('store-capacity', prepared.reason === 'capacity'
-        ? `rows: a commit of ${prepared.bytes} bytes in ${prepared.rows} rows is over what a record store carries`
-        : `rows: the head would list ${prepared.listed} attempts`)
+      // no smaller commit lists fewer attempts
+      if (prepared.reason === 'attempts') throw new InfraError('store-capacity', `rows: the head would list ${prepared.listed} attempts`)
+      throw new OverCapacity(`rows: a commit of ${prepared.bytes} bytes in ${prepared.rows} rows is over what a record store carries`)
     }
     // then that the fresh id is unused at the base
     await this.#ledger.checkUnused(records, base, start.id)
