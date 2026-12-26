@@ -15,7 +15,10 @@
 // digest (trust/star.ts viewDigest), and a tuple's sender side (`starOut`, `groupStarOut`) names digests alone
 // (`snapshotDigest`, and `viewDigest` per in-flight salt), where codec 16 held the view itself at every tuple and
 // salt. Beyond the shape, the codec checks that every digest a sender side names is a key of its artifact's views and
-// that every key is the digest of its view (viewsStand). MIGRATIONS[16] moves each view of a codec-16 state under
+// that every key is the digest of its view (viewsStand). An outbox item of a star or a group star that is delivered
+// may stand without its `envelope`; every other item has it, and one that is there is read as codec 16 read it.
+// MIGRATIONS[16] leaves the outbox as it is (an item delivered under codec 16 keeps its envelope until it leaves),
+// moves each view of a codec-16 state under
 // the digest stored beside it and refuses a state in which that digest is not the view's. Its fixtures are
 // lib/test/fixtures/state-v17*.json (test/fixtures/gen-state-v17.mjs); those of codec 16 are kept as written and
 // decode through the migration.
@@ -91,7 +94,7 @@
 import { jcs } from './core.js'
 import { TASK_NAMESPACE } from './task-uri.js'
 import type { Duty, HolderState, KnownDuty, LoginService, OutboxItem, OwnAck, RecognitionState } from './state.js'
-import { ANSWERS_DUE_MAX, adoptedStands, petnameOf } from './state.js'
+import { ANSWERS_DUE_MAX, adoptedStands, envelopeMayBeAbsent, petnameOf } from './state.js'
 import { ackFactKey, ownRecordOf, uncheckedVersionOf } from './own/holder.js'
 import { OWN_LOG } from './own-log/record.js'
 import { serviceViolations } from './login/state.js'
@@ -126,7 +129,8 @@ export const CODEC = 17
  * same register and anchors, and turns a stored ack's `answerDue` into `due: [{ n: answers }]` (codec 16 also adds
  * the optional `from` of a continuity duty and the optional `via` of a stored ack).
  * 16 → 17 moves the views of the star and the group star out of the tuples: each stands once in `trustViews`
- * under its digest, and a sender side keeps the digests (viewsOf16).
+ * under its digest, and a sender side keeps the digests (viewsOf16). The outbox stays as it is: codec 17 lets a
+ * delivered star or group star stand without its envelope, and trims none that has it.
  */
 export const MIGRATIONS: Readonly<Record<number, (state: any) => any>> = Object.freeze({
   3: (state: any) => ({ ...state, codec: 4 }),
@@ -575,15 +579,19 @@ const outboxStepOf = (n: number): V => (x, p) => {
 }
 
 /** an outbox item with its sender lifetime (expiresAt);
- *  the envelope is sealed to the counterpart key, never to the own rkid */
+ *  the envelope is sealed to the counterpart key, never to the own rkid.
+ *  From codec 17 on a delivered star or group star may stand without its
+ *  envelope (state.ts envelopeMayBeAbsent); one that is there is judged as before */
 const outboxItemOf = (n: number): V => {
   const shape = obj({
-    type: str, threadId: str, recipient, envelope, attempt: positive, history: arr(outboxStepOf(n)),
-  }, { nextAttemptAt: millis, expiresAt: millis, ...(n >= 10 ? { adopted: lit(true) } : {}) })
+    type: str, threadId: str, recipient, ...(n < 17 ? { envelope } : {}), attempt: positive, history: arr(outboxStepOf(n)),
+  }, { ...(n >= 17 ? { envelope } : {}), nextAttemptAt: millis, expiresAt: millis, ...(n >= 10 ? { adopted: lit(true) } : {}) })
   return (x, p) => {
     shape(x, p)
-    const o = x as { recipient: { keyAgreement: string }, envelope: { rkid: string }, adopted?: true, attempt: number, nextAttemptAt?: number, history: Array<{ status: string }> }
-    if (o.envelope.rkid !== o.recipient.keyAgreement) fail(`${p}.envelope.rkid`, 'must equal recipient.keyAgreement')
+    const o = x as { recipient: { keyAgreement: string }, envelope?: { rkid: string }, adopted?: true, attempt: number, nextAttemptAt?: number, history: Array<{ status: string }> }
+    if (o.envelope === undefined) {
+      if (!envelopeMayBeAbsent(x as OutboxItem)) fail(`${p}.envelope`, 'missing (only a delivered star or group star stands without it)')
+    } else if (o.envelope.rkid !== o.recipient.keyAgreement) fail(`${p}.envelope.rkid`, 'must equal recipient.keyAgreement')
     // codec 10: an adopted item was never handed out here (state.ts adoptedStands)
     if (o.adopted === true) {
       if (o.attempt !== 1) fail(`${p}.attempt`, 'an adopted item has one attempt')

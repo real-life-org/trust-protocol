@@ -433,12 +433,12 @@ export type OutboxStepV17 = ({
   code: "malformedRequest" | "unsupportedType" | "unsupportedVersion" | "unsupportedExtension" | "proofRequired" | "proofInvalid" | "permissionDenied" | "wrongRecipient" | "identityMismatch" | "cancelled" | "taskFailed"
 })
 
-/** an issued document; its envelope's rkid equals recipient.keyAgreement (not expressible here, checked by the codec) */
+/** an issued document; its envelope's rkid equals recipient.keyAgreement (not expressible here, checked by the codec). A delivered star or group star may stand without its envelope, any other item has it (that no step after the delivery takes the item out of delivered is the codec's to check) */
 export type OutboxItemV17 = {
   type: string
   threadId: string
   recipient: RecipientV17
-  envelope: EnvelopeV17
+  envelope?: EnvelopeV17
   attempt: number
   history: OutboxStepV17[]
   nextAttemptAt?: MillisV17
