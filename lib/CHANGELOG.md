@@ -28,7 +28,7 @@
   is not read. Lists that name every relationship were one row each, written whole by every encounter and every card
   shown. A row per element now holds `register.labels`, `entryOrder.heads`, `addresses.tombstones`, `messages.ready`
   and `messages.blocked`; what the recognition register says of the tuples and of pairs of them has a row per tuple
-  and per pair. The first three lists have an order of their own, so a row names the element before it: a stock whose
+  and per pair, and a pair at rest one that says whether it is dormant, lapsed or awake. The first three lists have an order of their own, so a row names the element before it: a stock whose
   rows are not exactly one such chain is refused as damaged. An act inside one relationship writes no row of another;
   removing a contact writes one more, that of the relationship opened after it. Showing a card among 300 contacts
   writes 3.2 kB instead of 19.6 kB, removing a contact 1.4 kB instead of 37.7 kB; the first write of such a stock has

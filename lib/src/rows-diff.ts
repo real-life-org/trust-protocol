@@ -17,10 +17,10 @@
 //            nothing of `next`'s objects is kept; a new key is placed in canonical order among the members that
 //            stay, whose values are not rebuilt.
 //
-// Lists cut into a row per element, and the facts of recognition (rows-cut.ts), are no containers of rows in the state:
-// where the object at such a place is another one, its entries are compared with those of `before` (`entries`), as
-// `cut` would write them. A list with a change is put into the snapshot whole, fresh; of the facts, a member or an
-// entry of a record that did not change stays the object it was.
+// Lists cut into a row per element, flags, and the facts of recognition (rows-cut.ts), are no containers of rows in
+// the state: where the object at such a place is another one, its entries are compared with those of `before`
+// (`entries`), as `cut` would write them. A list or flags with a change are put into the snapshot whole, fresh; of the
+// facts, a member or an entry of a record that did not change stays the object it was.
 //
 // The one decision (`row`): an entry that is the same object (for a scalar: the same value) as in `before` is
 // unchanged, one comparison, and nothing of it is read; a container that is the same object is skipped whole. Any
@@ -41,8 +41,8 @@
 import { jcs } from './core.js'
 import { freezeDeep } from './util-freeze.js'
 import type { HolderState } from './state.js'
-import { CUT_VERSION, CutError, Verdict, changedEntries, elementsOf, entryText, factsView, fragmentsOf, isList, isPart, listOf, mayBeLacking, membersOf, owned, partText, pathText, readFacts, rowsOf, show, tableFor, textOf } from './rows-cut.js'
-import type { CutPart, Facts, ListKind, Node, Row, RowPath } from './rows-cut.js'
+import { CUT_VERSION, CutError, FACT_PARTS, Verdict, changedEntries, elementsOf, entryText, factsBy, fragmentsOf, isList, isPart, listOf, mayBeLacking, membersOf, owned, partText, pathText, readFacts, rowsOf, show, tableFor, textOf } from './rows-cut.js'
+import type { CutPart, Facts, ListPart, Node, Row, RowPath } from './rows-cut.js'
 
 /** The address of one physical row: its path, and its fragment coordinates where it is a fragment. */
 export interface RowAddress { readonly path: RowPath, readonly frag?: { readonly i: number, readonly n: number } }
@@ -127,16 +127,16 @@ class Walk {
   drop (m: Node | CutPart, old: unknown): void {
     if (!isPart(m)) {
       if (m.facts) {
-        const view = factsView(old as Facts)
-        for (const part of ['tuples', 'pairs'] as const) this.entries(m.members.get(part) as CutPart, view[part], null)
-        this.del((m.members.get('chainHeads') as CutPart).tag, [], jcs(view.chainHeads))
+        const facts = old as Facts
+        for (const part of FACT_PARTS) this.entries(m.members.get(part) as CutPart, factsBy(facts, part), null)
+        this.del((m.members.get('chainHeads') as CutPart).tag, [], jcs(facts.chainHeads))
         return
       }
       for (const [name, x] of m.members) if (Object.hasOwn(old as Rec, name)) this.drop(x, (old as Rec)[name])
       return
     }
     if (m.kind === 'scalar' || m.kind === 'value') { this.del(m.tag, [], jcs(old)); return }
-    if (isList(m)) { this.entries(m, elementsOf(m.kind, old as string[]), null); return }
+    if (isList(m)) { this.entries(m, elementsOf(m, old), null); return }
     this.dropMap(m, [], old as Rec)
   }
 
@@ -204,20 +204,20 @@ class Walk {
     }
   }
 
-  /** A list cut into a row per element: `old` when it holds the same elements in the same order. */
-  list (p: CutPart & { readonly kind: ListKind }, old: Old, v: unknown): unknown {
+  /** A list, or flags, cut into a row per element: `old` when no row of it changed. */
+  list (p: ListPart, old: Old, v: unknown): unknown {
     if (old !== ABSENT && v === old) return old
-    const now = listOf(p, v), n = this.changes.length
-    this.entries(p, old === ABSENT ? null : elementsOf(p.kind, old as string[]), elementsOf(p.kind, now))
-    return this.changes.length === n ? old : Object.freeze(now)
+    const now = listOf(p, v, this.verdict), n = this.changes.length
+    this.entries(p, old === ABSENT ? null : elementsOf(p, old), elementsOf(p, now))
+    return this.changes.length === n ? old : freezeDeep(now)
   }
 
   /** The facts of recognition: `old` when no row of them changed. */
   facts (n: Node, old: Old, v: unknown): unknown {
     if (old !== ABSENT && v === old) return old
     const was = old === ABSENT ? null : old as Facts
-    const now = readFacts(v, this.verdict, was), before = was && factsView(was), after = factsView(now), changes = this.changes.length
-    for (const part of ['tuples', 'pairs'] as const) this.entries(n.members.get(part) as CutPart, before && before[part], after[part])
+    const now = readFacts(v, this.verdict, was), changes = this.changes.length
+    for (const part of FACT_PARTS) this.entries(n.members.get(part) as CutPart, was && factsBy(was, part), factsBy(now, part))
     const chainHeads = this.row(n.members.get('chainHeads') as CutPart, [], was === null ? ABSENT : was.chainHeads, now.chainHeads)
     if (was !== null && this.changes.length === changes) return was
     const next: Rec = {}

@@ -34,8 +34,8 @@
 // it. Whatever the room holds, no commit is over the capacity:
 // the port measures the whole request and refuses it before the store is asked.
 import { jcs } from './core.js'
-import { CUT, FACTS, FRAGMENT_BYTES, changedEntries, elementsOf, factsView, fragmentsOf, isList } from './rows-cut.js'
-import type { Facts, ListKind } from './rows-cut.js'
+import { CUT, FACTS, FACT_PARTS, FRAGMENT_BYTES, changedEntries, changedFacts, elementsOf, factsBy, fragmentsOf, isList, sameEntry } from './rows-cut.js'
+import type { FactPart, Facts, ListPart } from './rows-cut.js'
 import type { HolderState } from './state.js'
 import type { WorkPiece } from './events.js'
 
@@ -63,7 +63,7 @@ const ROW_OVER = 256
 
 /** The maps of the state whose entries are rows, by dotted path (the maps of rows-cut.ts `CUT`; the two are held
  *  together by resume-budget.test.mjs). The lists cut by their elements and the facts of recognition are rows of
- *  their own as well (`entriesAt`); everything else is one value. */
+ *  their own as well (`rowsIn`); everything else is one value. */
 export const ROW_MAPS: ReadonlySet<string> = new Set([
   'register.pairNonces', 'register.carriers', 'addresses.keys', 'contacts', 'relationships', 'openings.led', 'groups', 'trustViews.star', 'trustViews.groupStar', 'effects', 'outbox', 'duties',
   'rotations', 'prompts', 'acts', 'encounter.challenges', 'encounter.records', 'encounter.introductions', 'encounter.offers', 'encounter.designators',
@@ -73,12 +73,9 @@ export const ROW_MAPS: ReadonlySet<string> = new Set([
 /** the one map of maps among them: a row is an entry of an inner map (rows-cut.ts `map2`) */
 const MAP2 = 'messages.records'
 /** the lists cut into a row per element (rows-cut.ts), by dotted path */
-const ROW_LISTS: ReadonlyMap<string, ListKind> = new Map(CUT.filter(isList).map((p) => [p.tag, p.kind]))
+const ROW_LISTS: ReadonlyMap<string, ListPart> = new Map(CUT.filter(isList).map((p) => [p.tag, p]))
 /** what only holds such maps and lists: `register`, `recognition`, `recognition.register`, … */
 const WRAPPERS: ReadonlySet<string> = new Set([...ROW_MAPS, ...ROW_LISTS.keys()].flatMap((p) => p.split('.').map((_, i, all) => all.slice(0, i).join('.')).slice(1)))
-
-/** the facts of recognition by tuple and by pair: the names of the two in the path of a row */
-const FACT_PARTS = ['tuples', 'pairs'] as const
 
 const te = new TextEncoder()
 type Rec = Record<string, unknown>
@@ -95,21 +92,30 @@ export interface SetAside { readonly piece: WorkPiece, readonly rows: readonly R
 
 const valueAt = (state: Readonly<HolderState>, path: readonly string[]): unknown =>
   path.reduce<unknown>((v, k) => (typeof v === 'object' && v !== null ? memberOf(v as Rec, k) : undefined), state)
-/** What the row at `path` holds in `state`. */
-function at (state: Readonly<HolderState>, path: readonly string[]): unknown {
-  const under = path.slice(0, -1), tag = under.join('.'), kind = ROW_LISTS.get(tag)
-  if (kind !== undefined) return elementsAt(kind, valueAt(state, under)).get(path.at(-1)!)
-  const part = FACT_PARTS.find((p) => tag === `${FACTS}.${p}`)
-  if (part !== undefined) return entriesAt(part, valueAt(state, under.slice(0, -1))).get(path.at(-1)!)
-  return valueAt(state, path)
+/** What the row at a path holds in one state. */
+type Rows = (path: readonly string[]) => unknown
+/** The rows of `state`. The entries of a list, and those of the facts, are made once, when the first of their rows is
+ *  asked for: a piece can name a row for every relationship. For a state that nobody writes into while it is asked. */
+export function rowsIn (state: Readonly<HolderState>): Rows {
+  const made = new Map<string, ReadonlyMap<string, unknown>>()
+  return (path) => {
+    const under = path.slice(0, -1), tag = under.join('.')
+    let entries = made.get(tag)
+    if (entries === undefined) {
+      const list = ROW_LISTS.get(tag), part = FACT_PARTS.find((p) => tag === `${FACTS}.${p}`)
+      if (list === undefined && part === undefined) return valueAt(state, path)
+      entries = list !== undefined ? elementsAt(list, valueAt(state, under)) : entriesAt(part!, valueAt(state, under.slice(0, -1)))
+      made.set(tag, entries)
+    }
+    return entries.get(path.at(-1)!)
+  }
 }
 /** The rows of a list, and those of the facts, by what the cut makes of them; none where there is no list or fact. */
-const elementsAt = (kind: ListKind, list: unknown): ReadonlyMap<string, unknown> => elementsOf(kind, (list ?? []) as string[])
-const entriesAt = (part: typeof FACT_PARTS[number], facts: unknown): ReadonlyMap<string, unknown> => (facts === undefined ? new Map() : factsView(facts as Facts)[part])
+const elementsAt = (list: ListPart, v: unknown): ReadonlyMap<string, unknown> => (v === undefined ? new Map() : elementsOf(list, v))
+const entriesAt = (part: FactPart, facts: unknown): ReadonlyMap<string, unknown> => (facts === undefined ? new Map() : factsBy(facts as Facts, part))
 
-/** Whether a row holds something else. By identity first: a commit over rows keeps the objects it did not change,
- *  so the texts are formed only of one that was replaced, or where the state was loaded anew. */
-const other = (a: unknown, b: unknown): boolean => a !== b && (a === undefined || b === undefined || jcs(a) !== jcs(b))
+/** Whether a row holds something else. By identity first: a commit over rows keeps the objects it did not change. */
+const other = (a: unknown, b: unknown): boolean => !sameEntry(a, b)
 
 /** The maps whose entries stand under the digest of their content: such a row is the same whichever piece writes it. */
 const BY_DIGEST: ReadonlySet<string> = new Set(['trustViews.star', 'trustViews.groupStar'])
@@ -118,30 +124,31 @@ const BY_DIGEST: ReadonlySet<string> = new Set(['trustViews.star', 'trustViews.g
 const own = (path: readonly string[]): boolean => !BY_DIGEST.has(path.slice(0, -1).join('.'))
 
 /**
- * Whether a piece set aside may fit a commit now, in `state`: a row of its own is another one than it was (`was`), or a
- * row under the digest of its content that it would have written has come to stand and the piece fits a commit without
- * the rows that stand (it was set aside for its size alone: ResumeRoom.take). Where it is too large without them as
- * well, their arrival is no reason: the try would set it aside again. It is tried in its own time then (ASIDE_AGAIN).
+ * Whether a piece set aside may fit a commit now, in the state whose rows are `now`: a row of its own is another one
+ * than it was (`was`), or a row under the digest of its content that it would have written has come to stand and the
+ * piece fits a commit without the rows that stand (it was set aside for its size alone: ResumeRoom.take). Where it is
+ * too large without them as well, their arrival is no reason: the try would set it aside again. It is tried in its own
+ * time then (ASIDE_AGAIN).
  */
-function may (a: SetAside, was: (row: RowChange) => unknown, state: Readonly<HolderState>, capacity: CommitCapacity): boolean {
+function may (a: SetAside, was: (row: RowChange) => unknown, now: Rows, capacity: CommitCapacity): boolean {
   let arrived = false
   for (const row of a.rows) {
-    const before = was(row), is = at(state, row[0])
+    const before = was(row), is = now(row[0])
     if (own(row[0])) { if (other(before, is)) return true } else if (before === undefined && is !== undefined) arrived = true
   }
   if (!arrived) return false
   const alone = new Map<string, readonly [number, number]>()
-  for (const [path, before, is] of a.rows) if (own(path) || at(state, path) === undefined) alone.set(path.join('\n'), sizeOf(before, is))
+  for (const [path, before, is] of a.rows) if (own(path) || now(path) === undefined) alone.set(path.join('\n'), sizeOf(before, is))
   let bytes = 0, rows = 0
   for (const [b, n] of alone.values()) { bytes += b; rows += n }
   return bytes <= capacity.bytes && rows <= capacity.rows
 }
 
 /** Whether a piece set aside may fit now because of a commit that led from `before` to `after`. */
-export const moved = (a: SetAside, before: Readonly<HolderState>, after: Readonly<HolderState>, capacity: CommitCapacity): boolean => may(a, ([path]) => at(before, path), after, capacity)
+export const moved = (a: SetAside, before: Rows, after: Rows, capacity: CommitCapacity): boolean => may(a, ([path]) => before(path), after, capacity)
 
-/** Whether it may fit in `state` because of whatever came since the piece was formed. */
-const stale = (a: SetAside, state: Readonly<HolderState>, capacity: CommitCapacity): boolean => may(a, ([, was]) => was, state, capacity)
+/** Whether it may fit in the state of `now` because of whatever came since the piece was formed. */
+const stale = (a: SetAside, now: Rows, capacity: CommitCapacity): boolean => may(a, ([, was]) => was, now, capacity)
 
 /** Whether two states hold something else in some row: what a commit of the one over the other would write. */
 export const differ = (before: Readonly<HolderState>, after: Readonly<HolderState>): boolean =>
@@ -172,7 +179,7 @@ export class ResumeRoom implements Room {
   readonly #capacity: CommitCapacity
   /** a room without any bound counts nothing */
   readonly #bounded: boolean
-  readonly #state: Readonly<HolderState>
+  readonly #state: Rows
   readonly #when: number
   readonly #known: ReadonlyMap<string, SetAside>
   /** the bytes and the rows of each row counted */
@@ -203,7 +210,7 @@ export class ResumeRoom implements Room {
     this.#budget = budget ?? { bytes: Infinity, rows: Infinity }
     this.#capacity = capacity ?? { bytes: Infinity, rows: Infinity }
     this.#bounded = budget !== undefined || capacity !== undefined
-    this.#state = state
+    this.#state = rowsIn(state)
     this.#when = when
     this.#known = known
   }
@@ -233,9 +240,10 @@ export class ResumeRoom implements Room {
    * alone, so that one nobody owes any more is not found again and again.
    */
   overtaken (after: Readonly<HolderState>): boolean {
-    if (this.aside.some((a) => stale(a, after, this.#capacity))) return true
+    const now = rowsIn(after)
+    if (this.aside.some((a) => stale(a, now, this.#capacity))) return true
     const formed = new Set(this.aside.map((a) => pieceKey(a.piece)))
-    for (const [k, a] of this.#known) if (!formed.has(k) && !this.taken.has(k) && moved(a, this.#state, after, this.#capacity)) return true
+    for (const [k, a] of this.#known) if (!formed.has(k) && !this.taken.has(k) && moved(a, this.#state, now, this.#capacity)) return true
     return false
   }
 
@@ -370,9 +378,9 @@ function members (out: RowChange[], path: readonly string[], before: Rec, after:
     const list = wrapper ? ROW_LISTS.get(tag) : undefined
     if (list !== undefined) { for (const [x, a, b] of changedEntries(elementsAt(list, was), elementsAt(list, is))) out.push([[...here, x], a, b]); continue }
     if (wrapper && tag === FACTS) {
-      for (const part of FACT_PARTS) for (const [x, a, b] of changedEntries(entriesAt(part, was), entriesAt(part, is))) out.push([[...here, part, x], a, b])
+      for (const part of FACT_PARTS) for (const [x, a, b] of was === undefined ? changedEntries(new Map(), entriesAt(part, is)) : changedFacts(was as Facts, is as Facts, part)) out.push([[...here, part, x], a, b])
       const had = was === undefined ? undefined : (was as Facts).chainHeads, has = (is as Facts).chainHeads
-      if (had !== has) out.push([[...here, 'chainHeads'], had, has])
+      if (other(had, has)) out.push([[...here, 'chainHeads'], had, has])
       continue
     }
     const map = wrapper && ROW_MAPS.has(tag)
