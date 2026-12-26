@@ -2,8 +2,8 @@
 // readable from a key. A key stays a stable pseudonym of one row and shows which rows are of one collection,
 // and how many rows there are and how large they are stays visible. Private: in no entry point.
 //
-// The HMAC key ("the row key") is the host's: a non-extractable WebCrypto key for HMAC with SHA-256, handed in at the
-// test factory. The library never derives it from the identity (a change of identifier or of the seed's keys must not
+// The HMAC key ("the row key") is the host's: a non-extractable WebCrypto key for HMAC with SHA-256, handed in at every
+// entrance (rows.ts, rows-logical-testing.ts). The library never derives it from the identity (a change of identifier or of the seed's keys must not
 // rename every row) and has no default for it. A host whose sealing key can change must not let the row key follow it:
 // a stock is written and opened under one row key for its whole life (the check value below).
 //

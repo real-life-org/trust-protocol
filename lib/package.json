@@ -46,6 +46,7 @@
     "dist/record-store.*",
     "dist/record-store-memory.*",
     "dist/record-store-contract.*",
+    "dist/rows.*",
     "dist/rows-format.*",
     "dist/rows-write.*",
     "dist/rows-settle.*",
@@ -151,6 +152,10 @@
     "./testing": {
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
+    },
+    "./rows": {
+      "types": "./dist/rows.d.ts",
+      "default": "./dist/rows.js"
     },
     "./internal": {
       "types": "./dist/internal.d.ts",

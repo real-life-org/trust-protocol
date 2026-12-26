@@ -1,6 +1,6 @@
 // rows-clear — clearing a move of either row format (rows-move.ts, rows-move-logical.ts) whose mover has ended.
-// Private: reachable only through `./testing`: `clearMove` (rows-testing.ts), on a stock `rowsStock()` made, and
-// `clearMoveOn` (rows-logical-testing.ts), on a record store the caller gives.
+// Private: reachable through `clearMoveToRecords` of `./rows` (rows.ts) and, of `./testing`, `clearMove` (rows-testing.ts),
+// on a stock `rowsStock()` made, and `clearMoveOn` (rows-logical-testing.ts), on a record store the caller gives.
 //
 // One clearing for both formats: it needs nothing of a format. Beside a one-value stock no row stands but those of the
 // move in progress (the port has no other way to write one there), so what is cleared is every row, whatever it is; and

@@ -3330,7 +3330,7 @@ function transportEntries (state: Readonly<HolderState>, when: Millis, horizonMs
  */
 export async function createEngine (ports: EnginePorts, modules: readonly HolderModule[], opts: EngineOptions = {}): Promise<Engine> {
   // the port choice, once, before anything waits: exactly `store`. A record store is no port of a holder
-  // (the rows test format is reachable through testing.ts alone, over a store it creates itself)
+  // (a holder over one is opened through `./rows`, rows.ts)
   if (ports === null || typeof ports !== 'object') throw new TypeError('createEngine needs a store and keys')
   if ('records' in ports) throw new TypeError('createEngine takes a store; a record store is no port of a holder')
   const store = ports.store
@@ -3339,8 +3339,8 @@ export async function createEngine (ports: EnginePorts, modules: readonly Holder
 }
 
 /**
- * Internal, in no entry point: an engine over a persistence of this library other than the store port (the
- * rows test factories of testing.ts). The ports name neither `store` nor `records`.
+ * Internal, in no entry point: an engine over a persistence of this library other than the store port
+ * (rows.ts, and the rows test factories of testing.ts). The ports name neither `store` nor `records`.
  */
 export async function createEngineOn (persistence: PersistenceOf, ports: Omit<EnginePorts, 'store'>, modules: readonly HolderModule[], opts: EngineOptions = {}): Promise<Engine> {
   if (typeof persistence !== 'function') throw new TypeError('createEngineOn needs a persistence')
