@@ -17,6 +17,21 @@
 
 ## 0.53.0
 
+- A tick that lets many kept probes go is faster: whether an event of the recognition register changed it is read from
+  what the event did, not from the text of the whole register, once per probe; and a tick that is cut no longer forms
+  the text of a large row again for every piece that rewrites it. Measured in Node over a store in memory, 300 contacts
+  with a kept probe each, the first tick after 91 days, where every tuple keeps its candidate list (44,850 names): over
+  one value 20.0 s are 0.33 s, over the logical rows test format 33.9 s are 0.48 s. Without lists 1.1 s are 0.29 s and
+  1.2 s are 0.35 s. What the register answers to an event, and the state over a store of one value, are byte for byte
+  what they were.
+- Over a persistence that bounds a commit, a resume or a tick counts a row only where its content is another one than
+  when the round began, which is what the rows formats write. Until now it counted every row that was another object,
+  also one with the same content: the record of every pair of the recognition register, its facts where only a pair
+  changed, whatever a module's hook copied. So a round does more, the same work takes fewer rounds, what is handed out
+  can come in another order, and a piece is no longer set aside for a day as too large because of rows that did not
+  change. With the library's test stocks: 1,200 pairs and five mappings given up over the logical rows test format took
+  7 resumes and take 2, with the same state at the end; 60 pairs and six given up under a bound of 50 rows gave up none
+  of them and set all six aside, and now give up all six. A store of one value has no bound and is not concerned.
 - **Codec 17**: a view of the star or of the group star is kept once in the state. `trustViews` holds each view under
   its digest, by kind; a tuple's sender side names its baseline and every salt in flight by that digest
   (`snapshotDigest`, `viewDigest`) and holds no content: `snapshot` and the `view` of a salt in flight are no members
