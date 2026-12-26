@@ -220,12 +220,19 @@
 //     and gives the answers and the events, of as many commits of one
 //     report each at the same time: `report` is a batch of one
 //     (#runReports). By construction only this differs: one commitSeq, under
-//     which the events count on; one announcement; and a tick's work that
+//     which the events count on; one announcement; a waiting reason that a
+//     later report of the batch overtakes is seen by no module, so what a
+//     hook run for a report between the two makes of it is made of the
+//     reason before; and a tick's work that
 //     one report makes and a later one undoes is named by no nextDueAt. The `check` hook sees
 //     each step as the commit it would have been. A report that throws ends
 //     the batch with nothing committed; a refused one (unknown-digest) is an
 //     answer like any other. No document, act or listener comes between two
 //     reports of a batch
+//   - reports whose commit was written while its answer was lost are kept in
+//     memory with their answers, until they are handed in again: then they
+//     are answered and not applied (#handIn). Another opening knows nothing
+//     of them; what is handed in there is applied to what stands
 //   - an outbox item that turns failed (a failed report, or the holder's
 //     own give-up at the horizon inside resume) runs the failure handler
 //     registered for its type in that same transaction, once, at the
@@ -1214,6 +1221,15 @@ interface GateRun {
   open: () => void
   send?: { fresh: () => Millis, committed: () => unknown }
 }
+/** What is known of a commit before its outcome is. `reports`: of a commit of reports, what stands of them once it is
+ *  found written; asked then and only then, before anything else runs, so it says what the run would have answered. */
+interface Pending extends Omit<Unsettled, 'proof'> { readonly reports?: () => LostReports }
+/** Reports that were taken by a commit whose answer was lost: each as canonical text, and what is answered to it when it
+ *  is handed in again, which is its result without the events (they were announced when the commit was settled). */
+interface LostReports { readonly texts: readonly string[], readonly results: readonly ActResult[] }
+/** As many such commits as an engine remembers. An app that hands lost reports in again before anything else has one at a
+ *  time; more stand where calls were made beside each other. */
+const LOST_REPORTS_MAX = 8
 /** A built-in's end without a commit, lastWhen included, carrying its answer. */
 interface Halt { halt: true, detail: unknown }
 /** One forming of a resume or a tick: the budget asked of it, where it is not the engine's (`#within`); its time and its
@@ -1320,7 +1336,10 @@ class HolderEngine implements Engine {
   readonly #listeners = new Set<CommitListener>()
   #chain: Promise<unknown> = Promise.resolve()
   /** a commit whose outcome is unknown, settled before the next operation */
-  #unsettled: Unsettled | null = null
+  #unsettled: (Unsettled & Pick<Pending, 'reports'>) | null = null
+  /** reports whose commit was written while its answer was lost, until they are handed in again (#handIn); the oldest
+   *  first, at most LOST_REPORTS_MAX of them */
+  readonly #lost: LostReports[] = []
   /** the stock contradicts itself (a rows test stock, engine-rows.ts): set where the damage is found, also
    *  where a caller swallows the error; every later operation rejects `store-damaged`. `oneValue` never sets it */
   #damaged: InfraError | null = null
@@ -1637,7 +1656,12 @@ class HolderEngine implements Engine {
     // decided: taken out before anything else runs, then announced once (a listener's failure or a call it
     // starts finds nothing unsettled)
     this.#unsettled = null
-    if (landed) this.#announce(u.commitSeq, u.events)
+    if (!landed) return
+    if (u.reports !== undefined) {
+      this.#lost.push(u.reports())
+      if (this.#lost.length > LOST_REPORTS_MAX) this.#lost.shift()
+    }
+    this.#announce(u.commitSeq, u.events)
   }
 
   #announce (commitSeq: Dec, events: HolderEvent[]): void {
@@ -1659,7 +1683,7 @@ class HolderEngine implements Engine {
    * question stands outside the catch: a commit that throws has an unknown
    * outcome, a commit that never began has none.
    */
-  async #write (version: string | null, candidate: Candidate, pending: Omit<Unsettled, 'proof'>, gate?: GateRun): Promise<Awaited<ReturnType<Store['commit']>>> {
+  async #write (version: string | null, candidate: Candidate, pending: Pending, gate?: GateRun): Promise<Awaited<ReturnType<Store['commit']>>> {
     // everything before the commit, everything that waits included; then the question and the call with nothing
     // between them. `oneValue` prepares synchronously and is not awaited: an await there would put a turn of
     // the microtask queue between `check` and the commit (engine-store-calls.test.mjs, "closed in a microtask
@@ -1879,7 +1903,8 @@ class HolderEngine implements Engine {
    * Nor is a waiting reason that a later report of the batch overtakes (`overtaken`): it is answered and changes
    * nothing, so no module derives an event from it. With that every report of a batch changes nothing on the state
    * the batch left (an outcome is taken once, and the reason that stands is the last), so a batch handed in again
-   * after a commit of unknown outcome announces nothing again, and nobody has to remember what was handed in.
+   * announces nothing again, also in another opening, which knows nothing of the first time. Within one opening reports
+   * whose commit was written while its answer was lost do not come here a second time (#handIn).
    *
    * The `check` hook sees every step, and beside them the commit itself, from the state read to the state written,
    * where more than one step changed something. A throw of either ends the batch with nothing committed; it is not
@@ -1931,13 +1956,35 @@ class HolderEngine implements Engine {
         was = r.state !== cur && cur.lastWhen === at ? is : asked()
         cur = last ? after : met
       }
+      // The answers: formed once the commit stands and before anything else runs, here or, where its answer was lost, when
+      // it is found written (#settle). Whether a tick has something to do then is asked once a batch, of the state the
+      // commit left. Only where it has is the report looked for that made it so, which names the time as it would have
+      // alone. (A state is asked of as a commit leaves it, with that commit's number)
+      const answers = (): ActResult[] => {
+        const asks = new Map<Readonly<HolderState>, boolean | 'fails'>()
+        const owed = (st: Readonly<HolderState>): boolean | 'fails' => {
+          let is = asks.get(st)
+          if (is === undefined) asks.set(st, is = this.#tickOwed(st === state ? st : { ...st, commitSeq: seq }, at))
+          return is
+        }
+        const over = cur !== state && !steps.every((s) => isRefusal(s) || s.left === undefined || (s.due !== undefined && s.due <= at)) && owed(cur) !== false
+        return steps.map((s): ActResult => {
+          if (isRefusal(s)) return s
+          const tick = over && s.met && s.left ? this.#tickAt(this.#madeOver(s.met, s.left, at, s.due, owed), at, at) : undefined
+          const due = tick === undefined ? s.due : Math.min(s.due ?? Infinity, tick)
+          return { ok: true, outbound: [], events: s.events, ...(due !== undefined ? { nextDueAt: due } : {}) }
+        })
+      }
       if (cur !== state) {
         const written: HolderState = { ...cur, commitSeq: seq }
         // (the last report changed nothing: what stands is an earlier one's)
         candidate ??= this.#persistence.admit(state, written)
         if (this.#check && changes > 1) this.#check(state, written, { kind: 'report' })
         try {
-          const res = await this.#write(version, candidate, { commitSeq: seq, events: freezeDeep(all) })
+          const res = await this.#write(version, candidate, {
+            commitSeq: seq, events: freezeDeep(all),
+            reports: () => ({ texts: reports.slice(0, steps.length).map((x) => jcs(x)), results: answers().map((x) => (x.ok ? { ...x, events: [] } : x)) }),
+          })
           if (!res.ok) continue
         } catch (e) {
           if (!(e instanceof OverCapacity) || taken === 1) throw e
@@ -1946,26 +1993,32 @@ class HolderEngine implements Engine {
           continue
         }
       }
-      // Whether a tick has something to do now is asked once a batch, of the state the commit left. Only where it has
-      // is the report looked for that made it so, which names the time as it would have alone. (A state is asked of as a
-      // commit leaves it, with that commit's number)
-      const asks = new Map<Readonly<HolderState>, boolean | 'fails'>()
-      const owed = (st: Readonly<HolderState>): boolean | 'fails' => {
-        let is = asks.get(st)
-        if (is === undefined) asks.set(st, is = this.#tickOwed(st === state ? st : { ...st, commitSeq: seq }, at))
-        return is
-      }
-      const over = cur !== state && !steps.every((s) => isRefusal(s) || s.left === undefined || (s.due !== undefined && s.due <= at)) && owed(cur) !== false
-      const results = steps.map((s): ActResult => {
-        if (isRefusal(s)) return s
-        const tick = over && s.met && s.left ? this.#tickAt(this.#madeOver(s.met, s.left, at, s.due, owed), at, at) : undefined
-        const due = tick === undefined ? s.due : Math.min(s.due ?? Infinity, tick)
-        return { ok: true, outbound: [], events: s.events, ...(due !== undefined ? { nextDueAt: due } : {}) }
-      })
+      const results = answers()
       if (cur !== state) this.#announce(seq, all)
       return results
     }
     throw new InfraError('commit-conflict', `no commit after ${this.#policy.commitAttempts} attempts`)
+  }
+
+  /**
+   * Reports as they are handed in, by `report` and `reportBatch`. A commit whose answer was lost is settled before (#settle).
+   * Found written, what it took is kept, and the same reports in the same order, compared as canonical text, are
+   * answered from it: nothing is applied, no time is raised, and what was reported about the documents since stands. The
+   * answer covers as many as both have: of more reports the first are answered and `taken` says how many; of fewer the
+   * rest stays kept for the next call. Answered, they are kept no longer: the same again is a new hand-in, as it is
+   * where the commit was found not written.
+   */
+  async #handIn (reports: readonly DeliveryReport[], when: Millis): Promise<ActResult[]> {
+    if (this.#lost.length > 0 && reports.length > 0) {
+      const texts = reports.map((x) => jcs(x))
+      const at = this.#lost.findIndex((l) => l.texts.every((t, i) => i >= texts.length || t === texts[i]))
+      if (at >= 0) {
+        const { texts: kept, results } = this.#lost[at], n = Math.min(kept.length, texts.length)
+        this.#lost.splice(at, 1, ...(n < kept.length ? [{ texts: kept.slice(n), results: results.slice(n) }] : []))
+        return results.slice(0, n)
+      }
+    }
+    return this.#runReports(reports, when)
   }
 
   /** The work an operation opened or unblocked: its duty work (#dutyWake),
@@ -3033,7 +3086,7 @@ class HolderEngine implements Engine {
   report (report: DeliveryReport, when: Millis): Promise<ActResult> {
     let bound: DeliveryReport
     try { checkWhen(when); bound = reportInput(report) } catch (e) { return Promise.reject(e) }
-    return this.#enqueue(async () => (await this.#runReports([bound], when))[0])
+    return this.#enqueue(async () => (await this.#handIn([bound], when))[0])
   }
 
   reportBatch (reports: readonly DeliveryReport[], when: Millis): Promise<ReportBatchResult> {
@@ -3044,7 +3097,7 @@ class HolderEngine implements Engine {
       bound = Array.from({ length: Math.min(reports.length, REPORT_BATCH_MAX) }, (_, i) => reportInput(reports[i]))
     } catch (e) { return Promise.reject(e) }
     return this.#enqueue(async () => {
-      const results = await this.#runReports(bound, when)
+      const results = await this.#handIn(bound, when)
       return { taken: results.length, results }
     })
   }

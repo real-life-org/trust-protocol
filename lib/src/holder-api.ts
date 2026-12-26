@@ -408,14 +408,17 @@ export interface Holder {
   /** the transport's report about one document. A value that is not of the form of a `DeliveryReport` rejects with a
    *  TypeError, whatever document it names: a status, a reason, a refusal's code outside their sets, `held` that is not
    *  true, a `late` that is no boolean (it may be missing), a `resend` that is no positive whole number. Members the form
-   *  does not know are ignored. A report of a document the holder has no entry for is the result `unknown-digest` */
+   *  does not know are ignored. A report of a document the holder has no entry for is the result `unknown-digest`.
+   *  After `unknown-commit-outcome` it is handed in again as a batch is (`reportBatch`) */
   report (report: DeliveryReport, when: Millis): Promise<ActResult>
   /** several reports in one commit, for an app whose transport reports many at once: applied in order, all at `when`,
    *  each with the result `report` would have given it in that place, and with the same events. Two things that only
    *  stood between two reports are not said: a waiting reason (`awaiting-transport`) whose next report in the batch
    *  about the same document is a waiting reason again is answered `ok`, and the rest is as if it had not been
-   *  reported: the last one counts, and a module derives no event from the others; and a tick's work that one report
-   *  makes and a later one of the batch undoes is named by no `nextDueAt`. What differs from as
+   *  reported: the last one counts, a module derives no event from the others, and a module's hook that runs for a
+   *  report between the two (a failure handler) and reads where that other document waits finds what stood before: what
+   *  it writes of it can differ from what it writes after single reports, and nothing else of the state does; and a
+   *  tick's work that one report makes and a later one of the batch undoes is named by no `nextDueAt`. What differs from as
    *  many calls of `report`: one commitSeq for all (the events' ids count on under it), one announcement to
    *  subscribers, and nothing of the holder runs in between. Each result names its own `nextDueAt`; the earliest is
    *  the batch's.
@@ -427,11 +430,18 @@ export interface Holder {
    *  It rejects, with nothing committed, where one of the first `REPORT_BATCH_MAX` is no report, as `report` does,
    *  whatever document it names and before anything is applied (the caller's error;
    *  what stands after them is not looked at, and rejects the call it is handed in with), where no commit carries even
-   *  the first report (`store-capacity`), or where the store fails. `report`, one by one, then says which it is. After a
-   *  commit of unknown outcome (`unknown-commit-outcome`) the same batch is handed in again, at the same time or a
-   *  later one: if it was committed, its events are announced once, before the second one runs, and the
-   *  second one has no events for what was committed, those a module derives included. That is said of the same reports in
-   *  the same order handed in as a batch; handed in one by one instead, the reasons a batch passed over are said.
+   *  the first report (`store-capacity`), or where the store fails. `report`, one by one, then says which it is.
+   *  After a commit of unknown outcome (`unknown-commit-outcome`), of `report` too, hand the same reports in again, in
+   *  the same order, at the same time or a later one, before any newer report about the same documents. If the commit
+   *  was written, its events are announced once, before the next call runs, and the same opening answers the reports
+   *  from what it kept: nothing is applied, so a newer report that came in between all the same stands; the results have
+   *  no events and name the `nextDueAt` they would have named the first time. The same reports are those of the same
+   *  content in the same order, handed in whole, in pieces from the front, or with others behind them, which are then not
+   *  taken yet (`taken`). Until they come, an equal report is taken for them. The holder keeps the last eight such commits
+   *  in memory, each until it is answered. If the commit was not written, and in another opening of the store or beside
+   *  another writer, where nothing is known of the first time, the reports are applied to what stands: what is there
+   *  already changes nothing and is said in no event, those a module derives included, but a waiting reason takes the
+   *  place of a newer one. There what was committed names no `nextDueAt`; the `resume` called after the reports does.
    *  Where another opening of the store commits meanwhile, the whole batch is formed again, a limited number of times
    *  (`commit-conflict` then), which is one more reason for small ones.
    *  Where the question whether a tick has something to do fails (a module's hook throws) the holder remembers it for

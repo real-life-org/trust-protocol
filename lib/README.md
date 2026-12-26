@@ -273,39 +273,62 @@ A transport that has many outcomes at once, as after a `resume` that owed
 something to every contact, reports them in one commit:
 
 ```ts
-import { type DeliveryReport, type Holder } from '@real-life/trust-protocol'
+import { type DeliveryReport, type Holder, InfraError } from '@real-life/trust-protocol'
 
-/** `reports` is emptied from the front: after a throw it holds what was not taken.
+/** `queue`: the holder's one queue of reports, in the order they came. Newer ones are put at its end, also while this
+ *  runs; it is emptied from the front, and one call runs at a time. After a throw it holds what was not taken, or what
+ *  may have been taken: the next call begins with that.
  *  `wakeAt`: the app's timer, which keeps the earliest time. */
-async function reportAll (holder: Holder, reports: DeliveryReport[], when: number, wakeAt: (due: number) => void, size = 25): Promise<void> {
-  while (reports.length > 0) {
-    const { taken, results } = await holder.reportBatch(reports.slice(0, size), when)
-    reports.splice(0, taken)                                // taken is at least 1
-    for (const r of results) if (r.ok && r.nextDueAt !== undefined) wakeAt(r.nextDueAt)   // now: a later batch may throw
+async function reportAll (holder: Holder, queue: DeliveryReport[], when: number, wakeAt: (due: number) => void, size = 25): Promise<void> {
+  let tries = 3
+  while (queue.length > 0) {
+    try {
+      const { taken, results } = await holder.reportBatch(queue.slice(0, size), when)
+      queue.splice(0, taken)                                // taken is at least 1
+      for (const r of results) if (r.ok && r.nextDueAt !== undefined) wakeAt(r.nextDueAt)   // now: a later batch may throw
+      tries = 3
+    } catch (e) {
+      // written or not, nobody knows: the same reports again, before any newer one
+      if (!(e instanceof InfraError && e.code === 'unknown-commit-outcome') || --tries === 0) throw e
+    }
     await new Promise((resolve) => setTimeout(resolve, 0))  // the event loop turns
   }
+}
+
+/** After an opening, with what the queue still held when the one before ended: the reports first, then the resume,
+ *  which names the time for what they or that opening committed. Its `outbound` is the app's to hand over. */
+async function begin (holder: Holder, queue: DeliveryReport[], when: number, wakeAt: (due: number) => void) {
+  await reportAll(holder, queue, when, wakeAt)
+  const { outbound, nextDueAt } = await holder.resume(when)
+  if (nextDueAt !== undefined) wakeAt(nextDueAt)
+  return outbound
 }
 ```
 
 `reportBatch(reports, when)` applies the reports in order, all at
-`when`, and commits them together. The state is that of the same reports
-made one by one with `report` at that time, each entry of `results` says
-what `report` would have answered in that place, and the events are the
-same in the same order. Two things that only stood between two reports
-are not said. A waiting reason (`awaiting-transport`) whose next report
-in the batch about the same document is a waiting reason again is
-answered `ok`, and the rest is as if it had not been reported: the last
-one counts, and a module derives no event from the others. And work for
-a `tick` that one report of the batch makes and a later one undoes is
-named by no `nextDueAt`. What differs: the batch is one commit with one
-`commitSeq`, so the numbers in `eventId` and `commitSeq` of the events
-are others; subscribers are called once, with the events of all; and no
-act, document or read of the holder comes between two reports of a
-batch. A report the holder refuses (`unknown-digest`) is an entry of
-`results` and stops nothing. `taken` says how many were taken, from the
-front: at most `REPORT_BATCH_MAX` (256), and fewer where the store's one
-commit does not carry them all. The rest is not applied; the app hands
-it in again. What counts is the size of the one commit: `accepted` and
+`when`, and commits them together. But for the two things named next,
+the state is that of the same reports made one by one with `report` at
+that time, each entry of `results` says what `report` would have
+answered in that place, and the events are the same in the same order.
+The two only stood between two reports, and are not said. A waiting
+reason (`awaiting-transport`) whose next report in the batch about the
+same document is a waiting reason again is answered `ok`, and the rest
+is as if it had not been reported: the last one counts, and a module
+derives no event from the others. A module's hook that runs for a report
+between the two (a failure handler) and reads where that other document
+waits finds what stood before: what it writes of it can differ from what
+it writes after single reports, and nothing else of the state does. No
+module of the library reads it there. And work for a `tick` that one
+report of the batch makes and a later one undoes is named by no
+`nextDueAt`. What differs: the batch is one commit with one `commitSeq`,
+so the numbers in `eventId` and `commitSeq` of the events are others;
+subscribers are called once, with the events of all; and no act,
+document or read of the holder comes between two reports of a batch. A
+report the holder refuses (`unknown-digest`) is an entry of `results`
+and stops nothing. `taken` says how many were taken, from the front: at
+most `REPORT_BATCH_MAX` (256), and fewer where the store's one commit
+does not carry them all. The rest is not applied; the app hands it in
+again. What counts is the size of the one commit: `accepted` and
 `delivered` of a star whose row alone is too large are taken together,
 where `report` refuses the `accepted`. The call rejects, with nothing
 committed, where one of the first 256 is no report, whatever document it
@@ -313,12 +336,36 @@ names (a status, a reason or a refusal's code outside their sets; single
 `report` rejects it too; what stands after the first 256 is not looked
 at, and rejects the call it is handed in with), where no commit carries
 even the first report (`store-capacity`), or where the store fails.
-`report`, one by one, then says which it is. After a commit of unknown
-outcome the app hands the same batch in again, at the same time or
-later: if it was committed, its events are announced once, before the
-second one runs, and the second one has no events for what was
-committed, those a module derives included. (Handed in one by one
-instead, the reasons the batch passed over are said.) Where another
+`report`, one by one, then says which it is.
+
+After a commit of unknown outcome (`unknown-commit-outcome`), of
+`report` too, the app hands the same reports in again, in the same order,
+at the same time or later, before any newer report about the same
+documents. What follows depends on what the holder knows:
+
+- **The commit was written, and the opening is the same.** Its events are
+  announced once, before the next call runs. The reports are answered from
+  what the holder kept in memory: nothing is applied, so a newer report
+  that came in between all the same stands; the results have no events and
+  name the `nextDueAt` they would have named the first time. The same
+  reports are those of the same content in the same order, handed in
+  whole, in pieces from the front, or with others behind them, which are
+  then not taken yet (`taken`). Until they come, an equal report is taken
+  for them. The last eight such commits are kept, each until it is
+  answered.
+- **It was not written.** The reports are applied as if for the first
+  time.
+- **The store was opened again, or has another writer.** Nothing is known
+  of the first time, and the reports are applied to what stands. What is
+  there already changes nothing and is said in no event, those a module
+  derives included; the events of the lost commit are announced by nobody.
+  What was committed names no `nextDueAt` here: the `resume` called after
+  the reports names it.
+
+In the last two cases a waiting reason takes the place of a newer one:
+hence the order.
+
+Where another
 opening of the store commits meanwhile, the whole batch is formed again,
 a limited number of times (then `commit-conflict`): one more reason for
 small ones. The reports of a batch are applied without a pause, in a

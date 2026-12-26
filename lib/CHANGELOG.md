@@ -41,27 +41,35 @@
   and compared, as canonical text, with the decoded old value: a difference of either kind takes the rows out again and
   is a `fault` (`readback`, `join`). A result says itself what the call did (`kind`, `check`, `reason`, `why`), and in
   `stock` what stands now, from a reading of the head that is the last thing the call asks the store: what is in force
-  (`inForce`: `old-value`, `rows`, `none`, `unknown`), whether another call or an opening can help (`next`:
-  `open-rows`, `later`, `stop`, the last with a `why` of its own) and whether rows of a move may stand beside the old
-  value (`leftover`). The work over the stock is done in pieces between which the event loop turns, and of the old
-  value's canonical text only the length and a SHA-256 are kept. `onProgress` reports the phase and the stages the
-  store has accepted, of how many. A stock that is found damaged after the activation is a `fault` where that is proven
-  under the activation's own token; found at a later one the result is `moved`. `stock` speaks of the head last read
-  alone: a finding counts only at the token it was made under, so a stock that a later commit has made whole is
-  `open-rows` beside the `fault`. A move whose mover has ended is not continued:
-  `clearMoveOn(records, { expectedMovingVersion, predecessorEnded: true })` clears it at the version observed.
-  Types `LogicalMoveOptions`, `LogicalMoveProgress`, `LogicalMoveReason`, `LogicalMoveResult`,
+  (`inForce`: `old-value`, `rows`, `none`, `unknown`), whether another call or an opening can help (`next`: `open-rows`,
+  `later`, `stop`, the last with a `why` of its own) and whether rows of a move may stand beside the old value
+  (`leftover`). The work over the stock is done in pieces between which the event loop turns, each entry of a list and
+  of the facts of recognition counted as work like the entry of a map, and of the old value's canonical text only the
+  length and a SHA-256 are kept. `onProgress` reports the phase and the stages the store has accepted, of how many. A
+  stock that is found damaged after the activation is a `fault` where that is proven under the activation's own token;
+  found at a later one the result is `moved`. `stock` speaks of the head last read alone: a finding counts only at the
+  token it was made under, so a stock that a later commit has made whole is `open-rows` beside the `fault`. A move whose
+  mover has ended is not continued: `clearMoveOn(records, { expectedMovingVersion, predecessorEnded: true })` clears it
+  at the version observed. Types `LogicalMoveOptions`, `LogicalMoveProgress`, `LogicalMoveReason`, `LogicalMoveResult`,
   `LogicalMoveStock`. A stock moved is refused by an older library as newer.
 - `reportBatch(reports, when)` on the holder: several delivery reports applied in order and committed together, for an
-  app whose transport reports many at once. The state, each report's answer and the events are those of the same
-  reports made one by one with `report` at that time; the batch has one `commitSeq`, under which its events are
-  numbered on, and one announcement to subscribers. The result (`ReportBatchResult`) has one entry per report taken and
-  `taken`, their number: at most `REPORT_BATCH_MAX` (256), and fewer where one commit of the store does not carry them
-  all, then the rest is handed in again. A value among the first 256 that is no report rejects the whole batch with
-  nothing committed.
+  app whose transport reports many at once. But for waiting reasons that follow each other (below), the state, each
+  report's answer and the events are those of the same reports made one by one with `report` at that time; the batch has
+  one `commitSeq`, under which its events are numbered on, and one announcement to subscribers. The result
+  (`ReportBatchResult`) has one entry per report taken and `taken`, their number: at most `REPORT_BATCH_MAX` (256), and
+  fewer where one commit of the store does not carry them all, then the rest is handed in again. A value among the first
+  256 that is no report rejects the whole batch with nothing committed.
   Of several waiting reasons (`awaiting-transport`) that follow each other about one document in a batch the last
-  counts; the rest is as if the others had not been reported, so a module derives no event from them. A batch handed in again
-  after a commit of unknown outcome therefore announces nothing a second time, derived events included.
+  counts; the rest is as if the others had not been reported, so a module derives no event from them, and a module's
+  failure handler that runs for a report between two of them and reads where that other document waits finds what stood
+  before: what it writes of it can differ from what it writes after single reports, and nothing else of the state does.
+  After `unknown-commit-outcome` the same reports are handed in again, in the same order, before any newer report about
+  the same documents. If the commit was written, the same opening answers them from memory, for `report` and
+  `reportBatch`: a newer report that came in between stands, nothing is announced a second time, and the results name
+  the `nextDueAt` they would have named the first time. The last eight such commits are kept, each until it is answered.
+  Another opening, or one beside another writer, knows nothing of them and applies the reports to what stands: what was
+  committed is said in no event, a waiting reason takes the place of a newer one, and the `resume` called after the
+  reports names the time.
   Whether a `tick` has something to do is asked once a batch: work that one report makes and a later one undoes is
   named by no `nextDueAt`. `report` commits as before, one report at a time. Measured in Node over a store in memory, 100
   `accepted` reports at 300 contacts: 0.4 to 0.5 s instead of about 10 s over one value; 0.3 to 0.4 s instead of 0.7 s
