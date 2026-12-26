@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **The move into the logical rows test format** (`./testing`, experimental): `moveToLogicalRows(records, { rowKey })`
+  takes the one value of a `RecordStore` into the format, in place. The rows are staged beside the old value, which
+  stays in force and can be read and written through the old port until the one commit that activates them; a write of
+  it in between ends the move's right to activate, and the move begins again with the new value. Before the activation
+  every row is read back and compared with what was staged, and the rows read are joined the way an opening joins them
+  and compared, as canonical text, with the decoded old value: a difference of either kind takes the rows out again and
+  is a `fault` (`readback`, `join`). Every result says what is in force (`inForce`: `old-value`, `rows`, `none`,
+  `unknown`), whether another call can help (`next`: `open-rows`, `later`, `stop`) and whether rows of a move may stand
+  beside the old value (`leftover`). `onProgress` reports the phase and the stages the store has accepted, of how many.
+  A move whose mover has ended is not continued: `clearMoveOn(records, { expectedMovingVersion, predecessorEnded: true })`
+  clears it at the version observed. Types `LogicalMoveOptions`, `LogicalMoveProgress`, `LogicalMoveReason`,
+  `LogicalMoveResult`. A stock moved is refused by an older library as newer.
 - **Codec 17**: a view of the star or of the group star is kept once in the state. `trustViews` holds each view under
   its digest, by kind; a tuple's sender side names its baseline and every salt in flight by that digest
   (`snapshotDigest`, `viewDigest`) and holds no content: `snapshot` and the `view` of a salt in flight are no members

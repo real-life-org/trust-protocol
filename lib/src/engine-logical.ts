@@ -99,8 +99,9 @@ export function admitLogical (before: Readonly<HolderState>, next: HolderState):
 /** The admission of a joined state of the current codec (a cold load): frozen, then the codec's checks in their
  *  memoising form, so that the first commit after the opening validates only what it changed. Freezing first is
  *  safe: the joined tree is this library's own (rows-logical.ts `join`), referenced by nothing else; a refused
- *  load throws and the frozen tree is dropped, the engine as it was. */
-const admitJoined = (state: HolderState): Readonly<HolderState> => admitFrozenCanonical(freezeDeep(state))
+ *  load throws and the frozen tree is dropped, the engine as it was. The move of a one-value stock admits with it what
+ *  it is about to activate (rows-move-logical.ts). */
+export const admitJoined = (state: HolderState): Readonly<HolderState> => admitFrozenCanonical(freezeDeep(state))
 
 /** The refusals of a write before the store is called, as the engine's error. */
 function refusalOf (p: Exclude<LogicalWritePrepared, { ok: true }>): InfraError {

@@ -1,5 +1,10 @@
-// rows-clear — clearing a move of the rows TEST format (rows-move.ts) whose mover has ended. Private: reachable
-// only through `clearMove` of `./testing` (rows-testing.ts), on a stock `rowsStock()` made.
+// rows-clear — clearing a move of either row format (rows-move.ts, rows-move-logical.ts) whose mover has ended.
+// Private: reachable only through `./testing`: `clearMove` (rows-testing.ts), on a stock `rowsStock()` made, and
+// `clearMoveOn` (rows-logical-testing.ts), on a record store the caller gives.
+//
+// One clearing for both formats: it needs nothing of a format. Beside a one-value stock no row stands but those of the
+// move in progress (the port has no other way to write one there), so what is cleared is every row, whatever it is; and
+// it reads neither a row's value nor the progress, which prove nothing about whose they are.
 //
 // A token proves continuity from a read to a commit; it says nothing about the time between a caller's decision
 // and that read. So the statement "the mover of this move has ended" is bound to the version at which the caller
@@ -30,7 +35,6 @@ import { decodeState, StateCodecError } from './codec.js'
 import { jcs } from './core.js'
 import { RECORD_LIMITS, RecordStoreError, recordCommitRequest } from './record-store.js'
 import type { RecordChange, RecordStore } from './record-store.js'
-import { ROWS_FORMAT } from './rows-format.js'
 
 export interface ClearOptions {
   /** the version at which the caller observed the `moving` stock (`readHead()`), after its mover ended */
@@ -50,7 +54,7 @@ export type ClearResult =
   | { readonly kind: 'stopped', readonly reason: 'conflict' | 'unknown' | 'failed' | 'damaged' | 'not-moving' | 'stale' | 'undecodable', readonly changed: boolean, readonly pages: number, readonly why: string, readonly cause?: unknown }
 
 /** The progress a partial discard leaves: the move is being cleared. */
-const CLEARING = jcs({ format: ROWS_FORMAT, clearing: true })
+const CLEARING = jcs({ clearing: true })
 
 /** Clear the move observed at `expectedMovingVersion` (see the header). Never throws for anything the stock can cause. */
 export async function clearMoveRows (records: RecordStore, options: ClearOptions): Promise<ClearResult> {

@@ -49,6 +49,8 @@
     "dist/rows-write.*",
     "dist/rows-settle.*",
     "dist/rows-move.*",
+    "dist/rows-move-rights.*",
+    "dist/rows-move-logical.*",
     "dist/rows-clear.*",
     "dist/rows-cut.*",
     "dist/rows-diff.*",

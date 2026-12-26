@@ -6,8 +6,10 @@
 // A commit over the port's limits is refused, not divided. The engine divides a resume and a tick by the capacity this
 // format states (resume-room.ts, tick-room.ts); an act or a document received is one commit or none.
 //
-// What this format does NOT do: no move of an installation, and no reader for a stock of another codec. And no digest
-// over the whole state: it would cost the whole text on every commit.
+// The move of a one-value stock into this format is rows-move-logical.ts.
+//
+// What this format does NOT do: no reader for a stock of another codec. And no digest over the whole state: it would cost
+// the whole text on every commit.
 //
 // What a load finds. The head carries the root of the tree over the pairs (key, id) of the state rows (rows-tree.ts),
 // and a load compares it with the root of the rows that stand, before it joins them. So it finds a row missing, a row
@@ -323,6 +325,38 @@ async function rowsIn (records: RecordStore, range: KeyRange, version: string, l
 }
 
 /**
+ * The state the state rows `found` say under `head`: each a row of the format, their root the head's, joined, codec and
+ * commitSeq the head's. The one way from rows to a state: a load goes it, and the move of a one-value stock before it
+ * activates (rows-move-logical.ts). Not validated by the codec, as a load is not.
+ */
+export async function stateOf (found: readonly RecordRow[], head: LogicalHead, subtle: SubtleCrypto): Promise<
+  { readonly ok: true, readonly state: HolderState, readonly table: RowTable, readonly tree: RowTree } | { readonly ok: false, readonly why: string, readonly cause?: unknown }> {
+  const bad = (why: string, cause?: unknown): { ok: false, why: string, cause?: unknown } => ({ ok: false, why, cause })
+  const rows: Row[] = []
+  const table = new RowTable()
+  const places: RowPlace[] = []
+  for (const r of found) {
+    if (!isRowKey(r.key)) return bad(`the row ${r.key} stands under no row key`)
+    const e = readEnvelope(r.value)
+    if (e === null) return bad(`the row ${r.key} holds no envelope`)
+    const place: RowPlace = { key: r.key, id: e.id }
+    if (!table.add(e.address, place)) return bad(`the row ${r.key} names a path another row names`)
+    rows.push(e.row)
+    places.push(place)
+  }
+  const tree = await RowTree.of(places, subtle)
+  if (tree.root !== head.families.r.root) return bad('the state rows that stand differ from the root in the head: one is missing, too many, or not the one last written')
+  let state: HolderState
+  try { state = join(rows, head.families.r.version) } catch (e) {
+    if (!(e instanceof CutError)) throw e
+    return bad(`the rows do not join: ${e.message}`, e)
+  }
+  if (state.codec !== head.codec) return bad(`the stored codec ${JSON.stringify(state.codec)} differs from the head's ${head.codec}`)
+  if (state.commitSeq !== head.commitSeq) return bad(`the stored commitSeq ${JSON.stringify(state.commitSeq)} differs from the head's ${head.commitSeq}`)
+  return { ok: true, state, table, tree }
+}
+
+/**
  * Load a stock of the format. `check`: the check value of the row key the caller holds (no key is derived here).
  * `known`: the token the caller holds the state of, or null. `failed` and `unknown`
  * of a read are thrown as they are; the store's `damaged` is a result. `subtle` (the platform's by default) hashes the
@@ -356,27 +390,9 @@ export async function loadLogical (records: RecordStore, check: string, known: s
       // the state rows are the ones the head was written over
       const found = await rowsIn(records, rangeOf('r'), version, limit)
       if (found === null) continue
-      const rows: Row[] = []
-      const table = new RowTable()
-      const places: RowPlace[] = []
-      for (const r of found) {
-        if (!isRowKey(r.key)) return { kind: 'damaged', why: `the row ${r.key} stands under no row key` }
-        const e = readEnvelope(r.value)
-        if (e === null) return { kind: 'damaged', why: `the row ${r.key} holds no envelope` }
-        const place: RowPlace = { key: r.key, id: e.id }
-        if (!table.add(e.address, place)) return { kind: 'damaged', why: `the row ${r.key} names a path another row names` }
-        rows.push(e.row)
-        places.push(place)
-      }
-      const tree = await RowTree.of(places, options?.subtle ?? platformSubtle())
-      if (tree.root !== head.families.r.root) return { kind: 'damaged', why: 'the state rows that stand differ from the root in the head: one is missing, too many, or not the one last written' }
-      let state: HolderState
-      try { state = join(rows, head.families.r.version) } catch (e) {
-        if (!(e instanceof CutError)) throw e
-        return { kind: 'damaged', why: `the rows do not join: ${e.message}`, cause: e }
-      }
-      if (state.codec !== head.codec) return { kind: 'damaged', why: `the stored codec ${JSON.stringify(state.codec)} differs from the head's ${head.codec}` }
-      if (state.commitSeq !== head.commitSeq) return { kind: 'damaged', why: `the stored commitSeq ${JSON.stringify(state.commitSeq)} differs from the head's ${head.commitSeq}` }
+      const got = await stateOf(found, head, options?.subtle ?? platformSubtle())
+      if (!got.ok) return { kind: 'damaged', why: got.why, ...(got.cause === undefined ? {} : { cause: got.cause }) }
+      const { state, table, tree } = got
       return { kind: 'loaded', version, head, state, table, tree }
     }
     return { kind: 'busy', attempts: LOAD_RESTARTS + 1 }
@@ -580,50 +596,67 @@ export async function logicalCreate (state: HolderState, attempt: string, keys: 
 export const STOCK_PAGE_BYTES = 4 * 1024 * 1024
 export const STOCK_PAGE_ROWS = 2000
 
+/** What one page may carry of its rows: what stands beside them in its commit is taken off already. */
+export interface PageRoom { readonly bytes: number, readonly rows: number }
+
+/**
+ * The rows of a whole stock in pages, in key order (by code unit, as the port orders keys): a stock is cheaper for a
+ * store that keeps its rows in pages when it is written so (in the cut's order every commit touches pages over the whole
+ * key range). Each page as many rows as fit `room`, each row under the id its page's commit has (`idOf`, by the page's
+ * number from 0). `places`: where every row stands, for the root. null where a row alone does not fit; a path over what an
+ * envelope carries is a `store-capacity`. Nothing of it is written.
+ */
+export async function stockPages (rows: readonly Row[], keys: RowKeys, idOf: (page: number) => string, room: PageRoom): Promise<{ readonly pages: RecordRow[][], readonly places: RowPlace[] } | null> {
+  const keyed: Array<{ readonly key: string, readonly row: Row }> = []
+  for (const row of rows) keyed.push({ key: await keys.derive(row.path.tag, addressText(row)), row })
+  keyed.sort((a, b) => (a.key < b.key ? -1 : 1))
+  const pages: RecordRow[][] = [[]]
+  const places: RowPlace[] = []
+  let bytes = 0
+  for (const { key, row } of keyed) {
+    /** the row as page `n` writes it, its place, and its size */
+    const onPage = (n: number): { row: RecordRow, place: RowPlace, size: number } => {
+      const id = idOf(n)
+      const envelope = envelopeOf(row, id)
+      if (envelope === null) throw pathRefusal(addressText(row))
+      return { row: { key, value: envelope.value }, place: { key, id }, size: recordTextBytes(key) + recordTextBytes(envelope.value) }
+    }
+    let at = onPage(pages.length - 1)
+    const page = pages[pages.length - 1]
+    if (page.length > 0 && (page.length + 1 > room.rows || bytes + at.size > room.bytes)) {
+      pages.push([])
+      bytes = 0
+      at = onPage(pages.length - 1)
+    }
+    if (at.size > room.bytes || room.rows < 1) return null
+    pages[pages.length - 1].push(at.row)
+    places.push(at.place)
+    bytes += at.size
+  }
+  return { pages, places }
+}
+
 /**
  * Write `state` (one the cut accepts) as a stock of the format into an EMPTY record store, in as many commits as
  * pages of STOCK_PAGE_BYTES and STOCK_PAGE_ROWS need: a `create` under the head LOGICAL_FILLING, `write`s of
  * further pages under it, the format's head (no attempt listed) with the last page. The rows of a page carry the id `<mark>.<page>`, the mark
- * drawn from `entropy` for this run. Not a move: no `moving` state, no legacy lock; a store that is not empty is
+ * drawn from `entropy` for this run. Not a move (rows-move-logical.ts): no `moving` state, no old value; a store that is not empty is
  * refused before anything is written, and a conflict on any page ends with an error (a stock left `filling` is never
- * opened by this format). The rows go out in key order: a stock is cheaper for a store that keeps its rows in pages
- * when it is written so (in the cut's order every commit touches pages over the whole key range). Returns the token and the number of commits.
+ * opened by this format). Returns the token and the number of commits.
  */
 export async function writeLogicalStock (records: RecordStore, state: HolderState, keys: RowKeys, entropy: Entropy): Promise<{ version: string, commits: number }> {
   // the one rule on the codec, as a reader applies it: rows of another codec are never written
   const refusal = codecRefusal(state.codec)
   if (refusal !== null) throw refusal
-  const rows: Array<{ readonly key: string, readonly row: Row }> = []
-  for (const row of cut(state)) rows.push({ key: await keys.derive(row.path.tag, addressText(row)), row })
-  rows.sort((a, b) => (a.key < b.key ? -1 : 1)) // by code unit, as the port orders keys
   const check = await keys.check()
   const headWith = (root: string): string => logicalHeadOf(state.codec, state.commitSeq, [], root, check).text
   const mark = writerMark(entropy)
   // pages within STOCK_PAGE_ROWS and STOCK_PAGE_BYTES, the larger of the two heads and the lock counted in every page
   // (a root's length is the same whatever it is)
   const overhead = recordTextBytes(ROWS_LOCK) + Math.max(recordTextBytes(headWith('A'.repeat(43))), recordTextBytes(LOGICAL_FILLING)) + 2
-  const pages: RecordRow[][] = [[]]
-  const places: RowPlace[] = []
-  let bytes = overhead
-  for (const { key, row: r } of rows) {
-    /** the row as page `n` writes it, its place, and its size */
-    const onPage = (n: number): { row: RecordRow, place: RowPlace, size: number } => {
-      const id = attemptId(mark, n)
-      const envelope = envelopeOf(r, id)
-      if (envelope === null) throw pathRefusal(addressText(r))
-      return { row: { key, value: envelope.value }, place: { key, id }, size: recordTextBytes(key) + recordTextBytes(envelope.value) }
-    }
-    let at = onPage(pages.length - 1)
-    const page = pages[pages.length - 1]
-    if (page.length > 0 && (page.length + 3 > STOCK_PAGE_ROWS || bytes + at.size > STOCK_PAGE_BYTES)) {
-      pages.push([])
-      bytes = overhead
-      at = onPage(pages.length - 1)
-    }
-    pages[pages.length - 1].push(at.row)
-    places.push(at.place)
-    bytes += at.size
-  }
+  const written = await stockPages(cut(state), keys, (n) => attemptId(mark, n), { bytes: STOCK_PAGE_BYTES - overhead, rows: STOCK_PAGE_ROWS - 2 })
+  if (written === null) throw new TypeError('logical: a row does not fit a page') // a value is far below a page
+  const { pages, places } = written
   // the root over the rows of all pages: known before the first is written, said by the head of the last
   const head = headWith((await RowTree.of(places, keys.subtle)).root)
   const top = await records.readHead()
