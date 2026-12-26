@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.54.0
 
 - **A star is padded.** Its entries are filled up with random values of the same form to the next positive multiple of
   256 (`STAR_STEP`), sorted together and cut into chunks as before. A star goes to every contact at once, and its

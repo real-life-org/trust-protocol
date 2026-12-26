@@ -1,9 +1,9 @@
 // GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
 // record-store — the holder's durable data as rows under text keys, behind
-// one head that carries the compare-and-swap. EXPERIMENTAL: the port the
-// engine will write through; today nothing in the library uses it, and the
-// one-value `Store` (ports.ts) stays the engine's port.
+// one head that carries the compare-and-swap. EXPERIMENTAL: the port of
+// a holder opened through `./rows` (rows.ts); the one-value `Store`
+// (ports.ts) stays the port of `createHolder`.
 //
 // The adapter is handed no clock, no codec, no meaning of a key and no rule
 // about equality of contents. It knows store states, keys, copies,

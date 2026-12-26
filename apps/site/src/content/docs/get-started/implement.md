@@ -122,7 +122,9 @@ next `advance`. It carries every sealed envelope as a
 `sealed-envelope/0.1` document in the Trust Tasks TSP binding and applies
 a counterpart's `trust-task-error` and `trust-task-next-step` answers
 itself; its report `accepted` with `held: true` goes to the holder like
-any other. The adapter of a relationship needs the counterpart's
+any other. A transport that reports many documents at once hands the
+reports to `reportBatch(reports, when)`: one commit for all, at most 256,
+and the answer says how many were taken. The adapter of a relationship needs the counterpart's
 identity at the mediator: the app draws the relationship's carrier
 nonce, opens its carrier context from the key provider
 (`keys.carrierContext(N, C)`), builds the adapter and its own delivery hint

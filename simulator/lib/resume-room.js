@@ -19,7 +19,8 @@
 // at all.
 //
 // The room counts the rows the commit will write, each once, however often a piece of work rewrites it: a row
-// is one entry of a map of the state (a relationship, an outbox item), or one value that is not such a map. It is
+// is one entry of a map of the state (a relationship, an outbox item), one element of a list the cut takes apart, what
+// the facts of recognition say of one tuple or one pair, or one value that is none of these. It is
 // written where its canonical text is another one than when the round began, as the rows format decides it
 // (rows-diff.ts): one that is another object with the same text costs nothing, whoever made it. A long
 // one is several in the store, so it is counted by its fragments, as the rows format makes them, and one that goes by
@@ -42,7 +43,7 @@
 // the port measures the whole request and refuses it before the store is asked.
 import { jcs } from './core.js';
 import { jsonBytes, sameJson } from './json-size.js';
-import { fragmentsOf, FRAGMENT_BYTES } from './rows-cut.js';
+import { CUT, FACTS, FACT_PARTS, FRAGMENT_BYTES, changedEntries, changedFacts, elementsOf, factsBy, fragmentsOf, isList } from './rows-cut.js';
 /** The budget over a persistence: a quarter of what one commit of it carries, in bytes and in rows. So a round that
  *  is not yet full takes almost any next piece without coming near the capacity, and there are few rounds. The
  *  distance also carries what is not counted: the head and the attempt rows of the request, the marker of a map that
@@ -57,7 +58,8 @@ export const ASIDE_AGAIN = 24 * 3_600_000;
 /** the path of a row, the attempt that wrote it, an outbox item's history: about this many bytes */
 const ROW_OVER = 256;
 /** The maps of the state whose entries are rows, by dotted path (the maps of rows-cut.ts `CUT`; the two are held
- *  together by resume-budget.test.mjs). Everything else is one value. */
+ *  together by resume-budget.test.mjs). The lists cut by their elements and the facts of recognition are rows of
+ *  their own as well (`rowsIn`); everything else is one value. */
 export const ROW_MAPS = new Set([
     'register.pairNonces', 'register.carriers', 'addresses.keys', 'contacts', 'relationships', 'openings.led', 'groups', 'trustViews.star', 'trustViews.groupStar', 'effects', 'outbox', 'duties',
     'rotations', 'prompts', 'acts', 'encounter.challenges', 'encounter.records', 'encounter.introductions', 'encounter.offers', 'encounter.designators',
@@ -66,27 +68,50 @@ export const ROW_MAPS = new Set([
 ]);
 /** the one map of maps among them: a row is an entry of an inner map (rows-cut.ts `map2`) */
 const MAP2 = 'messages.records';
-/** what only holds such maps: `register`, `recognition`, `recognition.register`, … */
-const WRAPPERS = new Set([...ROW_MAPS].flatMap((p) => p.split('.').map((_, i, all) => all.slice(0, i).join('.')).slice(1)));
+/** the lists cut into a row per element (rows-cut.ts), by dotted path */
+const ROW_LISTS = new Map(CUT.filter(isList).map((p) => [p.tag, p]));
+/** what only holds such maps and lists: `register`, `recognition`, `recognition.register`, … */
+const WRAPPERS = new Set([...ROW_MAPS, ...ROW_LISTS.keys()].flatMap((p) => p.split('.').map((_, i, all) => all.slice(0, i).join('.')).slice(1)));
 const NONE = Object.freeze({});
 const memberOf = (o, k) => (Object.hasOwn(o, k) ? o[k] : undefined);
 export const pieceKey = (p) => `${p.work}\n${p.ref}`;
-const at = (state, path) => path.reduce((v, k) => (typeof v === 'object' && v !== null ? memberOf(v, k) : undefined), state);
+const valueAt = (state, path) => path.reduce((v, k) => (typeof v === 'object' && v !== null ? memberOf(v, k) : undefined), state);
+/** The rows of `state`. The entries of a list, and those of the facts, are made once, when the first of their rows is
+ *  asked for: a piece can name a row for every relationship. For a state that nobody writes into while it is asked. */
+export function rowsIn(state) {
+    const made = new Map();
+    return (path) => {
+        const under = path.slice(0, -1), tag = under.join('.');
+        let entries = made.get(tag);
+        if (entries === undefined) {
+            const list = ROW_LISTS.get(tag), part = FACT_PARTS.find((p) => tag === `${FACTS}.${p}`);
+            if (list === undefined && part === undefined)
+                return valueAt(state, path);
+            entries = list !== undefined ? elementsAt(list, valueAt(state, under)) : entriesAt(part, valueAt(state, under.slice(0, -1)));
+            made.set(tag, entries);
+        }
+        return entries.get(path.at(-1));
+    };
+}
+/** The rows of a list, and those of the facts, by what the cut makes of them; none where there is no list or fact. */
+const elementsAt = (list, v) => (v === undefined ? new Map() : elementsOf(list, v));
+const entriesAt = (part, facts) => (facts === undefined ? new Map() : factsBy(facts, part));
 /** The maps whose entries stand under the digest of their content: such a row is the same whichever piece writes it. */
 const BY_DIGEST = new Set(['trustViews.star', 'trustViews.groupStar']);
 /** Whether the row is a piece's own. One under the digest of its content is not: a piece names it so that it is
  *  counted, and its arrival by another piece changes nothing of what this one would write but its size. */
 const own = (path) => !BY_DIGEST.has(path.slice(0, -1).join('.'));
 /**
- * Whether a piece set aside may fit a commit now, in `state`: a row of its own is another one than it was (`was`), or a
- * row under the digest of its content that it would have written has come to stand and the piece fits a commit without
- * the rows that stand (it was set aside for its size alone: ResumeRoom.take). Where it is too large without them as
- * well, their arrival is no reason: the try would set it aside again. It is tried in its own time then (ASIDE_AGAIN).
+ * Whether a piece set aside may fit a commit now, in the state whose rows are `now`: a row of its own is another one
+ * than it was (`was`), or a row under the digest of its content that it would have written has come to stand and the
+ * piece fits a commit without the rows that stand (it was set aside for its size alone: ResumeRoom.take). Where it is
+ * too large without them as well, their arrival is no reason: the try would set it aside again. It is tried in its own
+ * time then (ASIDE_AGAIN).
  */
-function may(a, was, state, capacity) {
+function may(a, was, now, capacity) {
     let arrived = false;
     for (const row of a.rows) {
-        const before = was(row), is = at(state, row[0]);
+        const before = was(row), is = now(row[0]);
         if (own(row[0])) {
             if (!sameJson(before, is))
                 return true;
@@ -98,7 +123,7 @@ function may(a, was, state, capacity) {
         return false;
     const alone = new Map();
     for (const [path, before, is] of a.rows)
-        if (own(path) || at(state, path) === undefined)
+        if (own(path) || now(path) === undefined)
             alone.set(path.join('\n'), sizeOf(before, is));
     let bytes = 0, rows = 0;
     for (const [b, n] of alone.values()) {
@@ -108,9 +133,9 @@ function may(a, was, state, capacity) {
     return bytes <= capacity.bytes && rows <= capacity.rows;
 }
 /** Whether a piece set aside may fit now because of a commit that led from `before` to `after`. */
-export const moved = (a, before, after, capacity) => may(a, ([path]) => at(before, path), after, capacity);
-/** Whether it may fit in `state` because of whatever came since the piece was formed. */
-const stale = (a, state, capacity) => may(a, ([, was]) => was, state, capacity);
+export const moved = (a, before, after, capacity) => may(a, ([path]) => before(path), after, capacity);
+/** Whether it may fit in the state of `now` because of whatever came since the piece was formed. */
+const stale = (a, now, capacity) => may(a, ([, was]) => was, now, capacity);
 /** Whether two states hold something else in some row: what a commit of the one over the other would write. */
 export const differ = (before, after) => before !== after && rowsBetween(before, after).length > 0;
 export class ResumeRoom {
@@ -148,7 +173,7 @@ export class ResumeRoom {
         this.#budget = budget ?? { bytes: Infinity, rows: Infinity };
         this.#capacity = capacity ?? { bytes: Infinity, rows: Infinity };
         this.#bounded = budget !== undefined || capacity !== undefined;
-        this.#state = state;
+        this.#state = rowsIn(state);
         this.#when = when;
         this.#known = known;
     }
@@ -178,11 +203,12 @@ export class ResumeRoom {
      * alone, so that one nobody owes any more is not found again and again.
      */
     overtaken(after) {
-        if (this.aside.some((a) => stale(a, after, this.#capacity)))
+        const now = rowsIn(after);
+        if (this.aside.some((a) => stale(a, now, this.#capacity)))
             return true;
         const formed = new Set(this.aside.map((a) => pieceKey(a.piece)));
         for (const [k, a] of this.#known)
-            if (!formed.has(k) && !this.taken.has(k) && moved(a, this.#state, after, this.#capacity))
+            if (!formed.has(k) && !this.taken.has(k) && moved(a, this.#state, now, this.#capacity))
                 return true;
         return false;
     }
@@ -362,6 +388,21 @@ function members(out, path, before, after, wrapper) {
             for (const outer of new Set([...Object.keys(olds), ...Object.keys(news)]))
                 if (memberOf(olds, outer) !== memberOf(news, outer))
                     members(out, [...here, outer], (memberOf(olds, outer) ?? NONE), (memberOf(news, outer) ?? NONE), false);
+            continue;
+        }
+        const list = wrapper ? ROW_LISTS.get(tag) : undefined;
+        if (list !== undefined) {
+            for (const [x, a, b] of changedEntries(elementsAt(list, was), elementsAt(list, is)))
+                out.push([[...here, x], a, b]);
+            continue;
+        }
+        if (wrapper && tag === FACTS) {
+            for (const part of FACT_PARTS)
+                for (const [x, a, b] of was === undefined ? changedEntries(new Map(), entriesAt(part, is)) : changedFacts(was, is, part))
+                    out.push([[...here, part, x], a, b]);
+            const had = was === undefined ? undefined : was.chainHeads, has = is.chainHeads;
+            if (!sameJson(had, has))
+                out.push([[...here, 'chainHeads'], had, has]);
             continue;
         }
         const map = wrapper && ROW_MAPS.has(tag);

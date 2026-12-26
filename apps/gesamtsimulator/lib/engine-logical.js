@@ -2,9 +2,8 @@
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
 // engine-logical — the engine's state in the LOGICAL rows test format (rows-logical.ts) of a `RecordStore`: a
 // persistence behind the seam (engine-persistence.ts) whose commit writes only the rows of the cut that the act
-// changed. Private: reachable only through the test factories of testing.ts (rows-logical-testing.ts), over an
-// `InMemoryRecordStore` they create themselves. What the format does not do and does not find is said in the head of
-// rows-logical.ts.
+// changed. Private: opened through `createHolderOnRecords` of `./rows` (rows.ts) and the test factories of `./testing`
+// (rows-logical-testing.ts). What the format does not do and does not find is said in the head of rows-logical.ts.
 //
 // The seam, as it is used here:
 //   - admit (before, next): `diff(before, next)` (rows-diff.ts) gives the changes and the next snapshot in one walk;
@@ -48,13 +47,11 @@ import { emptyState } from './state.js';
 import { freezeDeep } from './util-freeze.js';
 import { InfraError } from './results.js';
 import { RECORD_LIMITS } from './record-store.js';
-import { CutError } from './rows-cut.js';
-import { diff } from './rows-diff.js';
 import { PATH_BYTES } from './rows-envelope.js';
 import { loadLogical, logicalCreate, logicalHeadAttempts, logicalWrite } from './rows-logical.js';
 import { RowKeys } from './rows-key.js';
 import { AttemptLedger, formatErrors, isDamage } from './rows-attempts.js';
-import { OverCapacity } from './engine-persistence.js';
+import { OverCapacity, steppedTo } from './engine-persistence.js';
 const ERRORS = formatErrors('logical');
 const { damaged, unreadable } = ERRORS;
 /** The next state of an attempt, admitted: the diff against the attempt's `before`, its state validated. */
@@ -66,31 +63,19 @@ export class LogicalCandidate {
     snapshot() { return this.diff.state; }
 }
 /**
- * The admission of a next state (see the head of this file): diff, then the codec's checks on the diff's state.
+ * The admission of a next state (see the head of this file): diff, then the codec's checks on the diff's state
+ * (engine-persistence.ts `steppedTo`).
  * Exported for the measurement and the tests of its refusals.
  */
 export function admitLogical(before, next) {
-    let d;
-    try {
-        d = diff(before, next);
-    }
-    catch (e) {
-        // today's refusal of the same state, where the codec has one: its error and path
-        if (e instanceof CutError)
-            encodeKeeping(next);
-        throw e;
-    }
-    // the diff's state is deep frozen and shares every unchanged subtree with `before`, which an earlier admission
-    // (this one, or the cold load's) admitted: only what the act changed is validated again (codec.ts
-    // `admitFrozenCanonical`, the same verdict as `admitCanonical`)
-    admitFrozenCanonical(d.state);
-    return new LogicalCandidate(before, d);
+    return new LogicalCandidate(before, steppedTo(before, next));
 }
 /** The admission of a joined state of the current codec (a cold load): frozen, then the codec's checks in their
  *  memoising form, so that the first commit after the opening validates only what it changed. Freezing first is
  *  safe: the joined tree is this library's own (rows-logical.ts `join`), referenced by nothing else; a refused
- *  load throws and the frozen tree is dropped, the engine as it was. */
-const admitJoined = (state) => admitFrozenCanonical(freezeDeep(state));
+ *  load throws and the frozen tree is dropped, the engine as it was. The move of a one-value stock admits with it what
+ *  it is about to activate (rows-move-logical.ts). */
+export const admitJoined = (state) => admitFrozenCanonical(freezeDeep(state));
 /** The refusals of a write before the store is called, as the engine's error. */
 function refusalOf(p) {
     if (p.reason === 'taken')
@@ -226,5 +211,7 @@ class Logical {
         return this.#ledger.settle(this.#records, u, logicalHeadAttempts(await this.#keys.check()));
     }
 }
-/** The logical rows test format over `records` (testing.ts only). */
+/** The options of an opening out of what a caller gave: read once; a missing row key is refused by `RowKeys`. */
+export const logicalOptions = (o) => ({ rowKey: o?.rowKey, predecessorEnded: o?.predecessorEnded === true });
+/** The logical rows test format over `records`. */
 export const logicalRows = (records, options) => (ctx) => new Logical(records, ctx, options);

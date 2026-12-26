@@ -218,6 +218,16 @@
 //     operation left all of them untouched (by reference)
 //   - a verified delivery-ack runs the ack handler registered for the
 //     acknowledged item's type in its own transaction; a report never does
+//   - a batch of reports (reportBatch) is one commit that leaves the state,
+//     and gives the answers and the events, of as many commits of one
+//     report each at the same time: `report` is a batch of one
+//     (#runReports). By construction only this differs: one commitSeq, under
+//     which the events count on; one announcement; and a tick's work that
+//     one report makes and a later one undoes is named by no nextDueAt. The `check` hook sees
+//     each step as the commit it would have been. A report that throws ends
+//     the batch with nothing committed; a refused one (unknown-digest) is an
+//     answer like any other. No document, act or listener comes between two
+//     reports of a batch
 //   - an outbox item that turns failed (a failed report, or the holder's
 //     own give-up at the horizon inside resume) runs the failure handler
 //     registered for its type in that same transaction, once, at the
@@ -349,17 +359,18 @@
 //     store at a time is the app's to keep
 import { jcs, b64uOf } from './core.js';
 import { ANSWERS_DUE_MAX, outboxEnvelope, heldOf, triasOf } from './state.js';
+import { reportFault } from './ports.js';
 import { CryptoUnavailableError, InfraError } from './results.js';
 import { randomEntropy } from './entropy.js';
 import { ED_PKCS8, X_PKCS8 } from './keys-seed.js';
 import { freezeDeep } from './util-freeze.js';
-import { OverCapacity, WriteRefused, oneValue } from './engine-persistence.js';
+import { OverCapacity, WriteRefused, oneValue, steppedTo } from './engine-persistence.js';
 import { ACK_TYPE } from './ack.js';
 import { challengeAged } from './encounter.js';
 import { findContact } from './trust/state.js';
 import { ackOutbound, handlerPrepared, isTaskRefusal, markDelivered, prepareReceive } from './receive.js';
 import { isTaskDiscarded, tupleByRkid } from './receive.js';
-import { ASIDE_AGAIN, ONE_PIECE, ResumeRoom, budgetOf, differ, moved, pieceKey } from './resume-room.js';
+import { ASIDE_AGAIN, ONE_PIECE, ResumeRoom, budgetOf, differ, moved, pieceKey, rowsIn } from './resume-room.js';
 import { expiry, leaving, without } from './tick-room.js';
 /** The Encounter latch exception (receive.ts TaskRefusal): a latch state
  *  differs from its base in encounter.challenges alone; every challenge it
@@ -410,6 +421,9 @@ const HORIZON_MAX = 90 * DAY;
  *  under it, so an id of a gated act is the engine's. */
 export const GATED_PREFIX = 'gated:';
 const BUILTIN = ['tick', 'resume', 'report', 'receive'];
+/** As many reports as one `reportBatch` takes: a batch is one turn of the engine's queue, and its reports are applied
+ *  without a pause between them. */
+export const REPORT_BATCH_MAX = 256;
 const TASK_URI = /^[a-z][a-z0-9+.-]*:\S+\/[0-9]+\.[0-9]+$/;
 // ── helpers ────────────────────────────────────────────────────────────
 const ALGORITHMS = ['Ed25519', 'X25519', 'HKDF', 'HMAC', 'AES-GCM', 'SHA-256'];
@@ -477,6 +491,37 @@ const dropUndefined = (x) => {
  *  keys (Object.keys) and JSON.parse defines own data properties, so it is
  *  hashed, journaled and handed to prepare/apply like any other key. */
 const bindInput = (x) => freezeDeep(JSON.parse(jcs(x === undefined ? null : dropUndefined(x))));
+/** A report as the caller hands it in, bound, and of the form of one, before anything is applied and whatever document
+ *  it names. What is none throws. */
+function reportInput(x) {
+    const bound = bindInput(x), fault = reportFault(bound);
+    if (fault !== null)
+        throw new TypeError(`not a delivery report: ${fault}`);
+    return bound;
+}
+/**
+ * Which of the first `taken` reports say where a document waits and are overtaken: the next report about the same
+ * document says again that it waits, whatever the reasons. (Every other report ends the waiting: an accepted
+ * document is never submitted again.) A report about the answer to a duplicate says nothing of the acknowledgement's
+ * own waiting; `resend` on a document of the outbox means nothing, as in #reportDef.
+ */
+function overtaken(state, reports, taken) {
+    const past = new Set();
+    /** the documents of which the next report says that they wait */
+    const waits = new Set();
+    for (let i = taken - 1; i >= 0; i--) {
+        const { digest, status, resend } = reports[i];
+        if (resend !== undefined && !Object.hasOwn(state.outbox, digest))
+            continue;
+        if (status !== 'awaiting-transport')
+            waits.delete(digest);
+        else if (waits.has(digest))
+            past.add(i);
+        else
+            waits.add(digest);
+    }
+    return past;
+}
 /** As many duplicates' answers as a holder keeps due for one document at once, each for a line of its own. */
 export { ANSWERS_DUE_MAX };
 const sameLine = (x, y) => x === undefined ? y === undefined : y !== undefined && x.domain === y.domain && x.nonce === y.nonce;
@@ -524,6 +569,9 @@ function guard(port, names, code, wrapResult) {
     }
     return Object.freeze(out);
 }
+const asked = () => ({ pending: new Map() });
+/** The events of a commit, numbered under its commitSeq from `from` on, deep-frozen. */
+const eventsOf = (drafts, seq, from, actId) => freezeDeep(drafts.map((e, i) => ({ ...e, eventId: `${seq}.${from + i}`, commitSeq: seq, ...(actId !== undefined ? { actId } : {}) })));
 const inc = (d) => (BigInt(d) + 1n).toString();
 const releaseOf = (state) => (rkid) => {
     if (state.addresses.tombstones.includes(rkid))
@@ -1176,10 +1224,7 @@ class HolderEngine {
             if (def.still === true && (r.state.acts !== state.acts || drafts.length > 0 || (r.emit ?? []).length > 0 || (r.release ?? []).length > 0))
                 throw new Error('engine: an opening step wrote the act journal or handed something over');
             // what the commit changes in what a module derives (HolderModule.changed), said with it
-            const eventDrafts = [...(r.events ?? [])];
-            if (r.state.own !== state.own || r.state.contacts !== state.contacts || r.state.relationships !== state.relationships || r.state.outbox !== state.outbox)
-                for (const f of this.#changed)
-                    eventDrafts.push(...f(state, r.state));
+            const eventDrafts = [...(r.events ?? []), ...this.#derived(state, r.state)];
             const newDuties = r.duties ?? [];
             const emit = r.emit ?? [];
             const release = r.release ?? [];
@@ -1207,8 +1252,7 @@ class HolderEngine {
                 return { ok: true, outbound: [...release], events: [], ...extra, state };
             }
             const seq = inc(state.commitSeq);
-            const events = eventDrafts.map((e, i) => ({ ...e, eventId: `${seq}.${i}`, commitSeq: seq, ...(def.human ? { actId } : {}) }));
-            freezeDeep(events);
+            const events = eventsOf(eventDrafts, seq, 0, def.human ? actId : undefined);
             const outbound = drafts.map((o) => ({ digest: o.digest, envelope: o.envelope, type: o.type, threadId: o.threadId, recipient: o.recipient, attempt: 1 }));
             const outbox = { ...r.state.outbox, ...closed };
             for (const [i, o] of outbound.entries()) {
@@ -1247,15 +1291,8 @@ class HolderEngine {
                     soon(notAfterOf(outbox[o.digest], this.#policy.horizonMs));
                 }
             }
-            // an act, a receipt or a report that made something over at once: of a contact removed, or in the row of a piece
-            // that a tick had set aside. (A tick and a resume ask that of what they left when they end; an opening step is
-            // part of a resume)
-            let owed = false;
-            if (def !== this.#builtins.resume && def !== this.#builtins.tick && def.still !== true && !(full !== undefined && full <= at)) {
-                owed = this.#tickOwed(next, at);
-                if (owed !== false && this.#tickOwed(state, at) !== false)
-                    owed = false;
-            }
+            // (a tick and a resume ask that of what they left when they end; an opening step is part of a resume)
+            const owed = def !== this.#builtins.resume && def !== this.#builtins.tick && def.still !== true && this.#madeOver(state, next, at, full);
             if (this.#check) {
                 const d = (r.detail ?? {});
                 const pick = (k) => (d[k] !== undefined ? { [k]: d[k] } : {});
@@ -1276,6 +1313,138 @@ class HolderEngine {
             // 4 — release
             this.#announce(seq, events);
             return { ok: true, outbound: [...emit, ...release, ...outbound], events, ...fullExtra, ...after, state: next };
+        }
+        throw new InfraError('commit-conflict', `no commit after ${this.#policy.commitAttempts} attempts`);
+    }
+    /** What a transition changes in what a module derives (HolderModule.changed), as events beside its own. */
+    #derived(before, after) {
+        if (after.own === before.own && after.contacts === before.contacts && after.relationships === before.relationships && after.outbox === before.outbox)
+            return [];
+        return this.#changed.flatMap((f) => f(before, after));
+    }
+    /** Whether an act, a receipt or a report made something over at once: of a contact removed, or in the row of a piece
+     *  that a tick had set aside. Not asked where the operation names its own time anyway (`due`). */
+    #madeOver(before, after, at, due, ask = (st) => this.#tickOwed(st, at)) {
+        if (due !== undefined && due <= at)
+            return false;
+        const owed = ask(after);
+        return owed !== false && ask(before) !== false ? false : owed;
+    }
+    /**
+     * The reports, applied in order at one time and committed together: the state, each report's answer and the events
+     * are those of as many commits of one report each. `report` is this with one report. Every step starts from the very
+     * snapshot a commit of the step before would have left (`steppedTo`: canonical, validated, frozen) but for its
+     * commitSeq, which is the stored one: so a step is applied, judged by the `check` hook and asked for its time as a
+     * commit of its own is. One commit has one commitSeq, and the events count on under it. Whether a tick has something
+     * to do is asked once, of the state the commit leaves: what one report made over and a later one undid is no reason
+     * to call a tick, so that alone, which single reports would have said, is not said.
+     *
+     * Nor is a waiting reason that a later report of the batch overtakes (`overtaken`): it is answered and changes
+     * nothing, so no module derives an event from it. With that every report of a batch changes nothing on the state
+     * the batch left (an outcome is taken once, and the reason that stands is the last), so a batch handed in again
+     * after a commit of unknown outcome announces nothing again, and nobody has to remember what was handed in.
+     *
+     * The `check` hook sees every step, and beside them the commit itself, from the state read to the state written,
+     * where more than one step changed something. A throw of either ends the batch with nothing committed; it is not
+     * divided as for a size: a check says that a transition is wrong, not that it is large.
+     *
+     * What a commit cannot carry is not divided behind the caller's back: where the persistence refuses the commit as
+     * too large, the batch is formed again with the first half of the reports, down to one, and the answer has as many
+     * results as reports were taken. One report refused alone throws, as `report` does.
+     */
+    async #runReports(reports, when) {
+        let taken = reports.length;
+        for (let attempt = 1; attempt <= this.#policy.commitAttempts; attempt++) {
+            const { state, version } = await this.#read();
+            const at = Math.max(when, state.lastWhen);
+            const seq = inc(state.commitSeq);
+            /** `met`, `left`: the states around a step that changed something */
+            const steps = [];
+            const all = [];
+            /** the state the next report meets */
+            let cur = state;
+            let candidate = null;
+            /** what the step before asked of the state it left */
+            let was = asked();
+            const past = overtaken(state, reports, taken);
+            let changes = 0;
+            for (let i = 0; i < taken; i++) {
+                const report = reports[i];
+                const r = this.#builtins.report.apply(cur, report, at);
+                if (isRefusal(r)) {
+                    steps.push({ ok: false, code: r.code });
+                    continue;
+                }
+                if (past.has(i)) {
+                    steps.push({ events: [] });
+                    continue;
+                }
+                const drafts = [...(r.events ?? []), ...this.#derived(cur, r.state)];
+                const is = asked();
+                const wake = this.#wake(cur, r.state, [], at, was, is);
+                const due = wake === AT_ONCE ? at : wake;
+                // (a report that changes nothing commits a raised time, as every operation does)
+                if (r.state === cur && at === cur.lastWhen && !drafts.length) {
+                    steps.push({ events: [], due });
+                    continue;
+                }
+                const next = { ...r.state, commitSeq: seq, lastWhen: at };
+                const after = { ...next, commitSeq: state.commitSeq };
+                // validates; an invalid next state is a programming error or a report that is none
+                const last = i === taken - 1;
+                const met = last ? cur : steppedTo(cur, after).state;
+                if (last)
+                    candidate = this.#persistence.admit(state, next);
+                if (this.#check)
+                    this.#check(cur, next, { kind: 'report', status: report.status });
+                changes++;
+                const events = eventsOf(drafts, seq, all.length);
+                all.push(...events);
+                steps.push({ events, due, met: cur, left: last ? after : met });
+                // the next step starts from the same facts: `met` is `r.state` in canonical order, where its time was not raised
+                was = r.state !== cur && cur.lastWhen === at ? is : asked();
+                cur = last ? after : met;
+            }
+            if (cur !== state) {
+                const written = { ...cur, commitSeq: seq };
+                // (the last report changed nothing: what stands is an earlier one's)
+                candidate ??= this.#persistence.admit(state, written);
+                if (this.#check && changes > 1)
+                    this.#check(state, written, { kind: 'report' });
+                try {
+                    const res = await this.#write(version, candidate, { commitSeq: seq, events: freezeDeep(all) });
+                    if (!res.ok)
+                        continue;
+                }
+                catch (e) {
+                    if (!(e instanceof OverCapacity) || taken === 1)
+                        throw e;
+                    taken = Math.ceil(taken / 2);
+                    attempt--;
+                    continue;
+                }
+            }
+            // Whether a tick has something to do now is asked once a batch, of the state the commit left. Only where it has
+            // is the report looked for that made it so, which names the time as it would have alone. (A state is asked of as a
+            // commit leaves it, with that commit's number)
+            const asks = new Map();
+            const owed = (st) => {
+                let is = asks.get(st);
+                if (is === undefined)
+                    asks.set(st, is = this.#tickOwed(st === state ? st : { ...st, commitSeq: seq }, at));
+                return is;
+            };
+            const over = cur !== state && !steps.every((s) => isRefusal(s) || s.left === undefined || (s.due !== undefined && s.due <= at)) && owed(cur) !== false;
+            const results = steps.map((s) => {
+                if (isRefusal(s))
+                    return s;
+                const tick = over && s.met && s.left ? this.#tickAt(this.#madeOver(s.met, s.left, at, s.due, owed), at, at) : undefined;
+                const due = tick === undefined ? s.due : Math.min(s.due ?? Infinity, tick);
+                return { ok: true, outbound: [], events: s.events, ...(due !== undefined ? { nextDueAt: due } : {}) };
+            });
+            if (cur !== state)
+                this.#announce(seq, all);
+            return results;
         }
         throw new InfraError('commit-conflict', `no commit after ${this.#policy.commitAttempts} attempts`);
     }
@@ -1308,34 +1477,43 @@ class HolderEngine {
                 out.push(t);
         return out.filter((t) => Number.isSafeInteger(t));
     }
-    /** The earliest expiry deadline after `when`, among those `only` admits. */
-    #nextExpiry(state, when, only = () => true) {
+    /** The earliest of these deadlines after `when`, among those `only` admits. */
+    #nextExpiry(expiries, when, only = () => true) {
         let next;
-        for (const t of this.#expiries(state))
+        for (const t of expiries)
             if (t > when && only(t) && (next === undefined || t < next))
                 next = t;
         return next;
     }
-    #wake(before, after, added, when) {
+    /** `was`, `is`: what has been asked of `before` and of `after` at this time, read and filled in here */
+    #wake(before, after, added, when, was = asked(), is = asked()) {
         const d0 = this.#dutyWake(before, after, added, when);
         // a deadline the commit introduced (a prompt opened, an act started, …)
-        const had = before === after ? null : new Set(this.#expiries(before));
-        const x = had === null ? undefined : this.#nextExpiry(after, when, (t) => !had.has(t));
+        const had = before === after ? null : new Set(was.expiries ??= this.#expiries(before));
+        const x = had === null ? undefined : this.#nextExpiry(is.expiries ??= this.#expiries(after), when, (t) => !had.has(t));
         const d = d0 === undefined ? x : x === undefined ? d0 : Math.min(d0, x);
         if (d === AT_ONCE || before === after)
             return d;
         // a piece a resume set aside whose rows this commit changed may fit now (one of a tick: #tickOwed)
         const capacity = this.#persistence.capacity;
-        if (capacity)
+        if (capacity && this.#resumes.size) {
+            const had = was.rows ??= rowsIn(before), has = is.rows ??= rowsIn(after);
             for (const a of this.#resumes.values())
-                if (moved(a, before, after, capacity))
+                if (moved(a, had, has, capacity))
                     return AT_ONCE;
+        }
+        const pending = (sw, state, of) => {
+            let keys = of.pending.get(sw);
+            if (keys === undefined)
+                of.pending.set(sw, keys = sw.pending(state, when));
+            return keys;
+        };
         for (const sw of this.#sweeps.values()) {
             // a sweep whose declared inputs are untouched (by reference) cannot have new pending keys
             if (sw.reads && sw.reads.every((k) => before[k] === after[k]))
                 continue;
-            const had = new Set(sw.pending(before, when));
-            if (sw.pending(after, when).some((k) => !had.has(k)))
+            const had = new Set(pending(sw, before, was));
+            if (pending(sw, after, is).some((k) => !had.has(k)))
                 return AT_ONCE;
         }
         return d;
@@ -1624,7 +1802,7 @@ class HolderEngine {
         return { run, unsupported };
     }
     #resumeDef() {
-        const expiryAfter = (st, w) => this.#nextExpiry(st, w);
+        const expiryAfter = (st, w) => this.#nextExpiry(this.#expiries(st), w);
         const policy = () => this.#policy;
         const plan = (state, when) => this.#dutyPlan(state, when);
         const handlers = () => this.#duties;
@@ -1931,11 +2109,11 @@ class HolderEngine {
             },
         };
     }
+    /** the one rule for what a report changes, for `report` and `reportBatch` (#runReports) */
     #reportDef() {
         const failed = (st, digests, when) => this.#failed(st, digests, when);
         return {
-            human: false,
-            apply(state, _p, report, when) {
+            apply(state, report, when) {
                 if (!Object.hasOwn(state.outbox, report.digest)) {
                     // an ack (outbox-less, no trias; Delivery RLTP-DEL-6330): sent once
                     // a service took it or the adapter gave it up; awaiting-transport
@@ -1956,7 +2134,6 @@ class HolderEngine {
                             case 'accepted':
                             case 'delivered':
                             case 'failed': break;
-                            default: throw new TypeError(`unknown report status ${String(report.status)}`);
                         }
                         if (a.due === undefined || !a.due.some((d) => d.n === n))
                             return { state: state };
@@ -1981,8 +2158,6 @@ class HolderEngine {
                         case 'failed':
                             ack = { ...rest, sent: true, sentBy: 'failed' };
                             break;
-                        default:
-                            throw new TypeError(`unknown report status ${String(report.status)}`);
                     }
                     return { state: { ...state, effects: { ...state.effects, [eff]: { ...e, ack } } } };
                 }
@@ -2031,11 +2206,12 @@ class HolderEngine {
                             ? { status: 'failed', at: when, reason: report.reason, code: report.code }
                             : { status: 'failed', at: when, reason: report.reason };
                         break;
-                    default:
-                        throw new TypeError(`unknown report status ${String(report.status)}`);
                 }
                 const base = step.status === 'awaiting-transport' ? it : (({ nextAttemptAt: _, ...rest }) => rest)(it);
-                const outbox = { ...state.outbox, [report.digest]: { ...base, history: [...it.history, step] } };
+                // where the document waits is one step, the adapter's last word: another reason takes the place of the one
+                // before, so that an adapter that goes to and fro, or reports made again, let no history grow
+                const said = step.status === 'awaiting-transport' ? it.history.slice(0, it.history.findLastIndex((x) => x.status !== 'awaiting-transport') + 1) : it.history;
+                const outbox = { ...state.outbox, [report.digest]: { ...base, history: [...said, step] } };
                 const events = step.status === 'awaiting-transport' ? [] : [{
                         type: 'delivery.status', digest: report.digest, threadId: it.threadId, status: step.status,
                         ...(step.status === 'accepted' && step.held === true ? { held: true } : {}),
@@ -2533,13 +2709,27 @@ class HolderEngine {
         let bound;
         try {
             checkWhen(when);
-            bound = bindInput(report);
+            bound = reportInput(report);
+        }
+        catch (e) {
+            return Promise.reject(e);
+        }
+        return this.#enqueue(async () => (await this.#runReports([bound], when))[0]);
+    }
+    reportBatch(reports, when) {
+        let bound;
+        try {
+            checkWhen(when);
+            if (!Array.isArray(reports))
+                throw new TypeError('reportBatch takes an array of reports');
+            bound = Array.from({ length: Math.min(reports.length, REPORT_BATCH_MAX) }, (_, i) => reportInput(reports[i]));
         }
         catch (e) {
             return Promise.reject(e);
         }
         return this.#enqueue(async () => {
-            return actResult(await this.#run(this.#builtins.report, { kind: 'report', status: bound.status }, bound, when));
+            const results = await this.#runReports(bound, when);
+            return { taken: results.length, results };
         });
     }
     receive(env, when, opts) {
@@ -2875,7 +3065,7 @@ function transportEntries(state, when, horizonMs) {
  */
 export async function createEngine(ports, modules, opts = {}) {
     // the port choice, once, before anything waits: exactly `store`. A record store is no port of a holder
-    // (the rows test format is reachable through testing.ts alone, over a store it creates itself)
+    // (a holder over one is opened through `./rows`, rows.ts)
     if (ports === null || typeof ports !== 'object')
         throw new TypeError('createEngine needs a store and keys');
     if ('records' in ports)
@@ -2886,8 +3076,8 @@ export async function createEngine(ports, modules, opts = {}) {
     return openEngine(() => oneValue(store), ports, modules, opts);
 }
 /**
- * Internal, in no entry point: an engine over a persistence of this library other than the store port (the
- * rows test factories of testing.ts). The ports name neither `store` nor `records`.
+ * Internal, in no entry point: an engine over a persistence of this library other than the store port
+ * (rows.ts, and the rows test factories of testing.ts). The ports name neither `store` nor `records`.
  */
 export async function createEngineOn(persistence, ports, modules, opts = {}) {
     if (typeof persistence !== 'function')
