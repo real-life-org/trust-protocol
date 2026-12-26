@@ -25,6 +25,14 @@
   contact 1.4 kB instead of 37.7 kB; the first write of such a stock has 2,747 rows instead of 1,549. The state in
   memory, codec 17 and the store of one value are as they were. Over a persistence that bounds a commit the ready mark
   of each tuple that is gone is a piece of a tick of its own (`work.oversized` names it `ready:<label>`).
+- **The entry point `./rows`** (experimental): a host opens a holder over the rows of its own `RecordStore` without
+  `./testing`. `createHolderOnRecords(records, { rowKey, predecessorEnded }, ports, opts)` is `createHolder` over rows;
+  `moveToRecords(records, { rowKey, onProgress, entropy, subtle })` and
+  `clearMoveToRecords(records, { expectedMovingVersion, predecessorEnded: true })` are the move below and its clearing,
+  without the page sizes tests set. Types `RecordsOptions`, `RecordsMoveOptions`, `RecordsMoveProgress`,
+  `RecordsMoveReason`, `RecordsMoveResult`, `RecordsMoveStock`, `RecordsClearOptions`, `RecordsClearResult`. The format
+  keeps its test name (`test-logical-4`): a stock written with it is not read by a later cut or under another name, and
+  there is no migration between test formats. `./testing` offers what it offered.
 - **The move into the logical rows test format** (`./testing`, experimental): `moveToLogicalRows(records, { rowKey })`
   takes the one value of a `RecordStore` into the format, in place. The rows are staged beside the old value, which
   stays in force and can be read and written through the old port until the one commit that activates them; a write of
@@ -44,14 +52,6 @@
   `clearMoveOn(records, { expectedMovingVersion, predecessorEnded: true })` clears it at the version observed.
   Types `LogicalMoveOptions`, `LogicalMoveProgress`, `LogicalMoveReason`, `LogicalMoveResult`,
   `LogicalMoveStock`. A stock moved is refused by an older library as newer.
-- **The entry point `./rows`** (experimental): a host opens a holder over the rows of its own `RecordStore` without
-  `./testing`. `createHolderOnRecords(records, { rowKey, predecessorEnded }, ports, opts)` is `createHolder` over rows;
-  `moveToRecords(records, { rowKey, onProgress, entropy, subtle })` and
-  `clearMoveToRecords(records, { expectedMovingVersion, predecessorEnded: true })` are the move above and its clearing,
-  without the page sizes tests set. Types `RecordsOptions`, `RecordsMoveOptions`, `RecordsMoveProgress`,
-  `RecordsMoveReason`, `RecordsMoveResult`, `RecordsMoveStock`, `RecordsClearOptions`, `RecordsClearResult`. The format
-  keeps its test name (`test-logical-4`): a stock written with it is not read by a later cut or under another name, and
-  there is no migration between test formats. `./testing` offers what it offered.
 
 ## 0.53.0
 
