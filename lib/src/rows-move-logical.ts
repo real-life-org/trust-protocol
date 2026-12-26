@@ -62,6 +62,9 @@
 // follows its token through its own commits. Beside rows of a move a value it did not judge is decoded for it: if it does not
 // decode, neither a mover nor the cleaner acts on the stock, and `next` is `stop`.
 //
+// A call that meets another's move (`refused`, `moving`) decodes the whole old value too, to say `next`: at 40 MB about
+// a second, and the memory for it. So a host calls again at a later start, and does not poll with this call.
+//
 // Progress (`onProgress`) says what has happened and no more: how many stages the store has accepted, of how many, and
 // what the call does now. Only the result says `moved`. A fresh start begins the count again, under the next `start`.
 // A report may return a promise; the call waits for it before it goes on, so that a display can catch up before a step
@@ -69,7 +72,8 @@
 //
 // Memory and time. No text over the whole stock is held but the one the head was read with, and that until it is parsed:
 // the decoded value goes once it is cut, a row of the cut once it stands in a page, a page once it is read back, the rows
-// read back once they are joined. The work over the stock is done in pieces, the event loop turning between them
+// read back once they are joined. The last page staged is the exception: it stays until the activation, STOCK_PAGE_BYTES at
+// the most. The work over the stock is done in pieces, the event loop turning between them
 // (util-turn.ts). A write in such a pause is found as any other: it moves the token. What is still one piece is a step of the
 // decoding (parse, canonical text, validation), the join and the validation of what it gives.
 //
@@ -283,7 +287,7 @@ export async function moveLogical (records: RecordStore, options: LogicalMoveOpt
     const decision = rights.decide()
     if (decision === 'other') return { kind: 'refused', reason: 'moving', why: 'a move is in progress that this call did not stage; once its mover has ended, the cleaner clears it at the version observed' }
     if (decision === 'unsure') return { kind: 'fault', reason: 'unknown', why: 'a move is in progress and an unknown outcome leaves it open whose it is; once its mover has ended, the cleaner clears it at the version observed' }
-    last = null
+    last = null // the old value is not kept through the clearing
     await report({ phase: 'clearing', start: starts })
     let version = moving
     for (;;) {
@@ -420,6 +424,7 @@ export async function moveLogical (records: RecordStore, options: LogicalMoveOpt
       for (let n = 0; n < MOVE_STEPS; n++) {
         const end = await step()
         if (end !== AGAIN) return end
+        last = null // read before the step's own calls: not the last thing asked any more
       }
       return { kind: 'busy', restarts: restarts() }
     } catch (e) {
