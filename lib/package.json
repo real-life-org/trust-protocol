@@ -17,6 +17,7 @@
     "dist/anchor.*",
     "dist/star.*",
     "dist/continuity.*",
+    "dist/padding.*",
     "dist/continuity-mapping.*",
     "dist/sha256.*",
     "dist/group-star.*",

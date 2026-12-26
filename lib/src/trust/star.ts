@@ -689,7 +689,7 @@ export const STAR: Artifact<StarPair, StarAccepted> = {
   async build (ctx, p) {
     const S = ctx.crypto.subtle
     const k = await starKeyOf(p.shared, p.own, p.tuple.counterpartAnchor, p.salt, S)
-    return (await buildStarChunks(k, p.salt, p.view.map((v) => v.head), S)) as unknown as Json[]
+    return (await buildStarChunks(k, p.salt, p.view.map((v) => v.head), () => ctx.entropy.bytes('pad', 32), S)) as unknown as Json[]
   },
   chunkOk: starChunkOk,
   async macOk (ctx, p) {

@@ -1681,11 +1681,11 @@
    ],
    "skos:definition": [
     {
-     "@value": "Das Artefakt (star@2), mit dem ein Sender genau einem Empfänger erlaubt, die Kontaktmenge des Senders auf die eigene zu beziehen: je zustellbarem Kontakt nur dessen Anker, geblendet unter einem Schlüssel für diese Richtung und Zustellung. Er ist unsigniert und vom Empfänger fälschbar, trägt nie einen rohen Anker Dritter und nichts über die Gruppen des Senders; die reisen im Gruppenstern.",
+     "@value": "Das Artefakt (star@2), mit dem ein Sender genau einem Empfänger erlaubt, die Kontaktmenge des Senders auf die eigene zu beziehen: je zustellbarem Kontakt nur dessen Anker, geblendet unter einem Schlüssel für diese Richtung und Zustellung, zwischen zufälligen Füllwerten, die die Zahl der Kontakte verbergen. Er ist unsigniert und vom Empfänger fälschbar, trägt nie einen rohen Anker Dritter und nichts über die Gruppen des Senders; die reisen im Gruppenstern.",
      "@language": "de"
     },
     {
-     "@value": "The artifact (star@2) by which a sender lets exactly one recipient relate the sender's contact set to the recipient's own: per deliverable contact only the contact's anchor, blinded under a key for this direction and delivery. It is unsigned and recipient-forgeable, never carries a raw third-party anchor, and carries nothing about the sender's groups; those travel in the group star.",
+     "@value": "The artifact (star@2) by which a sender lets exactly one recipient relate the sender's contact set to the recipient's own: per deliverable contact only the contact's anchor, blinded under a key for this direction and delivery, among random padding that hides the number of contacts. It is unsigned and recipient-forgeable, never carries a raw third-party anchor, and carries nothing about the sender's groups; those travel in the group star.",
      "@language": "en"
     }
    ],
