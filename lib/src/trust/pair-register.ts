@@ -298,10 +298,13 @@ function readEvent (e: unknown): RegisterEvent | null {
 /** Whether the event `e` left other facts (`f`) than those it was given (`was`). The facts are the large part of a
  *  register (the candidates and the openings grow with the contacts), so they are never read as a whole here: what
  *  the event did says it. An event that leaves the facts alone hands on the very object. One that makes another
- *  changes them by it: it adds a tuple, a pair or a mark that was not there, takes out a kept probe's names that
- *  were, or ends a start carried over (no fact, but a change of the register, and it reads whatever is said here).
- *  Only `probe` and `read` can write again what stood, and what they write is the names of the probes they give:
- *  those are compared by value, and nothing else. */
+ *  changes them by it: it adds a tuple, a pair or a mark that was not there, or takes out a kept probe's names that
+ *  were. `probe` and `read` can write again what stood, and what they write is the names of the probes they give:
+ *  those are compared by value, and nothing else.
+ *  For `upgraded` this may say "moved" where the value is the same: `withUpgrade` always gives a new object, also
+ *  where it takes nothing on. That is without consequence for the two readers of the answer: the kept probes are read
+ *  at `upgraded` in any case, and `effect` is true because `old` ends with it. Nothing else may read the answer
+ *  (`Step.moved`) without settling that case first. */
 function factsMoved (was: RecognitionFacts, f: RecognitionFacts, e: RegisterEvent): boolean {
   if (f === was) return false
   const on = e.kind === 'probe' ? [e.on] : e.kind === 'read' ? Object.keys(e.names) : null
