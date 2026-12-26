@@ -59,8 +59,11 @@
 //     one of whose held anchors the last accepted star on each of the
 //     entry's heads blinds (6160, trust/star.ts matches), re-matched as the
 //     holder comes to hold new anchors (6390); the contact's claim (5.2, no
-//     veracity). Undefined where no head ever accepted a star, never a
-//     claimed empty list
+//     veracity). Undefined where no head holds an accepted star: none was
+//     accepted, or the one that was has been let go as over the bound of
+//     what a counterpart may make the holder store (trust/star.ts); an
+//     app cannot tell the two apart. A star that stands and hits nothing
+//     is an empty list, never undefined
 //   - a contact's profile (6425): among the verified profile@1 bodies
 //     (6b.2) on its heads whose relationship does not lag (6461, 6595),
 //     the highest revision, among equal ones the one verified last
@@ -169,8 +172,11 @@ export interface ContactView {
   /** contacts shared with the contact: the entry ids of the holder's other
    *  contacts whose held anchors the contact's last completed star hit
    *  (6160), over its heads, sorted. A hit is the contact's claim (5.2, no
-   *  veracity). Undefined while no star was ever accepted on a head, never
-   *  a claimed empty list */
+   *  veracity). Undefined while no head holds an accepted star: none was
+   *  accepted, or the one that was has been let go as over the bound of
+   *  what a counterpart may make the holder store; the two cannot be
+   *  told apart. A star that stands and hits nothing is an empty list,
+   *  never undefined */
   sharedContacts?: string[]
   profile?: ContactProfileView
   /** a block holds on the contact's relationships (Message Tasks 6.1): an

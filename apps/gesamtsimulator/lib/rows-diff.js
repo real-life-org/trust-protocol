@@ -67,9 +67,11 @@ class Walk {
     put(tag, key, text, was) {
         const rows = rowsOf(tag, key, text);
         const path = rows[0].path;
-        const taken = (a) => rows.some((r) => (r.frag === undefined ? a.frag === undefined : a.frag !== undefined && a.frag.i === r.frag.i && a.frag.n === r.frag.n));
-        const stale = was === null ? [] : addressesOf(path, was).filter((a) => !taken(a));
-        this.changes.push({ pt: pathText(path), change: Object.freeze({ op: 'put', path, text, rows: Object.freeze(rows), stale: Object.freeze(stale) }) });
+        // an address carries the number of the entry's rows: the old rows are the new ones' or none of them is
+        const had = was === null ? [] : addressesOf(path, was);
+        const replaces = had.length === rows.length;
+        const stale = replaces ? [] : had;
+        this.changes.push({ pt: pathText(path), change: Object.freeze({ op: 'put', path, text, rows: Object.freeze(rows), replaces, stale: Object.freeze(stale) }) });
         return freezeDeep(JSON.parse(text));
     }
     /** the entry deleted, its text in `before` being `was` */

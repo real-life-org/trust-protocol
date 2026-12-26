@@ -24,13 +24,14 @@
 // snapshot, assigns lastSalt + 1, builds the chunks blinded under the
 // tuple's pair secret (KeyProvider.agree on the tuple's rkid), stamps one
 // fresh threadId on every chunk of the salt (entropy thread.id), and
-// commits `lastSalt`, `inflight[salt] = {view, viewDigest, digests, acked: []}` and
+// commits `lastSalt`, `inflight[salt] = {viewDigest, digests, acked: []}`, the view
+// under its digest in `state.trustViews` where it does not stand there yet, and
 // the outbox items in one transition (5090, 5110); the outbound leaves
 // only after that commit. Chunk retries are the outbox's, byte-identical
 // down to the envelope and the threadId (Delivery 4.2). Completion: the
 // verified ack of a chunk marks it acked in its inflight entry; the last
 // one runs the baseline automaton (5670): s > H sets H = s and S = the
-// view sent under s, s ≤ H changes nothing; the salt and every in-flight
+// view sent under s (its digest: the view stands in `state.trustViews`), s ≤ H changes nothing; the salt and every in-flight
 // salt at or below the new H leave `inflight`. No rollback (5680).
 //
 // Choices this file makes where note and spec leave them open:
@@ -48,11 +49,17 @@
 //     and the receiver refuses them (5150) or answers a cached duplicate
 //   - needing delivery and completing are kept apart: a delivery with a
 //     failed chunk no longer counts as in flight (the next resume issues a
-//     fresh salt), but its inflight entry (view, digests, acked) stays as
+//     fresh salt), but its inflight entry (viewDigest, digests, acked) stays as
 //     long as any of its outbox items exists, so a late ack still completes
 //     it (5660; the automaton then advances on s > H only, 5670). It leaves
 //     when the last of its items has left the outbox (tick's key-retention):
 //     at the tuple's next production and by tick (retainInflight)
+//   - a view stands once in `state.trustViews[kind]`, under its digest, for
+//     every tuple and salt that names it: a scope holds digests only. A
+//     view a scope names is there (the commit that issues a salt writes
+//     it); one that no scope names any more is left standing by the
+//     transition that dropped the last name and leaves by tick, as its last
+//     step (namedViews)
 //   - the star goes on every live relationship of the contact (2820), the
 //     active-head tuple of each, lagging ones included (6595); a contact
 //     with no entry yet is a recipient like any other (2760: every contact)
@@ -86,9 +93,24 @@
 // star.accepted, all in its ack's transaction.
 //
 // Choices on the receiver side:
-//   - the resource limit is a bound on seq: an open assembly holds at most
-//     ASSEMBLY_LIMIT.star = 1024 chunks (≤ 1 048 576 entries); a chunk
-//     with a higher seq discards the assembly (5365, 5366)
+//   - the resource limit is a bound on seq, and by it on bytes: an open
+//     assembly of a star holds at most ASSEMBLY_LIMIT.star = 21 chunks
+//     (21 504 entries), under STAR_ASSEMBLY_BYTES in the stored state; a
+//     chunk with a higher seq discards the assembly (5365, 5366). A sender
+//     needs a relationship and no more to open one, so this is what one
+//     counterpart can make the holder keep unasked
+//   - star data over that bound, which a state written under a higher limit
+//     can hold, is let go, open or accepted, by the next chunk of that
+//     counterpart that changes its star's scope and by a tick, one
+//     relationship a piece (starsWithinBound; tick-room.ts). An open
+//     assembly that holds a seq above the limit is discarded as above, by a
+//     chunk of its own delivery too. An accepted star of more entries than
+//     the limit carries leaves with its matches. That is this library's own
+//     policy, no rule of the specification: 5365 speaks of an open assembly
+//     alone. hwm stays at its salt, so it is not taken again (5150), and the
+//     next star within the limit is; its sender holds it as delivered and
+//     issues another only when its own view changes. The group star and the probe have
+//     had their limits since they are received: a state holds none over them
 //   - `accepted` keeps the whole assembled union with its salt and the
 //     matches (6160): the entry ids of the holder's other contacts one of
 //     whose held anchors (the entry's anchor head, every relationship's
@@ -101,17 +123,34 @@
 import { iso, jcs } from '../core.js';
 import { digestDoc, xRawOfMk } from '../crypto.js';
 import { seal } from '../delivery.js';
-import { PLAINTEXT_MAX, blindAnchor, buildStarChunks, starChunkMacOk, starChunkOk, starKeyOf, strictlyAscending } from '../star.js';
+import { PLAINTEXT_MAX, STAR_CHUNK, blindAnchor, buildStarChunks, starChunkMacOk, starChunkOk, starKeyOf, strictlyAscending } from '../star.js';
 import { tupleByRkid } from '../receive.js';
 import { sha256Hex } from '../sha256.js';
 import { triasOf } from '../state.js';
 import { ADMISSION_BOUND, activeTuple, classOnToward, entryOf, entryRelationships, findContact } from './state.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
+import { expiry, goes, without } from '../tick-room.js';
 /** The registered task type that carries star@2 (Delivery §4.4, 5640). */
 export const STAR_TYPE = TASK_NAMESPACE + 'star/0.2';
+/**
+ * What the open star assembly of one tuple may take in the stored state, in
+ * bytes. The largest honest star measured (test/measure-star-assembly.mjs),
+ * all its chunks held at once: 300 contacts, 1 chunk, 14 308 bytes; 1 000,
+ * 1 chunk, 47 208; 3 000, 3 chunks, 141 580; 10 000, 10 chunks, 471 884.
+ * 1 MiB is twice the star of 10 000 contacts, with room.
+ */
+export const STAR_ASSEMBLY_BYTES = 1_048_576;
+/** The most one held star chunk takes there: 1 024 entries of 47 bytes
+ *  (5200), its digest, its thread, and the longest salt. Every member has a
+ *  fixed form: the chunk passed the closed schema before it is held
+ *  (taskOf's decode, starChunkOk) and the thread is a UUID by the document
+ *  profile, so nothing a sender chooses makes one larger. */
+export const STAR_HELD_BYTES = 48_400;
 /** The receiver's resource limit (5365): the highest seq an open assembly
- *  takes, per artifact. */
-export const ASSEMBLY_LIMIT = Object.freeze({ star: 1024, groupStar: 64, probe: 64 });
+ *  takes, per artifact. The star's follows from its bytes: 21 chunks. The
+ *  others are at most 2.4 MB (group star) and 0.8 MB (probe) in the stored
+ *  state. */
+export const ASSEMBLY_LIMIT = Object.freeze({ star: Math.floor(STAR_ASSEMBLY_BYTES / STAR_HELD_BYTES), groupStar: 64, probe: 64 });
 const te = new TextEncoder();
 const inc = (d) => (BigInt(d) + 1n).toString();
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -178,7 +217,10 @@ function retainedInflight(state, o) {
 /** Every tuple's in-flight deliveries of both artifacts pruned to those
  *  whose outbox items are not all gone; tick's retention (the same state
  *  object where nothing is pruned). */
-export function retainInflight(state) {
+export const retainInflight = (state) => inflightEnded(state);
+/** The same as far as the room of a tick goes, a relationship at a time: which deliveries are over is read from the
+ *  outbox, so a later tick finds what this one left. */
+export function inflightEnded(state, room) {
     let relationships = null;
     for (const rel of Object.values(state.relationships)) {
         let changed = false;
@@ -189,10 +231,59 @@ export function retainInflight(state) {
             changed = true;
             return { ...t, starOut: { ...t.starOut, inflight: so }, groupStarOut: { ...t.groupStarOut, inflight: go } };
         });
-        if (changed)
-            (relationships ??= { ...state.relationships })[rel.id] = { ...rel, tuples };
+        if (!changed)
+            continue;
+        const next = { ...rel, tuples };
+        if (goes(room, expiry('inflight', rel.id, rel.contactId), [[['relationships', rel.id], rel, next]]))
+            (relationships ??= { ...state.relationships })[rel.id] = next;
     }
     return relationships ? { ...state, relationships } : state;
+}
+/** The digests a sender side names: its baseline's and those of its in-flight deliveries. */
+export function namedBy(o) {
+    const out = Object.values(o.inflight).map((f) => f.viewDigest);
+    if (o.snapshotDigest !== null)
+        out.push(o.snapshotDigest);
+    return out;
+}
+/** The digests the sender sides of the state name, by kind. */
+function namedDigests(state) {
+    const star = new Set(), groupStar = new Set();
+    for (const rel of Object.values(state.relationships)) {
+        for (const t of rel.tuples) {
+            for (const d of namedBy(t.starOut))
+                star.add(d);
+            for (const d of namedBy(t.groupStarOut))
+                groupStar.add(d);
+        }
+    }
+    return { star, groupStar };
+}
+/**
+ * `state.trustViews` without the views no tuple's sender side names: the last step of a tick (HolderModule.discard; the
+ * same state object where none goes). Each view is a piece, in a fixed order: the star's in the order of their digests,
+ * then the group star's. The first the room of the tick has no room for ends the step, so what goes is a prefix of the
+ * order, but for a view that stands set aside, which is passed over (tick-room.ts); a later tick takes the rest. Without a room all go. A view a sender side names never goes.
+ */
+export function namedViews(state, room) {
+    const named = namedDigests(state);
+    const kept = (kind, views) => {
+        const gone = new Set();
+        for (const d of Object.keys(views).sort()) {
+            if (!named[kind].has(d) && goes(room, expiry('view', `${kind}.${d}`), [[['trustViews', kind, d], views[d], undefined]]))
+                gone.add(d);
+        }
+        return without(views, gone);
+    };
+    const star = kept('star', state.trustViews.star), groupStar = kept('groupStar', state.trustViews.groupStar);
+    return star === state.trustViews.star && groupStar === state.trustViews.groupStar ? state : { ...state, trustViews: { star, groupStar } };
+}
+/** The state with `view` standing under `digest` among the artifact's views (the same state object where it does). */
+function withView(art, state, digest, view) {
+    const views = state.trustViews[art.kind];
+    if (Object.hasOwn(views, digest))
+        return state;
+    return { ...state, trustViews: { ...state.trustViews, [art.kind]: { ...views, [digest]: view } } };
 }
 /** Whether the artifact is owed now on this recipient (5690–5720, 5830):
  *  the class on, the scope able to issue, the view diverging from the
@@ -235,14 +326,31 @@ export async function chunkDocument(ctx, type, issuer, t, contactId, threadId, c
     const envelope = await seal(doc, t.counterpartKeyAgreement, { ephSeed: ctx.entropy.bytes('seal.eph', 32), nonce: ctx.entropy.bytes('seal.nonce', 12) }, S);
     return { digest: await digestDoc(doc, S), envelope, type, threadId, recipient: { contactId, rkid: t.rkid, keyAgreement: t.counterpartKeyAgreement } };
 }
-/** The reconciliation sweep of one artifact (5.4, 5730). */
+/** The relationship once `p` is issued on it (5110): the salt taken, the view's digest in flight. */
+function issuedOn(art, state, rel, p) {
+    return {
+        ...rel,
+        tuples: rel.tuples.map((t) => {
+            if (t.ownPairLabel !== p.tuple)
+                return t;
+            const o = art.out(t);
+            return art.withOut(t, {
+                ...o, lastSalt: p.salt, exhausted: BigInt(p.salt) >= ADMISSION_BOUND,
+                // what no ack can reach any more leaves with the next production
+                inflight: { ...retainedInflight(state, o), [p.salt]: { viewDigest: p.viewDigest, digests: p.outbound.map((d) => d.digest), acked: [] } },
+            });
+        }),
+    };
+}
+/** The reconciliation sweep of one artifact (5.4, 5730). Between two recipients it may stop: what is owed to the
+ *  others is owed to them by the state alone, and the next resume computes it anew. */
 export function sweepOf(art) {
     return {
         pending: (state) => pendingOf(art, state),
         // contacts (views, settings), relationships (scopes), groups (the group
         // star's view) and the outbox (whether a delivery can still complete)
         reads: ['contacts', 'relationships', 'groups', 'outbox'],
-        async prepare(ctx) {
+        async prepare(ctx, room) {
             const st = ctx.snapshot;
             const out = [];
             for (const r of recipients(st)) {
@@ -254,6 +362,13 @@ export function sweepOf(art) {
                 const shared = await pairShared(ctx, r.tuple);
                 if (!shared)
                     continue;
+                // (asked here, so that a recipient nothing can be issued to is none that is left)
+                const piece = { work: art.kind, ref: r.rel.id, contactId: r.contact.id };
+                if (room && !room.begin(piece)) {
+                    if (room.left)
+                        break;
+                    continue;
+                }
                 const own = (await ctx.keys.anchorOf(r.tuple.ownPairLabel)).anchor;
                 const o = art.out(r.tuple);
                 const salt = inc(o.lastSalt);
@@ -265,7 +380,13 @@ export function sweepOf(art) {
                 const outbound = [];
                 for (const chunk of chunks)
                     outbound.push(await chunkDocument(ctx, art.type, own, r.tuple, r.contact.id, threadId, chunk));
-                out.push({ relId: r.rel.id, tuple: r.tuple.ownPairLabel, contactId: r.contact.id, baseSalt: o.lastSalt, salt, view, viewDigest: digest, outbound });
+                const p = { relId: r.rel.id, tuple: r.tuple.ownPairLabel, contactId: r.contact.id, baseSalt: o.lastSalt, salt, view, viewDigest: digest, outbound };
+                // the view is a row of its own, written by the first piece of the commit that names it: the room counts a
+                // row once, whichever pieces change it, so it is named with every piece
+                const viewRow = Object.hasOwn(st.trustViews[art.kind], digest) ? [] : [[['trustViews', art.kind, digest], undefined, view]];
+                if (room && !room.take(piece, [[['relationships', r.rel.id], r.rel, issuedOn(art, st, r.rel, p)], ...viewRow, ...outbound.map((d) => [['outbox', d.digest], undefined, d])]))
+                    continue;
+                out.push(p);
             }
             return out;
         },
@@ -288,14 +409,9 @@ export function sweepOf(art) {
                         deferred = true;
                     continue;
                 }
-                const o = art.out(tuple);
-                const next = {
-                    ...o, lastSalt: p.salt, exhausted: BigInt(p.salt) >= ADMISSION_BOUND,
-                    // what no ack can reach any more leaves with the next production
-                    inflight: { ...retainedInflight(cur, o), [p.salt]: { view: p.view, viewDigest: p.viewDigest, digests: p.outbound.map((d) => d.digest), acked: [] } },
-                };
-                const tuples = rel.tuples.map((t) => (t.ownPairLabel === p.tuple ? art.withOut(t, next) : t));
-                cur = { ...cur, relationships: { ...cur.relationships, [rel.id]: { ...rel, tuples } } };
+                // the view first: what the relationship names stands (digest === p.viewDigest, checked above)
+                cur = withView(art, cur, p.viewDigest, p.view);
+                cur = { ...cur, relationships: { ...cur.relationships, [rel.id]: issuedOn(art, cur, rel, p) } };
                 outbound.push(...p.outbound);
             }
             return { state: cur, outbound, deferred };
@@ -324,7 +440,7 @@ export function ackOf(art) {
             for (const [s, x] of Object.entries(o.inflight))
                 if (s !== salt && BigInt(s) > BigInt(hwm))
                     inflight[s] = x;
-            next = { ...o, hwm, snapshot: advance ? f.view : o.snapshot, snapshotDigest: advance ? f.viewDigest : o.snapshotDigest, inflight };
+            next = { ...o, hwm, snapshotDigest: advance ? f.viewDigest : o.snapshotDigest, inflight };
         }
         else
             next = { ...o, inflight: { ...o.inflight, [salt]: { ...f, acked } } };
@@ -332,18 +448,21 @@ export function ackOf(art) {
         return { state: { ...state, relationships: { ...state.relationships, [at.rel.id]: { ...at.rel, tuples } } } };
     };
 }
+/** Whether an open assembly holds a chunk above the resource limit: one
+ *  written under a higher limit. Within it, it is within the bytes too. */
+const overgrown = (a, limit) => a !== null && Object.keys(a.chunks).some((seq) => Number(seq) > limit);
 /**
  * The assembly rules after the salt checks and the MAC (5250–5290, 5330,
- * 5365): a higher salt displaces the open assembly; a seq above `limit`
- * is the resource limit; the same digest again a repeat; another thread,
- * a repeated seq of other bytes, a second last or a seq beyond last
- * reject the delivery; otherwise the chunk is held, or completes the
- * assembly with every seq up to last present.
+ * 5365): a higher salt displaces the open assembly; a seq above `limit`,
+ * in the chunk or already held, is the resource limit; the same digest
+ * again a repeat; another thread, a repeated seq of other bytes, a second
+ * last or a seq beyond last reject the delivery; otherwise the chunk is
+ * held, or completes the assembly with every seq up to last present.
  */
 export function assemblyStep(open, salt, body, threadId, digest, limit) {
     const base = open && open.salt === salt ? open : { salt, chunks: {} };
     const seq = BigInt(body.seq);
-    if (seq > BigInt(limit))
+    if (seq > BigInt(limit) || overgrown(base, limit))
         return { kind: 'limit' };
     const held = Object.values(base.chunks);
     const same = Object.hasOwn(base.chunks, body.seq) ? base.chunks[body.seq] : undefined;
@@ -440,7 +559,8 @@ export function taskOf(art, limit) {
                 return { state: state };
             const rel = state.relationships[p.relId];
             const t = rel.tuples.find((x) => x.ownPairLabel === p.tuple);
-            const inn = art.inn(t);
+            const held = art.inn(t);
+            const inn = held.accepted !== null && art.over?.(held.accepted, limit) ? { ...held, accepted: null } : held;
             const put = (i, memory) => ({
                 ...state,
                 relationships: {
@@ -462,15 +582,45 @@ export function taskOf(art, limit) {
         },
     };
 }
+/** A receiver scope with its open assembly dropped: what it was collecting
+ *  is the lower bound from then on (5366). */
+const closed = (i) => (i.assembly === null ? i : { ...i, assembly: null, lowerBound: maxDec(i.lowerBound, i.assembly.salt) });
 /** A tuple with its open assemblies dropped, as its deactivation leaves
  *  it (5360): for chaining, a head that moves and departure. What an open
  *  assembly was collecting is its lower bound from then on (5366): a tuple
  *  can lead again (trust/unite.ts lead), and a later chunk of a delivery
  *  whose first chunks were dropped here must not complete it. */
-export const discardAssemblies = (t) => {
-    const closed = (i) => (i.assembly === null ? i : { ...i, assembly: null, lowerBound: BigInt(i.assembly.salt) > BigInt(i.lowerBound) ? i.assembly.salt : i.lowerBound });
-    return { ...t, starIn: closed(t.starIn), groupStarIn: closed(t.groupStarIn), probeIn: closed(t.probeIn) };
-};
+export const discardAssemblies = (t) => ({ ...t, starIn: closed(t.starIn), groupStarIn: closed(t.groupStarIn), probeIn: closed(t.probeIn) });
+/** Whether an accepted star has more entries than `limit` chunks carry. */
+const starOver = (a, limit) => a.blinded.length > limit * STAR_CHUNK;
+const overBound = (i, limit) => overgrown(i.assembly, limit) || (i.accepted !== null && starOver(i.accepted, limit));
+/** One relationship without the star data over the bound (the header), on
+ *  each of its tuples; the same object where it holds none. */
+function relWithinBound(rel, limit) {
+    if (!rel.tuples.some((t) => overBound(t.starIn, limit)))
+        return rel;
+    return {
+        ...rel,
+        tuples: rel.tuples.map((t) => {
+            if (!overBound(t.starIn, limit))
+                return t;
+            const i = overgrown(t.starIn.assembly, limit) ? closed(t.starIn) : t.starIn;
+            return { ...t, starIn: i.accepted !== null && starOver(i.accepted, limit) ? { ...i, accepted: null } : i };
+        }),
+    };
+}
+/** The star data over the bound let go, a relationship at a time: tick's
+ *  part, as far as its room goes (the same state object where there is none). */
+export function starsWithinBound(state, limit, room) {
+    let relationships = null;
+    for (const rel of Object.values(state.relationships)) {
+        const next = relWithinBound(rel, limit);
+        if (next === rel || !goes(room, expiry('star', rel.id, rel.contactId), [[['relationships', rel.id], rel, next]]))
+            continue;
+        (relationships ??= { ...state.relationships })[rel.id] = next;
+    }
+    return relationships ? { ...state, relationships } : state;
+}
 // ── the star ───────────────────────────────────────────────────────────
 /** The reconciliation view of 5610/5620: (member, anchor head) of every
  *  admitted entry, member = the entry id, sorted by member. */
@@ -566,6 +716,7 @@ export const STAR = {
         return starChunkMacOk(await starKeyOf(p.shared, p.from, p.own, p.salt, S), p.chunk, S);
     },
     entries: (body) => body.blinded,
+    over: starOver,
     async complete(ctx, p) {
         const union = p.union;
         if (!strictlyAscending(union))

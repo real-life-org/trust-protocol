@@ -94,6 +94,13 @@ reaches them through a star. A star is deliberately unsigned, so it
 proves nothing about the sender's relationships to anyone; it is a
 test instrument, not evidence.
 
+Random values stand among the entries and fill the list up to the next
+multiple of 256. To the contact they look like people they do not
+know, and whoever carries the message sees only its length, so neither can count your
+contacts by it. What stays visible is the step: that somebody has more than 256
+contacts. The moment of sending is not hidden either, for a star goes to
+all contacts at about the same time.
+
 That is also what it is for. When a verifier asks how many people
 stand behind someone, the useful answer is not "forty" but "forty,
 three of whom you know". The star is how the three are found without

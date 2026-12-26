@@ -17,6 +17,11 @@
 //            nothing of `next`'s objects is kept; a new key is placed in canonical order among the members that
 //            stay, whose values are not rebuilt.
 //
+// Lists cut into a row per element, flags, and the facts of recognition (rows-cut.ts), are no containers of rows in
+// the state: where the object at such a place is another one, its entries are compared with those of `before`
+// (`entries`), as `cut` would write them. A list or flags with a change are put into the snapshot whole, fresh; of the
+// facts, a member or an entry of a record that did not change stays the object it was.
+//
 // The one decision (`row`): an entry that is the same object (for a scalar: the same value) as in `before` is
 // unchanged, one comparison, and nothing of it is read; a container that is the same object is skipped whole. Any
 // other entry is taken over once (rows-cut.ts `owned`: every container read once by its descriptors, no getter
@@ -36,8 +41,8 @@
 import { jcs } from './core.js'
 import { freezeDeep } from './util-freeze.js'
 import type { HolderState } from './state.js'
-import { CUT_VERSION, CutError, Verdict, entryText, fragmentsOf, isPart, mayBeLacking, membersOf, owned, partText, pathText, rowsOf, show, tableFor } from './rows-cut.js'
-import type { CutPart, Node, Row, RowPath } from './rows-cut.js'
+import { CUT_VERSION, CutError, FACT_PARTS, Verdict, changedEntries, elementsOf, entryText, factsBy, fragmentsOf, isList, isPart, listOf, mayBeLacking, membersOf, owned, partText, pathText, readFacts, rowsOf, show, tableFor, textOf } from './rows-cut.js'
+import type { CutPart, Facts, ListPart, Node, Row, RowPath } from './rows-cut.js'
 
 /** The address of one physical row: its path, and its fragment coordinates where it is a fragment. */
 export interface RowAddress { readonly path: RowPath, readonly frag?: { readonly i: number, readonly n: number } }
@@ -121,10 +126,17 @@ class Walk {
   /** Every row of `old` (a part or a wrapper of `before`) deleted. */
   drop (m: Node | CutPart, old: unknown): void {
     if (!isPart(m)) {
+      if (m.facts) {
+        const facts = old as Facts
+        for (const part of FACT_PARTS) this.entries(m.members.get(part) as CutPart, factsBy(facts, part), null)
+        this.del((m.members.get('chainHeads') as CutPart).tag, [], jcs(facts.chainHeads))
+        return
+      }
       for (const [name, x] of m.members) if (Object.hasOwn(old as Rec, name)) this.drop(x, (old as Rec)[name])
       return
     }
     if (m.kind === 'scalar' || m.kind === 'value') { this.del(m.tag, [], jcs(old)); return }
+    if (isList(m)) { this.entries(m, elementsOf(m, old), null); return }
     this.dropMap(m, [], old as Rec)
   }
 
@@ -180,9 +192,43 @@ class Walk {
     return rebuild(o === null ? null : { old: o, keys: oldKeys }, present, replaced, added)
   }
 
+  /** The rows of a list or of a map of the facts, by its entries before (null: it was not there) and after (null: it
+   *  is not there), the marker of an empty one included. */
+  entries (p: CutPart, before: ReadonlyMap<string, unknown> | null, after: ReadonlyMap<string, unknown> | null): void {
+    if (before?.size === 0 && after?.size !== 0) this.del(p.tag, [], '{}')
+    if (after?.size === 0 && before?.size !== 0) this.put(p.tag, [], '{}', null)
+    for (const [k, was, is] of changedEntries(before ?? NOTHING, after ?? NOTHING)) {
+      const at = [...p.at, k], had = was === undefined ? null : textOf(was, at)
+      if (is === undefined) this.del(p.tag, [k], had!)
+      else this.put(p.tag, [k], textOf(is, at), had)
+    }
+  }
+
+  /** A list, or flags, cut into a row per element: `old` when no row of it changed. */
+  list (p: ListPart, old: Old, v: unknown): unknown {
+    if (old !== ABSENT && v === old) return old
+    const now = listOf(p, v, this.verdict), n = this.changes.length
+    this.entries(p, old === ABSENT ? null : elementsOf(p, old), elementsOf(p, now))
+    return this.changes.length === n ? old : freezeDeep(now)
+  }
+
+  /** The facts of recognition: `old` when no row of them changed. */
+  facts (n: Node, old: Old, v: unknown): unknown {
+    if (old !== ABSENT && v === old) return old
+    const was = old === ABSENT ? null : old as Facts
+    const now = readFacts(v, this.verdict, was), changes = this.changes.length
+    for (const part of FACT_PARTS) this.entries(n.members.get(part) as CutPart, was && factsBy(was, part), factsBy(now, part))
+    const chainHeads = this.row(n.members.get('chainHeads') as CutPart, [], was === null ? ABSENT : was.chainHeads, now.chainHeads)
+    if (was !== null && this.changes.length === changes) return was
+    const next: Rec = {}
+    for (const k of Object.keys(now).sort()) put(next, k, k === 'chainHeads' ? chainHeads : kept(was === null ? undefined : was[k as keyof Facts], now[k as keyof Facts]))
+    return Object.freeze(next)
+  }
+
   /** A wrapper: `old` in `before` (or ABSENT), `v` in `next`. Walks as `cut` walks, in the table's order. */
   node (n: Node, old: Old, v: unknown): unknown {
     if (old !== ABSENT && v === old) return old
+    if (n.facts) return this.facts(n, old, v)
     const have = new Map(membersOf(v, n.at))
     for (const [k, x] of have) {
       if (n.members.has(k)) continue
@@ -201,7 +247,7 @@ class Walk {
         continue
       }
       const v2 = have.get(name)
-      const now = isPart(m) ? (m.kind === 'map' || m.kind === 'map2' ? this.map(m, [], was, v2) : this.row(m, [], was, v2)) : this.node(m, was, v2)
+      const now = isPart(m) ? (isList(m) ? this.list(m, was, v2) : m.kind === 'map' || m.kind === 'map2' ? this.map(m, [], was, v2) : this.row(m, [], was, v2)) : this.node(m, was, v2)
       if (now !== was) same = false
       out.push([name, now])
     }
@@ -212,6 +258,24 @@ class Walk {
     for (const [k, x] of out) put(r, k, x)
     return Object.freeze(r)
   }
+}
+
+const NOTHING: ReadonlyMap<string, unknown> = new Map()
+
+/** A member of the facts for the next snapshot: `was` where `now` says the same; of a record, every entry that says the
+ *  same is the one it was; what is new is parsed from its canonical text. `now` is owned data. */
+function kept (was: unknown, now: unknown): unknown {
+  if (was === now) return was
+  const text = jcs(now)
+  if (was !== undefined && jcs(was) === text) return was
+  if (Array.isArray(now)) return freezeDeep(JSON.parse(text))
+  const old = (was ?? {}) as Rec, out: Rec = {}
+  for (const k of Object.keys(now as Rec)) {
+    const x = (now as Rec)[k], had = Object.hasOwn(old, k) ? old[k] : undefined
+    const same = had !== undefined && (had === x || jcs(had) === jcs(x))
+    put(out, k, same ? had : freezeDeep(JSON.parse(jcs(x))))
+  }
+  return Object.freeze(out)
 }
 
 /**

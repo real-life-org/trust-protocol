@@ -1333,7 +1333,10 @@ const macCheck = (label, body, mac, privSeed, peerMk, info) =>
   const IKM2C = Buffer.from(crypto.hkdfSync('sha256', IKM, Buffer.alloc(0), Buffer.from('rltp/vector/second-party-root-ikm', 'utf8'), 64))
   const SC = V.starContact, scLabel = 'group/u' + Buffer.concat([Buffer.from([0x12, 0x20]), sha(Buffer.from(SC.genesisPreimage, 'utf8'))]).toString('base64url')
   check(SC.label === scLabel && didOf(hkdf(IKM2C, 'rltp/anchor/ed/' + scLabel)) === SC.anchor && mkOf(hkdf(IKM2C, 'rltp/anchor/x/' + scLabel)) === SC.keyAgreement, 'star contact C: group/<D_C> under the second-party IKM')
-  check(jcs(A.star.body.blinded) === jcs([hmacU(kStar, SC.anchor)]), 'star: blinded = [HMAC(k, anchor of contact C)] (5010)')
+  const real = hmacU(kStar, SC.anchor), entries = A.star.body.blinded
+  const padding = Array.from({ length: 255 }, (_, i) => 'u' + sha(Buffer.from(`rltp/vectors/visibility/star-padding/${i + 1}`, 'utf8')).toString('base64url'))
+  check(entries.length === 256 && new Set(entries).size === 256 && jcs(entries) === jcs([...entries].sort()), 'star: 256 entries, none twice, sorted once over contacts and padding (5050, 5220)')
+  check(jcs(entries) === jcs([real, ...padding].sort()), 'star: the entries are HMAC(k, anchor of contact C) (5010) and the 255 documented padding values')
   check(!A.star.body.blinded.includes(hmacU(kStar, V.self.anchor)), 'star: never blinds the sender\'s own community anchor (5010)')
   const genAnchor = (g) => didOf(hkdf(IKM, 'rltp/anchor/ed/' + (g === 1 ? V.self.label : `${V.self.label}/${g}`)))
   // self-card@2 (6.2): the card introducing generation 1 commits to generation 2 (Identity 5.4)

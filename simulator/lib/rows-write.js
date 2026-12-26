@@ -5,10 +5,10 @@
 // a later step wraps it into the engine's persistence seam.
 //
 // A write is prepared, then called. `prepareRowsWrite` does everything that
-// waits (the digest of the head) and every check (capacity, the request
-// with `recordCommitRequest`), and returns a bound call that does nothing
-// but start the adapter's commit. So the engine's last check and the commit
-// have nothing between them (build rule 20).
+// waits (the digest of the head) and every check (the request and its size
+// with `recordCommitMeasure`, then capacity), and returns a bound call that
+// does nothing but start the adapter's commit. So the engine's last check and
+// the commit have nothing between them (build rule 20).
 //
 // One write is one `write` change on the base the caller holds (token,
 // chunks and head of its last load or commit):
@@ -37,7 +37,7 @@
 // caller before it prepares, and when an opening takes the store over
 // (`attemptUnused`, the next step).
 import { chunkKey, chunksOf, headOf, isAttemptId, parseHead } from './rows-format.js';
-import { RECORD_LIMITS, recordCommitMeasure, recordCommitRequest } from './record-store.js';
+import { RECORD_LIMITS, recordCommitMeasure } from './record-store.js';
 /** The base of a stock just loaded. */
 export function baseOf(load) {
     return Object.freeze({ version: load.version, chunks: Object.freeze([...load.chunks]), head: load.head });
@@ -83,8 +83,8 @@ const EXTRA_AREAS = ['l/', 't/'];
  * Prepare one write on `base` (see the header). Every malformed input is a
  * TypeError (a programming fault): an attempt id that is listed already or
  * is no key part, a settled id the base does not list, an extra row outside
- * `l/` and `t/`, a request `recordCommitRequest` refuses for anything but
- * its size. A request over capacity is the result `capacity`. Nothing is
+ * `l/` and `t/`, a request `recordCommitMeasure` refuses (every malformed one,
+ * whatever its size). A request over capacity is the result `capacity`. Nothing is
  * read from or written to the store here.
  */
 export async function prepareRowsWrite(input) {
@@ -132,11 +132,11 @@ export async function prepareRowsWrite(input) {
         del.push(attemptKey(id));
     const head = await headOf(text, codec, commitSeq, attempts, subtle);
     const change = { kind: 'write', head, put, add: [{ key: attemptKey(attempt), value: '' }, ...extra], del };
-    // capacity first, told apart from every other refusal; then the adapter's own check of the whole request
+    // the port's own check of the whole request, which throws for every refusal but capacity, told apart as a result:
+    // `recordCommitRequest` is this measure and the two limits, so nothing is left for it to refuse
     const size = recordCommitMeasure(version, change);
     if (size.bytes > RECORD_LIMITS.commitBytes || size.rows > RECORD_LIMITS.commitRows)
         return { ok: false, reason: 'capacity', bytes: size.bytes, rows: size.rows };
-    recordCommitRequest(version, change);
     const parsed = parseHead(head);
     if (!parsed.ok)
         throw new TypeError(`rows: the head written would be refused: ${parsed.why}`);

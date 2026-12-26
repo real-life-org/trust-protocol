@@ -137,6 +137,7 @@ import { communityLabel } from '../identity.js';
 import { ED_PKCS8 } from '../keys-seed.js';
 import { tupleByRkid } from '../receive.js';
 import { arrival, channelTo, draft, isRefusal, no, refuse, rkidOf, sealed, signDoc, signer } from './shared.js';
+import { expiry, goes, leaving } from '../tick-room.js';
 import { INVITE_RATE, blockedRel, rateCount, relOfRkid, withRate } from '../message/holder.js';
 import { liveRel } from '../trust/state.js';
 import { TASK_NAMESPACE as TT } from '../task-uri.js';
@@ -906,7 +907,7 @@ function memberKeys(state, when) {
 }
 const untilOf = (invite) => Date.parse(invite.payload.invite.validUntil);
 /** Bounded membership state (the header): what tick lets go. */
-function retainMembership(state, when) {
+function retainMembership(state, when, room) {
     let changed = false;
     const groups = {};
     for (const [id, g] of Object.entries(state.groups)) {
@@ -916,13 +917,17 @@ function retainMembership(state, when) {
         const same = Object.keys(invitations).length === Object.keys(g.invitations).length && Object.keys(evidence).length === Object.keys(g.evidence).length &&
             Object.keys(preludes).length === Object.keys(g.preludes).length;
         const kept = same ? g : { ...g, invitations, evidence, preludes };
-        groups[id] = retainExchange(kept, when);
-        if (groups[id] !== g)
+        const next = retainExchange(kept, when);
+        if (next !== g && goes(room, expiry('group', id), [[['groups', id], g, next]])) {
+            groups[id] = next;
             changed = true;
+        }
+        else
+            groups[id] = g;
     }
     // the accept → admission → welcome chain: two deliveries, each within a give-up horizon
     const late = (i) => i.validUntil + MEMBERSHIP_SKEW + 2 * HORIZON_MAX < when;
-    const invites = Object.fromEntries(Object.entries(state.joining.invites).filter(([, i]) => !(i.status === 'declined' || (i.status === 'open' && i.validUntil + MEMBERSHIP_SKEW < when) || ((i.status === 'accepted' || i.status === 'joined') && late(i)))));
+    const invites = leaving(state.joining.invites, ['joining', 'invites'], 'invite', (i) => i.status === 'declined' || (i.status === 'open' && i.validUntil + MEMBERSHIP_SKEW < when) || ((i.status === 'accepted' || i.status === 'joined') && late(i)), room);
     // a binding lives while the relationship of its tuple is current or an
     // invitation attributed to it is open or accepted (RLTP-MT-3945); tick
     // deletes it in its own serialized commit, deciding on the state it reads
@@ -931,8 +936,8 @@ function retainMembership(state, when) {
     // a renewal may have moved the binding to a newer tuple since (3930)
     const rests = (p) => Object.values(invites).some((i) => i.group === p.group && i.invite.payload.invite.issuer === p.inviter && (i.status === 'open' || i.status === 'accepted'));
     const current = (p) => { const t = tupleByRkid(state, p.rkid); return t !== null && liveRel(t.rel); };
-    const preludes = Object.fromEntries(Object.entries(state.joining.preludes).filter(([, p]) => current(p) || rests(p)));
-    if (Object.keys(invites).length !== Object.keys(state.joining.invites).length || Object.keys(preludes).length !== Object.keys(state.joining.preludes).length)
+    const preludes = leaving(state.joining.preludes, ['joining', 'preludes'], 'prelude', (p) => !current(p) && !rests(p), room);
+    if (invites !== state.joining.invites || preludes !== state.joining.preludes)
         changed = true;
     return changed ? { ...state, groups, joining: { ...state.joining, preludes, invites } } : state;
 }

@@ -127,7 +127,7 @@ import { diSignWith, diVerify, digestDoc, xRawOfMk } from './crypto.js';
 import { receiveByAgreement, seal } from './delivery.js';
 import { ACK_TYPE, ackDocument, ackKeyOf, ackProofForm, macAck, macAckForm, macAckValid, signedAckForm } from './ack.js';
 import { SCHEMAS } from './schemas.js';
-import { triasOf } from './state.js';
+import { ENVELOPE_LEAVES, triasOf } from './state.js';
 import { entryOf, liveRel } from './trust/state.js';
 import { InfraError } from './results.js';
 import { TASK_NAMESPACE as TT } from './task-uri.js';
@@ -351,13 +351,17 @@ export async function prepareReceive(ctx, env, tasks, elsewhere = null, heedsAli
     return { kind: 'task', digest, type: doc.type, doc: rdoc, arrival, value, ack };
 }
 /** The outbox after a valid ack of `ref` (4.2, 6.1): delivered, late after
- *  failed; unchanged when already delivered. Shared with report(). */
+ *  failed; unchanged when already delivered. Shared with report(): the one
+ *  place that writes `delivered`. A star or a group star gives up its
+ *  envelope with this step, late or not (state.ts ENVELOPE_LEAVES): nothing
+ *  hands a delivered document out. An item delivered before keeps what it has. */
 export function markDelivered(state, ref, when) {
     const it = state.outbox[ref];
     if (it.history.some((s) => s.status === 'delivered'))
         return { outbox: state.outbox, event: null };
     const late = triasOf(it) === 'failed';
-    const { nextAttemptAt: _, ...rest } = it;
+    const { nextAttemptAt: _, envelope, ...kept } = it;
+    const rest = envelope === undefined || ENVELOPE_LEAVES.has(it.type) ? kept : { ...kept, envelope };
     return {
         outbox: { ...state.outbox, [ref]: { ...rest, history: [...it.history, { status: 'delivered', at: when, late }] } },
         event: { type: 'delivery.status', digest: ref, threadId: it.threadId, status: 'delivered', late },

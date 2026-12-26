@@ -417,11 +417,9 @@ function retainMessages (state: Readonly<HolderState>, when: Millis, room?: Room
     if (keep.length !== Object.keys(rec).length || (!t && !keep.length)) changed = true
     if (keep.length) records[label] = Object.fromEntries(keep)
   }
-  let ready = state.messages.ready.filter((l) => tupleByLabel(state, l, tuples) !== null)
-  if (ready.length !== state.messages.ready.length) {
-    if (goes(room, expiry('ready', ''), [[['messages', 'ready'], state.messages.ready, ready]])) changed = true
-    else ready = state.messages.ready
-  }
+  // (each label a row of its own, and so a piece of its own)
+  const ready = state.messages.ready.filter((l) => tupleByLabel(state, l, tuples) !== null || !goes(room, expiry('ready', l), [[['messages', 'ready', l], true, undefined]]))
+  if (ready.length !== state.messages.ready.length) changed = true
   return changed ? { ...state, messages: { ...state.messages, records, ready } } : state as HolderState
 }
 

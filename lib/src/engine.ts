@@ -375,7 +375,7 @@ import { ackOutbound, handlerPrepared, isTaskRefusal, markDelivered, prepareRece
 import { isTaskDiscarded, tupleByRkid } from './receive.js'
 import type { Alive, Arrival, Channel, LifeEvidence, ReceivePlan, ReceivedDocument, TaskDiscarded, TaskRefusal } from './receive.js'
 import type { CommitOp } from './invariants.js'
-import { ASIDE_AGAIN, ONE_PIECE, ResumeRoom, budgetOf, differ, moved, pieceKey } from './resume-room.js'
+import { ASIDE_AGAIN, ONE_PIECE, ResumeRoom, budgetOf, differ, moved, pieceKey, rowsIn } from './resume-room.js'
 import type { ResumeBudget, Room, RowChange, SetAside } from './resume-room.js'
 import { expiry, leaving, without } from './tick-room.js'
 import type { Fetched, Transport } from './login/transport.js'
@@ -1097,8 +1097,8 @@ function guard<T extends object> (port: T, names: ReadonlyArray<keyof T & string
   return Object.freeze(out) as T
 }
 
-/** What the wake computation asked of one state at one time: its deadlines, and what each sweep would issue. */
-interface Asked { expiries?: readonly Millis[], readonly pending: Map<SweepHandler, readonly string[]> }
+/** What the wake computation asked of one state at one time: its deadlines, its rows, and what each sweep would issue. */
+interface Asked { expiries?: readonly Millis[], rows?: ReturnType<typeof rowsIn>, readonly pending: Map<SweepHandler, readonly string[]> }
 const asked = (): Asked => ({ pending: new Map() })
 
 /** The events of a commit, numbered under its commitSeq from `from` on, deep-frozen. */
@@ -1944,7 +1944,10 @@ class HolderEngine implements Engine {
     if (d === AT_ONCE || before === after) return d
     // a piece a resume set aside whose rows this commit changed may fit now (one of a tick: #tickOwed)
     const capacity = this.#persistence.capacity
-    if (capacity) for (const a of this.#resumes.values()) if (moved(a, before, after, capacity)) return AT_ONCE
+    if (capacity && this.#resumes.size) {
+      const had = was.rows ??= rowsIn(before), has = is.rows ??= rowsIn(after)
+      for (const a of this.#resumes.values()) if (moved(a, had, has, capacity)) return AT_ONCE
+    }
     const pending = (sw: SweepHandler, state: Readonly<HolderState>, of: Asked): readonly string[] => {
       let keys = of.pending.get(sw)
       if (keys === undefined) of.pending.set(sw, keys = sw.pending(state, when))

@@ -48,10 +48,9 @@
 // all there and no other:
 //
 //   a   version 1: bound by the head's `attempts`: its rows are exactly `a/<id>` for the ids listed (`loadLogical`)
-//   r   the version is the cut version (rows-cut.ts CUT_VERSION), one number for the family and the cut. Version 3:
+//   r   the version is the cut version (rows-cut.ts CUT_VERSION), one number for the family and the cut. Version 4:
 //       bound by `root`, the root of the tree over its rows (rows-tree.ts), required of an empty family too (the root of
-//       no rows is a value like any other), so an entry without it is broken. Version 1 had none; version 2 was bound
-//       the same way and cut the state of an earlier codec. This library
+//       no rows is a value like any other), so an entry without it is broken. This library
 //       knows the version it writes and no other: it never opens a stock without a root, which its next commit would
 //       otherwise seal as if its rows had been checked.
 //

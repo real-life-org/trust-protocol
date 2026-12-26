@@ -24,8 +24,11 @@
 // `pad`, so vectors replay; this module draws none itself.
 import { jcs, makeValidator, calOK } from './core.js'
 import { SCHEMAS } from './schemas.js'
-import { b64uOf, hkdf, platformSubtle } from './crypto.js'
+import { hkdf, platformSubtle } from './crypto.js'
 import { macU } from './anchor.js'
+import { paddedTo } from './padding.js'
+
+export { padValue } from './padding.js'
 
 const VAL = makeValidator(SCHEMAS)
 const schemaOk = (file: string, data: unknown): boolean => VAL.validate(data, SCHEMAS[file]!, SCHEMAS[file]!).length === 0
@@ -50,12 +53,6 @@ export async function probeKeyOf (shared: Uint8Array, sender: string, recipient:
 /** One probe entry: HMAC(k_p, anchor) in its u form (6730, 6800). */
 export const blindPrior = (k: Uint8Array, anchor: string, subtle?: SubtleCrypto): Promise<string> => macU(k, anchor, subtle)
 
-/** A padding value: 32 random bytes in the MAC encoding (6760). */
-export const padValue = (bytes: Uint8Array): string => {
-  if (bytes.length !== 32) throw new RangeError('a probe padding value is 32 bytes')
-  return 'u' + b64uOf(bytes)
-}
-
 /**
  * The chunks of one probe: the own prior pair anchors blinded under k_p,
  * padded to the next multiple of 256 by values from `pad` (each called
@@ -63,17 +60,9 @@ export const padValue = (bytes: Uint8Array): string => {
  * 6760–6780). `probe` is the probe sequence in its wire form (6680).
  */
 export async function buildProbeChunks (k: Uint8Array, probe: string, priors: Iterable<string>, pad: () => Uint8Array, subtle: SubtleCrypto = platformSubtle()): Promise<ProbeChunk[]> {
-  const entries: string[] = []
-  for (const anchor of new Set(priors)) entries.push(await blindPrior(k, anchor, subtle))
-  const used = new Set(entries)
-  const total = Math.max(PROBE_CHUNK, Math.ceil(entries.length / PROBE_CHUNK) * PROBE_CHUNK)
-  while (entries.length < total) {
-    let v = padValue(pad())
-    while (used.has(v)) v = padValue(pad())
-    used.add(v)
-    entries.push(v)
-  }
-  entries.sort()
+  const blinded: string[] = []
+  for (const anchor of new Set(priors)) blinded.push(await blindPrior(k, anchor, subtle))
+  const entries = paddedTo(PROBE_CHUNK, blinded, pad)
   const chunks: ProbeChunk[] = []
   for (let i = 0; i * PROBE_CHUNK < entries.length; i++) {
     const body = { type: 'continuity-probe@1' as const, probe, seq: String(i + 1), last: (i + 1) * PROBE_CHUNK >= entries.length, blinded: entries.slice(i * PROBE_CHUNK, (i + 1) * PROBE_CHUNK) }

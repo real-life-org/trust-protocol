@@ -163,7 +163,11 @@ const starContact = {
 }
 const salt = '1'
 const kStar = hkdf(ecdh(A.x, B.x), `rltp/visibility/blind/star/${A.anchor}/${B.anchor}/${salt}`)
-const starBody = { type: 'star@2', salt, seq: '1', last: true, blinded: [hmacU(kStar, C.anchor)].sort() }
+// padded to 256 entries with values of the same form; a sender draws them at random, the vector takes
+// SHA-256(UTF-8 "rltp/vectors/visibility/star-padding/" || i) for i = 1…255, so that it reproduces
+const starPadding = Array.from({ length: 255 }, (_, i) => 'u' + sha(Buffer.from(`rltp/vectors/visibility/star-padding/${i + 1}`, 'utf8')).toString('base64url'))
+const starBody = { type: 'star@2', salt, seq: '1', last: true, blinded: [hmacU(kStar, C.anchor), ...starPadding].sort() }
+assert(new Set(starBody.blinded).size === 256, 'no entry of the star twice')
 assert(!starBody.blinded.includes(hmacU(kStar, VIS.self.anchor)), 'the star never blinds the sender\'s own self')
 const star = { body: starBody, proof: { mac: hmacU(kStar, jcs(starBody)) } }
 const { gradeDeclaration: _grade, ...artifacts } = VIS.artifacts

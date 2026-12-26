@@ -9,18 +9,28 @@
 //   entry = HMAC(k, anchor bytes)                                                                       (5010)
 //   chunk = { body: { type: "star@2", salt, seq, last, blinded }, proof: { mac: HMAC(k, JCS(body)) } } (5070, 5080)
 //
-// The union of entries is deduplicated (5050), sorted once and sliced
-// into chunks of at most 1024 entries (5200, 5220); an empty star is one
-// chunk with no entry.
+// The union of entries is deduplicated (5050), padded with random values
+// of the same form to the next positive multiple of 256, sorted once and
+// sliced into chunks of at most 1024 entries (5200, 5220). A star goes to
+// every contact at once and an envelope is as long as what it carries:
+// without the padding its length would tell a carrier the number of
+// contacts, the same at every account of one person, and so which
+// accounts are one person's. Here the library departs from 5040, by which
+// the union is exactly the deliverable set; a recipient takes a padded
+// star as any other, for an entry it does not recognize is a contact it
+// does not know. What stays visible is the step.
 import { jcs, makeValidator } from './core.js'
 import { SCHEMAS } from './schemas.js'
 import { hkdf, platformSubtle } from './crypto.js'
 import { macU } from './anchor.js'
+import { paddedTo } from './padding.js'
 
 const VAL = makeValidator(SCHEMAS)
 
 /** At most this many entries per chunk (5200). */
 export const STAR_CHUNK = 1024
+/** The entries of a star are padded to a positive multiple of this. */
+export const STAR_STEP = 256
 /** The Delivery Contract's plaintext limit a chunk's document stays within (5190). */
 export const PLAINTEXT_MAX = 65_536
 
@@ -35,16 +45,18 @@ export async function starKeyOf (shared: Uint8Array, sender: string, recipient: 
 /** One blinded entry: HMAC(k, anchor) in its u form (5010). */
 export const blindAnchor = (k: Uint8Array, anchor: string, subtle?: SubtleCrypto): Promise<string> => macU(k, anchor, subtle)
 
-/** The chunks of one delivery: every anchor once, blinded, sorted once,
- *  sliced by STAR_CHUNK (5010, 5050, 5200, 5220). */
-export async function buildStarChunks (k: Uint8Array, salt: string, anchors: Iterable<string>, subtle: SubtleCrypto = platformSubtle()): Promise<StarChunk[]> {
+/** The chunks of one delivery: every anchor once, blinded, padded to the
+ *  next positive multiple of STAR_STEP by values from `pad` (32 random
+ *  bytes a call, called again where a value collides), sorted once, sliced
+ *  by STAR_CHUNK (5010, 5050, 5200, 5220). */
+export async function buildStarChunks (k: Uint8Array, salt: string, anchors: Iterable<string>, pad: () => Uint8Array, subtle: SubtleCrypto = platformSubtle()): Promise<StarChunk[]> {
   const blinded: string[] = []
   for (const anchor of new Set(anchors)) blinded.push(await blindAnchor(k, anchor, subtle))
-  blinded.sort()
-  const n = Math.max(1, Math.ceil(blinded.length / STAR_CHUNK))
+  const entries = paddedTo(STAR_STEP, blinded, pad)
+  const n = Math.ceil(entries.length / STAR_CHUNK)
   const chunks: StarChunk[] = []
   for (let i = 0; i < n; i++) {
-    const body = { type: 'star@2' as const, salt, seq: String(i + 1), last: i === n - 1, blinded: blinded.slice(i * STAR_CHUNK, (i + 1) * STAR_CHUNK) }
+    const body = { type: 'star@2' as const, salt, seq: String(i + 1), last: i === n - 1, blinded: entries.slice(i * STAR_CHUNK, (i + 1) * STAR_CHUNK) }
     chunks.push({ body, proof: { mac: await macU(k, jcs(body), subtle) } })
   }
   return chunks

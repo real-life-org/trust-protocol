@@ -57,11 +57,17 @@ export class RowsDamaged extends Error {
     code = 'damaged';
     constructor(message) { super(message); this.name = 'RowsDamaged'; }
 }
+/** The format refuses the head with an error of its own (`error`: another row key, a library this one does not know):
+ *  no damage, and the attempt stays unsettled. */
+export class HeadRefused extends Error {
+    error;
+    constructor(error) { super(error.message); this.name = 'HeadRefused'; this.error = error; }
+}
 /**
  * Whether the commit behind `proof` landed. Throws `RowsStillOpen` after
- * SETTLE_RESTARTS conflicts, `RowsDamaged` on a contradiction, and every
- * error of a read as it is (`RecordStoreError`): in each the attempt stays
- * unsettled.
+ * SETTLE_RESTARTS conflicts, `RowsDamaged` on a contradiction, `HeadRefused`
+ * where the format refuses the head, and every error of a read as it is
+ * (`RecordStoreError`): in each the attempt stays unsettled.
  */
 export async function settleRows(records, proof, attemptsOf = rowsHeadAttempts) {
     const id = proof.attempt, base = proof.base;
@@ -71,6 +77,8 @@ export async function settleRows(records, proof, attemptsOf = rowsHeadAttempts) 
         if (top.kind !== 'records')
             throw new RowsDamaged(`rows: settling found a ${top.kind} stock where a records stock was written`);
         const parsed = attemptsOf(top.head);
+        if (!parsed.ok && parsed.refusal !== undefined)
+            throw new HeadRefused(parsed.refusal);
         if (!parsed.ok)
             throw new RowsDamaged(`rows: settling found a head this format does not read: ${parsed.why}`);
         const got = await records.get([key], top.version);
