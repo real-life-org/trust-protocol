@@ -111,6 +111,7 @@ import { jcs, iso, makeValidator } from '../core.js'
 import type { Json } from '../core.js'
 import { anchorOfEd, edRawOfAnchor, sha, cat, base58, fromBase58, b64uOf, fromB64u, platformSubtle } from '../crypto.js'
 import { carrierPrincipal, carrierScopedIdentity, validCarrierIdentifier } from '../carrier-identity.js'
+import { RECEIVER_REFUSAL_CODES } from '../ports.js'
 import type { CarrierConnection, CarrierContext, DeliveryReport, Via, ReceiverRefusalCode, SubmissionRef } from '../ports.js'
 import type { AnswerableEntry, TransportEntry, TransportView } from '../engine.js'
 import type { ReceiveResult } from '../results.js'
@@ -706,13 +707,6 @@ export interface TokenSet {
 }
 
 // ── Sender states (§6.1 — the closed sets, nothing else) ────────────
-// ReceiverRefusalCode is the ports' (one closed set, one place)
-const RECEIVER_REFUSAL_CODES: ReadonlySet<ReceiverRefusalCode> = new Set<ReceiverRefusalCode>([
-  'malformedRequest', 'unsupportedType', 'unsupportedVersion', 'unsupportedExtension',
-  'proofRequired', 'proofInvalid', 'permissionDenied',
-  'wrongRecipient', 'identityMismatch', 'cancelled', 'taskFailed',
-])
-
 export type SubmissionState =
   | { state: 'awaiting-transport', reason: 'offline' | 'transport-unreachable' | 'carrier-refused-retriable' }
   /** held: a validated next step of the counterpart (RLTP-VTI-5050) — no
@@ -1740,7 +1734,7 @@ export class MediatorCarrierAdapter {
 
   receiverRefused (id: string, code: ReceiverRefusalCode): void {
     if (this.#closed) return
-    if (!RECEIVER_REFUSAL_CODES.has(code)) {
+    if (!(RECEIVER_REFUSAL_CODES as readonly string[]).includes(code)) {
       throw new Error('not a terminal receiver refusal code — retryable conditions are transport outcomes')
     }
     const sub = this.#subs.get(id)

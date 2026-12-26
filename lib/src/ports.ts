@@ -206,17 +206,21 @@ export interface Access {
  *  5020). An
  *  extended code reaches the port as `taskFailed`; `idConflict` is an
  *  answer, never a refusal (RLTP-VTI-5030). */
-export type ReceiverRefusalCode =
-  | 'malformedRequest' | 'unsupportedType' | 'unsupportedVersion' | 'unsupportedExtension'
-  | 'proofRequired' | 'proofInvalid' | 'permissionDenied'
-  | 'wrongRecipient' | 'identityMismatch' | 'cancelled' | 'taskFailed'
+export type ReceiverRefusalCode = typeof RECEIVER_REFUSAL_CODES[number]
+export const RECEIVER_REFUSAL_CODES = [
+  'malformedRequest', 'unsupportedType', 'unsupportedVersion', 'unsupportedExtension',
+  'proofRequired', 'proofInvalid', 'permissionDenied',
+  'wrongRecipient', 'identityMismatch', 'cancelled', 'taskFailed',
+] as const
 
 /** Sender failure reasons, closed (Delivery §6.1). An adapter's or the
  *  holder's own give-up is `expired-by-adapter-policy`. */
-export type DeliveryFailure = 'unroutable' | 'oversize' | 'expired-by-adapter-policy' | 'rejected-by-receiver'
+export type DeliveryFailure = typeof DELIVERY_FAILURES[number]
+export const DELIVERY_FAILURES = ['unroutable', 'oversize', 'expired-by-adapter-policy', 'rejected-by-receiver'] as const
 
 /** Why a submission still waits before the trias (Delivery §6.1). */
-export type PreTransportReason = 'offline' | 'transport-unreachable' | 'carrier-refused-retriable'
+export type PreTransportReason = typeof PRE_TRANSPORT_REASONS[number]
+export const PRE_TRANSPORT_REASONS = ['offline', 'transport-unreachable', 'carrier-refused-retriable'] as const
 
 /** A report about a submission the service has taken: the status trias.
  *  `held` on `accepted`: the counterpart answered with a validated
@@ -246,6 +250,28 @@ export type DeliveryReport = (TriasReport | PreTransportReport) & {
    *  the acknowledgement's own retries: it changes nothing of them. An adapter that hands such an entry over
    *  names its number here */
   resend?: number
+}
+
+/**
+ * What keeps `x`, plain data, from being a `DeliveryReport`; null where it is one. The form alone, whatever document
+ * it names and whether the holder knows it: the one place where `report` and `reportBatch` ask it (engine.ts). `late`
+ * may be missing: the holder takes lateness from its own history. Members the form does not know are no fault.
+ */
+export function reportFault (x: unknown): string | null {
+  if (x === null || typeof x !== 'object' || Array.isArray(x)) return 'it is no object'
+  const r = x as Record<string, unknown>
+  const among = (set: readonly string[], v: unknown): boolean => typeof v === 'string' && set.includes(v)
+  if (typeof r.digest !== 'string') return 'its digest is no text'
+  if (r.resend !== undefined && !(Number.isSafeInteger(r.resend) && (r.resend as number) > 0)) return 'its resend is no number of an answer'
+  switch (r.status) {
+    case 'accepted': return r.held === undefined || r.held === true ? null : 'held is true or missing'
+    case 'delivered': return r.late === undefined || typeof r.late === 'boolean' ? null : 'late is a boolean'
+    case 'awaiting-transport': return among(PRE_TRANSPORT_REASONS, r.reason) ? null : `no reason to wait: ${String(r.reason)}`
+    case 'failed':
+      if (!among(DELIVERY_FAILURES, r.reason)) return `no reason of a failure: ${String(r.reason)}`
+      return r.reason !== 'rejected-by-receiver' || among(RECEIVER_REFUSAL_CODES, r.code) ? null : `no code of a refusal: ${String(r.code)}`
+    default: return `unknown report status ${String(r.status)}`
+  }
 }
 
 /** The adapter's mapping from its submission ids to document digests. */

@@ -304,13 +304,15 @@ commit does not carry them all. The rest is not applied; the app hands
 it in again. What counts is the size of the one commit: `accepted` and
 `delivered` of a star whose row alone is too large are taken together,
 where `report` refuses the `accepted`. The call rejects, with nothing
-committed, where one of the first 256 is no report (what stands after
-them is not looked at, and rejects the call it is handed in with), where
-no commit carries even the first report (`store-capacity`), or where the
-store fails. `report`, one by one, then says which it is. After a commit
-of unknown outcome the app hands the batch in again: what was committed
-is not announced again, and no history grows. Where another opening of
-the store commits meanwhile, the whole batch is formed again, a limited
+committed, where one of the first 256 is no report, whatever document it
+names (a status, a reason or a refusal's code outside their sets; single
+`report` rejects it too; what stands after the first 256 is not looked
+at, and rejects the call it is handed in with), where no commit carries
+even the first report (`store-capacity`), or where the store fails.
+`report`, one by one, then says which it is. After a commit of unknown
+outcome the app hands the batch in again: what was committed is not
+announced again, and no history grows. Where another opening of the
+store commits meanwhile, the whole batch is formed again, a limited
 number of times (then `commit-conflict`): one more reason for small
 ones. The reports of a batch are applied without a pause, in a time that
 grows with their number and with the number of contacts. An app that has

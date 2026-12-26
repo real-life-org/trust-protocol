@@ -358,6 +358,7 @@
 import { jcs, b64uOf } from './core.js'
 import { ANSWERS_DUE_MAX, outboxEnvelope, heldOf, triasOf } from './state.js'
 import type { ActRecord, Dec, Duty, Effect, HolderState, Millis, OutboxItem, OutboxStep, Prompt, PromptChoice, PromptKind, StoredAck } from './state.js'
+import { reportFault } from './ports.js'
 import type { Access, CarrierKey, DeliveryReport, KeyProvider, KeyRelease, Log, Outbound, PreTransportReason, Recipient, RetryPolicy, Store, Via } from './ports.js'
 import type { Envelope } from './delivery.js'
 import type { HolderEvent, JournaledEvent, WorkPiece } from './events.js'
@@ -1052,6 +1053,13 @@ const dropUndefined = (x: unknown): unknown => {
  *  keys (Object.keys) and JSON.parse defines own data properties, so it is
  *  hashed, journaled and handed to prepare/apply like any other key. */
 const bindInput = <T>(x: T): T => freezeDeep(JSON.parse(jcs(x === undefined ? null : dropUndefined(x))) as T)
+/** A report as the caller hands it in, bound, and of the form of one, before anything is applied and whatever document
+ *  it names. What is none throws. */
+function reportInput (x: unknown): DeliveryReport {
+  const bound = bindInput(x), fault = reportFault(bound)
+  if (fault !== null) throw new TypeError(`not a delivery report: ${fault}`)
+  return bound as DeliveryReport
+}
 
 /** What `receive` hands its definition: the envelope as bound, and the line the app named for it. */
 interface ReceiveInput { readonly env: unknown, readonly via: Via | undefined }
@@ -2501,7 +2509,6 @@ class HolderEngine implements Engine {
             switch (report.status) {
               case 'awaiting-transport': return { state: state as HolderState }
               case 'accepted': case 'delivered': case 'failed': break
-              default: throw new TypeError(`unknown report status ${String((report as { status?: unknown }).status)}`)
             }
             if (a.due === undefined || !a.due.some((d) => d.n === n)) return { state: state as HolderState }
             const { due: _d, ...kept } = a
@@ -2523,8 +2530,6 @@ class HolderEngine implements Engine {
             case 'failed':
               ack = { ...rest, sent: true, sentBy: 'failed' }
               break
-            default:
-              throw new TypeError(`unknown report status ${String((report as { status?: unknown }).status)}`)
           }
           return { state: { ...state, effects: { ...state.effects, [eff]: { ...e, ack } } } }
         }
@@ -2567,8 +2572,6 @@ class HolderEngine implements Engine {
               ? { status: 'failed', at: when, reason: report.reason, code: report.code }
               : { status: 'failed', at: when, reason: report.reason }
             break
-          default:
-            throw new TypeError(`unknown report status ${String((report as { status?: unknown }).status)}`)
         }
         const base = step.status === 'awaiting-transport' ? it : (({ nextAttemptAt: _, ...rest }) => rest)(it)
         // where the document waits is one step, the adapter's last word: another reason takes the place of the one
@@ -2990,7 +2993,7 @@ class HolderEngine implements Engine {
 
   report (report: DeliveryReport, when: Millis): Promise<ActResult> {
     let bound: DeliveryReport
-    try { checkWhen(when); bound = bindInput(report) } catch (e) { return Promise.reject(e) }
+    try { checkWhen(when); bound = reportInput(report) } catch (e) { return Promise.reject(e) }
     return this.#enqueue(async () => (await this.#runReports([bound], when))[0])
   }
 
@@ -2999,7 +3002,7 @@ class HolderEngine implements Engine {
     try {
       checkWhen(when)
       if (!Array.isArray(reports)) throw new TypeError('reportBatch takes an array of reports')
-      bound = Array.from({ length: Math.min(reports.length, REPORT_BATCH_MAX) }, (_, i) => bindInput(reports[i] as DeliveryReport))
+      bound = Array.from({ length: Math.min(reports.length, REPORT_BATCH_MAX) }, (_, i) => reportInput(reports[i]))
     } catch (e) { return Promise.reject(e) }
     return this.#enqueue(async () => {
       const results = await this.#runReports(bound, when)

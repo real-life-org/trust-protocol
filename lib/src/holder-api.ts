@@ -405,6 +405,10 @@ export interface Holder {
   deviceKey (name: string, contextLabel: string): Promise<DeviceKeyResult>
   tick (when: Millis): Promise<ActResult>
   resume (when: Millis): Promise<ResumeResult>
+  /** the transport's report about one document. A value that is not of the form of a `DeliveryReport` rejects with a
+   *  TypeError, whatever document it names: a status, a reason, a refusal's code outside their sets, `held` that is not
+   *  true, a `late` that is no boolean (it may be missing), a `resend` that is no positive whole number. Members the form
+   *  does not know are ignored. A report of a document the holder has no entry for is the result `unknown-digest` */
   report (report: DeliveryReport, when: Millis): Promise<ActResult>
   /** several reports in one commit, for an app whose transport reports many at once: applied in order, all at `when`,
    *  each with the result `report` would have given it in that place, and with the same events. (A tick's work that one
@@ -417,7 +421,8 @@ export interface Holder {
    *  first half, a quarter, and so on: not necessarily as many as would fit). Hand the rest in again. The size is that
    *  of the one commit: `accepted` and `delivered` of a star whose row alone is too large are taken together, where
    *  `report` refuses the `accepted`.
-   *  It rejects, with nothing committed, where one of the first `REPORT_BATCH_MAX` is no report (the caller's error;
+   *  It rejects, with nothing committed, where one of the first `REPORT_BATCH_MAX` is no report, as `report` does,
+   *  whatever document it names and before anything is applied (the caller's error;
    *  what stands after them is not looked at, and rejects the call it is handed in with), where no commit carries even
    *  the first report (`store-capacity`), or where the store fails. `report`, one by one, then says which it is. After a
    *  commit of unknown outcome the batch is handed in again: what was committed is not announced again and lets nothing
