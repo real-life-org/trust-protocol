@@ -407,7 +407,8 @@ export interface Holder {
   resume (when: Millis): Promise<ResumeResult>
   report (report: DeliveryReport, when: Millis): Promise<ActResult>
   /** several reports in one commit, for an app whose transport reports many at once: applied in order, all at `when`,
-   *  each with the result `report` would have given it in that place, and with the same events. What differs from as
+   *  each with the result `report` would have given it in that place, and with the same events. (A tick's work that one
+   *  report makes and a later one of the batch undoes is named by no `nextDueAt`.) What differs from as
    *  many calls of `report`: one commitSeq for all (the events' ids count on under it), one announcement to
    *  subscribers, and nothing of the holder runs in between. Each result names its own `nextDueAt`; the earliest is
    *  the batch's.
@@ -418,7 +419,8 @@ export interface Holder {
    *  (the caller's error), or a first report that alone is larger than a commit (`store-capacity`), or a store that
    *  fails. `report`, one by one, then says which it is; a report applied twice changes nothing the second time.
    *  The reports of a batch are applied without a pause, in a time that grows with their number and with the number
-   *  of contacts: an app that has to stay responsive meanwhile hands in smaller batches */
+   *  of contacts: an app that has to stay responsive meanwhile hands in batches of 10 to 25 and
+   *  lets its event loop turn between them, which saves most of what one large batch saves */
   reportBatch (reports: readonly DeliveryReport[], when: Millis): Promise<ReportBatchResult>
   /** an arriving envelope, as the app's transport delivered it (non-human,
    *  no actId; idempotent over the document digest) */

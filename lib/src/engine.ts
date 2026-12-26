@@ -220,7 +220,8 @@
 //     and gives the answers and the events, of as many commits of one
 //     report each at the same time: `report` is a batch of one
 //     (#runReports). By construction only this differs: one commitSeq, under
-//     which the events count on, and one announcement. The `check` hook sees
+//     which the events count on; one announcement; and a tick's work that
+//     one report makes and a later one undoes is named by no nextDueAt. The `check` hook sees
 //     each step as the commit it would have been. A report that throws ends
 //     the batch with nothing committed; a refused one (unknown-digest) is an
 //     answer like any other. No document, act or listener comes between two
@@ -1828,10 +1829,10 @@ class HolderEngine implements Engine {
 
   /** Whether an act, a receipt or a report made something over at once: of a contact removed, or in the row of a piece
    *  that a tick had set aside. Not asked where the operation names its own time anyway (`due`). */
-  #madeOver (before: Readonly<HolderState>, after: Readonly<HolderState>, at: Millis, due: Millis | undefined): boolean | 'fails' {
+  #madeOver (before: Readonly<HolderState>, after: Readonly<HolderState>, at: Millis, due: Millis | undefined, ask = (st: Readonly<HolderState>) => this.#tickOwed(st, at)): boolean | 'fails' {
     if (due !== undefined && due <= at) return false
-    const owed = this.#tickOwed(after, at)
-    return owed !== false && this.#tickOwed(before, at) !== false ? false : owed
+    const owed = ask(after)
+    return owed !== false && ask(before) !== false ? false : owed
   }
 
   /**
@@ -1839,7 +1840,9 @@ class HolderEngine implements Engine {
    * are those of as many commits of one report each. `report` is this with one report. Every step starts from the very
    * snapshot a commit of the step before would have left (`steppedTo`: canonical, validated, frozen) but for its
    * commitSeq, which is the stored one: so a step is applied, judged by the `check` hook and asked for its time as a
-   * commit of its own is. One commit has one commitSeq, and the events count on under it.
+   * commit of its own is. One commit has one commitSeq, and the events count on under it. Whether a tick has something
+   * to do is asked once, of the state the commit leaves: what one report made over and a later one undid is no reason
+   * to call a tick, so that alone, which single reports would have said, is not said.
    *
    * What a commit cannot carry is not divided behind the caller's back: where the persistence refuses the commit as
    * too large, the batch is formed again with the first half of the reports, down to one, and the answer has as many
@@ -1851,7 +1854,8 @@ class HolderEngine implements Engine {
       const { state, version } = await this.#read()
       const at = Math.max(when, state.lastWhen)
       const seq = inc(state.commitSeq)
-      const steps: Array<Refusal | { events: HolderEvent[], due?: Millis, owed: boolean | 'fails' }> = []
+      /** `met`, `left`: the states around a step that changed something */
+      const steps: Array<Refusal | { events: HolderEvent[], due?: Millis, met?: Readonly<HolderState>, left?: Readonly<HolderState> }> = []
       const all: HolderEvent[] = []
       /** the state the next report meets */
       let cur = state
@@ -1867,18 +1871,17 @@ class HolderEngine implements Engine {
         const wake = this.#wake(cur, r.state, [], at, was, is)
         const due = wake === AT_ONCE ? at : wake
         // (a report that changes nothing commits a raised time, as every operation does)
-        if (r.state === cur && at === cur.lastWhen && !drafts.length) { steps.push({ events: [], due, owed: false }); continue }
+        if (r.state === cur && at === cur.lastWhen && !drafts.length) { steps.push({ events: [], due }); continue }
         const next: HolderState = { ...r.state, commitSeq: seq, lastWhen: at }
         const after: HolderState = { ...next, commitSeq: state.commitSeq }
         // validates; an invalid next state is a programming error or a report that is none
         const last = i === taken - 1
         const met = last ? cur : steppedTo(cur, after).state
         if (last) candidate = this.#persistence.admit(state, next)
-        const owed = this.#madeOver(cur, next, at, due)
         if (this.#check) this.#check(cur, next, { kind: 'report', status: report.status })
         const events = eventsOf(drafts, seq, all.length)
         all.push(...events)
-        steps.push({ events, due, owed })
+        steps.push({ events, due, met: cur, left: last ? after : met })
         // the next step starts from the same facts: `met` is `r.state` in canonical order, where its time was not raised
         was = r.state !== cur && cur.lastWhen === at ? is : asked()
         cur = last ? after : met
@@ -1896,9 +1899,19 @@ class HolderEngine implements Engine {
           continue
         }
       }
+      // Whether a tick has something to do now is asked once a batch, of the state the commit left. Only where it has
+      // is the report looked for that made it so, which names the time as it would have alone. (A state is asked of as a
+      // commit leaves it, with that commit's number)
+      const asks = new Map<Readonly<HolderState>, boolean | 'fails'>()
+      const owed = (st: Readonly<HolderState>): boolean | 'fails' => {
+        let is = asks.get(st)
+        if (is === undefined) asks.set(st, is = this.#tickOwed(st === state ? st : { ...st, commitSeq: seq }, at))
+        return is
+      }
+      const over = cur !== state && !steps.every((s) => isRefusal(s) || s.left === undefined || (s.due !== undefined && s.due <= at)) && owed(cur) !== false
       const results = steps.map((s): ActResult => {
         if (isRefusal(s)) return s
-        const tick = this.#tickAt(s.owed, at, at)
+        const tick = over && s.met && s.left ? this.#tickAt(this.#madeOver(s.met, s.left, at, s.due, owed), at, at) : undefined
         const due = tick === undefined ? s.due : Math.min(s.due ?? Infinity, tick)
         return { ok: true, outbound: [], events: s.events, ...(due !== undefined ? { nextDueAt: due } : {}) }
       })

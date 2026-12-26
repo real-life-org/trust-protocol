@@ -31,10 +31,12 @@
   numbered on, and one announcement to subscribers. The result (`ReportBatchResult`) has one entry per report taken and
   `taken`, their number: at most `REPORT_BATCH_MAX` (256), and fewer where one commit of the store does not carry them
   all, then the rest is handed in again. A value that is no report rejects the whole batch with nothing committed.
-  `report` answers and commits as before. Measured in Node over a store in memory, 100 `accepted` reports at 300
-  contacts: 0.6 s instead of 7.8 s over one value; 0.5 s instead of 0.8 s over the logical rows test format, where
-  what a persistent store adds to each of 100 commits is not in the figure. The reports of a batch are applied
-  without a pause.
+  Whether a `tick` has something to do is asked once a batch: work that one report makes and a later one undoes is
+  named by no `nextDueAt`. `report` answers and commits as before. Measured in Node over a store in memory, 100
+  `accepted` reports at 300 contacts: 0.39 s instead of 9.4 s over one value; 0.34 s instead of 0.67 s over the
+  logical rows test format, where what a persistent store adds to each of 100 commits is not in the figure. The
+  reports of a batch are applied without a pause, so an app that has to stay responsive hands in 10 to 25 at a time:
+  in batches of 25 the same take 0.69 s and 0.34 s, the longest block 0.18 s and 0.09 s instead of 0.39 s and 0.33 s.
 
 ## 0.53.0
 

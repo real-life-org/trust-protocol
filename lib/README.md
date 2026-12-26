@@ -273,9 +273,9 @@ A transport that has many outcomes at once, as after a `resume` that owed
 something to every contact, reports them in one commit:
 
 ```ts
-import { REPORT_BATCH_MAX, type DeliveryReport, type Holder } from '@real-life/trust-protocol'
+import { type DeliveryReport, type Holder } from '@real-life/trust-protocol'
 
-async function reportAll (holder: Holder, reports: DeliveryReport[], when: number, size = REPORT_BATCH_MAX): Promise<number | undefined> {
+async function reportAll (holder: Holder, reports: DeliveryReport[], when: number, size = 25): Promise<number | undefined> {
   let due: number | undefined
   while (reports.length > 0) {
     const { taken, results } = await holder.reportBatch(reports.slice(0, size), when)
@@ -290,7 +290,8 @@ async function reportAll (holder: Holder, reports: DeliveryReport[], when: numbe
 and commits them together. The state is that of the same reports made one
 by one with `report` at that time, each entry of `results` says what
 `report` would have answered in that place, and the events are the same in
-the same order. What differs: the batch is one commit with one `commitSeq`,
+the same order. (One exception: work for a `tick` that one report of the
+batch makes and a later one undoes is named by no `nextDueAt`.) What differs: the batch is one commit with one `commitSeq`,
 so the numbers in `eventId` and `commitSeq` of the events are others;
 subscribers are called once, with the events of all; and no act, document
 or read of the holder comes between two reports of a batch. A report the
@@ -303,8 +304,12 @@ of its reports: a value that is no report, a first report that alone is
 larger than a commit (`store-capacity`), or a store that fails. `report`,
 one by one, then says which it is; a report made twice changes nothing the
 second time. The reports of a batch are applied without a pause, in a time
-that grows with their number and with the number of contacts: an app that
-has to stay responsive meanwhile hands in smaller batches.
+that grows with their number and with the number of contacts. An app that
+has to stay responsive meanwhile hands in batches of 10 to 25, and lets its
+event loop turn between them: that saves most of what a batch saves.
+Measured in Node, 100 `accepted` reports at 300 contacts over a store in
+memory, whole time and longest block: singly 9.4 s and 0.12 s, in batches of
+25 0.69 s and 0.18 s, as one batch 0.39 s and 0.39 s.
 
 The human acts: `show`, `scan`, `captureSentCard`, `counter` (the encounter),
 `decide` (a prompt: confirm an encounter, which is asked only while a
