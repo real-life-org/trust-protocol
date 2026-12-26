@@ -424,7 +424,7 @@ export function recognitionDuty(bound) {
     const wantKey = (w) => jcs([w.pair, w.via, w.other, w.names]);
     return {
         v: 1,
-        async prepare(ctx, duty) {
+        async prepare(ctx, duty, room) {
             const st = ctx.snapshot, rec = recognitionOf(st);
             if (rec === null)
                 return null;
@@ -453,11 +453,16 @@ export function recognitionDuty(bound) {
                 const via = held.get(d.via), own = anchors[d.via];
                 if (!via || own === undefined)
                     continue;
+                // one hand-over always goes; the others wait for the next resume where this one is full: the duty stands
+                // again for what is still due (`rest` in apply)
+                if (sends.length > 0 && room?.full)
+                    break;
                 const threadId = ctx.entropy.id('thread.id');
                 const doc = { id: ctx.entropy.id('doc.id'), type: CONTINUITY_MAPPING_2_TYPE, issuer: own, recipient: via.tuple.counterpartAnchor, threadId, issuedAt: iso(ctx.when), payload: JSON.parse(d.artifact) };
                 const envelope = await seal(doc, via.tuple.counterpartKeyAgreement, { ephSeed: ctx.entropy.bytes('seal.eph', 32), nonce: ctx.entropy.bytes('seal.nonce', 12) }, S);
                 const digest = await digestDoc(doc, S);
                 sends.push({ pair: d.pair, artifact: d.artifact, outbound: { digest, envelope, type: CONTINUITY_MAPPING_2_TYPE, threadId, recipient: { contactId: entryOf(st, via.rel)?.id ?? via.rel.contactId, rkid: via.tuple.rkid, keyAgreement: via.tuple.counterpartKeyAgreement } } });
+                room?.count([[['outbox', digest], undefined, sends.at(-1).outbound], [['recognition', 'register', 'pairs', d.pair], undefined, reg.pairs[d.pair]]]);
             }
             return { anchors, read, sends };
         },

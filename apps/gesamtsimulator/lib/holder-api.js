@@ -85,7 +85,8 @@
 // adapter's reports (on an ack's digest: accepted or delivered marks it
 // sent, failed gives it up, awaiting-transport records that the adapter
 // holds it); `resume` re-emits, runs due duties and re-emits unsent acks;
-// `tick` expires and retains (engine.ts).
+// `tick` expires and retains (engine.ts), and names its own time as
+// nextDueAt while it left something for want of room in one commit.
 //
 // Custody (Delivery 0.84 RLTP-DEL-6120 to 6135): the holder keeps every
 // outbound document until a service takes it or the holder gives it up,
@@ -180,9 +181,10 @@ export async function createHolder(ports, opts = {}) {
     return holderOver((m, o) => createEngine(ports, m, o), ports, opts);
 }
 /** Internal, in no entry point: a holder over a persistence of this library other than the store port (the
- *  rows test factories of testing.ts). */
-export async function createHolderOn(persistence, ports, opts = {}) {
-    return holderOver((m, o) => createEngineOn(persistence, ports, m, o), ports, opts);
+ *  rows test factories of testing.ts). `resumeBudget`, `tickBudget`: another budget of one resume, of one
+ *  tick, for tests. */
+export async function createHolderOn(persistence, ports, opts = {}, engine = {}) {
+    return holderOver((m, o) => createEngineOn(persistence, ports, m, { ...o, ...engine }), ports, opts);
 }
 async function holderOver(engineOf, ports, opts) {
     const modules = [identityModule(), trustModule(), encounterModule(), membershipModule(), introductionModule(), messageModule(), ownModule(), sharedConnectModule(), ...(opts.modules ?? [])];
