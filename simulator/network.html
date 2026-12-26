@@ -173,7 +173,7 @@ const shows = {}       // id -> { card } the displayed code, or { fallback: true
 const evq = Object.fromEntries(IDS.map((id) => [id, []]))
 for (const id of IDS) people[id].h.subscribe(({ events }) => { evq[id].push(...events) })
 const state = { ready: false }
-window.__net = { net, people, shows, ui, state, clock }
+window.__net = { net, people, shows, ui, state, clock, walletCats: (id) => walletCats(people[id]) }
 const byName = (n) => IDS.map((id) => people[id]).find((p) => p.name === n)
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
 
@@ -611,7 +611,9 @@ function walletCats (p) {
     for (const t of headTuples(p, c)) {
       if (t.mappingOut.body) tr.push({ dir: 'out', title: `anchor-mapping · to ${nm(c)}`, sub: `rev ${t.mappingOut.rev} · deniable, designated verifier${c.trust.paused ? ' · updates paused' : ''}`, json: J(t.mappingOut.body) })
       if (t.mappingIn.body) tr.push({ dir: 'in', title: `anchor-mapping · from ${nm(c)}`, sub: 'verified with own secrets — worthless to third parties', json: J({ body: t.mappingIn.body, self: t.mappingIn.self, card: t.mappingIn.card }) })
-      if (t.starOut.snapshot?.length) tr.push({ dir: 'out', title: `contact update · to ${nm(c)}`, sub: `snapshot · ${t.starOut.snapshot.length} anchors, sent blinded under salt ${t.starOut.lastSalt}`, json: J({ snapshot: t.starOut.snapshot, snapshotDigest: t.starOut.snapshotDigest, hwm: t.starOut.hwm, lastSalt: t.starOut.lastSalt }) })
+      // the sender side names its baseline by digest; the view stands once in the state (codec 17)
+      const snap = t.starOut.snapshotDigest === null ? undefined : p.view.state.trustViews.star[t.starOut.snapshotDigest]
+      if (snap?.length) tr.push({ dir: 'out', title: `contact update · to ${nm(c)}`, sub: `snapshot · ${snap.length} anchors, sent blinded under salt ${t.starOut.lastSalt}`, json: J({ snapshot: snap, snapshotDigest: t.starOut.snapshotDigest, hwm: t.starOut.hwm, lastSalt: t.starOut.lastSalt }) })
       if (t.starIn.accepted?.blinded?.length) tr.push({ dir: 'in', title: `contact update · from ${nm(c)}`, sub: `${t.starIn.accepted.blinded.length} contacts (blinded) · you know ${t.starIn.accepted.matches?.length ?? 0}`, json: J(t.starIn.accepted) })
     }
   }

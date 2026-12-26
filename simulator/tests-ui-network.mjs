@@ -255,6 +255,10 @@ try {
   await until(() => { const a = window.__t.named('A', 'Jonathan')[0]; return a.trust.given && a.trust.received })
   await page.locator('#dev-A .pbadge.trustb', { hasText: '⇆ trust' }).waitFor()
   check(true, 'both ways: ⇆ trust — two one-sided acts, nothing automatic')
+  // the wallet's trust section shows the contact update once the counterpart has it: the view is read under the
+  // digest the sender side names
+  await until(() => window.__net.walletCats('A').flatMap((c) => c.items).some((i) => i.dir === 'out' && i.title.startsWith('contact update · to Jonathan') && /snapshot · [1-9][0-9]* anchors/.test(i.sub) && JSON.parse(i.json).snapshot.length > 0))
+  check(true, 'wallet: the completed contact update to Jonathan is listed with its anchors')
   check((await page.locator('#dev-A .sect', { hasText: 'Mutual contacts' }).count()) === 0 &&
     await ev(() => { const P = window.__t.P; const c = window.__t.named('A', 'Jonathan')[0]; return Object.values(P('A').view.state.relationships).flatMap((r) => r.tuples).filter((t) => t.entryId === c.id).every((t) => !(t.starIn.accepted?.matches.length)) }),
     'no mutual contact checkable → the section stays hidden, nothing faked')
