@@ -9,22 +9,30 @@
 //
 // `logicalStockFrom(state)` writes a given holder state (decoded first: an older codec is migrated to the current
 // one, as a load of the one value would; the format itself holds the current codec only) as rows into a fresh stock, in as many commits as the port's limits need, for loading the
-// saved measuring stocks. It is not the move of an installation: no `moving` state, no legacy lock, an empty
+// saved measuring stocks. It is not the move of an installation: no `moving` state, no old value, an empty
 // record store only.
+//
+// `moveToLogicalRows` is that move (rows-move-logical.ts): the one-value stock of a record store, in place. `clearMoveOn`
+// clears a move whose mover has ended, at the version the caller observed (rows-clear.ts).
 //
 // Every entrance that reads or writes rows takes the row key (`rowKey`, rows-key.ts): a non-extractable WebCrypto key
 // for HMAC with SHA-256, the host's own. There is no default: an entrance without one refuses with a TypeError, and a
 // stock is read only under the key it was written with (`store-row-key`).
 //
-// The two exceptions to that boundary, for an app's measuring harness on its own adapter (an IndexedDB adapter
+// The exceptions to that boundary, for an app's measuring harness on its own adapter (an IndexedDB adapter
 // against `recordStoreContract`): `writeLogicalStockFrom` writes a state as `logicalStockFrom` does into a record
 // store the caller gives, which must be empty, and `createLogicalHolderOn` opens a holder on the format over a
-// record store the caller gives. Test stocks only, as everything here: the format is no format a device keeps.
+// record store the caller gives; `moveToLogicalRows` and `clearMoveOn` move and clear in one. An installation whose value is
+// moved by them has a stock no released library opens. Test stocks only, as everything here: the format is no format a device keeps.
 import { decodeState, encodeKeeping } from './codec.js'
 import { platformSubtle } from './crypto.js'
 import { randomEntropy } from './entropy.js'
 import { InMemoryRecordStore } from './record-store-memory.js'
 import { loadLogical, writeLogicalStock } from './rows-logical.js'
+import { moveLogical } from './rows-move-logical.js'
+import type { LogicalMoveOptions, LogicalMoveResult } from './rows-move-logical.js'
+import { clearMoveRows } from './rows-clear.js'
+import type { ClearOptions, ClearResult } from './rows-clear.js'
 import { RowKeys } from './rows-key.js'
 import type { RowKeyOptions } from './rows-key.js'
 import { logicalRows } from './engine-logical.js'
@@ -111,6 +119,27 @@ export async function writeLogicalStockFrom (records: RecordStore, state: unknow
 export async function createLogicalHolderOn (records: RecordStore, ports: Omit<EnginePorts, 'store'>, opts: HolderOptions | undefined, options: LogicalOptions): Promise<Holder> {
   // ports that name a store or a record store are refused by createEngineOn, the one place that judges them
   return createHolderOn(logicalRows(records, optionsOf(options)), ports, opts)
+}
+
+/**
+ * EXPERIMENTAL, test stocks only: move the one-value stock of a record store the caller gives into the logical rows test
+ * format, in place, under the row key it is to be opened with (rows-move-logical.ts: the rules, and what a host does with
+ * each result). A result value for everything the stock can cause; the old value stays in force until the activation. A
+ * `moving` stock is refused: `clearMoveOn` clears it once its mover has ended. The caller sees to it that no other
+ * writer runs meanwhile, or bears that the move begins again.
+ */
+export async function moveToLogicalRows (records: RecordStore, options: Omit<LogicalMoveOptions, 'entropy'> & { readonly entropy?: LogicalMoveOptions['entropy'] }): Promise<LogicalMoveResult> {
+  const { rowKey, subtle, onProgress, pageBytes, pageSize, entropy = randomEntropy() } = options ?? {}
+  return moveLogical(records, { rowKey, entropy, subtle, onProgress, pageBytes, pageSize })
+}
+
+/**
+ * EXPERIMENTAL, test stocks only: clear the move the caller observed as `moving` at `expectedMovingVersion`
+ * (`records.readHead()`) after its mover ended, and nothing else (rows-clear.ts). `predecessorEnded: true` is the caller's
+ * acknowledgement; the token cannot establish it.
+ */
+export async function clearMoveOn (records: RecordStore, options: ClearOptions): Promise<ClearResult> {
+  return clearMoveRows(records, options)
 }
 
 /** the options of the format out of what a caller gave: read once; a missing row key is refused by `RowKeys` */

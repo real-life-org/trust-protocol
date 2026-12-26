@@ -103,6 +103,8 @@ import { pairOf, tuplesOf } from './trust/recognition.js'
 import { viewDigest } from './trust/star.js'
 import { CUT, FACTS } from './rows-cut.js'
 import type { CutPart } from './rows-cut.js'
+import { drained } from './util-turn.js'
+import type { Pieces } from './util-turn.js'
 
 /** The codec this library writes. */
 export const CODEC = 17
@@ -1207,23 +1209,38 @@ const validatorOf = (chain: CodecChain, c: number): StateValidator => {
  * an independent copy. decodeState is this function over the library's
  * own chain; tests drive it with fake chains.
  */
-export function decodeChain (raw: unknown, chain: CodecChain): unknown {
-  let x = raw
-  if (typeof raw === 'string') {
-    try { x = JSON.parse(raw) } catch (e) { throw new StateCodecError('not-json', (e as Error).message) }
+export function decodeChain (raw: unknown, chain: CodecChain): unknown { return drained(decodeChainPieces({ raw }, chain)) }
+
+/** What `decodeChain` does, in pieces. `held.raw` is taken: it is read once and given up, and every form of the state is
+ *  given up once the next one is made, so that no more than two stand at a time. */
+function* decodeChainPieces (held: { raw: unknown }, chain: CodecChain): Pieces<unknown> {
+  let x = held.raw
+  held.raw = undefined
+  if (typeof x === 'string') {
+    const size = x.length
+    try { x = JSON.parse(x) } catch (e) { throw new StateCodecError('not-json', (e as Error).message) }
+    yield size
   }
-  let s = JSON.parse(canonical(x)) as unknown
+  let text = canonical(x)
+  x = undefined
+  const size = text.length
+  yield size
+  let s = JSON.parse(text) as unknown
+  text = ''
+  yield size
   if (!isObj(s)) fail('$', 'object expected')
   const at = (s as { codec?: unknown }).codec
   if (!Number.isSafeInteger(at) || (at as number) < 0) throw new StateCodecError('codec-unknown', 'codec must be a non-negative integer')
   if ((at as number) > chain.codec) throw new StateCodecError('codec-newer', `codec ${at} is newer than ${chain.codec}`)
   validatorOf(chain, at as number)(s)
+  yield size
   for (let c = at as number; c < chain.codec; c++) {
     const up = chain.migrations[c]
     if (!up) throw new StateCodecError('codec-unknown', `no migration from codec ${c}`)
     s = JSON.parse(canonical(up(JSON.parse(canonical(s)))))
     if (!isObj(s) || s.codec !== c + 1) fail('$.codec', `migration ${c} must produce codec ${c + 1}`)
     validatorOf(chain, c + 1)(s)
+    yield size
   }
   return s
 }
@@ -1278,8 +1295,13 @@ const LIBRARY_CHAIN: CodecChain = { codec: CODEC, migrations: MIGRATIONS, valida
  * Load a stored state: a JSON string or an already parsed value. Returns
  * an independent copy at the current codec, or throws StateCodecError.
  */
-export function decodeState (raw: unknown): HolderState {
-  const s = decodeChain(raw, LIBRARY_CHAIN)
+export function decodeState (raw: unknown): HolderState { return drained(decodeStatePieces({ raw })) }
+
+/** What `decodeState` does, in pieces (util-turn.ts), for who must not hold the event loop over a large state; the same
+ *  rule, so the same result and the same refusals. `held.raw` is taken: read once, before the first pause, and given up,
+ *  so that the caller does not keep the stored text beside the state. Internal: rows-move-logical.ts. */
+export function* decodeStatePieces (held: { raw: unknown }): Pieces<HolderState> {
+  const s = yield* decodeChainPieces(held, LIBRARY_CHAIN)
   refuseEarlierTypeUris(s, '$')
   return s as HolderState
 }
