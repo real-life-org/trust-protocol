@@ -80,6 +80,8 @@
 import { jcs } from './core.js'
 import { cutByBytes } from './rows-format.js'
 import type { HolderState } from './state.js'
+import { drained } from './util-turn.js'
+import type { Pieces } from './util-turn.js'
 
 /** The version of the cut this library writes and reads. It is the one number for everything a reader of state rows must
  *  know, the version of the family `r` of the logical rows (rows-logical.ts), and rises with any of it: version 4 is
@@ -699,16 +701,16 @@ export function entryText (p: CutPart, key: readonly string[], v: unknown): stri
   return textOf(own, at)
 }
 
-function cutPart (p: CutPart, v: unknown, out: Array<{ pt: string, row: Row }>, verdict: Verdict): void {
+function* cutPart (p: CutPart, v: unknown, out: Array<{ pt: string, row: Row }>, verdict: Verdict): Pieces<void> {
   if (p.kind === 'scalar' || p.kind === 'value') { emit(out, p.tag, [], partText(p, v)); return }
   if (isList(p)) { cutEntries(p, elementsOf(p, listOf(p, v, verdict)), out); return }
   const entries = membersOf(v, p.at)
   if (entries.length === 0) { emit(out, p.tag, [], '{}'); return }
   for (const [k, e] of entries) {
-    if (p.kind === 'map') { emit(out, p.tag, [k], entryText(p, [k], e)); continue }
+    if (p.kind === 'map') { const text = entryText(p, [k], e); emit(out, p.tag, [k], text); yield text.length; continue }
     const inner = membersOf(e, [...p.at, k])
     if (inner.length === 0) { emit(out, p.tag, [k], '{}'); continue }
-    for (const [j, x] of inner) emit(out, p.tag, [k, j], entryText(p, [k, j], x))
+    for (const [j, x] of inner) { const text = entryText(p, [k, j], x); emit(out, p.tag, [k, j], text); yield text.length }
   }
 }
 
@@ -722,15 +724,19 @@ function cutEntries (p: CutPart, entries: ReadonlyMap<string, unknown>, out: Arr
  * Cut a state into its rows, in the order of their `pathText` (fragments by index). Refuses with a `CutError`
  * (see the head of this file); an unknown member is the answer only when nothing else is wrong.
  */
-export function cut (state: unknown, version: number = CUT_VERSION): Row[] {
+export function cut (state: unknown, version: number = CUT_VERSION): Row[] { return drained(cutPieces(state, version)) }
+
+/** What `cut` does, in pieces (util-turn.ts): one or a few entries each. `state` is the caller's own and does not change
+ *  before the end. Internal: rows-move-logical.ts. */
+export function* cutPieces (state: unknown, version: number = CUT_VERSION): Pieces<Row[]> {
   const table = tableFor(version)
   const out: Array<{ pt: string, row: Row }> = []
   const verdict = new Verdict()
-  const walk = (node: Node, o: unknown): void => {
+  const walk = function* (node: Node, o: unknown): Pieces<void> {
     if (node.facts) {
       const facts = readFacts(o, verdict)
       for (const part of FACT_PARTS) cutEntries(node.members.get(part) as CutPart, factsBy(facts, part), out)
-      cutPart(node.members.get('chainHeads') as CutPart, facts.chainHeads, out, verdict)
+      yield* cutPart(node.members.get('chainHeads') as CutPart, facts.chainHeads, out, verdict)
       return
     }
     const have = new Map(membersOf(o, node.at))
@@ -746,11 +752,11 @@ export function cut (state: unknown, version: number = CUT_VERSION): Row[] {
         throw new CutError('missing', show([...node.at, name]), 'a member the cut requires')
       }
       const v = have.get(name)
-      if (isPart(m)) cutPart(m, v, out, verdict)
-      else walk(m, v)
+      if (isPart(m)) yield* cutPart(m, v, out, verdict)
+      else yield* walk(m, v)
     }
   }
-  walk(table.root, state)
+  yield* walk(table.root, state)
   verdict.settle()
   // a stable sort: the fragments of one path stay in their order
   out.sort((a, b) => (a.pt < b.pt ? -1 : a.pt > b.pt ? 1 : 0))

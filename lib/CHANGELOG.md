@@ -10,7 +10,9 @@
   and compared, as canonical text, with the decoded old value: a difference of either kind takes the rows out again and
   is a `fault` (`readback`, `join`). Every result says what is in force (`inForce`: `old-value`, `rows`, `none`,
   `unknown`), whether another call can help (`next`: `open-rows`, `later`, `stop`) and whether rows of a move may stand
-  beside the old value (`leftover`). `onProgress` reports the phase and the stages the store has accepted, of how many.
+  beside the old value (`leftover`), from a reading of the head that is the last thing the call asks the store. The work
+  over the stock is done in pieces between which the event loop turns, and of the old value's canonical text only the
+  length and a SHA-256 are kept. `onProgress` reports the phase and the stages the store has accepted, of how many.
   A move whose mover has ended is not continued: `clearMoveOn(records, { expectedMovingVersion, predecessorEnded: true })`
   clears it at the version observed. Types `LogicalMoveOptions`, `LogicalMoveProgress`, `LogicalMoveReason`,
   `LogicalMoveResult`. A stock moved is refused by an older library as newer.

@@ -110,6 +110,7 @@ import { RowTree, isTreeRoot } from './rows-tree.js'
 import { ATTEMPTS_MAX, attemptFree, attemptId, attemptKey, writerMark } from './rows-write.js'
 import type { RowsProof } from './rows-write.js'
 import type { HeadAttempts } from './rows-settle.js'
+import { turn } from './util-turn.js'
 
 /** The format mark (a test name). */
 export const LOGICAL_FORMAT = 'test-logical-4'
@@ -327,9 +328,10 @@ async function rowsIn (records: RecordStore, range: KeyRange, version: string, l
 /**
  * The state the state rows `found` say under `head`: each a row of the format, their root the head's, joined, codec and
  * commitSeq the head's. The one way from rows to a state: a load goes it, and the move of a one-value stock before it
- * activates (rows-move-logical.ts). Not validated by the codec, as a load is not.
+ * activates (rows-move-logical.ts). Not validated by the codec, as a load is not. `pause`: waited for between the steps
+ * that go over all rows, by who must not hold the event loop.
  */
-export async function stateOf (found: readonly RecordRow[], head: LogicalHead, subtle: SubtleCrypto): Promise<
+export async function stateOf (found: readonly RecordRow[], head: LogicalHead, subtle: SubtleCrypto, pause?: () => Promise<void>): Promise<
   { readonly ok: true, readonly state: HolderState, readonly table: RowTable, readonly tree: RowTree } | { readonly ok: false, readonly why: string, readonly cause?: unknown }> {
   const bad = (why: string, cause?: unknown): { ok: false, why: string, cause?: unknown } => ({ ok: false, why, cause })
   const rows: Row[] = []
@@ -344,6 +346,7 @@ export async function stateOf (found: readonly RecordRow[], head: LogicalHead, s
     rows.push(e.row)
     places.push(place)
   }
+  await pause?.()
   const tree = await RowTree.of(places, subtle)
   if (tree.root !== head.families.r.root) return bad('the state rows that stand differ from the root in the head: one is missing, too many, or not the one last written')
   let state: HolderState
@@ -360,9 +363,9 @@ export async function stateOf (found: readonly RecordRow[], head: LogicalHead, s
  * Load a stock of the format. `check`: the check value of the row key the caller holds (no key is derived here).
  * `known`: the token the caller holds the state of, or null. `failed` and `unknown`
  * of a read are thrown as they are; the store's `damaged` is a result. `subtle` (the platform's by default) hashes the
- * tree; `pageSize` (1 to 500) for tests.
+ * tree; `pageSize` (1 to 500) for tests; `pause` as in `stateOf`.
  */
-export async function loadLogical (records: RecordStore, check: string, known: string | null, options?: { subtle?: SubtleCrypto, pageSize?: number }): Promise<LogicalLoad> {
+export async function loadLogical (records: RecordStore, check: string, known: string | null, options?: { subtle?: SubtleCrypto, pageSize?: number, pause?: () => Promise<void> }): Promise<LogicalLoad> {
   const limit = options?.pageSize ?? RECORD_LIMITS.scanLimit
   if (!Number.isInteger(limit) || limit < 1 || limit > RECORD_LIMITS.scanLimit) throw new TypeError('logical: a page size is from 1 to 500')
   try {
@@ -390,7 +393,7 @@ export async function loadLogical (records: RecordStore, check: string, known: s
       // the state rows are the ones the head was written over
       const found = await rowsIn(records, rangeOf('r'), version, limit)
       if (found === null) continue
-      const got = await stateOf(found, head, options?.subtle ?? platformSubtle())
+      const got = await stateOf(found, head, options?.subtle ?? platformSubtle(), options?.pause)
       if (!got.ok) return { kind: 'damaged', why: got.why, ...(got.cause === undefined ? {} : { cause: got.cause }) }
       const { state, table, tree } = got
       return { kind: 'loaded', version, head, state, table, tree }
@@ -604,16 +607,19 @@ export interface PageRoom { readonly bytes: number, readonly rows: number }
  * store that keeps its rows in pages when it is written so (in the cut's order every commit touches pages over the whole
  * key range). Each page as many rows as fit `room`, each row under the id its page's commit has (`idOf`, by the page's
  * number from 0). `places`: where every row stands, for the root. null where a row alone does not fit; a path over what an
- * envelope carries is a `store-capacity`. Nothing of it is written.
+ * envelope carries is a `store-capacity`. Nothing of it is written. Each row is let go once it stands in a page, so `rows`
+ * may be an iterable that gives its rows up; the event loop turns after each page.
  */
-export async function stockPages (rows: readonly Row[], keys: RowKeys, idOf: (page: number) => string, room: PageRoom): Promise<{ readonly pages: RecordRow[][], readonly places: RowPlace[] } | null> {
-  const keyed: Array<{ readonly key: string, readonly row: Row }> = []
+export async function stockPages (rows: Iterable<Row>, keys: RowKeys, idOf: (page: number) => string, room: PageRoom): Promise<{ readonly pages: RecordRow[][], readonly places: RowPlace[] } | null> {
+  const keyed: Array<{ readonly key: string, readonly row: Row } | null> = []
   for (const row of rows) keyed.push({ key: await keys.derive(row.path.tag, addressText(row)), row })
-  keyed.sort((a, b) => (a.key < b.key ? -1 : 1))
+  keyed.sort((a, b) => (a!.key < b!.key ? -1 : 1))
   const pages: RecordRow[][] = [[]]
   const places: RowPlace[] = []
   let bytes = 0
-  for (const { key, row } of keyed) {
+  for (let i = 0; i < keyed.length; i++) {
+    const { key, row } = keyed[i]!
+    keyed[i] = null
     /** the row as page `n` writes it, its place, and its size */
     const onPage = (n: number): { row: RecordRow, place: RowPlace, size: number } => {
       const id = idOf(n)
@@ -626,6 +632,7 @@ export async function stockPages (rows: readonly Row[], keys: RowKeys, idOf: (pa
     if (page.length > 0 && (page.length + 1 > room.rows || bytes + at.size > room.bytes)) {
       pages.push([])
       bytes = 0
+      await turn()
       at = onPage(pages.length - 1)
     }
     if (at.size > room.bytes || room.rows < 1) return null
