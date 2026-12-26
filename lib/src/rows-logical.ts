@@ -1,6 +1,6 @@
 // rows-logical — the LOGICAL rows TEST format of a holder state in a `RecordStore` (record-store.ts): one record
 // row per row of the cut (rows-cut.ts), so that a commit writes only the rows an act changed (rows-diff.ts).
-// Private: in no entry point; engine-logical.ts uses it, reachable only through the test factories
+// Private: in no entry point; engine-logical.ts uses it, opened through `./rows` (rows.ts) and the test factories
 // (rows-logical-testing.ts).
 //
 // A commit over the port's limits is refused, not divided. The engine divides a resume and a tick by the capacity this
