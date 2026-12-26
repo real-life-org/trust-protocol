@@ -158,6 +158,12 @@ export type ActResult =
     detail?: unknown }
   | { ok: false, code: ActError, ref?: string }
 
+/** What `reportBatch` answers: `taken`, how many reports from the front were applied and committed together, and one
+ *  result for each of them, in order: what `report` would have answered it. The reports after them are not applied;
+ *  the caller hands them in again. There are such where the batch was longer than `REPORT_BATCH_MAX`, or larger than
+ *  the store's one commit carries; at least one is taken of a batch that has one. */
+export interface ReportBatchResult { taken: number, results: ActResult[] }
+
 /** One document of a journaled act, as replay(actId, when) sees it:
  *  `live` is whether a repeat of the act at `when` would hand it out again
  *  (neither delivered nor failed, and not past its sender lifetime or the

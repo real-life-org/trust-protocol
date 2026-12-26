@@ -269,6 +269,61 @@ Every act returns `{ok: true, outbound, events} | {ok: false, code, ref?}`;
 `recipient`, `attempt`); the app delivers it to the device holding
 `envelope.rkid` and reports what its transport saw by `digest`.
 
+A transport that has many outcomes at once, as after a `resume` that owed
+something to every contact, reports them in one commit:
+
+```ts
+import { type DeliveryReport, type Holder } from '@real-life/trust-protocol'
+
+/** `reports` is emptied from the front: after a throw it holds what was not taken.
+ *  `wakeAt`: the app's timer, which keeps the earliest time. */
+async function reportAll (holder: Holder, reports: DeliveryReport[], when: number, wakeAt: (due: number) => void, size = 25): Promise<void> {
+  while (reports.length > 0) {
+    const { taken, results } = await holder.reportBatch(reports.slice(0, size), when)
+    reports.splice(0, taken)                                // taken is at least 1
+    for (const r of results) if (r.ok && r.nextDueAt !== undefined) wakeAt(r.nextDueAt)   // now: a later batch may throw
+    await new Promise((resolve) => setTimeout(resolve, 0))  // the event loop turns
+  }
+}
+```
+
+`reportBatch(reports, when)` applies the reports in order, all at
+`when`, and commits them together. The state is that of the same reports
+made one by one with `report` at that time, each entry of `results` says
+what `report` would have answered in that place, and the events are the
+same in the same order. (One exception: work for a `tick` that one
+report of the batch makes and a later one undoes is named by no
+`nextDueAt`.) What differs: the batch is one commit with one
+`commitSeq`, so the numbers in `eventId` and `commitSeq` of the events
+are others; subscribers are called once, with the events of all; and no
+act, document or read of the holder comes between two reports of a
+batch. A report the holder refuses (`unknown-digest`) is an entry of
+`results` and stops nothing. `taken` says how many were taken, from the
+front: at most `REPORT_BATCH_MAX` (256), and fewer where the store's one
+commit does not carry them all. The rest is not applied; the app hands
+it in again. What counts is the size of the one commit: `accepted` and
+`delivered` of a star whose row alone is too large are taken together,
+where `report` refuses the `accepted`. The call rejects, with nothing
+committed, where one of the first 256 is no report (what stands after
+them is not looked at, and rejects the call it is handed in with), where
+no commit carries even the first report (`store-capacity`), or where the
+store fails. `report`, one by one, then says which it is. After a commit
+of unknown outcome the app hands the batch in again: what was committed
+is not announced again, and no history grows. Where another opening of
+the store commits meanwhile, the whole batch is formed again, a limited
+number of times (then `commit-conflict`): one more reason for small
+ones. The reports of a batch are applied without a pause, in a time that
+grows with their number and with the number of contacts. An app that has
+to stay responsive meanwhile hands in batches of 10 to 25, and lets its
+event loop turn between them: that saves most of what a batch saves.
+Measured in Node, 100 `accepted` reports at 300 contacts over a store of
+one value in memory, the whole time and the longest block, each the
+range of several measurements: singly about 10 s and 0.1 to 0.2 s, in
+batches of 25 0.7 to 0.8 s and 0.2 to 0.45 s, as one batch 0.4 to 0.5 s
+and as long a block. The blocks of small batches differ that much
+because every commit writes the whole state and the garbage collector
+comes in between.
+
 The human acts: `show`, `scan`, `captureSentCard`, `counter` (the encounter),
 `decide` (a prompt: confirm an encounter, which is asked only while a
 confirmation would change something: not for a later meeting of two who
@@ -290,7 +345,7 @@ made of something else than it was then (an entry merged in, a
 relationship chained on, or one that left), one that restricts runs
 anyway. The mark holds no history: where what was joined in has left
 again, it is the mark from before and the act runs. Not
-human: `receive`, `report`, `resume`, `tick`, `recover`, `takeMessages`,
+human: `receive`, `report`, `reportBatch`, `resume`, `tick`, `recover`, `takeMessages`,
 `syncGroups` (ask the group's members for the log when the app comes back
 online), and, experimental, `takeOwn` (`own.take`: records of the own
 devices and original envelopes go into the holder's stock, see

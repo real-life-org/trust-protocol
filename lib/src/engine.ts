@@ -216,6 +216,16 @@
 //     operation left all of them untouched (by reference)
 //   - a verified delivery-ack runs the ack handler registered for the
 //     acknowledged item's type in its own transaction; a report never does
+//   - a batch of reports (reportBatch) is one commit that leaves the state,
+//     and gives the answers and the events, of as many commits of one
+//     report each at the same time: `report` is a batch of one
+//     (#runReports). By construction only this differs: one commitSeq, under
+//     which the events count on; one announcement; and a tick's work that
+//     one report makes and a later one undoes is named by no nextDueAt. The `check` hook sees
+//     each step as the commit it would have been. A report that throws ends
+//     the batch with nothing committed; a refused one (unknown-digest) is an
+//     answer like any other. No document, act or listener comes between two
+//     reports of a batch
 //   - an outbox item that turns failed (a failed report, or the holder's
 //     own give-up at the horizon inside resume) runs the failure handler
 //     registered for its type in that same transaction, once, at the
@@ -352,12 +362,12 @@ import type { Access, CarrierKey, DeliveryReport, KeyProvider, KeyRelease, Log, 
 import type { Envelope } from './delivery.js'
 import type { HolderEvent, JournaledEvent, WorkPiece } from './events.js'
 import { CryptoUnavailableError, InfraError } from './results.js'
-import type { ActError, ActResult, InfraErrorCode, ReceiveResult, ReplayResult, ResumeResult } from './results.js'
+import type { ActError, ActResult, InfraErrorCode, ReceiveResult, ReplayResult, ReportBatchResult, ResumeResult } from './results.js'
 import { randomEntropy } from './entropy.js'
 import type { Entropy, PlatformRandom } from './entropy.js'
 import { ED_PKCS8, X_PKCS8 } from './keys-seed.js'
 import { freezeDeep } from './util-freeze.js'
-import { OverCapacity, WriteRefused, oneValue } from './engine-persistence.js'
+import { OverCapacity, WriteRefused, oneValue, steppedTo } from './engine-persistence.js'
 import type { Candidate, Persistence, PersistenceOf, PreparedWrite, Unsettled } from './engine-persistence.js'
 import { ACK_TYPE } from './ack.js'
 import { challengeAged } from './encounter.js'
@@ -852,6 +862,8 @@ export interface Engine {
   /** an adapter's delivery report (Delivery §6.1); on an ack's digest it
    *  marks the stored ack sent */
   report (report: DeliveryReport, when: Millis): Promise<ActResult>
+  /** several reports, applied in order and committed together (Holder.reportBatch) */
+  reportBatch (reports: readonly DeliveryReport[], when: Millis): Promise<ReportBatchResult>
   /** an arriving envelope: Delivery §6.2 stages 1–9 (receive.ts) */
   /** `opts.via`: the line the envelope arrived on, as the app names it (the origin of the binding and its carrier
    *  nonce: two texts of 1 to 512 characters, else a TypeError). The holder keeps it with what it owes for the
@@ -910,6 +922,10 @@ const HORIZON_MAX = 90 * DAY
 export const GATED_PREFIX = 'gated:'
 
 const BUILTIN = ['tick', 'resume', 'report', 'receive'] as const
+
+/** As many reports as one `reportBatch` takes: a batch is one turn of the engine's queue, and its reports are applied
+ *  without a pause between them. */
+export const REPORT_BATCH_MAX = 256
 
 /** One document the holder keeps for transport (Delivery RLTP-DEL-6120):
  *  issued by one engine's pendingTransport, deep-frozen; only that engine's
@@ -1082,6 +1098,14 @@ function guard<T extends object> (port: T, names: ReadonlyArray<keyof T & string
   return Object.freeze(out) as T
 }
 
+/** What the wake computation asked of one state at one time: its deadlines, its rows, and what each sweep would issue. */
+interface Asked { expiries?: readonly Millis[], rows?: ReturnType<typeof rowsIn>, readonly pending: Map<SweepHandler, readonly string[]> }
+const asked = (): Asked => ({ pending: new Map() })
+
+/** The events of a commit, numbered under its commitSeq from `from` on, deep-frozen. */
+const eventsOf = (drafts: readonly EventDraft[], seq: Dec, from: number, actId?: string): HolderEvent[] =>
+  freezeDeep(drafts.map((e, i) => ({ ...e, eventId: `${seq}.${from + i}`, commitSeq: seq, ...(actId !== undefined ? { actId } : {}) }) as HolderEvent))
+
 const inc = (d: Dec): Dec => (BigInt(d) + 1n).toString()
 
 const releaseOf = (state: Readonly<HolderState>): KeyRelease => (rkid) => {
@@ -1185,6 +1209,10 @@ interface InternalDef {
   apply: (state: Readonly<HolderState>, prepared: Prepared<any>, input: any, when: Millis) => InternalApplied | Refusal | Halt
 }
 
+/** What one report does to a state: the state after it and its events, or a refusal. It has nothing else a commit
+ *  could carry: no documents, no duties beside the state (a failure handler's are folded in), no timer. */
+interface ReportDef { apply: (state: Readonly<HolderState>, report: DeliveryReport, when: Millis) => { state: HolderState, events?: EventDraft[] } | Refusal }
+
 /** Outbound order of one commit: re-emissions, then released acks, then new documents. */
 type RunResult = { ok: true, outbound: Outbound[], events: HolderEvent[], nextDueAt?: Millis, detail?: unknown, replayed?: true, after?: unknown, /** the state it left; absent on a replay */ state?: Readonly<HolderState> } | Refusal | Halt
 
@@ -1245,7 +1273,7 @@ class HolderEngine implements Engine {
   readonly #withholds: ReadonlyArray<NonNullable<HolderModule['withholds']>>
   readonly #elsewhere: ElsewhereAcks | null
   readonly #deadlines: ReadonlyArray<(state: Readonly<HolderState>) => Iterable<Millis>>
-  readonly #builtins: Readonly<Record<typeof BUILTIN[number], InternalDef>>
+  readonly #builtins: Readonly<Record<Exclude<typeof BUILTIN[number], 'report'>, InternalDef>> & Readonly<{ report: ReportDef }>
   readonly #check?: EngineOptions['check']
   readonly #budget: ResumeBudget | undefined
   readonly #tickBudget: ResumeBudget | undefined
@@ -1709,8 +1737,7 @@ class HolderEngine implements Engine {
       // over (checked here, before anything is written)
       if (def.still === true && (r.state.acts !== state.acts || drafts.length > 0 || (r.emit ?? []).length > 0 || (r.release ?? []).length > 0)) throw new Error('engine: an opening step wrote the act journal or handed something over')
       // what the commit changes in what a module derives (HolderModule.changed), said with it
-      const eventDrafts = [...(r.events ?? [])]
-      if (r.state.own !== state.own || r.state.contacts !== state.contacts || r.state.relationships !== state.relationships || r.state.outbox !== state.outbox) for (const f of this.#changed) eventDrafts.push(...f(state, r.state))
+      const eventDrafts = [...(r.events ?? []), ...this.#derived(state, r.state)]
       const newDuties = r.duties ?? []
       const emit = r.emit ?? []
       const release = r.release ?? []
@@ -1737,8 +1764,7 @@ class HolderEngine implements Engine {
         return { ok: true, outbound: [...release], events: [], ...extra, state }
       }
       const seq = inc(state.commitSeq)
-      const events: HolderEvent[] = eventDrafts.map((e, i) => ({ ...e, eventId: `${seq}.${i}`, commitSeq: seq, ...(def.human ? { actId } : {}) }) as HolderEvent)
-      freezeDeep(events)
+      const events = eventsOf(eventDrafts, seq, 0, def.human ? actId : undefined)
       const outbound: Outbound[] = drafts.map((o) => ({ digest: o.digest, envelope: o.envelope, type: o.type, threadId: o.threadId, recipient: o.recipient, attempt: 1 }))
       const outbox: Record<string, OutboxItem> = { ...r.state.outbox, ...closed }
       for (const [i, o] of outbound.entries()) {
@@ -1770,14 +1796,8 @@ class HolderEngine implements Engine {
         // each document's first retry or its send deadline, whichever comes first
         for (const o of outbound) { soon(outbox[o.digest].nextAttemptAt); soon(notAfterOf(outbox[o.digest], this.#policy.horizonMs)) }
       }
-      // an act, a receipt or a report that made something over at once: of a contact removed, or in the row of a piece
-      // that a tick had set aside. (A tick and a resume ask that of what they left when they end; an opening step is
-      // part of a resume)
-      let owed: boolean | 'fails' = false
-      if (def !== this.#builtins.resume && def !== this.#builtins.tick && def.still !== true && !(full !== undefined && full <= at)) {
-        owed = this.#tickOwed(next, at)
-        if (owed !== false && this.#tickOwed(state, at) !== false) owed = false
-      }
+      // (a tick and a resume ask that of what they left when they end; an opening step is part of a resume)
+      const owed = def !== this.#builtins.resume && def !== this.#builtins.tick && def.still !== true && this.#madeOver(state, next, at, full)
       if (this.#check) {
         const d = (r.detail ?? {}) as { disposition?: string, digest?: string, type?: string, ref?: string, rkid?: string, fulfilled?: string[] }
         const pick = <K extends keyof typeof d>(k: K) => (d[k] !== undefined ? { [k]: d[k] } : {})
@@ -1801,6 +1821,106 @@ class HolderEngine implements Engine {
     throw new InfraError('commit-conflict', `no commit after ${this.#policy.commitAttempts} attempts`)
   }
 
+  /** What a transition changes in what a module derives (HolderModule.changed), as events beside its own. */
+  #derived (before: Readonly<HolderState>, after: Readonly<HolderState>): EventDraft[] {
+    if (after.own === before.own && after.contacts === before.contacts && after.relationships === before.relationships && after.outbox === before.outbox) return []
+    return this.#changed.flatMap((f) => f(before, after))
+  }
+
+  /** Whether an act, a receipt or a report made something over at once: of a contact removed, or in the row of a piece
+   *  that a tick had set aside. Not asked where the operation names its own time anyway (`due`). */
+  #madeOver (before: Readonly<HolderState>, after: Readonly<HolderState>, at: Millis, due: Millis | undefined, ask = (st: Readonly<HolderState>) => this.#tickOwed(st, at)): boolean | 'fails' {
+    if (due !== undefined && due <= at) return false
+    const owed = ask(after)
+    return owed !== false && ask(before) !== false ? false : owed
+  }
+
+  /**
+   * The reports, applied in order at one time and committed together: the state, each report's answer and the events
+   * are those of as many commits of one report each. `report` is this with one report. Every step starts from the very
+   * snapshot a commit of the step before would have left (`steppedTo`: canonical, validated, frozen) but for its
+   * commitSeq, which is the stored one: so a step is applied, judged by the `check` hook and asked for its time as a
+   * commit of its own is. One commit has one commitSeq, and the events count on under it. Whether a tick has something
+   * to do is asked once, of the state the commit leaves: what one report made over and a later one undid is no reason
+   * to call a tick, so that alone, which single reports would have said, is not said.
+   *
+   * What a commit cannot carry is not divided behind the caller's back: where the persistence refuses the commit as
+   * too large, the batch is formed again with the first half of the reports, down to one, and the answer has as many
+   * results as reports were taken. One report refused alone throws, as `report` does.
+   */
+  async #runReports (reports: readonly DeliveryReport[], when: Millis): Promise<ActResult[]> {
+    let taken = reports.length
+    for (let attempt = 1; attempt <= this.#policy.commitAttempts; attempt++) {
+      const { state, version } = await this.#read()
+      const at = Math.max(when, state.lastWhen)
+      const seq = inc(state.commitSeq)
+      /** `met`, `left`: the states around a step that changed something */
+      const steps: Array<Refusal | { events: HolderEvent[], due?: Millis, met?: Readonly<HolderState>, left?: Readonly<HolderState> }> = []
+      const all: HolderEvent[] = []
+      /** the state the next report meets */
+      let cur = state
+      let candidate: Candidate | null = null
+      /** what the step before asked of the state it left */
+      let was = asked()
+      for (let i = 0; i < taken; i++) {
+        const report = reports[i]
+        const r = this.#builtins.report.apply(cur, report, at)
+        if (isRefusal(r)) { steps.push({ ok: false, code: r.code }); continue }
+        const drafts = [...(r.events ?? []), ...this.#derived(cur, r.state)]
+        const is = asked()
+        const wake = this.#wake(cur, r.state, [], at, was, is)
+        const due = wake === AT_ONCE ? at : wake
+        // (a report that changes nothing commits a raised time, as every operation does)
+        if (r.state === cur && at === cur.lastWhen && !drafts.length) { steps.push({ events: [], due }); continue }
+        const next: HolderState = { ...r.state, commitSeq: seq, lastWhen: at }
+        const after: HolderState = { ...next, commitSeq: state.commitSeq }
+        // validates; an invalid next state is a programming error or a report that is none
+        const last = i === taken - 1
+        const met = last ? cur : steppedTo(cur, after).state
+        if (last) candidate = this.#persistence.admit(state, next)
+        if (this.#check) this.#check(cur, next, { kind: 'report', status: report.status })
+        const events = eventsOf(drafts, seq, all.length)
+        all.push(...events)
+        steps.push({ events, due, met: cur, left: last ? after : met })
+        // the next step starts from the same facts: `met` is `r.state` in canonical order, where its time was not raised
+        was = r.state !== cur && cur.lastWhen === at ? is : asked()
+        cur = last ? after : met
+      }
+      if (cur !== state) {
+        // (the last report changed nothing: what stands is an earlier one's)
+        candidate ??= this.#persistence.admit(state, { ...cur, commitSeq: seq })
+        try {
+          const res = await this.#write(version, candidate, { commitSeq: seq, events: freezeDeep(all) })
+          if (!res.ok) continue
+        } catch (e) {
+          if (!(e instanceof OverCapacity) || taken === 1) throw e
+          taken = Math.ceil(taken / 2)
+          attempt--
+          continue
+        }
+      }
+      // Whether a tick has something to do now is asked once a batch, of the state the commit left. Only where it has
+      // is the report looked for that made it so, which names the time as it would have alone. (A state is asked of as a
+      // commit leaves it, with that commit's number)
+      const asks = new Map<Readonly<HolderState>, boolean | 'fails'>()
+      const owed = (st: Readonly<HolderState>): boolean | 'fails' => {
+        let is = asks.get(st)
+        if (is === undefined) asks.set(st, is = this.#tickOwed(st === state ? st : { ...st, commitSeq: seq }, at))
+        return is
+      }
+      const over = cur !== state && !steps.every((s) => isRefusal(s) || s.left === undefined || (s.due !== undefined && s.due <= at)) && owed(cur) !== false
+      const results = steps.map((s): ActResult => {
+        if (isRefusal(s)) return s
+        const tick = over && s.met && s.left ? this.#tickAt(this.#madeOver(s.met, s.left, at, s.due, owed), at, at) : undefined
+        const due = tick === undefined ? s.due : Math.min(s.due ?? Infinity, tick)
+        return { ok: true, outbound: [], events: s.events, ...(due !== undefined ? { nextDueAt: due } : {}) }
+      })
+      if (cur !== state) this.#announce(seq, all)
+      return results
+    }
+    throw new InfraError('commit-conflict', `no commit after ${this.#policy.commitAttempts} attempts`)
+  }
+
   /** The work an operation opened or unblocked: its duty work (#dutyWake),
    *  or AT_ONCE where a sweep's pending keys gained one. */
   /** Every time at which tick's expiry and retention change `state`: the
@@ -1820,31 +1940,37 @@ class HolderEngine implements Engine {
     return out.filter((t) => Number.isSafeInteger(t))
   }
 
-  /** The earliest expiry deadline after `when`, among those `only` admits. */
-  #nextExpiry (state: Readonly<HolderState>, when: Millis, only: (t: Millis) => boolean = () => true): Millis | undefined {
+  /** The earliest of these deadlines after `when`, among those `only` admits. */
+  #nextExpiry (expiries: readonly Millis[], when: Millis, only: (t: Millis) => boolean = () => true): Millis | undefined {
     let next: Millis | undefined
-    for (const t of this.#expiries(state)) if (t > when && only(t) && (next === undefined || t < next)) next = t
+    for (const t of expiries) if (t > when && only(t) && (next === undefined || t < next)) next = t
     return next
   }
 
-  #wake (before: Readonly<HolderState>, after: Readonly<HolderState>, added: readonly Duty[], when: Millis): Millis | undefined {
+  /** `was`, `is`: what has been asked of `before` and of `after` at this time, read and filled in here */
+  #wake (before: Readonly<HolderState>, after: Readonly<HolderState>, added: readonly Duty[], when: Millis, was: Asked = asked(), is: Asked = asked()): Millis | undefined {
     const d0 = this.#dutyWake(before, after, added, when)
     // a deadline the commit introduced (a prompt opened, an act started, …)
-    const had = before === after ? null : new Set(this.#expiries(before))
-    const x = had === null ? undefined : this.#nextExpiry(after, when, (t) => !had.has(t))
+    const had = before === after ? null : new Set(was.expiries ??= this.#expiries(before))
+    const x = had === null ? undefined : this.#nextExpiry(is.expiries ??= this.#expiries(after), when, (t) => !had.has(t))
     const d = d0 === undefined ? x : x === undefined ? d0 : Math.min(d0, x)
     if (d === AT_ONCE || before === after) return d
     // a piece a resume set aside whose rows this commit changed may fit now (one of a tick: #tickOwed)
     const capacity = this.#persistence.capacity
     if (capacity && this.#resumes.size) {
-      const was = rowsIn(before), is = rowsIn(after)
-      for (const a of this.#resumes.values()) if (moved(a, was, is, capacity)) return AT_ONCE
+      const had = was.rows ??= rowsIn(before), has = is.rows ??= rowsIn(after)
+      for (const a of this.#resumes.values()) if (moved(a, had, has, capacity)) return AT_ONCE
+    }
+    const pending = (sw: SweepHandler, state: Readonly<HolderState>, of: Asked): readonly string[] => {
+      let keys = of.pending.get(sw)
+      if (keys === undefined) of.pending.set(sw, keys = sw.pending(state, when))
+      return keys
     }
     for (const sw of this.#sweeps.values()) {
       // a sweep whose declared inputs are untouched (by reference) cannot have new pending keys
       if (sw.reads && sw.reads.every((k) => before[k] === after[k])) continue
-      const had = new Set(sw.pending(before, when))
-      if (sw.pending(after, when).some((k) => !had.has(k))) return AT_ONCE
+      const had = new Set(pending(sw, before, was))
+      if (pending(sw, after, is).some((k) => !had.has(k))) return AT_ONCE
     }
     return d
   }
@@ -2099,7 +2225,7 @@ class HolderEngine implements Engine {
   }
 
   #resumeDef (): InternalDef {
-    const expiryAfter = (st: Readonly<HolderState>, w: Millis): Millis | undefined => this.#nextExpiry(st, w)
+    const expiryAfter = (st: Readonly<HolderState>, w: Millis): Millis | undefined => this.#nextExpiry(this.#expiries(st), w)
     const policy = (): Policy => this.#policy
     const plan = (state: Readonly<HolderState>, when: Millis) => this.#dutyPlan(state, when)
     const handlers = (): ReadonlyMap<string, DutyHandler> => this.#duties
@@ -2353,11 +2479,11 @@ class HolderEngine implements Engine {
     }
   }
 
-  #reportDef (): InternalDef {
+  /** the one rule for what a report changes, for `report` and `reportBatch` (#runReports) */
+  #reportDef (): ReportDef {
     const failed = (st: HolderState, digests: readonly string[], when: Millis) => this.#failed(st, digests, when)
     return {
-      human: false,
-      apply (state, _p, report: DeliveryReport, when) {
+      apply (state, report, when) {
         if (!Object.hasOwn(state.outbox, report.digest)) {
           // an ack (outbox-less, no trias; Delivery RLTP-DEL-6330): sent once
           // a service took it or the adapter gave it up; awaiting-transport
@@ -2445,7 +2571,10 @@ class HolderEngine implements Engine {
             throw new TypeError(`unknown report status ${String((report as { status?: unknown }).status)}`)
         }
         const base = step.status === 'awaiting-transport' ? it : (({ nextAttemptAt: _, ...rest }) => rest)(it)
-        const outbox = { ...state.outbox, [report.digest]: { ...base, history: [...it.history, step] } }
+        // where the document waits is one step, the adapter's last word: another reason takes the place of the one
+        // before, so that an adapter that goes to and fro, or reports made again, let no history grow
+        const said = step.status === 'awaiting-transport' ? it.history.slice(0, it.history.findLastIndex((x) => x.status !== 'awaiting-transport') + 1) : it.history
+        const outbox = { ...state.outbox, [report.digest]: { ...base, history: [...said, step] } }
         const events: EventDraft[] = step.status === 'awaiting-transport' ? [] : [{
           type: 'delivery.status', digest: report.digest, threadId: it.threadId, status: step.status,
           ...(step.status === 'accepted' && step.held === true ? { held: true as const } : {}),
@@ -2862,8 +2991,19 @@ class HolderEngine implements Engine {
   report (report: DeliveryReport, when: Millis): Promise<ActResult> {
     let bound: DeliveryReport
     try { checkWhen(when); bound = bindInput(report) } catch (e) { return Promise.reject(e) }
+    return this.#enqueue(async () => (await this.#runReports([bound], when))[0])
+  }
+
+  reportBatch (reports: readonly DeliveryReport[], when: Millis): Promise<ReportBatchResult> {
+    let bound: DeliveryReport[]
+    try {
+      checkWhen(when)
+      if (!Array.isArray(reports)) throw new TypeError('reportBatch takes an array of reports')
+      bound = Array.from({ length: Math.min(reports.length, REPORT_BATCH_MAX) }, (_, i) => bindInput(reports[i] as DeliveryReport))
+    } catch (e) { return Promise.reject(e) }
     return this.#enqueue(async () => {
-      return actResult(await this.#run(this.#builtins.report, { kind: 'report', status: bound.status }, bound, when))
+      const results = await this.#runReports(bound, when)
+      return { taken: results.length, results }
     })
   }
 
