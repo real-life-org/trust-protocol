@@ -1,5 +1,6 @@
 // json-size — how long the JSON text of a value is, and whether two values have the same one, without forming the text.
-// Private: in no entry point; for resume-room.ts, which asks both of the same large rows once per piece of work.
+// Private: in no entry point; for resume-room.ts, which asks both of the same large rows once per piece of work,
+// and for rows-cut.ts, which asks the second.
 //
 // What is said here holds of JSON values. A state that holds anything else is refused when it is admitted.
 //

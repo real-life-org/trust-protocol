@@ -366,7 +366,7 @@ import { ackOutbound, handlerPrepared, isTaskRefusal, markDelivered, prepareRece
 import { isTaskDiscarded, tupleByRkid } from './receive.js'
 import type { Alive, Arrival, Channel, LifeEvidence, ReceivePlan, ReceivedDocument, TaskDiscarded, TaskRefusal } from './receive.js'
 import type { CommitOp } from './invariants.js'
-import { ASIDE_AGAIN, ONE_PIECE, ResumeRoom, budgetOf, differ, moved, pieceKey } from './resume-room.js'
+import { ASIDE_AGAIN, ONE_PIECE, ResumeRoom, budgetOf, differ, moved, pieceKey, rowsIn } from './resume-room.js'
 import type { ResumeBudget, Room, RowChange, SetAside } from './resume-room.js'
 import { expiry, leaving, without } from './tick-room.js'
 import type { Fetched, Transport } from './login/transport.js'
@@ -1836,7 +1836,10 @@ class HolderEngine implements Engine {
     if (d === AT_ONCE || before === after) return d
     // a piece a resume set aside whose rows this commit changed may fit now (one of a tick: #tickOwed)
     const capacity = this.#persistence.capacity
-    if (capacity) for (const a of this.#resumes.values()) if (moved(a, before, after, capacity)) return AT_ONCE
+    if (capacity && this.#resumes.size) {
+      const was = rowsIn(before), is = rowsIn(after)
+      for (const a of this.#resumes.values()) if (moved(a, was, is, capacity)) return AT_ONCE
+    }
     for (const sw of this.#sweeps.values()) {
       // a sweep whose declared inputs are untouched (by reference) cannot have new pending keys
       if (sw.reads && sw.reads.every((k) => before[k] === after[k])) continue

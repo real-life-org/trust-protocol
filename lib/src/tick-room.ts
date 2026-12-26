@@ -9,7 +9,7 @@
 //   item       a terminal document that no act names
 //   effect, prompt, message, challenge, enactment, invite, prelude, ownAck
 //              one entry, a row of its own. An entry of a message record, not the whole record
-//   ready      the list of the tuples that are ready, one value
+//   ready      the ready mark of one tuple that is gone
 //   inflight   the deliveries of one relationship that no document is left of
 //   star       the star data over the bound (star.ts, starsWithinBound) that the tuples of one relationship hold
 //   probe      the probe kept on one tuple, with its names in the recognition register

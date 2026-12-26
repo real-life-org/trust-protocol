@@ -1,7 +1,8 @@
 // rows-cut — the lossless cut of a holder state into logical rows, and its join (fine sketch "the holder state as
-// rows", 12.2, 12.5 and 12.6; step 4 of 12.10). Private: in no entry point, and nothing uses it yet. No physical
-// keys, no row ids, no tree (the diff of two states is rows-diff.ts, by this table): what a row IS, logically, and
-// that cutting and joining lose nothing.
+// rows", 12.2, 12.5 and 12.6; step 4 of 12.10). Private: in no entry point; the logical rows test format is its use
+// (rows-logical.ts, engine-logical.ts), and the codec and the rooms of a tick and a resume read the table. No physical
+// keys, no row ids, no tree (the diff of two states is rows-diff.ts, by this table): what a row IS, logically, and that
+// cutting and joining lose nothing.
 //
 // One table (`CUT`) is the single place that says how a state is cut and joined; `cut` and `join` are generic over
 // it. Each row kind has a stable tag (a fixed text, today equal to the dotted path of the field in state.ts, so
@@ -13,6 +14,32 @@
 //   value   one entry: the whole part at `at`, an array with its order exactly as it stands
 //   map     a record: one row per key (key segments: 1)
 //   map2    a record of records: one row per (outer key, inner key) (key segments: 2)
+//   set     a list of texts, each once and in ascending order: one row per element, the element its key, the text
+//           `true` (key segments: 1). The order is that of the keys, so no row says it
+//   chain   a list of texts, each once, in an order of its own: one row per element, the element its key, the text
+//           its predecessor in the list, `null` for the first (key segments: 1)
+//   flags   a record of lists over the same names, each a list as of a `set`: one row per name that any of them
+//           holds, the name its key, the entry saying of each list whether it holds the name (key segments: 1)
+//
+// Why a list is cut so. A list that names every relationship is one row that every encounter would write whole; as
+// a row per element an act writes the elements it changes. A chained row names its predecessor and no position:
+// with positions the first element gone would write every row after it. What the order costs is one more row: the
+// element put or gone, and its successor, which names another predecessor. So removing a contact writes the
+// `entryOrder.heads` row of the relationship opened after it, a row of ANOTHER relationship; appending and
+// everything done inside one relationship write no row of another. `join` takes the rows of a chain only as exactly
+// one chain over all of them. What it cannot see is the last element missing, as with an entry of a map (below).
+//
+// Which list is which is the codec's word (codec.ts, `codecShape`): `sortedSet` is ascending with no element twice,
+// so `messages.ready` and `messages.blocked` are sets; `set(str)` says only that no element stands twice, and
+// `register.labels`, `entryOrder.heads` and `addresses.tombstones` are appended to, so they are chains. `cut`
+// refuses a list that is not what its kind says (`element`): it would come back another. The three lists of
+// `recognition.register.rest` are sorted sets too (`recognitionShape`), over the pairs at rest, so together they are
+// `flags`. A pair can stand in two of them: one that a sign of life woke is `awake` and still `dormant` or `lapsed`. So
+// an entry says each of the three by itself, true or false, and none of them for another.
+//
+// The facts of recognition (`recognition.register.facts`) stand in the state as nine lists and records over the
+// tuples and the pairs of tuples; in rows they are one entry per tuple, one per pair, and the heads of the chains.
+// `readFacts`, `factsBy` and `factsOf` below are the one place that says how (section "the facts of recognition").
 //
 // Every object on the way to a row is a wrapper (the root, `register`, `messages`, `recognition.register`, …).
 // A wrapper has exactly the members the table names; a member is optional when every row below it is optional
@@ -22,9 +49,10 @@
 //
 // Presence. A map that is present and empty is a marker row: its path with no key segment and the text `{}`; a
 // non-empty map has none. In a map of maps an inner map that is present and empty is a marker row at [outer]
-// with the text `{}`. An absent optional part has no row. A value row carries its value whatever it is, the empty
-// array included. So absent, present-empty and present-with-entries are three different sets of rows, and a
-// marker beside entries of the same map is a contradiction `join` refuses.
+// with the text `{}`; a set or a chain that is empty, and flags of which every list is, are a marker row like an empty
+// map. An absent optional part has no row. A value row carries its value whatever it is, the empty array included. So
+// absent, present-empty and present-with-entries are three different sets of rows, and a marker beside entries of the
+// same map is a contradiction `join` refuses.
 //
 // Fragments. A row's text is the canonical JSON (`jcs`) of its entry. An entry whose text is longer than
 // FRAGMENT_BYTES of UTF-8 is cut into n ≥ 2 fragments by the one cut rule of the rows (rows-format.ts
@@ -40,8 +68,8 @@
 // is read once, by its descriptor. What lies inside an entry is not the cut's: it is carried whole as `jcs`
 // writes it (which refuses what is not JSON), and judged by the codec. `join` returns what the rows say, in the
 // enumeration order `JSON.parse(jcs(state))` has, and does not validate with the codec or migrate: the caller
-// admits the state. What `join` cannot see by itself: a map entry whose row is missing (completeness of a set of
-// rows is the tree's, in a later step).
+// admits the state. What `join` cannot see by itself: a map entry, an element of a set or the last element of a
+// chain whose row is missing (completeness of a set of rows is the tree's, rows-tree.ts).
 //
 // Every refusal is a `CutError` with a code, a class (`unknown`: a part or version this library does not know,
 // reported only when nothing else is wrong; `malformed`: everything else) and the path, `$`-rooted and dotted as
@@ -50,19 +78,22 @@
 // value it threw is never looked at), and judge only that. `unknown` is one verdict (`Verdict`): a tag, a member
 // or a version this cut does not know, in a row or a member that is otherwise well-formed JSON.
 import { jcs } from './core.js'
+import { sameJson } from './json-size.js'
 import { cutByBytes } from './rows-format.js'
 import type { HolderState } from './state.js'
 
 /** The version of the cut this library writes and reads. It is the one number for everything a reader of state rows must
- *  know, the version of the family `r` of the logical rows (rows-logical.ts), and rises with any of it: version 3 is
- *  the cut of codec 17, whose state has the views of the star and the group star as parts of their own
- *  (`trustViews`); its rows are bound by the root of a tree, as those of version 2 were (the cut of codecs 15 and
- *  16). No device has stored version 1 or 2; they are unknown here. */
-export const CUT_VERSION = 3
+ *  know, the version of the family `r` of the logical rows (rows-logical.ts), and rises with any of it: version 4 is
+ *  the cut of codec 17 with a row per element of the lists that name every relationship, a row per tuple and per
+ *  pair of the facts of recognition, and a row per pair at rest; its rows are bound by the root of a tree. No device
+ *  has stored version 1, 2 or 3; they are unknown here. */
+export const CUT_VERSION = 4
 /** The most bytes of UTF-8 a row's text carries (a value of the record store carries 256 KiB). */
 export const FRAGMENT_BYTES = 192 * 1024
 
-export type CutKind = 'scalar' | 'value' | 'map' | 'map2'
+export type CutKind = 'scalar' | 'value' | 'map' | 'map2' | ListKind
+/** a list cut into a row per element, or lists over the same names cut into a row per name */
+export type ListKind = 'set' | 'chain' | 'flags'
 
 /** One row kind of the table. */
 export interface CutPart {
@@ -75,12 +106,16 @@ export interface CutPart {
   readonly optional: boolean
   /** map: the field of an entry that must equal its key */
   readonly id?: string
-  /** value: the JSON form the part must have at its top (an array, a plain record) */
+  /** value, set, chain, flags: the JSON form the part must have at its top (an array, a plain record) */
   readonly shape?: 'array' | 'record'
+  /** flags: the lists, which are the members of the record and of each entry */
+  readonly lists?: readonly string[]
 }
+/** a part cut by its elements */
+export type ListPart = CutPart & { readonly kind: ListKind }
 
-/** A logical path: the collection tag and the logical key segments (0 for a scalar or value, 1 for a map entry,
- *  2 for an entry of a map of maps; fewer for a marker). */
+/** A logical path: the collection tag and the logical key segments (0 for a scalar or value, 1 for a map entry
+ *  or an element of a list, 2 for an entry of a map of maps; fewer for a marker). */
 export interface RowPath { readonly tag: string, readonly key: readonly string[] }
 /** A row: its path, its fragment coordinates where the entry is longer than FRAGMENT_BYTES, its text. */
 export interface Row { readonly path: RowPath, readonly frag?: { readonly i: number, readonly n: number }, readonly text: string }
@@ -89,6 +124,9 @@ export type CutErrorCode =
   | 'version-unknown' | 'unknown-member' | 'unknown-tag'
   | 'missing' | 'not-object' | 'not-array' | 'not-json' | 'unreadable'
   | 'row-malformed' | 'key-count' | 'duplicate' | 'fragment' | 'not-canonical' | 'not-marker' | 'contradiction' | 'id-differs'
+  // element: a list cut by its elements holds one that is no text, stands twice or is out of its order; chain: the
+  // rows of a list do not make one chain; entry-form: the entry of a list or of the facts is not of the form its part has
+  | 'element' | 'chain' | 'entry-form'
 
 const UNKNOWN: ReadonlySet<CutErrorCode> = new Set(['version-unknown', 'unknown-member', 'unknown-tag'])
 
@@ -108,30 +146,34 @@ export class CutError extends Error {
 
 // ── the table ──────────────────────────────────────────────────────────
 
-const part = (tag: string, kind: CutKind, extra: { id?: string, shape?: 'array' | 'record', optional?: true } = {}): CutPart =>
-  Object.freeze({ tag, at: Object.freeze(tag.split('.')), kind, optional: extra.optional === true, ...(extra.id !== undefined ? { id: extra.id } : {}), ...(extra.shape !== undefined ? { shape: extra.shape } : {}) })
+const part = (tag: string, kind: CutKind, extra: { id?: string, shape?: 'array' | 'record', optional?: true, lists?: readonly string[] } = {}): CutPart =>
+  Object.freeze({ tag, at: Object.freeze(tag.split('.')), kind, optional: extra.optional === true, ...(extra.id !== undefined ? { id: extra.id } : {}), ...(extra.shape !== undefined ? { shape: extra.shape } : {}), ...(extra.lists !== undefined ? { lists: Object.freeze([...extra.lists]) } : {}) })
 const ARRAY = { shape: 'array' } as const
 const RECORD = { shape: 'record' } as const
 const OPT = { optional: true } as const
 
-/** The cut of version 3 (codec 17: every field of state.ts). */
+/** Where the facts of recognition stand in the state. The parts below it are not members of the state's object but
+ *  of its view by tuple and by pair (`factsBy`). */
+export const FACTS = 'recognition.register.facts'
+
+/** The cut of version 4 (codec 17: every field of state.ts). */
 export const CUT: readonly CutPart[] = Object.freeze([
   part('codec', 'scalar'),
   part('commitSeq', 'scalar'),
   part('lastWhen', 'scalar'),
   part('profile', 'value', RECORD),
-  part('register.labels', 'value', ARRAY),
+  part('register.labels', 'chain', ARRAY),
   part('register.pairNonces', 'map'),
   part('register.carriers', 'map'),
   part('register.devices', 'value', RECORD),
   part('register.community', 'value'),
   part('register.lineage', 'value', ARRAY),
   part('addresses.keys', 'map'),
-  part('addresses.tombstones', 'value', ARRAY),
+  part('addresses.tombstones', 'chain', ARRAY),
   part('contacts', 'map', { id: 'id' }),
   part('relationships', 'map', { id: 'id' }),
   part('entryOrder.nextPos', 'scalar'),
-  part('entryOrder.heads', 'value', ARRAY),
+  part('entryOrder.heads', 'chain', ARRAY),
   part('openings.count', 'scalar'),
   part('openings.led', 'map'),
   part('groups', 'map', { id: 'id' }),
@@ -157,8 +199,8 @@ export const CUT: readonly CutPart[] = Object.freeze([
   part('messages.records', 'map2'),
   part('messages.inbox', 'map', { id: 'id' }),
   part('messages.rates', 'map'),
-  part('messages.ready', 'value', ARRAY),
-  part('messages.blocked', 'value', ARRAY),
+  part('messages.ready', 'set', ARRAY),
+  part('messages.blocked', 'set', ARRAY),
   part('sharedConnect.enactments', 'map', { id: 'id' }),
   part('logins.services', 'map'),
   part('own.records', 'map'),
@@ -169,21 +211,26 @@ export const CUT: readonly CutPart[] = Object.freeze([
   part('recognition.phase', 'scalar'),
   part('recognition.anchors', 'map', OPT),
   part('recognition.register.pairs', 'map', OPT),
-  part('recognition.register.facts', 'value', { ...RECORD, ...OPT }),
-  part('recognition.register.rest', 'value', { ...RECORD, ...OPT }),
+  part(`${FACTS}.tuples`, 'map', OPT),
+  part(`${FACTS}.pairs`, 'map', OPT),
+  part(`${FACTS}.chainHeads`, 'value', { ...ARRAY, ...OPT }),
+  part('recognition.register.rest', 'flags', { ...RECORD, ...OPT, lists: ['dormant', 'lapsed', 'awake'] }),
   part('recognition.register.old', 'scalar', OPT),
 ])
 
 // What rows-diff.ts walks by (the same table, no second one) is exported below for it and marked so; nothing
 // else uses it.
 
-/** A wrapper: an object that only holds members of the table. For rows-diff.ts. */
-export interface Node { readonly at: readonly string[], readonly members: ReadonlyMap<string, Node | CutPart>, readonly mayLack: ReadonlySet<string> }
+/** A wrapper: an object that only holds members of the table; `facts`: it is that of the facts of recognition, and
+ *  its members are those of their view. For rows-diff.ts. */
+export interface Node { readonly at: readonly string[], readonly members: ReadonlyMap<string, Node | CutPart>, readonly mayLack: ReadonlySet<string>, readonly facts: boolean }
 /** For rows-diff.ts. */
 export interface Table { readonly root: Node, readonly byTag: ReadonlyMap<string, CutPart> }
 
 /** For rows-diff.ts. */
 export const isPart = (m: Node | CutPart): m is CutPart => Object.hasOwn(m, 'kind')
+/** Whether a part is cut into a row per element (`ListKind`). For rows-diff.ts and resume-room.ts. */
+export const isList = (p: CutPart): p is ListPart => p.kind === 'set' || p.kind === 'chain' || p.kind === 'flags'
 
 /** Whether the member `name` of the wrapper `node` may be lacking, where `has` says which of its members are
  *  there: it is one of the wrapper's optional members and none of them is there. The optional members of one
@@ -208,7 +255,7 @@ function tableOf (parts: readonly CutPart[]): Table {
       members.set(name, p.at.length === at.length + 1 ? p : build([...at, name]))
       if (optionalAt([...at, name])) mayLack.add(name)
     }
-    return { at, members, mayLack }
+    return { at, members, mayLack, facts: at.join('.') === FACTS }
   }
   const byTag = new Map(parts.map((p) => [p.tag, p]))
   if (byTag.size !== parts.length) throw new TypeError('rows-cut: a tag stands twice')
@@ -382,6 +429,237 @@ export class Verdict {
   settle (): void { if (this.#unknown !== null) throw this.#unknown }
 }
 
+// ── lists cut by their elements ────────────────────────────────────────
+
+const ascending = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
+/** A list of texts (owned), each once, and in ascending order where `sorted` asks for it: what a list cut by its
+ *  elements must be, or the rows would give back another one. The rule of the codec's `set(str)` and `sortedSet`. */
+function textsOf (own: unknown, at: readonly string[], sorted: boolean): string[] {
+  const where = show(at)
+  if (!Array.isArray(own)) throw new CutError('not-array', where, 'an array expected')
+  own.forEach((x, i) => { if (typeof x !== 'string') throw new CutError('element', `${where}[${i}]`, 'a text expected') })
+  if (new Set(own).size !== own.length) throw new CutError('element', where, 'an element stands twice')
+  if (sorted) for (let i = 1; i < own.length; i++) if (!(own[i - 1] < own[i])) throw new CutError('element', `${where}[${i}]`, 'ascending order expected')
+  return own as string[]
+}
+
+/** The list at part `p` (of flags: the record of them), taken over once and judged. For rows-diff.ts too. */
+export function listOf (p: ListPart, v: unknown, verdict: Verdict): unknown {
+  if (p.kind === 'flags') return record(Object.entries(readMembers(v, p.at, Object.fromEntries(p.lists!.map((name) => [name, 'names'])), verdict)), p.at)
+  const own = owned(v, p.at)
+  checkShape(p, own, show(p.at))
+  return textsOf(own, p.at, p.kind === 'set')
+}
+
+/** The entries of what `listOf` gives, by element: what each row says. For rows-diff.ts and resume-room.ts too. */
+export function elementsOf (p: ListPart, own: unknown): Map<string, unknown> {
+  if (p.kind === 'flags') return entriesOf(own as Members, flagsOf(p))
+  const list = own as readonly string[]
+  return new Map(list.map((x, i) => [x, p.kind === 'set' ? true : i === 0 ? null : list[i - 1]]))
+}
+
+/** The inverse of `elementsOf`: what the rows of the part say. */
+const listFrom = (p: ListPart, entries: ReadonlyMap<string, unknown>, verdict: Verdict): unknown =>
+  p.kind === 'set' ? setOf(p, entries) : p.kind === 'chain' ? chainOf(p, entries) : record(membersFrom(flagsOf(p), entries, p.at, p.at, verdict), p.at)
+
+/** The list of a `set` from its rows. */
+function setOf (p: CutPart, entries: ReadonlyMap<string, unknown>): string[] {
+  for (const [x, v] of entries) if (v !== true) throw new CutError('entry-form', show([...p.at, x]), 'the row of an element says `true`')
+  return [...entries.keys()].sort(ascending)
+}
+
+/** The list of a `chain` from its rows: they are taken only as exactly one chain that covers all of them. */
+function chainOf (p: CutPart, entries: ReadonlyMap<string, unknown>): string[] {
+  const no = (x: string, why: string): never => { throw new CutError('chain', show([...p.at, x]), why) }
+  const firsts: string[] = [], successor = new Map<string, string>()
+  for (const [x, before] of entries) {
+    if (before === null) {
+      if (firsts.length > 0) no(x, 'a second first element')
+      firsts.push(x)
+      continue
+    }
+    if (typeof before !== 'string') throw new CutError('entry-form', show([...p.at, x]), 'the row of an element names its predecessor, or null')
+    if (!entries.has(before)) no(x, 'the predecessor has no row')
+    if (successor.has(before)) no(x, 'two elements name one predecessor')
+    successor.set(before, x)
+  }
+  const list: string[] = []
+  for (let x = firsts.at(0); x !== undefined; x = successor.get(x)) list.push(x)
+  // every element has one predecessor and is one's: what the walk from the first did not reach stands in a cycle
+  if (list.length !== entries.size) throw new CutError('chain', show(p.at), 'the rows are not one chain: a cycle')
+  return list
+}
+
+// ── entries by name ────────────────────────────────────────────────────
+// A record whose members are lists of names and records by name, turned into one entry per name that any of them has.
+// The facts of recognition are two such records, `flags` are one with lists alone.
+
+/** such a record as read: a member is a list of names, a record by name, or a value that is no part of it */
+type Members = Readonly<Record<string, unknown>>
+/** What an entry says: `flags`, for each a member of the entry the list it is read from, `true` where the list holds
+ *  the name, `false` where it does not; `carried`, the records whose entry stands in it under the record's name. */
+interface EntryForm { readonly flags: Readonly<Record<string, string>>, readonly carried: readonly string[] }
+const flagsOf = (p: ListPart): EntryForm => ({ flags: Object.fromEntries(p.lists!.map((name) => [name, name])), carried: [] })
+
+/** Such a record of a foreign state, taken over once: `form` says each member it must have. `before`: that of an
+ *  admitted snapshot; what is the same object as there is not read again (rows-diff.ts). */
+function readMembers (v: unknown, at: readonly string[], forms: Readonly<Record<string, 'names' | 'record' | 'value'>>, verdict: Verdict, before: Members | null = null): Members {
+  const have = new Map(membersOf(v, at))
+  for (const [k, x] of have) {
+    if (Object.hasOwn(forms, k)) continue
+    owned(x, [...at, k])
+    verdict.unknown(new CutError('unknown-member', show([...at, k]), 'a member the cut does not know'))
+  }
+  const out: Record<string, unknown> = {}
+  for (const [name, form] of Object.entries(forms)) {
+    const here = [...at, name]
+    if (!have.has(name)) throw new CutError('missing', show(here), 'a member the cut requires')
+    const x = have.get(name), was = before === null ? undefined : before[name]
+    if (x === was && was !== undefined) { out[name] = was; continue }
+    if (form === 'names') out[name] = textsOf(owned(x, here), here, true)
+    else if (form === 'value') out[name] = owned(x, here)
+    else {
+      const old = (was ?? {}) as Record<string, unknown>
+      out[name] = record(membersOf(x, here).map(([k, e]): [string, unknown] => [k, Object.hasOwn(old, k) && old[k] === e ? e : owned(e, [...here, k])]), here)
+    }
+  }
+  return out
+}
+
+/** The entries by name, `only`: those of these names. Shares the values the record carries. */
+function entriesOf (m: Members, form: EntryForm, only?: ReadonlySet<string>): Map<string, Record<string, unknown>> {
+  const entries = new Map<string, Record<string, unknown>>()
+  const flags = Object.entries(form.flags)
+  const at = (k: string): Record<string, unknown> => {
+    let e = entries.get(k)
+    if (e === undefined) { e = Object.fromEntries(flags.map(([flag]) => [flag, false])); entries.set(k, e) }
+    return e
+  }
+  for (const [flag, list] of flags) for (const k of m[list] as readonly string[]) if (only === undefined || only.has(k)) at(k)[flag] = true
+  for (const name of form.carried) { const r = m[name] as Record<string, unknown>; for (const k of only ?? Object.keys(r)) if (Object.hasOwn(r, k)) at(k)[name] = r[k] }
+  return entries
+}
+
+/** an entry that differs: its key, what it was and what it is (undefined: no entry) */
+type Changed = [key: string, was: unknown, is: unknown]
+/** The entries in which two such records differ, as `changedEntries` gives them. Only a member that is another object
+ *  is compared, and only the entries that differ are made: a tick asks once for every probe it forgets. */
+function changedOf (form: EntryForm, was: Members, is: Members): Changed[] {
+  const names = new Set<string>()
+  for (const list of Object.values(form.flags)) {
+    if (was[list] === is[list]) continue
+    const a = new Set(was[list] as readonly string[]), b = new Set(is[list] as readonly string[])
+    for (const k of a) if (!b.has(k)) names.add(k)
+    for (const k of b) if (!a.has(k)) names.add(k)
+  }
+  for (const name of form.carried) {
+    if (was[name] === is[name]) continue
+    const a = was[name] as Record<string, unknown>, b = is[name] as Record<string, unknown>
+    for (const k of Object.keys(a)) if (!Object.hasOwn(b, k) || !sameJson(a[k], b[k])) names.add(k)
+    for (const k of Object.keys(b)) if (!Object.hasOwn(a, k)) names.add(k)
+  }
+  if (names.size === 0) return []
+  const before = entriesOf(was, form, names), after = entriesOf(is, form, names)
+  return [...names].map((k) => [k, before.get(k), after.get(k)])
+}
+
+/** The members from the entries of the rows: the inverse of `entriesOf`; the rows stand under `at`, the members under
+ *  `to`. An entry that says nothing is refused: nothing is cut to it. */
+function membersFrom (form: EntryForm, entries: Iterable<readonly [string, unknown]>, at: readonly string[], to: readonly string[], verdict: Verdict): Array<[string, unknown]> {
+  const flags = Object.entries(form.flags), names = new Map(flags.map(([, list]): [string, string[]] => [list, []]))
+  const records = new Map(form.carried.map((name): [string, Array<[string, unknown]>] => [name, []]))
+  for (const [k, e] of entries) {
+    const where = show([...at, k])
+    const no = (why: string): never => { throw new CutError('entry-form', where, why) }
+    if (e === null || typeof e !== 'object' || Array.isArray(e)) return no('a record expected')
+    const entry = e as Record<string, unknown>
+    let says = false
+    for (const [flag, list] of flags) {
+      if (!Object.hasOwn(entry, flag) || typeof entry[flag] !== 'boolean') no(`${flag} says true or false`)
+      if (entry[flag] === true) { names.get(list)!.push(k); says = true }
+    }
+    for (const name of form.carried) if (Object.hasOwn(entry, name)) { records.get(name)!.push([k, entry[name]]); says = true }
+    for (const m of Object.keys(entry)) if (!Object.hasOwn(form.flags, m) && !records.has(m)) verdict.unknown(new CutError('unknown-member', `${where}.${m}`, 'a member the cut does not know'))
+    if (!says && Object.keys(entry).length === flags.length) no('an entry that says nothing')
+  }
+  return [...[...names].map(([name, ks]): [string, unknown] => [name, ks.sort(ascending)]), ...[...records].map(([name, es]): [string, unknown] => [name, record(es, [...to, name])])]
+}
+
+// ── the facts of recognition ───────────────────────────────────────────
+// In the state (trust/recognition.ts `RecognitionFacts`) the facts are lists and records, each over all tuples or all
+// pairs of tuples. In rows they are, under FACTS:
+//
+//   tuples      one entry per tuple that any of these names: whether it is held (`held`: it stands in `tuples`) and
+//               gone (`gone`), and what `candidates` and `probes` have under it
+//   pairs       one entry per pair that any of these names: whether it is `united` and `acknowledged`, and what `owed`
+//               and `chained` have under it
+//   chainHeads  one value: the heads of the chains of an earlier version, a list only an upgrade and a removal write
+//
+// Three places where rows could give back other facts than were cut:
+//
+//   no entry, or an empty list   a tuple without an entry in `candidates` has the candidates its holder's openings
+//               say, one with `[]` has none; and one without an entry in `probes` has no probe kept, one with `[]` a
+//               probe that names nothing. So an entry has the member exactly where the record has one: `factsBy` copies it
+//               by `hasOwn`, `factsOf` puts it back by `hasOwn`, and nothing reads "no member" as an empty list
+//   named and not held   the form lets `candidates`, `probes` and `gone` name a tuple that `tuples` does not. The codec
+//               refuses such facts, for each of the three (codec.ts `recognitionOf`; rows-cut-lists.test.mjs shows it);
+//               rows that hid them would hand it others that it takes. So `held` is a member of its own, and always
+//               there: an entry never means that its tuple is held
+//   order       `tuples`, `gone`, `united`, `acknowledged` are ascending with no element twice (codec.ts `recognitionShape`,
+//               `sortedSet`; `readFacts` refuses any other), so the order of the keys is theirs. The lists inside an
+//               entry, and `chainHeads`, are carried as they stand
+//
+// A pair is the text `a+b` of its two tuples in the state, and its key in a row is that same text, so two pairs have two
+// keys whatever a tuple is named. (And the text names one pair: the codec takes no tuple with a `+` in it, `pairLabel`.)
+//
+// `pairs` is not `recognition.register.pairs`, which holds exactly one record for each pair owed. The rules between
+// entries (an end of a pair is held, a pair united is owed, …) are the codec's, on the joined state.
+
+/** The facts as read: the lists judged, the records' entries carried whole. */
+export interface Facts {
+  readonly tuples: readonly string[], readonly candidates: Readonly<Record<string, unknown>>, readonly probes: Readonly<Record<string, unknown>>
+  readonly united: readonly string[], readonly owed: Readonly<Record<string, unknown>>, readonly acknowledged: readonly string[]
+  readonly chained: Readonly<Record<string, unknown>>, readonly chainHeads: unknown, readonly gone: readonly string[]
+}
+/** the members of the facts, as they are read: a list of names, a record by name, or a value carried whole */
+const FACT_MEMBERS: Readonly<Record<keyof Facts, 'names' | 'record' | 'value'>> = Object.freeze({
+  tuples: 'names', candidates: 'record', probes: 'record', united: 'names', owed: 'record', acknowledged: 'names', chained: 'record', chainHeads: 'value', gone: 'names',
+})
+/** the entries of the view, by the part whose rows they are */
+const FACT_ENTRIES = Object.freeze({
+  tuples: { flags: { held: 'tuples', gone: 'gone' }, carried: ['candidates', 'probes'] },
+  pairs: { flags: { united: 'united', acknowledged: 'acknowledged' }, carried: ['owed', 'chained'] },
+}) satisfies Readonly<Record<'tuples' | 'pairs', EntryForm>>
+export type FactPart = keyof typeof FACT_ENTRIES
+/** For rows-diff.ts and resume-room.ts too. */
+export const FACT_PARTS = Object.freeze(['tuples', 'pairs'] as const)
+
+/** The facts of a foreign state, taken over once (`readMembers`). */
+export const readFacts = (v: unknown, verdict: Verdict, before: Facts | null = null): Facts =>
+  readMembers(v, FACTS.split('.'), FACT_MEMBERS, verdict, before as Members | null) as unknown as Facts
+
+/** The facts by tuple or by pair: what is cut into rows. Shares the values the facts carry. */
+export const factsBy = (f: Facts, part: FactPart): Map<string, unknown> => entriesOf(f as unknown as Members, FACT_ENTRIES[part])
+
+/** The entries by tuple or by pair in which two facts differ. For resume-room.ts. */
+export const changedFacts = (was: Facts, is: Facts, part: FactPart): Changed[] => changedOf(FACT_ENTRIES[part], was as unknown as Members, is as unknown as Members)
+
+/** The facts from the entries of the rows: the inverse of `factsBy`. */
+function factsOf (view: Record<string, unknown>, verdict: Verdict): Record<string, unknown> {
+  const at = FACTS.split('.')
+  return record([['chainHeads', view.chainHeads], ...FACT_PARTS.flatMap((part) => membersFrom(FACT_ENTRIES[part], Object.entries(view[part] as Record<string, unknown>), [...at, part], at, verdict))], at)
+}
+
+/** The entries in which two collections of entries differ, each with what it was and is (undefined: no entry). An
+ *  entry whose members are the same objects is not read. For rows-diff.ts and resume-room.ts. */
+export function changedEntries (before: ReadonlyMap<string, unknown>, after: ReadonlyMap<string, unknown>): Changed[] {
+  const out: Changed[] = []
+  for (const [k, is] of after) if (!before.has(k)) out.push([k, undefined, is]); else if (!sameJson(before.get(k), is)) out.push([k, before.get(k), is])
+  for (const [k, was] of before) if (!after.has(k)) out.push([k, was, undefined])
+  return out
+}
+
 // ── cut ────────────────────────────────────────────────────────────────
 
 /** The rows of one entry: its path, and its text as one row or as its canonical fragments; frozen. The one place
@@ -414,8 +692,9 @@ export function entryText (p: CutPart, key: readonly string[], v: unknown): stri
   return textOf(own, at)
 }
 
-function cutPart (p: CutPart, v: unknown, out: Array<{ pt: string, row: Row }>): void {
+function cutPart (p: CutPart, v: unknown, out: Array<{ pt: string, row: Row }>, verdict: Verdict): void {
   if (p.kind === 'scalar' || p.kind === 'value') { emit(out, p.tag, [], partText(p, v)); return }
+  if (isList(p)) { cutEntries(p, elementsOf(p, listOf(p, v, verdict)), out); return }
   const entries = membersOf(v, p.at)
   if (entries.length === 0) { emit(out, p.tag, [], '{}'); return }
   for (const [k, e] of entries) {
@@ -424,6 +703,12 @@ function cutPart (p: CutPart, v: unknown, out: Array<{ pt: string, row: Row }>):
     if (inner.length === 0) { emit(out, p.tag, [k], '{}'); continue }
     for (const [j, x] of inner) emit(out, p.tag, [k, j], entryText(p, [k, j], x))
   }
+}
+
+/** The rows of a list by its elements, or of a map of the facts: `entries` is owned data; none is the marker. */
+function cutEntries (p: CutPart, entries: ReadonlyMap<string, unknown>, out: Array<{ pt: string, row: Row }>): void {
+  if (entries.size === 0) { emit(out, p.tag, [], '{}'); return }
+  for (const [k, x] of entries) emit(out, p.tag, [k], textOf(x, [...p.at, k]))
 }
 
 /**
@@ -435,6 +720,12 @@ export function cut (state: unknown, version: number = CUT_VERSION): Row[] {
   const out: Array<{ pt: string, row: Row }> = []
   const verdict = new Verdict()
   const walk = (node: Node, o: unknown): void => {
+    if (node.facts) {
+      const facts = readFacts(o, verdict)
+      for (const part of FACT_PARTS) cutEntries(node.members.get(part) as CutPart, factsBy(facts, part), out)
+      cutPart(node.members.get('chainHeads') as CutPart, facts.chainHeads, out, verdict)
+      return
+    }
     const have = new Map(membersOf(o, node.at))
     for (const [k, v] of have) {
       if (node.members.has(k)) continue
@@ -448,7 +739,7 @@ export function cut (state: unknown, version: number = CUT_VERSION): Row[] {
         throw new CutError('missing', show([...node.at, name]), 'a member the cut requires')
       }
       const v = have.get(name)
-      if (isPart(m)) cutPart(m, v, out)
+      if (isPart(m)) cutPart(m, v, out, verdict)
       else walk(m, v)
     }
   }
@@ -621,7 +912,7 @@ export function join (rows: readonly Row[], version: number = CUT_VERSION): Hold
     const p = table.byTag.get(g.tag)
     if (p === undefined) { verdict.unknown(new CutError('unknown-tag', g.at, 'a tag the cut does not know')); continue }
     const k = g.key.length
-    const max = p.kind === 'map' ? 1 : p.kind === 'map2' ? 2 : 0
+    const max = p.kind === 'map' || isList(p) ? 1 : p.kind === 'map2' ? 2 : 0
     if (k > max) throw new CutError('key-count', g.at, `a ${p.kind} row has at most ${max} key segments`)
     let got = gathered.get(p)
     if (got === undefined) { got = { marker: false, entries: new Map(), inner: new Map() }; gathered.set(p, got) }
@@ -633,7 +924,7 @@ export function join (rows: readonly Row[], version: number = CUT_VERSION): Hold
     const isMarker = k < max
     if (isMarker && text !== '{}') throw new CutError('not-marker', g.at, 'a row with fewer key segments than an entry is the marker {}')
     if (k === 0) { got.marker = true; continue }
-    if (p.kind === 'map') {
+    if (p.kind === 'map' || isList(p)) {
       checkId(p, g.key[0], value, g.at)
       got.entries.set(g.key[0], value)
       continue
@@ -660,10 +951,12 @@ export function join (rows: readonly Row[], version: number = CUT_VERSION): Hold
       if (!isPart(m)) { out.push([name, build(m)]); continue }
       const got = gathered.get(m)!
       if (m.kind === 'scalar' || m.kind === 'value') out.push([name, got.value])
+      else if (isList(m)) out.push([name, listFrom(m, got.entries, verdict)])
       else if (m.kind === 'map') out.push([name, record(got.entries, m.at)])
       else out.push([name, record([...got.inner].map(([k, inner]) => [k, record(inner.entries, [...m.at, k])]), m.at)])
     }
-    return record(out, node.at)
+    const built = record(out, node.at)
+    return node.facts ? factsOf(built, verdict) : built
   }
   const state = build(table.root)
   verdict.settle()

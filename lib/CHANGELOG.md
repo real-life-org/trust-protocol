@@ -14,6 +14,17 @@
   entries, about 12 KB, of the last star of every contact. The figures under 0.53.0 were measured before this change.
 - **Breaking** in `visibility`: `buildStarChunks` takes `pad`, the source of 32 random bytes a call, before
   `subtle`, as `buildProbeChunks` does. The star of `vectors/visibility.json` is padded.
+- **The logical rows test format** (`./testing`, experimental): the cut has version 4, and a test stock written before
+  is not read. Lists that name every relationship were one row each, written whole by every encounter and every card
+  shown. A row per element now holds `register.labels`, `entryOrder.heads`, `addresses.tombstones`, `messages.ready`
+  and `messages.blocked`; what the recognition register says of the tuples and of pairs of them has a row per tuple and
+  per pair, and a pair at rest one that says whether it is dormant, lapsed or awake. The first three lists have an
+  order of their own, so a row names the element before it: a stock whose rows are not exactly one such chain is
+  refused as damaged. An act inside one relationship writes no row of another; removing a contact writes one more, that
+  of the relationship opened after it. Showing a card among 300 contacts writes 3.2 kB instead of 19.6 kB, removing a
+  contact 1.4 kB instead of 37.7 kB; the first write of such a stock has 2,747 rows instead of 1,549. The state in
+  memory, codec 17 and the store of one value are as they were. Over a persistence that bounds a commit the ready mark
+  of each tuple that is gone is a piece of a tick of its own (`work.oversized` names it `ready:<label>`).
 
 ## 0.53.0
 
