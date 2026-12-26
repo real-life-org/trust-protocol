@@ -25,8 +25,8 @@
 // beside each. The room is asked once per piece of work, also where every piece rewrites the same large row, so it
 // forms no text for the answer (json-size.ts). It is an estimate made while preparing, and no store is asked: how far
 // it lies from the bytes of a commit is measured in resume-budget.test.mjs, and that it holds every row of one in
-// resume-room-count.test.mjs. Not counted are the number and the time of the commit, its head and its attempts, and
-// some bytes that a new document gets at the commit (its attempt, its first entry of history), which ROW_OVER covers.
+// resume-room-count.test.mjs. Not counted are the number and the time of the commit, its head and its attempts, the
+// markers of maps that are empty, and some bytes that a new document gets at the commit (its attempt, its first entry of history), which ROW_OVER covers.
 // Where it was too low after all, the store refuses the commit, and the engine forms the round again with less of it,
 // down to one piece (engine.ts, #within).
 //
