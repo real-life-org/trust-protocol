@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- **The logical rows test format** (`./testing`, experimental): the cut has version 4, and a test stock written before
+  is not read. Lists that name every relationship were one row each, written whole by every encounter and every card
+  shown. A row per element now holds `register.labels`, `entryOrder.heads`, `addresses.tombstones`, `messages.ready`
+  and `messages.blocked`; what the recognition register says of the tuples and of pairs of them has a row per tuple and
+  per pair, and a pair at rest one that says whether it is dormant, lapsed or awake. The first three lists have an
+  order of their own, so a row names the element before it: a stock whose rows are not exactly one such chain is
+  refused as damaged. An act inside one relationship writes no row of another; removing a contact writes one more, that
+  of the relationship opened after it. Showing a card among 300 contacts writes 3.2 kB instead of 19.6 kB, removing a
+  contact 1.4 kB instead of 37.7 kB; the first write of such a stock has 2,747 rows instead of 1,549. The state in
+  memory, codec 17 and the store of one value are as they were. Over a persistence that bounds a commit the ready mark
+  of each tuple that is gone is a piece of a tick of its own (`work.oversized` names it `ready:<label>`).
+
+## 0.53.0
+
+- A tick that lets many kept probes go is faster: whether an event of the recognition register changed it is read from
+  what the event did, not from the text of the whole register, once per probe; and a tick that is cut no longer forms
+  the text of a large row again for every piece that rewrites it. Measured in Node over a store in memory, 300 contacts
+  with a kept probe each, the first tick after 91 days, where every tuple keeps its candidate list (44,850 names): over
+  one value 20.0 s are 0.33 s, over the logical rows test format 33.9 s are 0.48 s. Without lists 1.1 s are 0.29 s and
+  1.2 s are 0.35 s. What the register answers to an event, and the state over a store of one value, are byte for byte
+  what they were.
+- Over a persistence that bounds a commit, a resume or a tick counts a row only where its content is another one than
+  when the round began, which is what the rows formats write. Until now it counted every row that was another object,
+  also one with the same content: the record of every pair of the recognition register, its facts where only a pair
+  changed, whatever a module's hook copied. So a round does more, the same work takes fewer rounds, what is handed out
+  can come in another order, and a piece is no longer set aside for a day as too large because of rows that did not
+  change. With the library's test stocks: 1,200 pairs and five mappings given up over the logical rows test format took
+  7 resumes and take 2, with the same state at the end; 60 pairs and six given up under a bound of 50 rows gave up none
+  of them and set all six aside, and now give up all six. A store of one value has no bound and is not concerned.
 - **Codec 17**: a view of the star or of the group star is kept once in the state. `trustViews` holds each view under
   its digest, by kind; a tuple's sender side names its baseline and every salt in flight by that digest
   (`snapshotDigest`, `viewDigest`) and holds no content: `snapshot` and the `view` of a salt in flight are no members
@@ -21,20 +50,9 @@
   of one, name a time for it as for anything over (below). A rename of an entry rewrites the views a sender side names
   and leaves the others as they stand. As with every codec, a library before this one refuses a state of codec 17 as
   newer. `HolderStateV17` and `schemas/holder-state-v17.schema.json` describe the form. In the logical rows test
-  format (`./testing`, experimental) a view is a row of its own. Over a persistence that bounds a commit, a piece of a
-  resume that was set aside as too large is tried again at once when another piece wrote the view it names and it fits
-  a commit without it.
-- **The logical rows test format** (`./testing`, experimental): the cut has version 4, and a test stock written before
-  is not read. Lists that name every relationship were one row each, written whole by every encounter and every card
-  shown. A row per element now holds `register.labels`, `entryOrder.heads`, `addresses.tombstones`, `messages.ready`
-  and `messages.blocked`; what the recognition register says of the tuples and of pairs of them has a row per tuple
-  and per pair, and a pair at rest one that says whether it is dormant, lapsed or awake. The first three lists have an order of their own, so a row names the element before it: a stock whose
-  rows are not exactly one such chain is refused as damaged. An act inside one relationship writes no row of another;
-  removing a contact writes one more, that of the relationship opened after it. Showing a card among 300 contacts
-  writes 3.2 kB instead of 19.6 kB, removing a contact 1.4 kB instead of 37.7 kB; the first write of such a stock has
-  2,747 rows instead of 1,549. The state in memory, codec 17 and the store of one value are as they were. Over a
-  persistence that bounds a commit the ready mark of each tuple that is gone is a piece of a tick of its own
-  (`work.oversized` names it `ready:<label>`).
+  format (`./testing`, experimental) a view is a row of its own, and the cut has version 3: a test stock written
+  before is not read. Over a persistence that bounds a commit, a piece of a resume that was set aside as too large is
+  tried again at once when another piece wrote the view it names and it fits a commit without it.
 - **Codec 17**, the outbox: an item of the star or of the group star has no `envelope` once the document is delivered,
   by an acknowledgement or by a report, also where it comes after a failure. Everything else of the item stays, and so
   does what a late acknowledgement and the star's completion read. An item that is open or failed has its envelope,
@@ -45,6 +63,27 @@
   items out. A stock of codec 16 is not trimmed: what was delivered under it keeps its envelope until it leaves. The
   codec refuses an outbox item without its envelope anywhere else, and checks one that is there as codec 16 did. In the
   types, `envelope` of `OutboxItem` and of `OutboxItemV17` is optional.
+- **What one counterpart can make a holder store through a star it never completes is bounded at 1 MiB.** Chunks of a
+  star without the last one need a relationship and nothing more, and the open assembly is part of that
+  relationship's stored state. The receiver's resource limit (Trust 5365) was 1,024 chunks, about 50 MB; it is 21
+  chunks of up to 1,024 entries, 21,504 contacts (`ASSEMBLY_LIMIT.star`, derived from `STAR_ASSEMBLY_BYTES` in
+  `trust/star.ts`, internal). Nothing else about the limit changes.
+  - For a receiver: a chunk above the limit answers `discarded` with `resource-limit`, without an acknowledgement; the
+    open assembly is dropped, later chunks under that salt are refused (5366; one acknowledged before is still answered
+    `duplicate-known` with its acknowledgement), a higher salt starts anew, and the star accepted before stays.
+  - Star data over the bound that an earlier version stored is read as before and let go, by the next chunk that
+    changes that counterpart's star or by a `tick`, like anything over: a `resume` names a time for it, and over a
+    store that bounds a commit it goes a relationship at a time, over several ticks where one commit does not carry all
+    of it. What is left of a relationship that no commit carries stands set aside (`work.oversized`, `work: 'expiry'`),
+    as below. An open assembly goes as at the limit. An accepted star of more than 21,504 entries is dropped too, by
+    this library's own policy (5365 speaks of the open assembly alone), and one returns only when the sender's view
+    changes, for the sender holds the old one as delivered. Its salt stays taken (5150). The contacts it matched leave
+    `sharedContacts` of that contact, which is absent where no other star stands; the commit is announced to
+    `subscribe` like every other, with no event of its own.
+  - For a sender: a star of up to 21,504 contacts is received whole, as before (10,000 contacts are 10 chunks, 472 kB
+    stored). A larger one, which was taken up to 1,048,576 contacts, converges with no receiver on this version: its
+    delivery is never completed, and the sender issues the star again under a new salt each time one has failed at its
+    horizon. The receiver keeps the last star it accepted within the limit; the sender is not told the reason.
 - **Breaking for a `RecordStore` adapter (experimental):** the contract of the port asks for larger commits.
   `RECORD_LIMITS`, what every adapter must carry, has `commitBytes` 32 MiB (was 4 MiB) and `commitRows` 4,096 (was
   2,000), each commit in one transaction of the adapter's database: one act is one commit, and ordinary acts of an

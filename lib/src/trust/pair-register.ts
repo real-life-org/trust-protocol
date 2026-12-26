@@ -295,17 +295,33 @@ function readEvent (e: unknown): RegisterEvent | null {
   }
 }
 
-/** Whether two facts say the same. The facts are the large part of a register (the candidates and the openings
- *  grow with the contacts), and nothing here writes into them: a step that leaves them alone hands on the very
- *  object, so the same object is the same value and is not read. Another object may still say the same (a probe
- *  that names what it named before) and is compared by value. */
-const sameFacts = (a: RecognitionFacts, b: RecognitionFacts): boolean => a === b || jcs(a) === jcs(b)
+/** Whether the event `e` left other facts (`f`) than those it was given (`was`). The facts are the large part of a
+ *  register (the candidates and the openings grow with the contacts), so they are never read as a whole here: what
+ *  the event did says it. An event that leaves the facts alone hands on the very object. One that makes another
+ *  changes them by it: it adds a tuple, a pair or a mark that was not there, or takes out a kept probe's names that
+ *  were. `probe` and `read` can write again what stood, and what they write is the names of the probes they give:
+ *  those are compared by value, and nothing else.
+ *  For `upgraded` this may say "moved" where the value is the same: `withUpgrade` always gives a new object, also
+ *  where it takes nothing on. That is without consequence for the two readers of the answer: the kept probes are read
+ *  at `upgraded` in any case, and `effect` is true because `old` ends with it. Nothing else may read the answer
+ *  (`Step.moved`) without settling that case first. */
+function factsMoved (was: RecognitionFacts, f: RecognitionFacts, e: RegisterEvent): boolean {
+  if (f === was) return false
+  const on = e.kind === 'probe' ? [e.on] : e.kind === 'read' ? Object.keys(e.names) : null
+  // (`read` passes over a tuple the register does not hold: its names stand as they stood)
+  return on === null || on.some((t) => own(was.probes, t) !== own(f.probes, t) || (own(f.probes, t) && jcs(was.probes[t]) !== jcs(f.probes[t])))
+}
 
-/** Whether two registers say the same: the facts as `sameFacts` says, everything beside them by value. */
-const sameRegister = (a: Register, b: Register): boolean => sameFacts(a.facts, b.facts) && jcs({ ...a, facts: null }) === jcs({ ...b, facts: null })
+/** Whether two registers hold the same records: by identity first, so that only a record that was replaced is read. */
+function samePairs (a: Register['pairs'], b: Register['pairs']): boolean {
+  const ps = Object.keys(a)
+  return ps.length === Object.keys(b).length && ps.every((p) => own(b, p) && (a[p] === b[p] || jcs(a[p]) === jcs(b[p])))
+}
 
 interface Step {
   register: Register
+  /** whether the event changed the facts (`factsMoved`); a pair `commit` takes on is not in it */
+  moved: boolean
   taken: Want[]
   fresh: Record<Pair, { by: PairRecord['by'], held: PairRecord['held'], redeliver: PairRecord['redeliver'] }>
   ack: boolean
@@ -318,10 +334,11 @@ interface Step {
 function advance (s: Register, given: unknown, now: number, terms: Terms): Step {
   const e = readEvent(given), t = readTerms(terms)
   const fresh: Step['fresh'] = {}
-  const out: Step = { register: s, taken: [], fresh, ack: false, redeliver: [], reprobe: [] }
+  const out: Step = { register: s, moved: false, taken: [], fresh, ack: false, redeliver: [], reprobe: [] }
   if (!Number.isFinite(now) || t === null) return out
-  // first what the clock has done by now, then the event
-  const settled = settle(s.facts, s.rest, JSON.parse(JSON.stringify(s.pairs)), now, t)
+  // first what the clock has done by now, then the event. The records are the given ones: a record is replaced and
+  // never written into, here and in `commit`, so one that stays as it is stays the same object (`samePairs`)
+  const settled = settle(s.facts, s.rest, s.pairs, now, t)
   let f = s.facts, r = settled.rest, old = s.old
   const pairs = settled.pairs
   // an event that does not apply leaves the block: the time has passed all the same
@@ -433,11 +450,12 @@ function advance (s: Register, given: unknown, now: number, terms: Terms): Step 
   applied = true
   }
 
+  out.moved = applied && factsMoved(s.facts, f, e!)
   // the kept probes are read again where the event changed the facts, at the upgrade, when a probe arrives
   // and when the holder says so (`read`) (R5, R10); what they hit is taken on. The clock alone, and an event that does not apply or
   // changes nothing, read nothing: a hit that was left out for want of its bytes waits for the next such
   // event, and no term begins with a tick
-  const reads = !old && applied && (e!.kind === 'probe' || e!.kind === 'read' || e!.kind === 'upgraded' || !sameFacts(f, s.facts))
+  const reads = !old && applied && (e!.kind === 'probe' || e!.kind === 'read' || e!.kind === 'upgraded' || out.moved)
   // a mapping the event itself took on (verified, or over a chained pair): it names `prior`
   for (const p of Object.keys(f.owed).sort()) {
     if (own(s.facts.owed, p)) continue
@@ -509,7 +527,6 @@ export function commit (s: Register, e: RegisterEvent, now: number, t: Terms, is
   }
   // a duty that ended for good (acknowledged, a path, a key gone) says when and why, once: nothing brings
   // it back, it rests no more and no later attempt stays noted. This is the one place a duty ends
-  // (where nothing is taken on the facts stay the same object: `sameFacts` rests on it)
   const was = step.register.facts
   const f = Object.keys(owed).length ? { ...was, owed: { ...was.owed, ...owed } } : was, open = outstanding(f, f.tuples, noRest())
   let rest = step.register.rest
@@ -520,7 +537,9 @@ export function commit (s: Register, e: RegisterEvent, now: number, t: Terms, is
     rest = back(rest, p)
   }
   const register: Register = { ...step.register, facts: f, rest, pairs }
-  return { ok: true, register, effect: !sameRegister(register, s), ack: step.ack, redeliver: step.redeliver, reprobe: step.reprobe }
+  // a pair taken on here is a new record; beside the facts and the records, everything by value
+  const effect = step.moved || !samePairs(register.pairs, s.pairs) || jcs({ ...register, facts: null, pairs: null }) !== jcs({ ...s, facts: null, pairs: null })
+  return { ok: true, register, effect, ack: step.ack, redeliver: step.redeliver, reprobe: step.reprobe }
 }
 
 /** The own mappings to hand over now, each with the tuple it travels on

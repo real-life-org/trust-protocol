@@ -3,8 +3,8 @@
 // engine-logical — the engine's state in the LOGICAL rows test format (rows-logical.ts) of a `RecordStore`: a
 // persistence behind the seam (engine-persistence.ts) whose commit writes only the rows of the cut that the act
 // changed. Private: reachable only through the test factories of testing.ts (rows-logical-testing.ts), over an
-// `InMemoryRecordStore` they create themselves. What the format does not do (no tree, no derived keys, no
-// envelope, no bounded tick) is said in the head of rows-logical.ts.
+// `InMemoryRecordStore` they create themselves. What the format does not do and does not find is said in the head of
+// rows-logical.ts.
 //
 // The seam, as it is used here:
 //   - admit (before, next): `diff(before, next)` (rows-diff.ts) gives the changes and the next snapshot in one walk;
@@ -17,27 +17,44 @@
 //     The candidate's `snapshot()` is the diff's state, so the engine's next `before` is the very tree the next
 //     diff starts from. An earlier Type URI is refused here, before the write, as `oneValue` refuses it.
 //   - prepareWrite: one `write` with the rows put, the stale and deleted rows and the settled attempt rows deleted,
-//     the attempt row added and the new head, under the head's token; a request over the port's limits is
-//     `store-capacity` before the store is asked anything (rows-logical.ts `logicalWrite`).
-//   - read / open: a cold load pages through every row, joins them, freezes the result and admits it (the
-//     whole-state validator, as a load of the one value does, in the memoising form, so that the first commit
+//     the attempt row added and the new head with the root over the rows as they then stand, under the head's token; a request over the port's limits is
+//     `store-capacity` before the store is asked anything (rows-logical.ts `logicalWrite`). The keys of new rows are
+//     derived here, under the host's row key (rows-key.ts); a row that stands keeps the key it was read at. A new row
+//     is an `add`: where a row stands at its key already the commit is refused as damage, never written over it.
+//   - read / open: a cold load looks for rows where none may stand, pages through every row, joins them,
+//     freezes the result and admits it (the whole-state validator, as a load of the one value does, in the memoising form, so that the first commit
 //     after the opening validates only what it changed); a read under the token this opening holds reads the
 //     head only.
 //     The opening hands the state it admitted, under the token of its load, to the engine's cache, so the first
 //     read is a hit; after its own create it hands over nothing, and the first read loads.
-//     A stock of another codec is refused at `open` and at every read by the one rule of rows-logical.ts
-//     (`codecRefusal`: `codec-newer`, or `codec-unknown` for an older one), nothing written; there is no migration.
+//     Every head read is judged by the one rule of rows-logical.ts (`judgeHead`), at `open`, at every read and at
+//     settling, and its refusal is thrown as it is, nothing written:
+//       `store-damaged`       a broken head; the engine locks
+//       `store-unsupported`   a stock of a library this one does not know, a newer one's above all
+//       `store-row-key`       a stock written under another row key
+//       the codec's refusal   a stock of another codec (`codec-newer`, `codec-unknown`; there is no migration);
+//                             settling goes on under it
+//     Only damage locks the engine. The other three are no doubt about the stock, and no lock is needed to keep the
+//     engine from writing: a write is prepared only on a token whose head was read and found right, a commit on a
+//     token the stock has left is a conflict, and the read that follows is refused again, from the head alone. A lock
+//     would also answer every later call as damage. This is the way of `codec-newer`, which says the same of the
+//     codec: a stock this library is too old for.
 //   - settle, the attempts and their ownership: rows-attempts.ts, shared with the rows test format.
 //
-// Errors as in engine-rows.ts, under the label `logical`.
+// Errors as in engine-rows.ts, under the label `logical`; and `key-provider` where WebCrypto fails, for an HMAC of the row
+// key or a digest of the tree, at a load and before a commit begins: nothing is written, and the next call goes on.
 import { CODEC, admitFrozenCanonical, encodeKeeping } from './codec.js';
 import { emptyState } from './state.js';
 import { freezeDeep } from './util-freeze.js';
 import { InfraError } from './results.js';
+import { RECORD_LIMITS } from './record-store.js';
 import { CutError } from './rows-cut.js';
 import { diff } from './rows-diff.js';
+import { PATH_BYTES } from './rows-envelope.js';
 import { loadLogical, logicalCreate, logicalHeadAttempts, logicalWrite } from './rows-logical.js';
+import { RowKeys } from './rows-key.js';
 import { AttemptLedger, formatErrors, isDamage } from './rows-attempts.js';
+import { OverCapacity } from './engine-persistence.js';
 const ERRORS = formatErrors('logical');
 const { damaged, unreadable } = ERRORS;
 /** The next state of an attempt, admitted: the diff against the attempt's `before`, its state validated. */
@@ -74,38 +91,55 @@ export function admitLogical(before, next) {
  *  safe: the joined tree is this library's own (rows-logical.ts `join`), referenced by nothing else; a refused
  *  load throws and the frozen tree is dropped, the engine as it was. */
 const admitJoined = (state) => admitFrozenCanonical(freezeDeep(state));
-/** The capacity refusals of a write, as the engine's error. */
-function capacityError(p) {
-    return new InfraError('store-capacity', p.reason === 'capacity'
+/** The refusals of a write before the store is called, as the engine's error. */
+function refusalOf(p) {
+    if (p.reason === 'taken')
+        return damaged(`a new row's key ${p.key} is one another row stands at`);
+    // no smaller commit lists fewer attempts
+    if (p.reason === 'attempts')
+        return new InfraError('store-capacity', `logical: the head would list ${p.listed} attempts`);
+    return new OverCapacity(p.reason === 'capacity'
         ? `logical: a commit of ${p.bytes} bytes in ${p.rows} rows is over what a record store carries`
-        : p.reason === 'attempts' ? `logical: the head would list ${p.listed} attempts` : `logical: the row key of ${p.path} would exceed 240 characters`);
+        : `logical: the path of a row is over what its envelope carries (${PATH_BYTES} bytes): ${p.path}`);
 }
 class Logical {
+    capacity = Object.freeze({ bytes: RECORD_LIMITS.commitBytes, rows: RECORD_LIMITS.commitRows });
     #records;
     #entropy;
     #ledger;
-    /** token and head of the stock as this opening last loaded or wrote it */
+    #keys;
+    #subtle;
+    /** token, head, row table and tree of the stock as this opening last loaded or wrote it: replaced as one, by a load or
+     *  by an own commit that answered `ok`, and dropped as one when an outcome is unknown */
     #base = null;
     constructor(records, ctx, options) {
         this.#records = records;
         this.#entropy = ctx.entropy;
-        this.#ledger = new AttemptLedger(ERRORS, logicalHeadAttempts, options.predecessorEnded === true);
+        this.#subtle = ctx.subtle;
+        this.#ledger = new AttemptLedger(ERRORS, options.predecessorEnded === true);
+        this.#keys = new RowKeys(options, ctx.subtle);
     }
-    /** loadLogical, its throws as `store-read`, `busy` as `store-read`, `damaged` as `store-damaged` */
+    /** loadLogical, its throws as `store-read` (but a failing WebCrypto as rows-key.ts and rows-tree.ts say it: the store
+     *  was read), `busy` as `store-read`, `damaged` as `store-damaged`, a head that is refused as the refusal it is */
     async #load(known) {
+        const check = await this.#keys.check();
         let got;
         try {
-            got = await loadLogical(this.#records, known);
+            got = await loadLogical(this.#records, check, known, { subtle: this.#subtle });
         }
         catch (e) {
             if (isDamage(e))
                 throw damaged('the store says the stock is damaged', e);
+            if (e instanceof InfraError && e.code === 'key-provider')
+                throw e;
             throw unreadable('the stock could not be read', e);
         }
         if (got.kind === 'busy')
             throw unreadable(`busy: the stock changed under each of ${got.attempts} loads`, got);
         if (got.kind === 'damaged')
             throw damaged(got.why, got.cause);
+        if (got.kind === 'head-refused')
+            throw got.refusal;
         return got;
     }
     async read(known) {
@@ -113,12 +147,9 @@ class Logical {
         const got = await this.#load(known !== null && base !== null && base.version === known ? known : null);
         if (got.kind === 'hit')
             return { hit: true, version: got.version };
-        if (got.kind === 'empty' || got.kind === 'refused')
+        if (got.kind === 'empty' || got.kind === 'foreign')
             throw damaged(got.kind === 'empty' ? 'the stock is empty after it was opened' : `the stock is no longer of the logical test format (${got.reason}: ${got.why})`);
-        // another codec: the codec's refusal (rows-logical.ts `codecRefusal`), as at the opening
-        if (got.kind === 'codec')
-            throw got.refusal;
-        this.#base = { version: got.version, head: got.head };
+        this.#base = { version: got.version, head: got.head, table: got.table, tree: got.tree };
         if (known !== null && got.version === known)
             return { hit: true, version: got.version };
         const state = got.state;
@@ -127,22 +158,22 @@ class Logical {
     async open() {
         this.#ledger.draw(this.#entropy);
         const first = await this.#load(null);
-        if (first.kind === 'loaded' || first.kind === 'codec')
+        if (first.kind === 'loaded')
             return this.#take(first);
-        if (first.kind === 'refused')
+        if (first.kind === 'foreign')
             throw unreadable(`the logical test format never opens this stock (${first.reason}): ${first.why}`, first);
         if (first.kind !== 'empty')
             throw damaged('a load without a known token answered a hit');
         // empty: one create with the empty state's rows, its first attempt and the lock
         const id = this.#ledger.nextId();
-        const created = logicalCreate(encodeKeeping(emptyState(CODEC)).decoded(), id);
+        const created = await logicalCreate(encodeKeeping(emptyState(CODEC)).decoded(), id, this.#keys);
         if (created === null)
             throw new TypeError('logical: the empty state does not fit one commit');
         let cause;
         try {
             const res = await this.#records.commit(null, created.change);
             if (res.ok) {
-                this.#base = { version: res.version, head: created.head };
+                this.#base = created.next(res.version);
                 this.#ledger.know(id);
                 return null;
             }
@@ -154,22 +185,20 @@ class Logical {
         // a conflict, an `exists` or a throw: someone, maybe this call, created it. Read once more and take a stock
         // of this format; whether this create landed or not, its outcome is known from the head
         const again = await this.#load(null);
-        if (again.kind !== 'loaded' && again.kind !== 'codec') {
-            if (again.kind === 'refused')
+        if (again.kind !== 'loaded') {
+            if (again.kind === 'foreign')
                 throw unreadable(`the logical test format never opens this stock (${again.reason}): ${again.why}`, again);
             throw new InfraError('store-commit', 'logical: could not create the stock', { cause });
         }
         this.#ledger.know(id);
         return this.#take(again);
     }
-    /** an existing stock: of the current codec (else the codec's refusal, nothing written), admitted as a load of
-     *  the one value is and handed over under the load's token; its attempts are carried unless taken over */
+    /** an existing stock, admitted as a load of the one value is and handed over under the load's token; its attempts
+     *  are carried unless taken over */
     #take(got) {
-        if (got.kind === 'codec')
-            throw got.refusal;
         const state = admitJoined(got.state);
         this.#ledger.takeOver(got.head.attempts);
-        this.#base = { version: got.version, head: got.head };
+        this.#base = { version: got.version, head: got.head, table: got.table, tree: got.tree };
         return { version: got.version, state };
     }
     admit(before, next) { return admitLogical(before, next); }
@@ -181,21 +210,21 @@ class Logical {
         const start = this.#ledger.begin(base);
         const next = candidate.diff.state;
         // the request first (no store call): a request over capacity is refused before the store is asked anything
-        const prepared = logicalWrite({ base, changes: candidate.diff.changes, codec: next.codec, commitSeq: next.commitSeq, attempt: start.id, settled: start.settled });
+        const prepared = await logicalWrite({ base, keys: this.#keys, changes: candidate.diff.changes, codec: next.codec, commitSeq: next.commitSeq, attempt: start.id, settled: start.settled });
         if (!prepared.ok)
-            throw capacityError(prepared);
+            throw refusalOf(prepared);
         await this.#ledger.checkUnused(records, base, start.id);
         const change = prepared.change;
         const commit = records.commit;
         return {
             proof: { kind: 'rows', rows: prepared.proof },
             // the adapter's commit begins in the first step of the bound call: nothing before it
-            commit: this.#ledger.bind(() => commit.call(records, base.version, change), start, (v) => { this.#base = { version: v, head: prepared.head }; }, () => { this.#base = null; }),
+            commit: this.#ledger.bind(() => commit.call(records, base.version, change), start, (v) => { this.#base = prepared.next(v); }, () => { this.#base = null; }),
         };
     }
     async settle(u) {
-        return this.#ledger.settle(this.#records, u);
+        return this.#ledger.settle(this.#records, u, logicalHeadAttempts(await this.#keys.check()));
     }
 }
 /** The logical rows test format over `records` (testing.ts only). */
-export const logicalRows = (records, options = {}) => (ctx) => new Logical(records, ctx, options);
+export const logicalRows = (records, options) => (ctx) => new Logical(records, ctx, options);

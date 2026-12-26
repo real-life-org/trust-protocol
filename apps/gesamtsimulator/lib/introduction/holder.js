@@ -99,6 +99,7 @@ import { cardBody } from '../encounter.js';
 import { ACT_EXPIRY, ACT_SKEW, DECLARATION_TYPE, INTRODUCTION_TYPES, MAC_ACK_INFO, MAC_VOUCHER_INFO, MEDIATOR_ROLE, actIdOf, designatorOf, designatorOk, introDigest, actFiresAt, introCardShapeOk, introMacKey, introSchemaOk, introMacArtifact, introMacOk, mediatorConstants, replyBound, replyCutoffHolds, requestCutoffHolds, requestFormOk, signIntroArtifact, actWindowHolds, } from '../introduction.js';
 import { b64uOf } from '../core.js';
 import { tupleByRkid } from '../receive.js';
+import { expiry, goes } from '../tick-room.js';
 import { openTuple } from '../trust/continuity.js';
 import { activeTuple, entryOf, findContact, liveRel, tupleByLabel } from '../trust/state.js';
 import { idsOf } from '../encounter/ceremony.js';
@@ -693,22 +694,35 @@ const voucherTask = {
     },
 };
 // ── time: the transitions and the discard (8140, 8340, 8310) ───────────
-function retainActs(state, when) {
+function retainActs(state, when, room) {
     let out = null;
     for (const a of Object.values(state.encounter.introductions)) {
+        const row = ['encounter', 'introductions', a.key], piece = expiry('introduction', a.key);
         if (lifetimeOver(a, when)) {
+            if (!goes(room, piece, [[row, a, undefined]]))
+                continue;
             out ??= { ...state.encounter.introductions };
             delete out[a.key];
             continue;
         }
         if (a.role === 'requester') {
-            const st = requesterStatus(a, when);
-            if (st !== a.status)
-                (out ??= { ...state.encounter.introductions })[a.key] = { ...a, status: st };
+            const st = requesterStatus(a, when), next = { ...a, status: st };
+            if (st !== a.status && goes(room, piece, [[row, a, next]]))
+                (out ??= { ...state.encounter.introductions })[a.key] = next;
         }
     }
-    // offers leave with their prompt
-    const offers = Object.values(state.encounter.offers).filter((o) => !Object.hasOwn(state.prompts, o.id));
+    // an offer leaves with its prompt, in its commit: where this tick let the prompt go the offer follows from it and is
+    // not asked for (tick-room.ts). One whose prompt went before, with a resume that ended the prompts of a tuple that
+    // no longer leads, follows from nothing here and is a piece like any other
+    const offers = Object.values(state.encounter.offers).filter((o) => {
+        if (Object.hasOwn(state.prompts, o.id))
+            return false;
+        const row = [['encounter', 'offers', o.id], o, undefined];
+        if (!room?.holds(['prompts', o.id]))
+            return goes(room, expiry('offer', o.id), [row]);
+        room.count([row]);
+        return true;
+    });
     if (!out && !offers.length)
         return state;
     const kept = { ...state.encounter.offers };

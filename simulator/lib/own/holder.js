@@ -1,5 +1,6 @@
 // GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
+import { leaving } from '../tick-room.js';
 import { triasOf } from '../state.js';
 import { jcs } from '../core.js';
 import { digestBytes } from '../crypto.js';
@@ -214,10 +215,10 @@ const elsewhere = {
     },
 };
 /** tick: the facts that are not alive go (the header). */
-function retainAcks(state, when) {
+function retainAcks(state, when, room) {
     const { names } = readingOf(state.own.records);
-    const keep = Object.entries(state.own.acks).filter(([, f]) => named(f, names) || waiting(f, names, when));
-    return keep.length === Object.keys(state.own.acks).length ? state : { ...state, own: { ...state.own, acks: Object.fromEntries(keep) } };
+    const acks = leaving(state.own.acks, ['own', 'acks'], 'ownAck', (f) => !named(f, names) && !waiting(f, names, when), room);
+    return acks === state.own.acks ? state : { ...state, own: { ...state.own, acks } };
 }
 function ackDeadlines(state) {
     const { names } = readingOf(state.own.records);

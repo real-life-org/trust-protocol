@@ -14,13 +14,20 @@
 // saved measuring stocks. It is not the move of an installation: no `moving` state, no legacy lock, an empty
 // record store only.
 //
+// Every entrance that reads or writes rows takes the row key (`rowKey`, rows-key.ts): a non-extractable WebCrypto key
+// for HMAC with SHA-256, the host's own. There is no default: an entrance without one refuses with a TypeError, and a
+// stock is read only under the key it was written with (`store-row-key`).
+//
 // The two exceptions to that boundary, for an app's measuring harness on its own adapter (an IndexedDB adapter
 // against `recordStoreContract`): `writeLogicalStockFrom` writes a state as `logicalStockFrom` does into a record
 // store the caller gives, which must be empty, and `createLogicalHolderOn` opens a holder on the format over a
 // record store the caller gives. Test stocks only, as everything here: the format is no format a device keeps.
 import { decodeState, encodeKeeping } from './codec.js';
+import { platformSubtle } from './crypto.js';
+import { randomEntropy } from './entropy.js';
 import { InMemoryRecordStore } from './record-store-memory.js';
 import { loadLogical, writeLogicalStock } from './rows-logical.js';
+import { RowKeys } from './rows-key.js';
 import { logicalRows } from './engine-logical.js';
 import { logged } from './rows-testing.js';
 import { createEngineOn } from './engine.js';
@@ -34,12 +41,15 @@ export function logicalStock() {
         connect: () => root.connect(),
         calls,
         get commitsBegun() { return root.commitsBegun; },
-        async state() {
+        async state(options) {
+            const check = await new RowKeys(options, platformSubtle()).check();
             const conn = root.connect();
             try {
-                const got = await loadLogical(conn, null);
+                const got = await loadLogical(conn, check, null);
                 if (got.kind === 'empty')
                     return null;
+                if (got.kind === 'head-refused')
+                    throw got.refusal;
                 if (got.kind !== 'loaded')
                     throw new Error(`logical: the stock cannot be read: ${JSON.stringify(got)}`);
                 return got.state;
@@ -54,14 +64,15 @@ export function logicalStock() {
 }
 /**
  * EXPERIMENTAL, test stocks only. A fresh stock holding `state`: decoded first (as a load of the one value
- * decodes it, an older codec migrated), then written as rows in paged commits, no attempt listed.
+ * decodes it, an older codec migrated), then written as rows in paged commits under the row key given, no attempt listed.
  */
-export async function logicalStockFrom(state) {
+export async function logicalStockFrom(state, options) {
+    const keys = new RowKeys(options, platformSubtle());
     const decoded = encodeKeeping(decodeState(state)).decoded();
     const stock = logicalStock();
     const conn = STOCKS.get(stock).root.connect();
     try {
-        await writeLogicalStock(conn, decoded);
+        await writeLogicalStock(conn, decoded, keys, randomEntropy());
     }
     finally {
         conn.close();
@@ -72,8 +83,9 @@ export async function logicalStockFrom(state) {
  * EXPERIMENTAL, test stocks only: `logicalStockFrom` into a record store the caller gives (an adapter of an app,
  * for its measuring harness), which must be empty. Returns the token and the number of commits.
  */
-export async function writeLogicalStockFrom(records, state) {
-    return writeLogicalStock(records, encodeKeeping(decodeState(state)).decoded());
+export async function writeLogicalStockFrom(records, state, options) {
+    const keys = new RowKeys(options, platformSubtle());
+    return writeLogicalStock(records, encodeKeeping(decodeState(state)).decoded(), keys, randomEntropy());
 }
 /**
  * EXPERIMENTAL, test stocks only: `createLogicalHolder` over a record store the caller gives (an adapter of an app,
@@ -81,8 +93,10 @@ export async function writeLogicalStockFrom(records, state) {
  */
 export async function createLogicalHolderOn(records, ports, opts, options) {
     // ports that name a store or a record store are refused by createEngineOn, the one place that judges them
-    return createHolderOn(logicalRows(records, { predecessorEnded: options?.predecessorEnded === true }), ports, opts);
+    return createHolderOn(logicalRows(records, optionsOf(options)), ports, opts);
 }
+/** the options of the format out of what a caller gave: read once; a missing row key is refused by `RowKeys` */
+const optionsOf = (o) => ({ rowKey: o?.rowKey, predecessorEnded: o?.predecessorEnded === true });
 function openingOf(ports, opening) {
     if (ports === null || typeof ports !== 'object')
         throw new TypeError('logical: the ports are an object');
@@ -93,7 +107,7 @@ function openingOf(ports, opening) {
     if (own === undefined)
         throw new TypeError('logical: a stock is one logicalStock() or logicalStockFrom() made');
     const records = logged(own.root.connect(), own.calls, ++own.openings);
-    return { stock, records, options: { predecessorEnded: opening?.predecessorEnded === true } };
+    return { stock, records, options: optionsOf(opening) };
 }
 /** EXPERIMENTAL, test stocks only: `createEngine` over the logical rows test format of a stock this module made. */
 export async function createLogicalEngine(ports, modules, opts, opening) {
