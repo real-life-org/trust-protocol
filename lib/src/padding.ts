@@ -14,12 +14,23 @@ export const padValue = (bytes: Uint8Array): string => {
   return 'u' + b64uOf(bytes)
 }
 
+/** So many values in a row that are already there, and `pad` is no source
+ *  of random bytes: 32 of them do not repeat even once. */
+const REPEATS = 16
+
 /** The distinct `values`, sorted, among padding up to the next positive
  *  multiple of `step`; `pad` is called again where its value is already
- *  there (6760-6780). */
+ *  there (6760-6780). It throws where `pad` keeps repeating itself: the
+ *  bytes come from the host, and a source that has failed must not hold
+ *  the holder in a loop. */
 export function paddedTo (step: number, values: Iterable<string>, pad: () => Uint8Array): string[] {
   const all = new Set(values)
   const total = Math.max(1, Math.ceil(all.size / step)) * step
-  while (all.size < total) all.add(padValue(pad()))
+  for (let repeats = 0; all.size < total;) {
+    const before = all.size
+    all.add(padValue(pad()))
+    repeats = all.size > before ? 0 : repeats + 1
+    if (repeats === REPEATS) throw new Error(`padding: ${REPEATS} values in a row were already there`)
+  }
   return [...all].sort()
 }
