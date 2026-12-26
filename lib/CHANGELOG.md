@@ -34,6 +34,27 @@
   items out. A stock of codec 16 is not trimmed: what was delivered under it keeps its envelope until it leaves. The
   codec refuses an outbox item without its envelope anywhere else, and checks one that is there as codec 16 did. In the
   types, `envelope` of `OutboxItem` and of `OutboxItemV17` is optional.
+- **What one counterpart can make a holder store through a star it never completes is bounded at 1 MiB.** Chunks of a
+  star without the last one need a relationship and nothing more, and the open assembly is part of that
+  relationship's stored state. The receiver's resource limit (Trust 5365) was 1,024 chunks, about 50 MB; it is 21
+  chunks of up to 1,024 entries, 21,504 contacts (`ASSEMBLY_LIMIT.star`, derived from `STAR_ASSEMBLY_BYTES` in
+  `trust/star.ts`, internal). Nothing else about the limit changes.
+  - For a receiver: a chunk above the limit answers `discarded` with `resource-limit`, without an acknowledgement; the
+    open assembly is dropped, later chunks under that salt are refused (5366; one acknowledged before is still answered
+    `duplicate-known` with its acknowledgement), a higher salt starts anew, and the star accepted before stays.
+  - Star data over the bound that an earlier version stored is read as before and let go, by the next chunk that
+    changes that counterpart's star or by a `tick`, like anything over: a `resume` names a time for it, and over a
+    store that bounds a commit it goes a relationship at a time, over several ticks where one commit does not carry all
+    of it. What is left of a relationship that no commit carries stands set aside (`work.oversized`, `work: 'expiry'`),
+    as below. An open assembly goes as at the limit. An accepted star of more than 21,504 entries is dropped too, by
+    this library's own policy (5365 speaks of the open assembly alone), and one returns only when the sender's view
+    changes, for the sender holds the old one as delivered. Its salt stays taken (5150). The contacts it matched leave
+    `sharedContacts` of that contact, which is absent where no other star stands; the commit is announced to
+    `subscribe` like every other, with no event of its own.
+  - For a sender: a star of up to 21,504 contacts is received whole, as before (10,000 contacts are 10 chunks, 472 kB
+    stored). A larger one, which was taken up to 1,048,576 contacts, converges with no receiver on this version: its
+    delivery is never completed, and the sender issues the star again under a new salt each time one has failed at its
+    horizon. The receiver keeps the last star it accepted within the limit; the sender is not told the reason.
 - **Breaking for a `RecordStore` adapter (experimental):** the contract of the port asks for larger commits.
   `RECORD_LIMITS`, what every adapter must carry, has `commitBytes` 32 MiB (was 4 MiB) and `commitRows` 4,096 (was
   2,000), each commit in one transaction of the adapter's database: one act is one commit, and ordinary acts of an
