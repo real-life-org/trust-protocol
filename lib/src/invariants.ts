@@ -229,6 +229,7 @@ export type CommitOp =
   | { kind: 'tick' }
   /** fulfilled: the duties whose handler returned Applied in this commit */
   | { kind: 'resume', fulfilled?: readonly string[] }
+  /** without a status: the one commit of several reports */
   | { kind: 'report', status?: string }
   /** type: the received document's; ref: the acknowledged outbox digest of
    *  a delivery-ack; rkid: the own key the document arrived on */

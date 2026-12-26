@@ -291,9 +291,13 @@ async function reportAll (holder: Holder, reports: DeliveryReport[], when: numbe
 `when`, and commits them together. The state is that of the same reports
 made one by one with `report` at that time, each entry of `results` says
 what `report` would have answered in that place, and the events are the
-same in the same order. (One exception: work for a `tick` that one
-report of the batch makes and a later one undoes is named by no
-`nextDueAt`.) What differs: the batch is one commit with one
+same in the same order. Two things that only stood between two reports
+are not said. A waiting reason (`awaiting-transport`) whose next report
+in the batch about the same document is a waiting reason again is
+answered `ok`, and the rest is as if it had not been reported: the last
+one counts, and a module derives no event from the others. And work for
+a `tick` that one report of the batch makes and a later one undoes is
+named by no `nextDueAt`. What differs: the batch is one commit with one
 `commitSeq`, so the numbers in `eventId` and `commitSeq` of the events
 are others; subscribers are called once, with the events of all; and no
 act, document or read of the holder comes between two reports of a
@@ -310,21 +314,24 @@ names (a status, a reason or a refusal's code outside their sets; single
 at, and rejects the call it is handed in with), where no commit carries
 even the first report (`store-capacity`), or where the store fails.
 `report`, one by one, then says which it is. After a commit of unknown
-outcome the app hands the batch in again: what was committed is not
-announced again, and no history grows. Where another opening of the
-store commits meanwhile, the whole batch is formed again, a limited
-number of times (then `commit-conflict`): one more reason for small
-ones. The reports of a batch are applied without a pause, in a time that
-grows with their number and with the number of contacts. An app that has
-to stay responsive meanwhile hands in batches of 10 to 25, and lets its
-event loop turn between them: that saves most of what a batch saves.
-Measured in Node, 100 `accepted` reports at 300 contacts over a store of
-one value in memory, the whole time and the longest block, each the
-range of several measurements: singly about 10 s and 0.1 to 0.2 s, in
-batches of 25 0.7 to 0.8 s and 0.2 to 0.45 s, as one batch 0.4 to 0.5 s
-and as long a block. The blocks of small batches differ that much
-because every commit writes the whole state and the garbage collector
-comes in between.
+outcome the app hands the same batch in again, at the same time or
+later: if it was committed, its events are announced once, before the
+second one runs, and the second one has no events for what was
+committed, those a module derives included. (Handed in one by one
+instead, the reasons the batch passed over are said.) Where another
+opening of the store commits meanwhile, the whole batch is formed again,
+a limited number of times (then `commit-conflict`): one more reason for
+small ones. The reports of a batch are applied without a pause, in a
+time that grows with their number and with the number of contacts. An
+app that has to stay responsive meanwhile hands in batches of 10 to 25,
+and lets its event loop turn between them: that saves most of what a
+batch saves. Measured in Node, 100 `accepted` reports at 300 contacts
+over a store of one value in memory, the whole time and the longest
+block, each the range of several measurements: singly about 10 s and 0.1
+to 0.2 s, in batches of 25 0.7 to 0.8 s and 0.2 to 0.45 s, as one batch
+0.4 to 0.5 s and as long a block. The blocks of small batches differ
+that much because every commit writes the whole state and the garbage
+collector comes in between.
 
 The human acts: `show`, `scan`, `captureSentCard`, `counter` (the encounter),
 `decide` (a prompt: confirm an encounter, which is asked only while a

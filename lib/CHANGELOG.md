@@ -51,6 +51,9 @@
   `taken`, their number: at most `REPORT_BATCH_MAX` (256), and fewer where one commit of the store does not carry them
   all, then the rest is handed in again. A value among the first 256 that is no report rejects the whole batch with
   nothing committed.
+  Of several waiting reasons (`awaiting-transport`) that follow each other about one document in a batch the last
+  counts; the rest is as if the others had not been reported, so a module derives no event from them. A batch handed in again
+  after a commit of unknown outcome therefore announces nothing a second time, derived events included.
   Whether a `tick` has something to do is asked once a batch: work that one report makes and a later one undoes is
   named by no `nextDueAt`. `report` commits as before, one report at a time. Measured in Node over a store in memory, 100
   `accepted` reports at 300 contacts: 0.4 to 0.5 s instead of about 10 s over one value; 0.3 to 0.4 s instead of 0.7 s
@@ -71,7 +74,8 @@
   reason takes the place of the one before, for `report` and `reportBatch`. Until now each change of the reason added
   a step, so an adapter that went to and fro between `offline` and `transport-unreachable`, or two such reports handed
   in again and again, let the history grow without a bound until the document was taken. What the views and
-  `pendingTransport` say is as it was; a history that grew before is cut to its last reason by the next other one.
+  `pendingTransport` say is as it was; a history that grew before is cut to its last reason by the next other one
+  while the document is still submitted; the same reason again and an outcome leave its steps as they are.
 
 ## 0.53.0
 

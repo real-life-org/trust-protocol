@@ -713,7 +713,8 @@ export interface HolderModule {
    *  contacts, the relationships or the outbox as the transition left it
    *  (a delivery, a retention; not a document the commit issues), with the state
    *  before and the state the transition left: the events of what the
-   *  module derives from them. Pure and synchronous; it stores nothing */
+   *  module derives from them. In a batch of reports it is run on each
+   *  report that changes something. Pure and synchronous; it stores nothing */
   changed?: (before: Readonly<HolderState>, after: Readonly<HolderState>) => EventDraft[]
 }
 
@@ -808,7 +809,10 @@ export interface EnginePorts {
 /** Engine options beside the ports. `check` runs on every commit before
  *  the store's CAS, on the state read and the state about to be written,
  *  with the operation; a throw aborts the operation and nothing commits
- *  (createHolder's `invariants: true`, invariants.ts). */
+ *  (createHolder's `invariants: true`, invariants.ts). A batch of reports
+ *  runs it on every step (`report` with its status), as if each were a
+ *  commit, and where more than one changed something on the commit itself
+ *  (`report` without a status). */
 export interface EngineOptions {
   check?: (before: Readonly<HolderState>, after: Readonly<HolderState>, op: CommitOp) => void
   /** where no Access port is given: an Access over each preparation's own
@@ -1059,6 +1063,26 @@ function reportInput (x: unknown): DeliveryReport {
   const bound = bindInput(x), fault = reportFault(bound)
   if (fault !== null) throw new TypeError(`not a delivery report: ${fault}`)
   return bound as DeliveryReport
+}
+
+/**
+ * Which of the first `taken` reports say where a document waits and are overtaken: the next report about the same
+ * document says again that it waits, whatever the reasons. (Every other report ends the waiting: an accepted
+ * document is never submitted again.) A report about the answer to a duplicate says nothing of the acknowledgement's
+ * own waiting; `resend` on a document of the outbox means nothing, as in #reportDef.
+ */
+function overtaken (state: Readonly<HolderState>, reports: readonly DeliveryReport[], taken: number): ReadonlySet<number> {
+  const past = new Set<number>()
+  /** the documents of which the next report says that they wait */
+  const waits = new Set<string>()
+  for (let i = taken - 1; i >= 0; i--) {
+    const { digest, status, resend } = reports[i]
+    if (resend !== undefined && !Object.hasOwn(state.outbox, digest)) continue
+    if (status !== 'awaiting-transport') waits.delete(digest)
+    else if (waits.has(digest)) past.add(i)
+    else waits.add(digest)
+  }
+  return past
 }
 
 /** What `receive` hands its definition: the envelope as bound, and the line the app named for it. */
@@ -1852,6 +1876,15 @@ class HolderEngine implements Engine {
    * to do is asked once, of the state the commit leaves: what one report made over and a later one undid is no reason
    * to call a tick, so that alone, which single reports would have said, is not said.
    *
+   * Nor is a waiting reason that a later report of the batch overtakes (`overtaken`): it is answered and changes
+   * nothing, so no module derives an event from it. With that every report of a batch changes nothing on the state
+   * the batch left (an outcome is taken once, and the reason that stands is the last), so a batch handed in again
+   * after a commit of unknown outcome announces nothing again, and nobody has to remember what was handed in.
+   *
+   * The `check` hook sees every step, and beside them the commit itself, from the state read to the state written,
+   * where more than one step changed something. A throw of either ends the batch with nothing committed; it is not
+   * divided as for a size: a check says that a transition is wrong, not that it is large.
+   *
    * What a commit cannot carry is not divided behind the caller's back: where the persistence refuses the commit as
    * too large, the batch is formed again with the first half of the reports, down to one, and the answer has as many
    * results as reports were taken. One report refused alone throws, as `report` does.
@@ -1870,10 +1903,13 @@ class HolderEngine implements Engine {
       let candidate: Candidate | null = null
       /** what the step before asked of the state it left */
       let was = asked()
+      const past = overtaken(state, reports, taken)
+      let changes = 0
       for (let i = 0; i < taken; i++) {
         const report = reports[i]
         const r = this.#builtins.report.apply(cur, report, at)
         if (isRefusal(r)) { steps.push({ ok: false, code: r.code }); continue }
+        if (past.has(i)) { steps.push({ events: [] }); continue }
         const drafts = [...(r.events ?? []), ...this.#derived(cur, r.state)]
         const is = asked()
         const wake = this.#wake(cur, r.state, [], at, was, is)
@@ -1887,6 +1923,7 @@ class HolderEngine implements Engine {
         const met = last ? cur : steppedTo(cur, after).state
         if (last) candidate = this.#persistence.admit(state, next)
         if (this.#check) this.#check(cur, next, { kind: 'report', status: report.status })
+        changes++
         const events = eventsOf(drafts, seq, all.length)
         all.push(...events)
         steps.push({ events, due, met: cur, left: last ? after : met })
@@ -1895,8 +1932,10 @@ class HolderEngine implements Engine {
         cur = last ? after : met
       }
       if (cur !== state) {
+        const written: HolderState = { ...cur, commitSeq: seq }
         // (the last report changed nothing: what stands is an earlier one's)
-        candidate ??= this.#persistence.admit(state, { ...cur, commitSeq: seq })
+        candidate ??= this.#persistence.admit(state, written)
+        if (this.#check && changes > 1) this.#check(state, written, { kind: 'report' })
         try {
           const res = await this.#write(version, candidate, { commitSeq: seq, events: freezeDeep(all) })
           if (!res.ok) continue
