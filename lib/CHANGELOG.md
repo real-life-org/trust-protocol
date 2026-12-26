@@ -36,6 +36,8 @@
   beside the old value (`leftover`), from a reading of the head that is the last thing the call asks the store. The work
   over the stock is done in pieces between which the event loop turns, and of the old value's canonical text only the
   length and a SHA-256 are kept. `onProgress` reports the phase and the stages the store has accepted, of how many.
+  A stock that is found damaged after the activation is a `fault` where that is proven under the activation's own
+  token; found at a later one the result is `moved`, and `next` and `why` say what stands against opening it.
   A move whose mover has ended is not continued: `clearMoveOn(records, { expectedMovingVersion, predecessorEnded: true })`
   clears it at the version observed. Types `LogicalMoveOptions`, `LogicalMoveProgress`, `LogicalMoveReason`,
   `LogicalMoveResult`. A stock moved is refused by an older library as newer.

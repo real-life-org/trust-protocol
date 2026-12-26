@@ -300,6 +300,8 @@ export const logicalHeadAttempts = (check: string): HeadAttempts => (headText) =
 
 // ── loading ────────────────────────────────────────────────────────────
 
+/** `version`: the token the outcome was found under. Every outcome that says something of a stock has it, so that who
+ *  knows a token (rows-move-logical.ts) can tell what was found at it from what was found later. */
 export type LogicalLoad =
   | { kind: 'empty' }
   /** the token is the caller's: nothing but the head was read */
@@ -308,10 +310,12 @@ export type LogicalLoad =
    *  where each of its rows stands; `tree`: the tree over them, its root the head's */
   | { kind: 'loaded', version: string, head: LogicalHead, state: HolderState, table: RowTable, tree: RowTree }
   /** a head this opening does not act on (`judgeHead`): no row was read; the refusal is the caller's answer */
-  | { kind: 'head-refused', refusal: InfraError | StateCodecError }
+  | { kind: 'head-refused', version: string, refusal: InfraError | StateCodecError }
   /** a stock of the old port, or one being moved: no records stock */
-  | { kind: 'foreign', reason: 'legacy' | 'moving', why: string }
-  | { kind: 'damaged', why: string, cause?: unknown }
+  | { kind: 'foreign', version: string, reason: 'legacy' | 'moving', why: string }
+  /** where the store itself rejects a read as damaged (`cause` a RecordStoreError), `version` is the token asked under,
+   *  null where the head could not be read: a store says so before it compares the token, so that its damage may be later */
+  | { kind: 'damaged', version: string | null, why: string, cause?: unknown }
   | { kind: 'busy', attempts: number }
 
 /** Every row of a range under the token `version`, in pages of `limit`; null once the store has moved past it. */
@@ -368,39 +372,42 @@ export async function stateOf (found: readonly RecordRow[], head: LogicalHead, s
 export async function loadLogical (records: RecordStore, check: string, known: string | null, options?: { subtle?: SubtleCrypto, pageSize?: number, pause?: () => Promise<void> }): Promise<LogicalLoad> {
   const limit = options?.pageSize ?? RECORD_LIMITS.scanLimit
   if (!Number.isInteger(limit) || limit < 1 || limit > RECORD_LIMITS.scanLimit) throw new TypeError('logical: a page size is from 1 to 500')
+  /** the token of the head read last; null while a head is read */
+  let at: string | null = null
   try {
     attempt: for (let a = 0; a <= LOAD_RESTARTS; a++) {
+      at = null
       const top = await records.readHead()
       if (top.kind === 'empty') return { kind: 'empty' }
-      if (top.kind === 'legacy' || top.kind === 'moving') return { kind: 'foreign', reason: top.kind, why: `a ${top.kind} stock is never read or touched by the logical test format` }
+      const version = at = top.version
+      if (top.kind === 'legacy' || top.kind === 'moving') return { kind: 'foreign', version, reason: top.kind, why: `a ${top.kind} stock is never read or touched by the logical test format` }
       const verdict = judgeHead(top.head, check)
-      if (verdict.kind !== 'ok') return { kind: 'head-refused', refusal: verdict.refusal }
-      const version = top.version
+      if (verdict.kind !== 'ok') return { kind: 'head-refused', version, refusal: verdict.refusal }
       if (known !== null && known === version) return { kind: 'hit', version }
       const head = verdict.head
       // nothing stands outside the families the head lists
       for (const gap of gapsOf(Object.keys(head.families))) {
         const got = await records.scan({ ...gap, limit: 1 }, version)
         if (!got.ok) continue attempt
-        if (got.rows.length > 0) return { kind: 'damaged', why: `the row ${got.rows[0].key} stands in no family the head lists` }
+        if (got.rows.length > 0) return { kind: 'damaged', version, why: `the row ${got.rows[0].key} stands in no family the head lists` }
       }
       // the attempt rows are the ones the head lists
       const attempts = await rowsIn(records, rangeOf('a'), version, limit)
       if (attempts === null) continue
       const listed = new Set(head.attempts.map(attemptKey))
-      for (const r of attempts) if (!listed.delete(r.key)) return { kind: 'damaged', why: `the attempt row ${r.key} is not listed in the head` }
-      for (const key of listed) return { kind: 'damaged', why: `the head lists an attempt without its row ${key}` }
+      for (const r of attempts) if (!listed.delete(r.key)) return { kind: 'damaged', version, why: `the attempt row ${r.key} is not listed in the head` }
+      for (const key of listed) return { kind: 'damaged', version, why: `the head lists an attempt without its row ${key}` }
       // the state rows are the ones the head was written over
       const found = await rowsIn(records, rangeOf('r'), version, limit)
       if (found === null) continue
       const got = await stateOf(found, head, options?.subtle ?? platformSubtle(), options?.pause)
-      if (!got.ok) return { kind: 'damaged', why: got.why, ...(got.cause === undefined ? {} : { cause: got.cause }) }
+      if (!got.ok) return { kind: 'damaged', version, why: got.why, ...(got.cause === undefined ? {} : { cause: got.cause }) }
       const { state, table, tree } = got
       return { kind: 'loaded', version, head, state, table, tree }
     }
     return { kind: 'busy', attempts: LOAD_RESTARTS + 1 }
   } catch (e) {
-    if (e instanceof RecordStoreError && e.code === 'damaged') return { kind: 'damaged', why: e.message, cause: e }
+    if (e instanceof RecordStoreError && e.code === 'damaged') return { kind: 'damaged', version: at, why: e.message, cause: e }
     throw e
   }
 }
