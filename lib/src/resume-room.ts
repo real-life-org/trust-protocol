@@ -17,7 +17,8 @@
 // at all.
 //
 // The room counts the rows the commit will change, each once, however often a piece of work rewrites it: a row
-// is one entry of a map of the state (a relationship, an outbox item), or one value that is not such a map. A long
+// is one entry of a map of the state (a relationship, an outbox item), one element of a list the cut takes apart, what
+// the facts of recognition say of one tuple or one pair, or one value that is none of these. A long
 // one is several in the store, so it is counted by its fragments, as the rows format makes them, and one that goes by
 // every fragment it was stored in. Its size is the UTF-8 length of its JSON form and ROW_OVER for what a store writes
 // beside each. It is an estimate made while preparing, and no store is asked: how far it lies from the bytes of a
@@ -33,7 +34,8 @@
 // it. Whatever the room holds, no commit is over the capacity:
 // the port measures the whole request and refuses it before the store is asked.
 import { jcs } from './core.js'
-import { fragmentsOf, FRAGMENT_BYTES } from './rows-cut.js'
+import { CUT, FACTS, FRAGMENT_BYTES, changedEntries, elementsOf, factsView, fragmentsOf, isList } from './rows-cut.js'
+import type { Facts, ListKind } from './rows-cut.js'
 import type { HolderState } from './state.js'
 import type { WorkPiece } from './events.js'
 
@@ -60,7 +62,8 @@ export const ASIDE_AGAIN = 24 * 3_600_000
 const ROW_OVER = 256
 
 /** The maps of the state whose entries are rows, by dotted path (the maps of rows-cut.ts `CUT`; the two are held
- *  together by resume-budget.test.mjs). Everything else is one value. */
+ *  together by resume-budget.test.mjs). The lists cut by their elements and the facts of recognition are rows of
+ *  their own as well (`entriesAt`); everything else is one value. */
 export const ROW_MAPS: ReadonlySet<string> = new Set([
   'register.pairNonces', 'register.carriers', 'addresses.keys', 'contacts', 'relationships', 'openings.led', 'groups', 'trustViews.star', 'trustViews.groupStar', 'effects', 'outbox', 'duties',
   'rotations', 'prompts', 'acts', 'encounter.challenges', 'encounter.records', 'encounter.introductions', 'encounter.offers', 'encounter.designators',
@@ -69,8 +72,13 @@ export const ROW_MAPS: ReadonlySet<string> = new Set([
 ])
 /** the one map of maps among them: a row is an entry of an inner map (rows-cut.ts `map2`) */
 const MAP2 = 'messages.records'
-/** what only holds such maps: `register`, `recognition`, `recognition.register`, … */
-const WRAPPERS: ReadonlySet<string> = new Set([...ROW_MAPS].flatMap((p) => p.split('.').map((_, i, all) => all.slice(0, i).join('.')).slice(1)))
+/** the lists cut into a row per element (rows-cut.ts), by dotted path */
+const ROW_LISTS: ReadonlyMap<string, ListKind> = new Map(CUT.filter(isList).map((p) => [p.tag, p.kind]))
+/** what only holds such maps and lists: `register`, `recognition`, `recognition.register`, … */
+const WRAPPERS: ReadonlySet<string> = new Set([...ROW_MAPS, ...ROW_LISTS.keys()].flatMap((p) => p.split('.').map((_, i, all) => all.slice(0, i).join('.')).slice(1)))
+
+/** the facts of recognition by tuple and by pair: the names of the two in the path of a row */
+const FACT_PARTS = ['tuples', 'pairs'] as const
 
 const te = new TextEncoder()
 type Rec = Record<string, unknown>
@@ -85,8 +93,19 @@ export const pieceKey = (p: WorkPiece): string => `${p.work}\n${p.ref}`
 /** A piece set aside: the rows it would rewrite as they were, and when it is tried again at the latest. */
 export interface SetAside { readonly piece: WorkPiece, readonly rows: readonly RowChange[], readonly again: number }
 
-const at = (state: Readonly<HolderState>, path: readonly string[]): unknown =>
+const valueAt = (state: Readonly<HolderState>, path: readonly string[]): unknown =>
   path.reduce<unknown>((v, k) => (typeof v === 'object' && v !== null ? memberOf(v as Rec, k) : undefined), state)
+/** What the row at `path` holds in `state`. */
+function at (state: Readonly<HolderState>, path: readonly string[]): unknown {
+  const under = path.slice(0, -1), tag = under.join('.'), kind = ROW_LISTS.get(tag)
+  if (kind !== undefined) return elementsAt(kind, valueAt(state, under)).get(path.at(-1)!)
+  const part = FACT_PARTS.find((p) => tag === `${FACTS}.${p}`)
+  if (part !== undefined) return entriesAt(part, valueAt(state, under.slice(0, -1))).get(path.at(-1)!)
+  return valueAt(state, path)
+}
+/** The rows of a list, and those of the facts, by what the cut makes of them; none where there is no list or fact. */
+const elementsAt = (kind: ListKind, list: unknown): ReadonlyMap<string, unknown> => elementsOf(kind, (list ?? []) as string[])
+const entriesAt = (part: typeof FACT_PARTS[number], facts: unknown): ReadonlyMap<string, unknown> => (facts === undefined ? new Map() : factsView(facts as Facts)[part])
 
 /** Whether a row holds something else. By identity first: a commit over rows keeps the objects it did not change,
  *  so the texts are formed only of one that was replaced, or where the state was loaded anew. */
@@ -330,7 +349,8 @@ function sizeOf (was: unknown, is: unknown): readonly [number, number] {
   return [te.encode(text).length + rows * ROW_OVER, rows]
 }
 
-/** every row in which `after` is another object than `before` */
+/** every row in which `after` is another object than `before`; of a list and of the facts, every row that says
+ *  something else */
 function rowsBetween (before: Readonly<HolderState>, after: Readonly<HolderState>): RowChange[] {
   const out: RowChange[] = []
   members(out, [], before as unknown as Rec, after as unknown as Rec, true)
@@ -345,6 +365,14 @@ function members (out: RowChange[], path: readonly string[], before: Rec, after:
     if (wrapper && tag === MAP2) {
       const olds = (was ?? NONE) as Rec, news = is as Rec
       for (const outer of new Set([...Object.keys(olds), ...Object.keys(news)])) if (memberOf(olds, outer) !== memberOf(news, outer)) members(out, [...here, outer], (memberOf(olds, outer) ?? NONE) as Rec, (memberOf(news, outer) ?? NONE) as Rec, false)
+      continue
+    }
+    const list = wrapper ? ROW_LISTS.get(tag) : undefined
+    if (list !== undefined) { for (const [x, a, b] of changedEntries(elementsAt(list, was), elementsAt(list, is))) out.push([[...here, x], a, b]); continue }
+    if (wrapper && tag === FACTS) {
+      for (const part of FACT_PARTS) for (const [x, a, b] of changedEntries(entriesAt(part, was), entriesAt(part, is))) out.push([[...here, part, x], a, b])
+      const had = was === undefined ? undefined : (was as Facts).chainHeads, has = (is as Facts).chainHeads
+      if (had !== has) out.push([[...here, 'chainHeads'], had, has])
       continue
     }
     const map = wrapper && ROW_MAPS.has(tag)

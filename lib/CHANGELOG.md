@@ -21,9 +21,20 @@
   of one, name a time for it as for anything over (below). A rename of an entry rewrites the views a sender side names
   and leaves the others as they stand. As with every codec, a library before this one refuses a state of codec 17 as
   newer. `HolderStateV17` and `schemas/holder-state-v17.schema.json` describe the form. In the logical rows test
-  format (`./testing`, experimental) a view is a row of its own, and the cut has version 3: a test stock written
-  before is not read. Over a persistence that bounds a commit, a piece of a resume that was set aside as too large is
-  tried again at once when another piece wrote the view it names and it fits a commit without it.
+  format (`./testing`, experimental) a view is a row of its own. Over a persistence that bounds a commit, a piece of a
+  resume that was set aside as too large is tried again at once when another piece wrote the view it names and it fits
+  a commit without it.
+- **The logical rows test format** (`./testing`, experimental): the cut has version 4, and a test stock written before
+  is not read. Lists that name every relationship were one row each, written whole by every encounter and every card
+  shown. A row per element now holds `register.labels`, `entryOrder.heads`, `addresses.tombstones`, `messages.ready`
+  and `messages.blocked`; what the recognition register says of the tuples and of pairs of them has a row per tuple
+  and per pair. The first three lists have an order of their own, so a row names the element before it: a stock whose
+  rows are not exactly one such chain is refused as damaged. An act inside one relationship writes no row of another;
+  removing a contact writes one more, that of the relationship opened after it. Showing a card among 300 contacts
+  writes 3.2 kB instead of 19.6 kB, removing a contact 1.4 kB instead of 37.7 kB; the first write of such a stock has
+  2,747 rows instead of 1,549. The state in memory, codec 17 and the store of one value are as they were. Over a
+  persistence that bounds a commit the ready mark of each tuple that is gone is a piece of a tick of its own
+  (`work.oversized` names it `ready:<label>`).
 - **Codec 17**, the outbox: an item of the star or of the group star has no `envelope` once the document is delivered,
   by an acknowledgement or by a report, also where it comes after a failure. Everything else of the item stays, and so
   does what a late acknowledgement and the star's completion read. An item that is open or failed has its envelope,

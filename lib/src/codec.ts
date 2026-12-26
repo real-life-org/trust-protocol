@@ -101,7 +101,7 @@ import { serviceViolations } from './login/state.js'
 import type { JournaledEvent } from './events.js'
 import { pairOf, tuplesOf } from './trust/recognition.js'
 import { viewDigest } from './trust/star.js'
-import { CUT } from './rows-cut.js'
+import { CUT, FACTS } from './rows-cut.js'
 import type { CutPart } from './rows-cut.js'
 
 /** The codec this library writes. */
@@ -324,9 +324,9 @@ const isObj = (x: unknown): x is Record<string, unknown> => x !== null && typeof
 //
 // Granularity, from the cut (rows-cut.ts `CUT`), where the diff (rows-diff.ts) shares objects with the snapshot
 // before: the wrappers on the way to a row, every map (and the inner maps of a map of maps), and every logical
-// entry (an entry of a map, a value part). Nothing inside an entry is recorded or looked up: the diff replaces an
-// entry whole, so an unchanged entry costs one lookup and a changed one is validated whole. That keeps the memo at
-// about one object per row of the cut. A container combinator (`obj`, `rec`, `arr`) visits each child through
+// entry (an entry of a map, a value part), a list cut by its elements and the facts of recognition being one entry
+// each here. Nothing inside an entry is recorded or looked up: an unchanged entry costs one lookup and a changed one
+// is validated whole. That keeps the memo at about one object per row of the cut. A container combinator (`obj`, `rec`, `arr`) visits each child through
 // `visit`, which carries the position in this tree in `position` while a memoising admission runs (null
 // otherwise, and below an entry).
 
@@ -340,7 +340,7 @@ const MEMO_ROOT: MemoNode = (() => {
     for (const p of CUT) {
       if (p.at.length <= at.length || !at.every((k, i) => p.at[i] === k)) continue
       const name = p.at[at.length]
-      if (!members.has(name)) members.set(name, p.at.length === at.length + 1 ? nodeOf(p) : build([...at, name]))
+      if (!members.has(name)) members.set(name, p.at.length === at.length + 1 ? nodeOf(p) : [...at, name].join('.') === FACTS ? MEMO_LEAF : build([...at, name]))
     }
     return { members }
   }
