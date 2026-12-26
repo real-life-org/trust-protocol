@@ -11,8 +11,8 @@
   of one value, are byte for byte what they were.
 - Over a persistence that bounds a commit, a resume or a tick that writes the recognition register counts only the pair
   records it replaced. Until now it counted the record of every pair the holder has, although a record that stays costs
-  such a store nothing. So a round does more, there are fewer rounds, what is handed out can come in another order, and
-  a piece is no longer set aside for a day as too large because of records that did not change. With the library's test
+  such a store nothing. So a round does more, the same work takes fewer rounds, what is handed out can come in another
+  order, and a piece is no longer set aside for a day as too large because of records that did not change. With the library's test
   stocks: 1,200 pairs and five mappings given up over the logical rows test format took 7 resumes and take 2, with the
   same state at the end; 60 pairs and six given up under a bound of 50 rows gave up none of them and set all six aside,
   and now give up all six. A store of one value has no bound and is not concerned.
