@@ -143,11 +143,44 @@
 //     completes
 //   - outbound of one commit, in order: outbox re-emissions, released
 //     acks, new documents
+//   - what one resume changes is bounded where one commit of the
+//     persistence is (Persistence.capacity; resume-room.ts): what is owed at
+//     one moment can be more than one commit carries (the star after one new
+//     contact, to everyone). Over the store of one value, which has no such
+//     bound, a resume is never divided. The work is asked for in one order:
+//     outbox items (a retry, a give-up), duties, sweeps, acks. Once the room
+//     is full no further piece of any kind is begun; what was done commits
+//     and the resume completes like any other (the transport opens), with
+//     `when` as its nextDueAt while work is left. A piece is never cut: an
+//     item with its failure handler, a duty with its documents (the one duty
+//     that hands over all recognition mappings stops between two of them and
+//     stands again for the rest), a star to one recipient, an ack. One always
+//     goes, so the resumes that follow end. What is left is what the state
+//     says is owed, so a restart, an act or a document between two of them
+//     meets a state like any other. What an act between two rounds supersedes
+//     (a view, a revision) goes out in its new form alone to those not served
+//     yet. A duty opened in one round is owed in the next beside what is left
+//     there, and may go before it
+//   - a piece larger than one commit carries is set aside: not done and
+//     still owed, announced (work.oversized), and left out of "due at once".
+//     The resume completes without it and the transport opens. An act or a
+//     receipt that has to rewrite the row that grew is still refused
+//     (store-capacity), also one about another contact: a relationship holds
+//     the ids of the contacts its counterpart's star names. The piece is
+//     tried again when a row it rewrites is
+//     another one (a commit that changes one names `when`), and after
+//     ASIDE_AGAIN. What stands set aside is known to this engine alone; after
+//     a restart it is found, and announced, again. A commit refused as over
+//     the capacity although the room took it leads to the same end
+//     (#within). The opening steps are commits of their own and are not
+//     divided: where one of them is refused, the resume goes on without it
+//     if the step says so (HolderModule.opening), else it throws
 //   - resume runs duties after the outbox, ordered by dueAt (absent: due
 //     always, counted as 0), then id. An Applied fulfils the duty and the
 //     engine removes it in the same commit; 'not-due' and a refusal keep it
 //     without a trace. A duty of a registered kind at another version is
-//     announced as duty.unsupported on every resume (a commit of its own);
+//     announced as duty.unsupported on every resume (a commit of its own),
+//     of several that one amount of work takes by the last;
 //     a kind no module registers is kept silently. A duty with awaitHead
 //     runs only when its handler's awaitHolds says so (none: never). Each
 //     planned duty is checked again against the state the duties before it
@@ -174,7 +207,7 @@
 //     replay of a human act carries none: its duties were announced then
 //   - sweeps (Trust 5.4 reconciliation, PR 4b) run in resume after the
 //     duties, in registration order, on the state the duties left; their
-//     preparations run against resume's snapshot beside the duties'. A
+//     preparations run against resume's snapshot, as the duties' do. A
 //     piece whose inputs moved since is skipped and makes `when` the
 //     nextDueAt, as does sweep work that became pending during the resume
 //     itself (a give-up at the horizon, a duty's change) without having
@@ -214,20 +247,46 @@
 //   - a failure handler gets the retry backoff, so a failure can make work
 //     due no earlier than its schedule allows
 //   - the timer contract: tick does the time-driven work (expiry,
-//     retention, the modules' `retain`), resume the delivery work (retries,
+//     retention, the modules' `retain`, and last their `discard`),
+//     resume the delivery work (retries,
 //     due duties, sweeps, acks). nextDueAt names the earliest of both: on
 //     resume, the earliest future deadline of the expiry work (prompt
 //     expiresAt, effect expiry, the act journal's, a terminal outbox item's
-//     and an address key's retention, every module's `deadlines`); on an
-//     act or receive, also a deadline the commit newly introduced. The app
-//     sets one timer on it and, when it fires, calls tick and then resume
-//     (README "The holder")
+//     and an address key's retention, every module's `deadlines`), and a
+//     time just after its own (TICK_AFTER) while something is over already:
+//     its time passed while the holder was closed, or no tick came; on an
+//     act or receive, also a deadline the commit newly introduced, and
+//     `when` where it made something over at once (the address key of a
+//     contact removed). Whether something is over is asked of the tick
+//     itself (#tickOwed); where that fails, the operation that asked does
+//     not: the host is told to tick, once, and else a day later (#tickAt).
+//     The app sets one timer on it and, when it fires, calls tick and then
+//     resume, the resume also where the tick failed (README, "The timer")
+//     Over a persistence that bounds a commit a tick is cut like a resume
+//     (tick-room.ts has the pieces): it lets go what its room takes and
+//     names the caller's `when` while something over is left, and the ticks
+//     that follow at that time end in the state of an undivided one, unless
+//     a piece is set aside (the times they name can be others). Every
+//     state between them holds every invariant, and a replay finds the
+//     documents of every act kept. What stands is as if the clock were
+//     behind for it alone: an act repeated meanwhile is answered from the
+//     journal, an acknowledgement is taken while its document stands. A
+//     piece larger than one commit carries is set aside and announced as a
+//     resume's is, and stays past its time until a change of its rows or a
+//     try once a day lets it go: a retired address key in it is accepted
+//     until then, a probe in it kept. Once a row of it is another one it is
+//     something for a tick to do like any other: the tick whose later piece
+//     changed the row names `when`, an act or a receipt too, a resume the
+//     time just after its own. A counterpart can bring this about for its
+//     own tuples, with a star that lets their relationship grow
 //   - after its own retention, tick runs every module's `retain` hook on
 //     the result (the trust module drops in-flight star deliveries whose
 //     outbox items have all been retained away); the address keys' retention
 //     comes last, its live set and keepKeys read on what the hooks left, so
 //     a key whose last claim (an act's pin, 8290) left in this tick leaves in
-//     the same tick and no passed key deadline outlives it
+//     the same tick and no passed key deadline outlives it (over a
+//     persistence that bounds a commit: the ticks that end a series, and
+//     but for a key set aside)
 //   - where the tick made address keys tombstones it then runs every
 //     module's `released` hook with their rkids, in the same commit: what
 //     a module holds about a tuple whose key is gone leaves with the key
@@ -289,16 +348,19 @@
 //     queue. The check is this engine's, as with handOver: one opening per
 //     store at a time is the app's to keep
 import { jcs, b64uOf } from './core.js';
-import { ANSWERS_DUE_MAX, heldOf, triasOf } from './state.js';
+import { ANSWERS_DUE_MAX, outboxEnvelope, heldOf, triasOf } from './state.js';
 import { CryptoUnavailableError, InfraError } from './results.js';
 import { randomEntropy } from './entropy.js';
 import { ED_PKCS8, X_PKCS8 } from './keys-seed.js';
 import { freezeDeep } from './util-freeze.js';
-import { WriteRefused, oneValue } from './engine-persistence.js';
+import { OverCapacity, WriteRefused, oneValue } from './engine-persistence.js';
 import { ACK_TYPE } from './ack.js';
 import { challengeAged } from './encounter.js';
+import { findContact } from './trust/state.js';
 import { ackOutbound, handlerPrepared, isTaskRefusal, markDelivered, prepareReceive } from './receive.js';
-import { isTaskDiscarded } from './receive.js';
+import { isTaskDiscarded, tupleByRkid } from './receive.js';
+import { ASIDE_AGAIN, ONE_PIECE, ResumeRoom, budgetOf, differ, moved, pieceKey } from './resume-room.js';
+import { expiry, leaving, without } from './tick-room.js';
 /** The Encounter latch exception (receive.ts TaskRefusal): a latch state
  *  differs from its base in encounter.challenges alone; every challenge it
  *  keeps is byte-identical, and every one it removes is aged at `when`, the
@@ -438,6 +500,9 @@ function viaOf(opts) {
     return Object.freeze({ domain, nonce });
 }
 /** when + ceil(delay), clamped to safe integer milliseconds. */
+/** Among the times #run works with: there is work to do now. It is earlier than every deadline and equal to none,
+ *  so no deadline is taken for it; the result of a call names the call's time in its place. */
+const AT_ONCE = -Infinity;
 const dueAt = (when, delay) => {
     const d = Number.isNaN(delay) ? 0 : Math.max(0, Math.ceil(delay));
     return Math.min(when + d, Number.MAX_SAFE_INTEGER);
@@ -485,11 +550,27 @@ function renameAcks(effects, renames) {
     }
     return out ?? effects;
 }
+/** Whom a piece of work is toward: the one entry that every id of `ids` names. None where they name several, or
+ *  one that is no entry (a member of a group nobody met, a contact removed). */
+function toward(state, ids) {
+    const found = new Set(ids.map((id) => findContact(state, id)?.id));
+    const [one] = found;
+    return found.size === 1 && one !== undefined ? { contactId: one } : {};
+}
+/** The contact whose relationship holds the tuple of the own key `rkid`, if one does. */
+const keyed = (state, rkid) => tupleByRkid(state, rkid)?.rel.contactId;
 const closedError = () => new InfraError('closed', 'the holder was closed');
 const checkWhen = (when) => {
     if (!Number.isSafeInteger(when) || when < 0)
         throw new TypeError(`when must be non-negative integer milliseconds, got ${String(when)}`);
 };
+/** How long after a resume the tick is due that finds something to do then (#tickOwed). A later time than the resume's,
+ *  because at its own time an app calls the resume alone again; and far enough behind it that one which reads its clock
+ *  anew before each of these calls sees a later time too. */
+const TICK_AFTER = 1000;
+/** The events of the pieces a round sets aside: those it found, and those of the round before whose commit was
+ *  refused for them. */
+const oversized = (aside, room) => [...[...aside.values()].filter((x) => !x.told), ...room.aside.filter((x) => !aside.has(pieceKey(x.piece)))].map((a) => ({ type: 'work.oversized', ...a.piece }));
 /** A duty's dueAt; absent counts as 0 (due always). */
 const dutyDue = (d) => (Number.isSafeInteger(d.dueAt) ? d.dueAt : 0);
 /** Due, and not waiting on a head its handler's awaitHolds denies (none: waits forever). */
@@ -525,12 +606,15 @@ class HolderEngine {
     #duties;
     #sweeps;
     #openings;
+    /** the opening steps the resume goes on without where their commit is too large, and when it is due for them again */
+    #mayWait;
     #acks;
     #failures;
     #ownRetries;
     #keepKeys;
     #released;
     #retain;
+    #discard;
     #accepted;
     #alive;
     #heeds;
@@ -540,6 +624,14 @@ class HolderEngine {
     #deadlines;
     #builtins;
     #check;
+    #budget;
+    #tickBudget;
+    /** what the engine knows between the rounds of its resumes, and of its ticks */
+    #resumes = new Map();
+    #ticks = new Map();
+    /** what a tick would do failed, in the tick or in the question for it: until when no host is told to tick for it
+     *  again (#tickAt) */
+    #failing;
     #accessFrom;
     #gate;
     #listeners = new Set();
@@ -594,6 +686,8 @@ class HolderEngine {
         this.#crypto = crypto;
         this.#entropy = ports.entropy ?? randomEntropy(crypto);
         this.#persistence = persistence({ entropy: this.#entropy, subtle: crypto.subtle });
+        this.#budget = opts.resumeBudget ?? budgetOf(this.#persistence.capacity);
+        this.#tickBudget = opts.tickBudget ?? budgetOf(this.#persistence.capacity);
         const r = ports.retry ?? {};
         const horizonMs = r.horizonMs ?? ENGINE_DEFAULTS.horizonMs;
         const backoff = r.backoff ?? ENGINE_DEFAULTS.backoff;
@@ -645,13 +739,14 @@ class HolderEngine {
         const tasks = new Map();
         const duties = new Map();
         const sweeps = new Map();
-        const openings = [];
+        const openings = [], mayWait = new Map();
         const acks = new Map();
         const failures = new Map();
         const ownRetries = new Set();
         const keepKeys = [];
         const released = [];
         const retain = [];
+        const discard = [];
         const accepted = [];
         const alive = [];
         const heeds = [];
@@ -710,6 +805,10 @@ class HolderEngine {
                     throw new Error(`duplicate opening step ${name} (module ${m.name})`);
                 if (typeof h?.apply !== 'function' || h.human !== false)
                     throw new TypeError(`opening step ${name} (module ${m.name}) needs apply and is not human`);
+                if (h.tooLargeAgain !== undefined && !(Number.isSafeInteger(h.tooLargeAgain) && h.tooLargeAgain > 0))
+                    throw new TypeError(`opening step ${name} (module ${m.name}): tooLargeAgain must be a positive number of milliseconds`);
+                if (h.tooLargeAgain !== undefined)
+                    mayWait.set(name, h.tooLargeAgain);
                 openings.push([name, Object.freeze({ ...h, still: true })]);
             }
             for (const [name, h] of Object.entries(m.sweeps ?? {})) {
@@ -755,7 +854,12 @@ class HolderEngine {
             if (m.retain !== undefined) {
                 if (typeof m.retain !== 'function')
                     throw new TypeError(`retain (module ${m.name}) must be a function`);
-                retain.push(m.retain);
+                retain.push({ name: m.name, retain: m.retain });
+            }
+            if (m.discard !== undefined) {
+                if (typeof m.discard !== 'function')
+                    throw new TypeError(`discard (module ${m.name}) must be a function`);
+                discard.push({ name: m.name, discard: m.discard });
             }
             if (m.deadlines !== undefined) {
                 if (typeof m.deadlines !== 'function')
@@ -808,6 +912,7 @@ class HolderEngine {
         this.#duties = duties;
         this.#sweeps = sweeps;
         this.#openings = openings;
+        this.#mayWait = mayWait;
         this.#acks = acks;
         this.#failures = failures;
         this.#ownRetries = ownRetries;
@@ -815,6 +920,7 @@ class HolderEngine {
         this.#released = Object.freeze(released);
         this.#deadlines = Object.freeze(deadlines);
         this.#retain = Object.freeze(retain);
+        this.#discard = Object.freeze(discard);
         this.#accepted = Object.freeze(accepted);
         this.#alive = Object.freeze(alive);
         this.#heeds = Object.freeze(heeds);
@@ -1038,7 +1144,7 @@ class HolderEngine {
                 snapshot: state, keys: this.#keys, entropy: this.#entropy, access: this.#access ?? this.#accessFrom?.(state), log: this.#log,
                 crypto: this.#crypto, when: at, release: releaseOf(state),
             });
-            const value = def.prepare ? await def.prepare(ctx, input) : undefined;
+            const value = def.prepare ? await def.prepare(ctx, input, version) : undefined;
             const prepared = Object.freeze({ value, version, commitSeq: state.commitSeq });
             // a gated run decides at the time after its preparation, never at the one before it
             if (gate?.send)
@@ -1089,11 +1195,16 @@ class HolderEngine {
             }
             // resume computes its own timer; every other operation names the duty
             // work it opened or unblocked, the app's cue to call resume
-            // (on the state with the documents closed: each has its retention deadline from this commit on)
-            const wake = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, Object.keys(closed).length ? { ...r.state, outbox: { ...r.state.outbox, ...closed } } : r.state, newDuties, at));
+            // (on the state with the documents closed: each has its retention deadline from this commit on; and with the
+            // renames followed in the acks, one of which may stand set aside)
+            const effects = r.renames?.length ? renameAcks(r.state.effects, r.renames) : r.state.effects;
+            const left = Object.keys(closed).length || effects !== r.state.effects ? { ...r.state, effects, outbox: { ...r.state.outbox, ...closed } } : r.state;
+            const due = r.nextDueAt ?? (def === this.#builtins.resume ? undefined : this.#wake(state, left, newDuties, at));
+            // (a resume, and an opening step, which is part of one, say AT_ONCE to `resume`, which knows the caller's time)
+            const wake = due === AT_ONCE && def !== this.#builtins.resume && def.still !== true ? at : due;
             const extra = { ...(wake !== undefined ? { nextDueAt: wake } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) };
             if (!def.human && r.state === state && !r.renames?.length && (at === state.lastWhen || def.still === true) && !drafts.length && !eventDrafts.length && !newDuties.length && !emit.length) {
-                return { ok: true, outbound: [...release], events: [], ...extra };
+                return { ok: true, outbound: [...release], events: [], ...extra, state };
             }
             const seq = inc(state.commitSeq);
             const events = eventDrafts.map((e, i) => ({ ...e, eventId: `${seq}.${i}`, commitSeq: seq, ...(def.human ? { actId } : {}) }));
@@ -1119,9 +1230,8 @@ class HolderEngine {
                 duties[d.id] = d;
             }
             const acts = def.human
-                ? { ...r.state.acts, [actId]: { actId: actId, inputHash: inputHash, commitSeq: seq, outboundDigests: outbound.map((o) => o.digest), events, at } }
+                ? { ...r.state.acts, [actId]: { actId: actId, inputHash: inputHash, commitSeq: seq, outboundDigests: outbound.map((o) => o.digest), events: events, at } }
                 : r.state.acts;
-            const effects = r.renames?.length ? renameAcks(r.state.effects, r.renames) : r.state.effects;
             const next = { ...r.state, effects, commitSeq: seq, lastWhen: at, outbox, duties, acts };
             const candidate = this.#persistence.admit(state, next); // validates; an invalid next state is a programming error
             // the timer for the documents this commit issues: each one's first
@@ -1137,7 +1247,15 @@ class HolderEngine {
                     soon(notAfterOf(outbox[o.digest], this.#policy.horizonMs));
                 }
             }
-            const fullExtra = { ...(full !== undefined ? { nextDueAt: full } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) };
+            // an act, a receipt or a report that made something over at once: of a contact removed, or in the row of a piece
+            // that a tick had set aside. (A tick and a resume ask that of what they left when they end; an opening step is
+            // part of a resume)
+            let owed = false;
+            if (def !== this.#builtins.resume && def !== this.#builtins.tick && def.still !== true && !(full !== undefined && full <= at)) {
+                owed = this.#tickOwed(next, at);
+                if (owed !== false && this.#tickOwed(state, at) !== false)
+                    owed = false;
+            }
             if (this.#check) {
                 const d = (r.detail ?? {});
                 const pick = (k) => (d[k] !== undefined ? { [k]: d[k] } : {});
@@ -1151,14 +1269,18 @@ class HolderEngine {
             // the commit landed, in this branch and no other: a gated act starts its POST here, before anything is
             // awaited and before any listener runs
             const after = gate?.send ? { after: gate.send.committed() } : {};
+            const tick = this.#tickAt(owed, at, at);
+            if (tick !== undefined)
+                full = full === undefined ? tick : Math.min(full, tick);
+            const fullExtra = { ...(full !== undefined ? { nextDueAt: full } : {}), ...(r.detail !== undefined ? { detail: r.detail } : {}) };
             // 4 — release
             this.#announce(seq, events);
-            return { ok: true, outbound: [...emit, ...release, ...outbound], events, ...fullExtra, ...after };
+            return { ok: true, outbound: [...emit, ...release, ...outbound], events, ...fullExtra, ...after, state: next };
         }
         throw new InfraError('commit-conflict', `no commit after ${this.#policy.commitAttempts} attempts`);
     }
     /** The work an operation opened or unblocked: its duty work (#dutyWake),
-     *  or `when` where a sweep's pending keys gained one. */
+     *  or AT_ONCE where a sweep's pending keys gained one. */
     /** Every time at which tick's expiry and retention change `state`: the
      *  engine's own and the modules' `deadlines` (the timer contract). */
     #expiries(state) {
@@ -1200,20 +1322,26 @@ class HolderEngine {
         const had = before === after ? null : new Set(this.#expiries(before));
         const x = had === null ? undefined : this.#nextExpiry(after, when, (t) => !had.has(t));
         const d = d0 === undefined ? x : x === undefined ? d0 : Math.min(d0, x);
-        if (d === when || before === after)
+        if (d === AT_ONCE || before === after)
             return d;
+        // a piece a resume set aside whose rows this commit changed may fit now (one of a tick: #tickOwed)
+        const capacity = this.#persistence.capacity;
+        if (capacity)
+            for (const a of this.#resumes.values())
+                if (moved(a, before, after, capacity))
+                    return AT_ONCE;
         for (const sw of this.#sweeps.values()) {
             // a sweep whose declared inputs are untouched (by reference) cannot have new pending keys
             if (sw.reads && sw.reads.every((k) => before[k] === after[k]))
                 continue;
             const had = new Set(sw.pending(before, when));
             if (sw.pending(after, when).some((k) => !had.has(k)))
-                return when;
+                return AT_ONCE;
         }
         return d;
     }
     /** The duty work an operation opened or unblocked: over the duties that
-     *  are new, changed, or runnable now but not before, `when` where one
+     *  are new, changed, or runnable now but not before, AT_ONCE where one
      *  is runnable now, else the earliest future dueAt; undefined where none. */
     #dutyWake(before, after, added, when) {
         let wake;
@@ -1225,7 +1353,7 @@ class HolderEngine {
             const runnable = dutyRunnable(d, h, after, when);
             if (prev !== undefined && jcs(prev) === jcs(d) && (!runnable || dutyRunnable(prev, h, before, when)))
                 continue;
-            const t = runnable ? when : dutyDue(d) > when ? dutyDue(d) : undefined;
+            const t = runnable ? AT_ONCE : dutyDue(d) > when ? dutyDue(d) : undefined;
             if (t !== undefined)
                 wake = wake === undefined ? t : Math.min(wake, t);
         }
@@ -1315,105 +1443,164 @@ class HolderEngine {
         // the one place a journaled document is handed out again: never an adopted one
         if (it.adopted === true)
             throw new Error(`engine: ${digest} is adopted and is never handed out`);
-        return structuredClone({ digest, envelope: it.envelope, type: it.type, threadId: it.threadId, recipient: it.recipient, attempt: it.attempt });
+        return structuredClone({ digest, envelope: outboxEnvelope(digest, it), type: it.type, threadId: it.threadId, recipient: it.recipient, attempt: it.attempt });
     }
     // ── built-ins ────────────────────────────────────────────────────────
     #tickDef() {
-        const policy = () => this.#policy;
-        const retainers = () => this.#retain;
-        const keepers = () => this.#keepKeys;
-        const releasers = () => this.#released;
+        const expired = (st, w, room) => this.#expired(st, w, room);
+        const budget = this.#tickBudget, capacity = this.#persistence.capacity, aside = this.#ticks;
         return {
             human: false,
-            apply(state, _p, _input, when) {
-                const retention = policy().retentionMs;
-                let dropped = false;
-                const keep = (rec, live) => {
-                    const out = {};
-                    // defined, not assigned: a key such as `__proto__` (an app's actId) stays an own member
-                    for (const [k, v] of Object.entries(rec)) {
-                        if (live(v, k))
-                            Object.defineProperty(out, k, { value: v, enumerable: true, writable: true, configurable: true });
-                        else
-                            dropped = true;
-                    }
-                    return out;
-                };
-                // effects leave with their acks (Delivery 4.2); prompts at expiry; the
-                // act journal after the retention
-                const effects = keep(state.effects, (x) => x.expiresAt > when);
-                const prompts = keep(state.prompts, (x) => x.expiresAt === undefined || x.expiresAt > when);
-                const acts = keep(state.acts, (x) => actEnd(state, x, retention) > when);
-                // terminal outbox items, the retention after their last step, unless a
-                // kept journal entry still answers with them (replay needs the item)
-                const journaled = new Set(Object.values(acts).flatMap((a) => a.outboundDigests));
-                const outbox = keep(state.outbox, (it, digest) => {
-                    const t = triasOf(it);
-                    if (t !== 'delivered' && t !== 'failed')
-                        return true;
-                    const last = it.history.length ? it.history[it.history.length - 1].at : 0;
-                    return last + retention > when || journaled.has(digest);
-                });
-                let next = dropped ? { ...state, effects, prompts, acts, outbox } : state;
-                // the modules' own retention, on what the engine's left
-                for (const r of retainers()) {
-                    const after = r(next, when);
-                    if (after.effects !== next.effects)
-                        throw new Error('engine: a module\'s retain wrote the effect cache');
-                    next = after;
-                }
-                // addresses (Delivery §5), on what the retention left, so a key whose
-                // last claim left in this tick leaves with it: a key not shown for the
-                // retention, and the own rkid of no live tuple, becomes a tombstone —
-                // its id alone, kept forever; tombstones never shrink
-                const held = next;
-                const live = new Set();
-                for (const r of Object.values(held.relationships))
-                    for (const t of r.tuples)
-                        if (!t.deactivated)
-                            live.add(t.rkid);
-                // and the rkids a module still needs (a deactivated prior whose continuity flow is open)
-                // (at this tick's time: a claim that ends now ends in this tick)
-                for (const k of keepers())
-                    for (const rkid of k(held, when))
-                        live.add(rkid);
-                const tombstones = [...held.addresses.tombstones];
-                let gone = false;
-                const fell = [];
-                const keys = {};
-                for (const [rkid, k] of Object.entries(held.addresses.keys)) {
-                    if (k.lastShown + retention > when || live.has(rkid)) {
-                        keys[rkid] = k;
-                        continue;
-                    }
-                    gone = true;
-                    // a member key (group/…) is an identity context, not a delivery
-                    // address of Delivery §5: it leaves without a tombstone, so the same
-                    // derivation can serve the same group again (a re-invitation)
-                    if (!k.label.startsWith('group/') && !tombstones.includes(rkid)) {
-                        tombstones.push(rkid);
-                        fell.push(rkid);
-                    }
-                }
-                if (gone)
-                    next = { ...held, addresses: { keys, tombstones } };
-                // what a module holds about a tuple whose key just became a tombstone leaves with it, in this commit
-                if (fell.length) {
-                    const rkids = Object.freeze([...fell]);
-                    // neither is the hook's to write. Both are frozen, so a write in place fails; the state handed to a
-                    // hook is frozen, so a member of it cannot be set; and what a hook returns is held against the two
-                    // the tick made, not against what the hook was handed
-                    const addresses = freezeDeep(next.addresses), effects = freezeDeep(next.effects);
-                    for (const r of releasers()) {
-                        const after = r(Object.freeze(next), rkids, when);
-                        if (after.addresses !== addresses || after.effects !== effects)
-                            throw new Error('engine: a module\'s released wrote the addresses or the effect cache');
-                        next = after;
-                    }
-                }
-                return { state: next }; // unchanged: the engine still commits a raised lastWhen
+            // cut where one commit carries only so much (tick-room.ts); else this is one piece of any size
+            apply(state, _p, round, when) {
+                const room = new ResumeRoom(round.budget ?? budget, capacity, state, when, aside);
+                round.at = when;
+                round.room = room;
+                const next = expired(state, when, room), events = oversized(aside, room);
+                return { state: next, ...(events.length ? { events } : {}) }; // unchanged: the engine still commits a raised lastWhen
             },
         };
+    }
+    /**
+     * Whether a tick at `when` finds something to do on `state`: it lets something go, or sets a piece aside. Asked of
+     * the tick itself, with room for one piece, so nothing says a second time what is over. What stands set aside is
+     * nothing to do; so whoever is told to tick for a piece that turns out too large is told once. A hook that returns
+     * another object that holds the same did nothing: what a commit would write is compared, not the objects.
+     *
+     * 'fails': it threw. The question is asked by an operation that has done its own work, committed or not, and only
+     * names a time: it does not fail for it. It is the tick that says what is wrong, so the host is told to tick
+     * (#tickAt), once a day.
+     */
+    #tickOwed(state, when) {
+        try {
+            const room = new ResumeRoom(ONE_PIECE, this.#persistence.capacity, state, when, this.#ticks);
+            return differ(state, this.#expired(state, when, room)) || room.aside.length > 0;
+        }
+        catch {
+            return 'fails';
+        }
+    }
+    /**
+     * The time an operation names for `owed`: `soon` where a tick has something to do. Not again and again where that
+     * fails: once the question failed, `soon` is said one time, for the tick to say what is wrong; and once a tick failed,
+     * by which nothing changed, not at all. Until ASIDE_AGAIN after that the end of this day is named. A tick that
+     * completes ends the day only where a tick began it: the question may fail where the tick does not, and the host
+     * would come back for ever.
+     */
+    #tickAt(owed, when, soon) {
+        if (owed === false)
+            return undefined;
+        if (this.#failing !== undefined && when < this.#failing.until)
+            return this.#failing.until;
+        this.#failing = owed === 'fails' ? { until: dueAt(when, ASIDE_AGAIN), tick: false } : undefined;
+        return soon;
+    }
+    /** The state a tick makes of `state` within `room`; the same object where nothing is over. */
+    #expired(state, when, room) {
+        const retention = this.#policy.retentionMs;
+        // effects leave with their acks (Delivery 4.2); prompts at expiry
+        const effects = leaving(state.effects, ['effects'], 'effect', (x) => x.expiresAt <= when, room);
+        const prompts = leaving(state.prompts, ['prompts'], 'prompt', (x) => x.expiresAt !== undefined && x.expiresAt <= when, room);
+        // the act journal after the retention, each act with the documents no other one names: all of them are
+        // terminal and past theirs by then (actEnd)
+        /** by document, the acts kept that name it: a kept journal entry answers with it (replay needs the item) */
+        const naming = new Map();
+        for (const a of Object.values(state.acts))
+            for (const d of a.outboundDigests)
+                naming.set(d, (naming.get(d) ?? 0) + 1);
+        const past = (it) => {
+            const t = triasOf(it);
+            return (t === 'delivered' || t === 'failed') && (it.history.length ? it.history[it.history.length - 1].at : 0) + retention <= when;
+        };
+        const items = new Set();
+        const acts = leaving(state.acts, ['acts'], 'act', (x) => actEnd(state, x, retention) <= when, room, (x) => {
+            const own = [...new Set(x.outboundDigests)].filter((d) => naming.get(d) === 1 && Object.hasOwn(state.outbox, d) && past(state.outbox[d]));
+            return {
+                rows: own.map((d) => [['outbox', d], state.outbox[d], undefined]),
+                gone: () => { for (const d of x.outboundDigests)
+                    naming.set(d, naming.get(d) - 1); for (const d of own)
+                    items.add(d); },
+            };
+        });
+        // the other terminal documents, the retention after their last step
+        const outbox = leaving(without(state.outbox, items), ['outbox'], 'item', (it, digest) => past(it) && !naming.get(digest), room);
+        let next = effects !== state.effects || prompts !== state.prompts || acts !== state.acts || outbox !== state.outbox ? { ...state, effects, prompts, acts, outbox } : state;
+        // the modules' own retention, on what the engine's left
+        for (const { name, retain } of this.#retain) {
+            const held = next, after = room.through(expiry('retain', name), held, () => retain(held, when, room));
+            if (after.effects !== next.effects)
+                throw new Error('engine: a module\'s retain wrote the effect cache');
+            next = after;
+        }
+        // addresses (Delivery §5), on what the retention left, so a key whose
+        // last claim left in this tick leaves with it: a key not shown for the
+        // retention, and the own rkid of no live tuple, becomes a tombstone —
+        // its id alone, kept forever; tombstones never shrink
+        const held = next;
+        const live = new Set();
+        for (const r of Object.values(held.relationships))
+            for (const t of r.tuples)
+                if (!t.deactivated)
+                    live.add(t.rkid);
+        // and the rkids a module still needs (a deactivated prior whose continuity flow is open)
+        // (at this tick's time: a claim that ends now ends in this tick)
+        for (const k of this.#keepKeys)
+            for (const rkid of k(held, when))
+                live.add(rkid);
+        const over = Object.entries(held.addresses.keys).filter(([rkid, k]) => k.lastShown + retention <= when && !live.has(rkid)).map(([rkid]) => rkid);
+        /** `cur` without the keys `rkids`, in one commit with their tombstones and with what the modules hold of them */
+        const fallen = (cur, rkids) => {
+            const tombstones = [...cur.addresses.tombstones];
+            const fell = [];
+            for (const rkid of rkids) {
+                // a member key (group/…) is an identity context, not a delivery
+                // address of Delivery §5: it leaves without a tombstone, so the same
+                // derivation can serve the same group again (a re-invitation)
+                if (!cur.addresses.keys[rkid].label.startsWith('group/') && !tombstones.includes(rkid)) {
+                    tombstones.push(rkid);
+                    fell.push(rkid);
+                }
+            }
+            let out = { ...cur, addresses: { keys: without(cur.addresses.keys, new Set(rkids)), tombstones } };
+            // what a module holds about a tuple whose key just became a tombstone leaves with it, in this commit
+            if (fell.length) {
+                const given = Object.freeze([...fell]);
+                // neither is the hook's to write. Both are frozen, so a write in place fails; the state handed to a
+                // hook is frozen, so a member of it cannot be set; and what a hook returns is held against the two
+                // the tick made, not against what the hook was handed
+                const addresses = freezeDeep(out.addresses), effects = freezeDeep(out.effects);
+                for (const r of this.#released) {
+                    const after = r(Object.freeze(out), given, when);
+                    if (after.addresses !== addresses || after.effects !== effects)
+                        throw new Error('engine: a module\'s released wrote the addresses or the effect cache');
+                    out = after;
+                }
+            }
+            return out;
+        };
+        // where nothing bounds the commit the keys fall together, and the hooks run once
+        if (!room.bounded) {
+            if (over.length)
+                next = fallen(next, over);
+        }
+        else {
+            for (const rkid of over) {
+                const piece = expiry('key', rkid, keyed(next, rkid));
+                if (!room.begin(piece))
+                    continue;
+                const after = fallen(next, [rkid]);
+                if (room.take(piece, room.changed(next, after)))
+                    next = after;
+            }
+        }
+        // last, what may wait
+        for (const { name, discard } of this.#discard) {
+            const held = next, after = room.through(expiry('discard', name), held, () => discard(held, when, room));
+            if (after.addresses !== held.addresses || after.effects !== held.effects)
+                throw new Error('engine: a module\'s discard wrote the addresses or the effect cache');
+            next = after;
+        }
+        return next;
     }
     /** The duties a resume plans to run, in fixed order (dueAt, then id),
      *  and the registered kinds met at an unknown version. Each planned
@@ -1445,25 +1632,27 @@ class HolderEngine {
         const failed = (st, digests, when) => this.#failed(st, digests, when);
         const ownRetries = () => this.#ownRetries;
         const giveUp = (it, when) => this.#giveUp(it, when);
+        const budget = this.#budget, capacity = this.#persistence.capacity, aside = this.#resumes;
         return {
             human: false,
-            // the due duties' and the sweeps' preparations, against the snapshot apply will see
-            async prepare(ctx) {
-                const values = {};
-                for (const { duty, h } of plan(ctx.snapshot, ctx.when).run)
-                    if (h.prepare)
-                        values[duty.id] = await h.prepare(ctx, duty);
-                const swept = {};
-                for (const [name, sw] of sweeps())
-                    swept[name] = await sw.prepare(ctx);
-                return { duties: values, sweeps: swept };
-            },
-            apply(state, prepared, _input, when) {
+            // The whole transition is formed here, piece by piece: each duty and each sweep is prepared against the
+            // snapshot and applied right after, because how much a piece changes is known only then, and that says
+            // whether another one is begun (resume-room.ts). It is the transition of exactly this snapshot: a
+            // preparation sees the snapshot alone, no handler's apply waits, and the commit is CAS on its version.
+            async prepare(ctx, round, version) {
+                const state = ctx.snapshot, when = ctx.when;
                 const p = policy();
-                const outbox = { ...state.outbox };
+                const room = new ResumeRoom(round.budget ?? budget, capacity, state, when, aside);
+                round.at = when;
+                round.room = room;
+                const bound = (value) => Object.freeze({ value, version, commitSeq: state.commitSeq });
+                let outbox = { ...state.outbox };
+                // the state so far: the snapshot itself until something changes, then over the one working copy of the outbox
+                let cur = state;
                 const emit = [];
                 const events = [];
-                const gaveUp = [];
+                /** the events of the failure handlers, after the statuses of all the items given up */
+                const afterwards = [];
                 let nextDueAt;
                 const due = (t) => { nextDueAt = nextDueAt === undefined ? t : Math.min(nextDueAt, t); };
                 // 1 — the outbox, by due time, then digest
@@ -1480,10 +1669,24 @@ class HolderEngine {
                     // again (Delivery 6110, 6115)
                     const why = giveUp(it, when);
                     if (why) {
+                        const piece = { work: 'document', ref: digest, ...toward(cur, [it.recipient.contactId]) };
+                        if (!room.begin(piece))
+                            continue;
                         const { nextAttemptAt: _, ...rest } = it;
-                        outbox[digest] = { ...rest, history: [...it.history, { status: 'failed', at: when, reason: why }] };
+                        const over = { ...rest, history: [...it.history, { status: 'failed', at: when, reason: why }] };
+                        outbox[digest] = over;
+                        const before = cur === state ? { ...state, outbox } : cur;
+                        // with its failure handler, in one transaction and one piece
+                        const f = failed(before, [digest], when);
+                        if (!room.take(piece, [[['outbox', digest], it, over], ...room.changed(before, f.state)])) {
+                            outbox[digest] = it;
+                            continue;
+                        }
+                        cur = f.state;
+                        if (cur.outbox !== outbox)
+                            cur = { ...cur, outbox: (outbox = { ...cur.outbox }) };
                         events.push({ type: 'delivery.status', digest, threadId: it.threadId, status: 'failed' });
-                        gaveUp.push(digest);
+                        afterwards.push(...f.events);
                         continue;
                     }
                     const first = it.history.length ? it.history[0].at : when;
@@ -1505,10 +1708,18 @@ class HolderEngine {
                         due(it.nextAttemptAt);
                         continue;
                     }
+                    const piece = { work: 'document', ref: digest, ...toward(cur, [it.recipient.contactId]) };
+                    if (!room.begin(piece))
+                        continue;
                     const attempt = it.attempt + 1;
                     const nextAttemptAt = dueAt(when, p.backoff(attempt));
-                    outbox[digest] = { ...it, attempt, nextAttemptAt, history: [...it.history, { status: 'submitted', at: when, attempt }] };
-                    emit.push(structuredClone({ digest, envelope: it.envelope, type: it.type, threadId: it.threadId, recipient: it.recipient, attempt }));
+                    const again = { ...it, attempt, nextAttemptAt, history: [...it.history, { status: 'submitted', at: when, attempt }] };
+                    if (!room.take(piece, [[['outbox', digest], it, again]]))
+                        continue;
+                    outbox[digest] = again;
+                    if (cur === state)
+                        cur = { ...state, outbox };
+                    emit.push(structuredClone({ digest, envelope: outboxEnvelope(digest, it), type: it.type, threadId: it.threadId, recipient: it.recipient, attempt }));
                     due(nextAttemptAt);
                 }
                 // 2 — duties, in the plan's order, each on the state the one before
@@ -1517,24 +1728,32 @@ class HolderEngine {
                 // prepared duty whose data changed since its preparation is deferred
                 // to the next resume, which prepares it afresh (due at once)
                 const { run, unsupported } = plan(state, when);
-                for (const d of unsupported)
-                    events.push({ type: 'duty.unsupported', dutyId: d.id, kind: d.kind, v: d.v });
-                // the outbox changed only by a re-emission or a give-up (an event so far)
-                let cur = !emit.length && !events.length ? state : { ...state, outbox };
-                // the failure handlers of the items given up, in the give-up's transaction
-                if (gaveUp.length) {
-                    const f = failed(cur, gaveUp, when);
-                    cur = f.state;
-                    events.push(...f.events);
-                }
+                /** the place of the duty.unsupported events, told at the end */
+                const unsupportedAt = events.length;
+                events.push(...afterwards);
                 const drafts = [];
                 const renames = [];
                 // the duties whose handler returned Applied (invariants.ts: fulfilment)
                 const fulfilled = [];
                 // ran and stayed (not-due, refused): id → its record as it ran
                 const kept = new Map();
-                const { duties: values, sweeps: swept } = prepared.value;
+                // larger than one commit carries: tried again in its own time
+                const laid = new Set();
+                /** the rows a transition from `before` to `after` changes, its documents among them */
+                const rowsOf = (before, after, r) => [
+                    ...room.changed(before, after),
+                    ...(r.outbound ?? []).map((o) => [['outbox', o.digest], undefined, o]),
+                    // (the renames of a transition are followed in the stored acks at the commit, #run)
+                    ...(r.renames?.length ? room.changed(after, { ...after, effects: renameAcks(after.effects, r.renames) }) : []),
+                ];
                 for (const { duty, h } of run) {
+                    if (room.full)
+                        break; // the final pass names what is runnable still
+                    if (room.stands({ work: 'duty', ref: duty.id })) {
+                        laid.add(duty.id);
+                        continue;
+                    }
+                    const value = h.prepare ? await h.prepare(ctx, duty, room) : undefined;
                     if (!Object.hasOwn(cur.duties, duty.id))
                         continue; // fulfilled or dropped meanwhile
                     const now = cur.duties[duty.id];
@@ -1543,7 +1762,7 @@ class HolderEngine {
                         continue; // the final pass sets its timer
                     if (h.prepare && jcs(now) !== jcs(duty))
                         continue; // prepared on other data
-                    const r = h.apply(cur, now, Object.freeze({ prepared: Object.freeze({ value: values[duty.id], version: prepared.version, commitSeq: prepared.commitSeq }), backoff: p.backoff }), when);
+                    const r = h.apply(cur, now, Object.freeze({ prepared: bound(value), backoff: p.backoff }), when);
                     if (r === 'not-due' || isRefusal(r)) {
                         kept.set(duty.id, jcs(now));
                         continue;
@@ -1556,7 +1775,17 @@ class HolderEngine {
                     for (const d of r.duties ?? [])
                         if (!Object.hasOwn(left, d.id))
                             left[d.id] = d;
-                    cur = { ...r.state, duties: left };
+                    const next = { ...r.state, duties: left };
+                    // toward the contact it names, or whom its documents go to
+                    const to = 'contactId' in duty && typeof duty.contactId === 'string' ? [duty.contactId] : (r.outbound ?? []).map((o) => o.recipient.contactId);
+                    if (!room.take({ work: 'duty', ref: duty.id, ...toward(cur, to) }, rowsOf(cur, next, r))) {
+                        // left for the next resume; else set aside (also where what the duty counted has filled the room)
+                        if (room.left)
+                            break;
+                        laid.add(duty.id);
+                        continue;
+                    }
+                    cur = next;
                     fulfilled.push(duty.id);
                     drafts.push(...(r.outbound ?? []));
                     events.push(...(r.events ?? []));
@@ -1565,7 +1794,8 @@ class HolderEngine {
                 // 2b — the sweeps, on the state the duties left; a prepared piece
                 // whose inputs moved is skipped and due again at once
                 for (const [name, sw] of sweeps()) {
-                    const r = sw.apply(cur, Object.freeze({ value: swept[name], version: prepared.version, commitSeq: prepared.commitSeq }), when);
+                    const before = cur;
+                    const r = sw.apply(cur, bound(await sw.prepare(ctx, room)), when, room);
                     if (r.state.effects !== cur.effects)
                         throw new Error(`engine: the sweep ${name} wrote the effect cache`);
                     cur = r.state;
@@ -1576,10 +1806,11 @@ class HolderEngine {
                                 all[d.id] = d;
                         cur = { ...cur, duties: all };
                     }
+                    room.count(rowsOf(before, cur, r));
                     drafts.push(...(r.outbound ?? []));
                     events.push(...(r.events ?? []));
                     if (r.deferred)
-                        due(when);
+                        due(AT_ONCE);
                 }
                 // work a sweep owes now but did not prepare: a divergence the outbox
                 // step (a give-up at the horizon) or a duty of this resume created —
@@ -1588,7 +1819,7 @@ class HolderEngine {
                     for (const sw of sweeps().values()) {
                         const had = new Set(sw.pending(state, when));
                         if (sw.pending(cur, when).some((k) => !had.has(k))) {
-                            due(when);
+                            due(AT_ONCE);
                             break;
                         }
                     }
@@ -1600,12 +1831,14 @@ class HolderEngine {
                 // its run — changed by a later duty, it counts like any other
                 for (const d of Object.values(cur.duties)) {
                     const h = handlers().get(d.kind);
-                    if (!h || d.v !== h.v || kept.get(d.id) === jcs(d))
+                    if (!h || d.v !== h.v || kept.get(d.id) === jcs(d) || laid.has(d.id))
                         continue;
                     if (dutyDue(d) > when)
                         due(dutyDue(d));
-                    else if (dutyRunnable(d, h, cur, when))
-                        due(when);
+                    // runnable and not done, among them every one behind the duty a full room ended the loop at: left, unless
+                    // it stands set aside
+                    else if (dutyRunnable(d, h, cur, when) && !room.stands({ work: 'duty', ref: d.id }))
+                        room.left = true;
                 }
                 // the duties' new documents enter the outbox in #run, due at backoff(1)
                 if (drafts.length)
@@ -1624,10 +1857,14 @@ class HolderEngine {
                     if (!a || a.sent)
                         continue;
                     const expiry = Math.min(a.at + p.horizonMs, Number.MAX_SAFE_INTEGER);
+                    const piece = { work: 'ack', ref: d, ...toward(cur, [a.recipient.contactId]) };
                     if (when >= expiry) {
+                        if (!room.begin(piece))
+                            continue;
                         const { nextAttemptAt: _, held: _h, ...rest } = a;
-                        effects ??= { ...cur.effects };
-                        effects[d] = { ...cur.effects[d], ack: { ...rest, sent: true, sentBy: 'horizon' } };
+                        const ended = { ...cur.effects[d], ack: { ...rest, sent: true, sentBy: 'horizon' } };
+                        if (room.take(piece, [[['effects', d], cur.effects[d], ended]]))
+                            (effects ??= { ...cur.effects })[d] = ended;
                         continue;
                     }
                     due(expiry);
@@ -1638,15 +1875,31 @@ class HolderEngine {
                         due(a.nextAttemptAt);
                         continue;
                     }
+                    if (!room.begin(piece))
+                        continue;
                     const attempt = a.attempt + 1;
                     const nextAttemptAt = dueAt(when, p.backoff(attempt));
-                    effects ??= { ...cur.effects };
-                    effects[d] = { ...cur.effects[d], ack: { ...a, attempt, nextAttemptAt } };
+                    const again = { ...cur.effects[d], ack: { ...a, attempt, nextAttemptAt } };
+                    if (!room.take(piece, [[['effects', d], cur.effects[d], again]]))
+                        continue;
+                    (effects ??= { ...cur.effects })[d] = again;
                     release.push(ackOutbound(a, attempt, a.via));
                     due(nextAttemptAt);
                 }
                 if (effects)
                     cur = { ...cur, effects };
+                // what was left for want of room is due at once, whoever left it; what stands set aside, in its own time
+                // (against the state as the commit leaves it, the renames followed in the acks: #run)
+                if (room.left || room.overtaken(renames.length ? { ...cur, effects: renameAcks(cur.effects, renames) } : cur))
+                    due(AT_ONCE);
+                if (room.again !== undefined)
+                    due(room.again);
+                // a piece is announced when it is set aside, not while it stands so: here, or by the resume after the one whose commit was refused for it
+                events.push(...oversized(aside, room));
+                // announced once for all the resumes one amount of work takes: by the one that leaves nothing for want of
+                // room
+                if (!(room.full && nextDueAt === AT_ONCE))
+                    events.splice(unsupportedAt, 0, ...unsupported.map((d) => ({ type: 'duty.unsupported', dutyId: d.id, kind: d.kind, v: d.v })));
                 // the expiry work tick does (the timer contract, the header)
                 const ex = expiryAfter(cur, when);
                 if (ex !== undefined)
@@ -1657,6 +1910,7 @@ class HolderEngine {
                     ...(nextDueAt !== undefined ? { nextDueAt } : {}),
                 };
             },
+            apply: (_state, prepared) => prepared.value,
         };
     }
     /** an answer's hand-over began: it is no longer due (handOver) */
@@ -2154,7 +2408,19 @@ class HolderEngine {
             return Promise.reject(e);
         }
         return this.#enqueue(async () => {
-            return actResult(await this.#run(this.#builtins.tick, { kind: 'tick' }, null, when));
+            const { r, room, at } = await this.#within(this.#builtins.tick, { kind: 'tick' }, this.#ticks, when);
+            if (this.#failing?.tick)
+                this.#failing = undefined;
+            // what was left for want of room is over already, and so is what this tick made possible: a piece it set aside
+            // whose row a later one changed. Due at once, and here the call ends, so in the caller's time (as in resume).
+            // What else stands set aside is due in its own. Where the question fails no tick is called for at once, this one
+            // has just run whole; but what it left is owed all the same
+            const owed = this.#tickOwed(r.state, at);
+            if (owed === 'fails')
+                this.#tickAt(owed, at, when);
+            const due = owed === true || (owed === 'fails' && room.left) ? when
+                : Math.min(room.again ?? Infinity, r.nextDueAt ?? Infinity, owed === 'fails' ? this.#failing.until : Infinity);
+            return actResult(due === Infinity ? r : { ...r, nextDueAt: due });
         });
     }
     resume(when) {
@@ -2172,20 +2438,96 @@ class HolderEngine {
             const before = [];
             let due;
             for (const [name, def] of this.#openings) {
-                const o = await this.#run(def, { kind: 'act', command: name }, undefined, when);
+                const again = this.#mayWait.get(name);
+                let o;
+                try {
+                    o = await this.#run(def, { kind: 'act', command: name }, undefined, when);
+                }
+                catch (e) {
+                    if (!(e instanceof OverCapacity) || again === undefined)
+                        throw e;
+                    due = Math.min(due ?? Infinity, dueAt(when, again));
+                    continue;
+                }
                 if (isHalt(o) || !o.ok)
                     throw new Error(`engine: the opening step ${name} does not refuse`);
                 before.push(...o.events);
                 if (o.nextDueAt !== undefined)
                     due = due === undefined ? o.nextDueAt : Math.min(due, o.nextDueAt);
             }
-            const r = await this.#run(this.#builtins.resume, { kind: 'resume' }, null, when);
-            if (isHalt(r) || !r.ok)
-                throw new Error('engine: resume does not refuse');
+            const { r, at } = await this.#within(this.#builtins.resume, { kind: 'resume' }, this.#resumes, when);
             this.#resumed = true;
-            const nextDueAt = r.nextDueAt === undefined ? due : due === undefined ? r.nextDueAt : Math.min(r.nextDueAt, due);
+            let nextDueAt = r.nextDueAt === undefined ? due : due === undefined ? r.nextDueAt : Math.min(r.nextDueAt, due);
+            // "at once" is said in the caller's time: with a clock behind the last commit's, the engine's own time lies
+            // ahead of it, and the caller would wait for it
+            if (nextDueAt === AT_ONCE)
+                nextDueAt = when;
+            // something is over that no tick let go: its time passed while the holder was closed or its host did not tick, or
+            // a piece set aside may go now. A time for the app's timer, which calls tick and then resume; not this time, at
+            // which it calls resume alone until that names a later one
+            const tick = this.#tickAt(this.#tickOwed(r.state, at), at, dueAt(when, TICK_AFTER));
+            if (tick !== undefined)
+                nextDueAt = Math.min(nextDueAt ?? Infinity, tick);
             return { outbound: r.outbound, events: before.length ? freezeDeep([...before, ...r.events]) : r.events, ...(nextDueAt !== undefined ? { nextDueAt } : {}) };
         }).catch((e) => { this.#resumed = false; throw e; });
+    }
+    /**
+     * The one commit of a resume or a tick. The room only estimates: where the store refuses the commit as larger than
+     * it carries, nothing of it stands, and the round is formed again with a sixteenth of what the refused one held, and
+     * so on down to one piece. A piece refused alone is set aside, and the round goes on without it; each turn takes less
+     * or sets another one aside, so the turns end. The next round starts with the whole budget again: most often one
+     * piece was the reason, and where the store carries less than it says each round finds its size in a few turns.
+     */
+    async #within(def, op, aside, when) {
+        const refusedNow = new Set();
+        // a tick that failed, and not for a store that did not answer, which the next try may find well (#tickAt)
+        const stopped = (e, at) => {
+            if (op.kind === 'tick' && (!(e instanceof InfraError) || e instanceof OverCapacity))
+                this.#failing = { until: dueAt(at, ASIDE_AGAIN), tick: true };
+            return e;
+        };
+        let budget;
+        for (;;) {
+            const round = { ...(budget ? { budget } : {}), at: when };
+            let r;
+            try {
+                r = await this.#run(def, op, round, when);
+            }
+            catch (e) {
+                if (!(e instanceof OverCapacity) || round.room === undefined)
+                    throw stopped(e, round.at);
+                const { taken, bytes, rows } = round.room;
+                if (taken.size > 1 && budget !== ONE_PIECE) {
+                    // (of the last budget where that was less: a large piece can fill more than any budget)
+                    const less = { bytes: Math.min(bytes, budget?.bytes ?? Infinity) / 16, rows: Math.min(rows, budget?.rows ?? Infinity) / 16 };
+                    budget = less.bytes > 1 && less.rows > 1 ? less : ONE_PIECE;
+                    continue;
+                }
+                // (two only where a hook asked for one and changed more without asking: that is the last)
+                const refused = [...taken].at(-1);
+                // no piece in it, or one that was set aside and formed all the same: nothing smaller can be tried
+                if (refused === undefined || refusedNow.has(refused[0]))
+                    throw stopped(e, round.at);
+                refusedNow.add(refused[0]);
+                aside.set(refused[0], { ...refused[1], told: aside.get(refused[0])?.told ?? false });
+                continue;
+            }
+            if (isHalt(r) || !r.ok)
+                throw new Error(`engine: ${op.kind} does not refuse`);
+            const room = round.room;
+            for (const k of room.taken.keys())
+                aside.delete(k);
+            // one whose time came and that no round asked for any more is owed no longer
+            if (!room.left)
+                for (const [k, a] of aside)
+                    if (round.at >= a.again && !room.asked.has(k))
+                        aside.delete(k);
+            for (const a of aside.values())
+                a.told = true;
+            for (const a of room.aside)
+                aside.set(pieceKey(a.piece), { ...a, told: true });
+            return { r, at: round.at, room };
+        }
     }
     report(report, when) {
         let bound;
@@ -2452,7 +2794,7 @@ function transportEntryOf(state, kind, digest, when, horizonMs, resend, acks) {
             return null;
         const last = it.history[it.history.length - 1];
         return structuredClone({
-            digest, kind, envelope: it.envelope, type: it.type, threadId: it.threadId, recipient: it.recipient, attempt: it.attempt, since: it.history[0].at, notAfter,
+            digest, kind, envelope: outboxEnvelope(digest, it), type: it.type, threadId: it.threadId, recipient: it.recipient, attempt: it.attempt, since: it.history[0].at, notAfter,
             ...(last.status === 'awaiting-transport' ? { held: last.reason } : it.nextAttemptAt !== undefined ? { nextAttemptAt: it.nextAttemptAt } : {}),
         });
     }
@@ -2490,7 +2832,7 @@ function answerableEntries(state, _when, live) {
         const it = state.outbox[d];
         if (it.adopted === true || triasOf(it) !== 'accepted' || !live(it))
             continue;
-        out.push(structuredClone({ digest: d, kind: 'document', envelope: it.envelope, recipient: it.recipient, since: it.history[0].at, held: heldOf(it) }));
+        out.push(structuredClone({ digest: d, kind: 'document', envelope: outboxEnvelope(d, it), recipient: it.recipient, since: it.history[0].at, held: heldOf(it) }));
     }
     return out;
 }

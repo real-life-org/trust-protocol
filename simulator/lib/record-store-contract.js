@@ -23,13 +23,25 @@
 // Every value names its key (`<key>#<n>`), so a value read under another key
 // is seen as that.
 //
+// The cases of a commit at the limits (19b to 19g) take real commits of
+// RECORD_LIMITS.commitBytes and .commitRows: a driver whose database lives in
+// memory needs room for one such stock, and a harness with a time limit per
+// case a few seconds more for a sealing adapter. That such a commit is one
+// transaction is held to by reading the whole stock (head, every row, the
+// old port's value) through the second connection while it runs: the old one
+// under the old token, the new one under the token the commit returns. That
+// can miss a short gap, and a driver that gives one connection twice has the
+// case reported as not checked. The outcomes that write nothing need the hook
+// `fail` (19e), the kinds `create`, `stage`, `discard` and `activate` the
+// hook `oldPort` (19f, 19g).
+//
 // What the suite cannot force from outside: a synchronous error after an
 // accepted write, a request error, an abort after the last request's success
 // in the database itself, a real quota end, a lost connection, a restart,
 // sealed rows moved between keys and databases, real exclusivity of the
 // host. An adapter is tested for those against its database and host.
 import { jcs } from './core.js';
-import { RECORD_LIMITS, RecordStoreError } from './record-store.js';
+import { RECORD_LIMITS, RecordStoreError, recordCommitMeasure, recordTextBytes } from './record-store.js';
 const j = (x) => (x === undefined ? 'undefined' : jcs(x));
 /** a value that names its key */
 const val = (key, n = 0) => `${key}#${n}`;
@@ -104,16 +116,53 @@ export function recordStoreContract(open, { test, assert }) {
         assert.ok(r.ok, `${message}: the commit succeeds (${j(r)})`);
         return r.version;
     };
-    /** every row of the stock, page by page, without a version */
+    /** how a page is larger than the port allows, or null: `limit` rows, and `pageBytes` in keys and values, but for the
+     *  one row a page always has. A page may stop before either: then it says more. */
+    const pageOver = (limit, rows) => {
+        if (rows.length > limit)
+            return `a page is over its limit: ${rows.length} rows where ${limit} were asked`;
+        const bytes = rows.reduce((n, x) => n + recordTextBytes(x.key) + recordTextBytes(x.value), 0);
+        return rows.length <= 1 || bytes <= RECORD_LIMITS.pageBytes ? null : `a page is over ${RECORD_LIMITS.pageBytes} bytes: ${bytes} in ${rows.length} rows`;
+    };
+    /**
+     * How a page differs from what the port promises of it, or null. `stock`: every row of the stock, in key order. The
+     * page begins with the first row of its range, goes on row by row in key order, keeps its two bounds, and says more
+     * exactly where the range has a further row; so an empty page never says more.
+     */
+    const pageDiffers = (stock, range, page) => {
+        const { from, to, after, limit } = range;
+        const first = stock.findIndex((r) => r.key >= from && (after === undefined || r.key > after));
+        const start = first < 0 ? stock.length : first;
+        const beyond = to === undefined ? -1 : stock.findIndex((r) => r.key >= to);
+        const end = Math.max(start, beyond < 0 ? stock.length : beyond);
+        for (const [i, x] of page.rows.entries()) {
+            const y = start + i < end ? stock[start + i] : undefined;
+            if (y === undefined || x.key !== y.key || x.value !== y.value)
+                return `the rows are not all there and no other: ${x.key} stands where ${y === undefined ? 'no row' : y.key} should`;
+        }
+        const over = pageOver(limit, page.rows);
+        if (over !== null)
+            return over;
+        const left = end - start - page.rows.length;
+        if (left > 0 && page.rows.length === 0)
+            return `the rows are not all there: an empty page where ${left} are left`;
+        if (left > 0 && page.more !== true)
+            return `the rows are not all there: a page does not say more where ${left} are left`;
+        return left > 0 || page.more === false ? null : 'a page says more where no further row is in the range';
+    };
+    /** every row of the stock, page by page, without a version; nothing else may be running */
     const everyRow = async (s, message) => {
         const out = [];
         let after;
-        for (let pages = 0; pages < 100; pages++) {
+        // as many full pages as one commit fills, twice; a scan that never ends is told by that
+        for (let pages = 0; pages < 100 + 2 * Math.ceil(RECORD_LIMITS.commitRows / RECORD_LIMITS.scanLimit); pages++) {
             const r = await s.scan(after === undefined ? { from: LOWEST, limit: RECORD_LIMITS.scanLimit } : { from: LOWEST, after, limit: RECORD_LIMITS.scanLimit });
             assert.ok(r.ok, `${message}: a scan without version answers rows`);
             if (!r.ok)
                 return out;
-            assert.ok(r.rows.length > 0 || !r.more, `${message}: a page that says more has a row`);
+            assert.ok(r.rows.length > 0 || (pages === 0 && !r.more), `${message}: a page says more exactly where a further row is`);
+            const over = pageOver(RECORD_LIMITS.scanLimit, r.rows);
+            assert.ok(over === null, `${message}: ${String(over)}`);
             out.push(...r.rows);
             if (!r.more)
                 return out;
@@ -348,6 +397,7 @@ export function recordStoreContract(open, { test, assert }) {
             if (!r.ok)
                 return;
             got.push(...r.rows);
+            assert.equal(j([r.rows.length <= 2, r.more]), j([true, got.length < 9]), '8: a page keeps its limit and says more exactly where a further row is up to the bound');
             // meanwhile the range grows above the bound, and other rows change
             v = tokens.fresh(await committed(a.commit(v, write('h0', { add: [row(place(n++))], put: [row('s/1', n)] })), '8: a commit between pages'), '8');
             if (!r.more)
@@ -604,7 +654,9 @@ export function recordStoreContract(open, { test, assert }) {
             const got = [];
             let after;
             for (let pages = 0; pages < 40; pages++) {
-                const r = await b.scan(after === undefined ? { from: '0', to: 'b', limit } : { from: '0', to: 'b', after, limit });
+                const range = after === undefined ? { from: '0', to: 'b', limit } : { from: '0', to: 'b', after, limit };
+                const r = await b.scan(range, pages % 2 === 0 ? v : undefined);
+                assert.equal(j(r), j(model(range)), `15: paging with limit ${limit}, page ${pages + 1}: it continues after the last key, exclusively`);
                 if (!r.ok)
                     break;
                 got.push(...r.rows.map((x) => x.key));
@@ -643,11 +695,16 @@ export function recordStoreContract(open, { test, assert }) {
             const before = [row('q/1', n - 1), row('q/2', n - 1)];
             const plain = b.get(['q/1', 'q/2']);
             const versioned = b.get(['q/1', 'q/2'], token);
+            const range = { from: 'q/', to: 'q0', limit: 5 };
+            const plainScan = b.scan(range), versionedScan = b.scan(range, token);
             const commit = turns(k).then(() => a.commit(token, write('h1', { put: [row('q/1', n), row('q/2', n)] })));
-            const [p, q, c] = await Promise.all([plain, versioned, commit]);
+            const [p, q, ps, qs, c] = await Promise.all([plain, versioned, plainScan, versionedScan, commit]);
             const after = [row('q/1', n), row('q/2', n)];
             assert.ok(p.ok && (j(p.rows) === j(before) || j(p.rows) === j(after)), `16: turn ${k}: a get without version sees one complete stock (${j(p)})`);
             assert.ok(!q.ok || j(q.rows) === j(before), `16: turn ${k}: a get with the version that answers rows answers those of that version (${j(q)})`);
+            const page = (rows) => j({ ok: true, rows, more: false });
+            assert.ok(j(ps) === page(before) || j(ps) === page(after), `16: turn ${k}: a scan without version sees one complete stock (${j(ps)})`);
+            assert.ok(!qs.ok || j(qs) === page(before), `16: turn ${k}: a scan with the version that answers rows answers those of that version (${j(qs)})`);
             token = tokens.fresh(await committed(c, `16: turn ${k}`), `16: turn ${k}`);
             n++;
         }
@@ -777,43 +834,345 @@ export function recordStoreContract(open, { test, assert }) {
         return unit.repeat(Math.floor(bytes / 13)) + 'a'.repeat(bytes % 13);
     };
     const sameText = (x, y) => x === y;
-    T('19: capacity: a value of 256 KiB with multi-byte characters', async () => {
+    const { commitBytes, commitRows, valueBytes, getKeys, pageBytes } = RECORD_LIMITS;
+    /** a size of RECORD_LIMITS as it is said */
+    const sizeText = (bytes) => (bytes % (1024 * 1024) === 0 ? `${bytes / (1024 * 1024)} MiB` : `${bytes / 1024} KiB`);
+    T(`19: capacity: a value of ${sizeText(valueBytes)} with multi-byte characters`, async () => {
         const { a, b } = await two();
         const tokens = tokenBook();
         const big = wideText(RECORD_LIMITS.valueBytes);
         const v = await create(a, tokens);
-        tokens.fresh(await committed(a.commit(v, write('h1', { put: [{ key: 'c/v', value: big }] })), '19: a value of 256 KiB'), '19');
+        tokens.fresh(await committed(a.commit(v, write('h1', { put: [{ key: 'c/v', value: big }] })), `19: a value of ${sizeText(valueBytes)}`), '19');
         const r = await b.get(['c/v']);
-        assert.ok(r.ok && r.rows.length === 1 && sameText(r.rows[0].value, big), '19: a value of 256 KiB is kept exactly');
+        assert.ok(r.ok && r.rows.length === 1 && sameText(r.rows[0].value, big), `19: a value of ${sizeText(valueBytes)} is kept exactly`);
     });
-    T('19: capacity: a commit of 4 MiB', async () => {
-        const { a, b } = await two();
-        const tokens = tokenBook();
-        const v = await create(a, tokens);
-        // head (1 byte) + 16 keys of 6 bytes + the values: exactly 4 MiB
-        let rest = RECORD_LIMITS.commitBytes - 1 - 16 * 6;
-        const put = [];
-        for (let i = 0; i < 16; i++) {
-            const size = Math.min(RECORD_LIMITS.valueBytes, rest);
-            rest -= size;
-            put.push({ key: `c/b/${String(i).padStart(2, '0')}`, value: 'x'.repeat(size) });
+    const rowsWith = (rows, parts) => {
+        const model = new Map(rows.map((r) => [r.key, r.value]));
+        apply(model, parts);
+        return [...model].map(([key, value]) => ({ key, value })).sort((x, y) => byCodeUnit(x.key, y.key));
+    };
+    const tokenIn = (h) => (h.kind === 'empty' ? null : h.version);
+    const getDiffers = (want, ask, rows) => {
+        const model = new Map(want.rows.map((r) => [r.key, r.value]));
+        const hits = ask.filter((k) => model.has(k));
+        return rows.length === hits.length && rows.every((x, i) => x.key === hits[i] && x.value === model.get(x.key)) ? null : 'a get answers other rows than a scan';
+    };
+    const oldDiffers = (want, o) => (want.old === 'lock' ? isLock(o.state) : j([o.state, o.version]) === j([want.old.state, want.old.version])) ? null : 'the old port reads something else beside it';
+    /**
+     * How the stock differs from `want` under the token of `head`, just read through `s`: null where it is `want` whole.
+     * `ask`: keys to read by a `get` too. `version`: the token of `head`, or undefined to read without one. `next`: the stock a running commit may turn this one into, null where none may.
+     *
+     * What was read is judged as it was read; no later look excuses it. A read with `version` that answers rows answers
+     * the stock of that version (record-store.ts, "reads"), wherever the head is by then. Only two answers are not bound
+     * to the token: a conflict, and a read without a version (every read of an empty stock, the old port). They are right
+     * beside another token only where the head has indeed moved on, and the second must then be of `next`. In that case
+     * the look ends without a finding: undefined.
+     */
+    const differs = async (s, head, want, ask, old, version, next) => {
+        const token = tokenIn(head);
+        const { version: _, ...shown } = head;
+        if (j(shown) !== j(want.head))
+            return `the head is not its own (${j(shown).slice(0, 80)})`;
+        const moved = async () => next !== null && tokenIn(await s.readHead()) !== token;
+        const conflict = async () => (version !== undefined && await moved() ? undefined : version === undefined ? 'a read without a version conflicts' : 'a read conflicts while the head has its token');
+        /** a difference in what was read without a version, unless it is right for `next` and the head has moved on */
+        const unbound = async (difference, ofNext) => (next !== null && ofNext(next) === null && await moved() ? undefined : difference);
+        let after;
+        for (let more = true; more;) {
+            const range = after === undefined ? { from: LOWEST, limit: RECORD_LIMITS.scanLimit } : { from: LOWEST, after, limit: RECORD_LIMITS.scanLimit };
+            const r = await s.scan({ ...range }, version);
+            if (!r.ok)
+                return conflict();
+            const difference = pageDiffers(want.rows, range, r);
+            if (difference !== null)
+                return version === undefined ? unbound(difference, (w) => pageDiffers(w.rows, range, r)) : difference;
+            if (r.rows.length > 0)
+                after = r.rows[r.rows.length - 1].key;
+            more = r.more;
         }
-        tokens.fresh(await committed(a.commit(v, write('h', { put })), '19: a commit of 4 MiB'), '19: a commit of 4 MiB');
-        const got = await everyRow(b, '19: a commit of 4 MiB');
-        assert.ok(got.length === 16 && got.every((r, i) => r.key === put[i].key && sameText(r.value, put[i].value)), '19: a commit of 4 MiB is there in full');
-    });
-    T('19: capacity: a commit of 2,000 rows and a get of 500 keys', async () => {
-        const { a, b } = await two();
+        if (ask.length > 0) {
+            const g = await s.get([...ask], version);
+            if (!g.ok)
+                return conflict();
+            const difference = getDiffers(want, ask, g.rows);
+            if (difference !== null)
+                return version === undefined ? unbound(difference, (w) => getDiffers(w, ask, g.rows)) : difference;
+        }
+        if (old !== null) {
+            const o = await old.read();
+            const difference = oldDiffers(want, o);
+            if (difference !== null)
+                return unbound(difference, (w) => oldDiffers(w, o));
+        }
+        return null;
+    };
+    /** the versions a stock is read with under `token`: the token and none; an empty stock has only none */
+    const versionsOf = (token) => (token === null ? [undefined] : [token, undefined]);
+    /** right now, with nothing running, the stock is `want` under exactly `token`, read with the version and without */
+    const stands = async (s, want, token, ask, old, message) => {
+        const head = await s.readHead();
+        assert.ok(tokenIn(head) === token, `${message}: the head has the token of the stock (${String(tokenIn(head))}, not ${String(token)})`);
+        for (const version of versionsOf(token)) {
+            const difference = await differs(s, head, want, ask, old, version, null);
+            assert.ok(difference === null, `${message}: ${version === undefined ? 'read without a version: ' : ''}${String(difference)}`);
+        }
+    };
+    /** one key of each kind of row a change concerns, for a `get`: untouched, replaced, added, deleted */
+    const askOf = (before, change) => {
+        const c = change;
+        return [...new Set([before.rows[0]?.key, c.put?.[0]?.key, c.put?.[c.put.length - 1]?.key, c.add?.[0]?.key, c.add?.[c.add.length - 1]?.key, c.del?.[0], c.del?.[c.del.length - 1]])].filter((k) => k !== undefined);
+    };
+    /**
+     * `commit`, just begun on a stock that is `before` under `v`, watched through the second connection to its end: each
+     * look reads the head and then the whole stock, under the token shown and without a version, and holds it to `before` under `v` and to
+     * `after` under any other token (null: the commit is to write nothing, so there is none). A database shows a gap
+     * between two transactions only to who looks in time, so this can miss a short one. Between two looks a macrotask, or
+     * an adapter that waits on a timer would never get its turn. Answers the other tokens the head was seen with, at any
+     * read of it, and the first finding.
+     */
+    const watched = async ({ a, b, old }, commit, v, before, after, ask) => {
+        let ended = false;
+        const end = commit.then(() => { ended = true; }, () => { ended = true; });
+        let wrong = null;
+        const others = new Set();
+        const look = {
+            async readHead() {
+                const head = await b.readHead();
+                const token = tokenIn(head);
+                if (token !== v)
+                    others.add(token);
+                else if (others.size > 0)
+                    wrong ??= 'the head has the old token again after another';
+                return head;
+            },
+            get: (keys, version) => b.get(keys, version),
+            scan: (range, version) => b.scan(range, version),
+        };
+        while (a !== b && !ended) {
+            try {
+                const head = await look.readHead();
+                const isOld = tokenIn(head) === v;
+                const want = isOld ? before : after;
+                if (wrong === null && want !== null) {
+                    for (const version of versionsOf(tokenIn(head))) {
+                        const difference = await differs(look, head, want, ask, old, version, isOld ? after : null);
+                        if (typeof difference === 'string')
+                            wrong ??= `under ${isOld ? 'the old token the old stock' : 'the final token the new stock'}: ${difference}`;
+                        if (difference !== null)
+                            break;
+                    }
+                }
+            }
+            catch (e) {
+                wrong ??= `a read answers (it rejects: ${String(e)})`;
+            }
+            await new Promise((go) => { setTimeout(go, 0); });
+        }
+        await end;
+        return { others: [...others], wrong };
+    };
+    /** the commit `change` on `v` turns `before` into `after` as one: watched while it runs, and after it the stock is
+     *  `after` under the token returned, the only other one seen */
+    const committedWhole = async (two, v, change, before, after, message) => {
+        const ask = askOf(before, change);
+        const commit = Promise.resolve(two.a.commit(v, change));
+        const { others, wrong } = await watched(two, commit, v, before, after, ask);
+        const version = await committed(commit, message);
+        assert.ok(others.every((t) => t === version), `${message}: one transaction: while it runs the head has the old token or the final one`);
+        assert.ok(wrong === null, `${message}: one transaction: while it runs, ${String(wrong)}`);
+        await stands(two.b, after, version, ask, two.old, `${message}: after it`);
+        return version;
+    };
+    /** the commit `change` on `expected` ends as `outcome` holds it to, and the stock is `before` under `v` while it runs
+     *  and after it */
+    const refusedWhole = async (two, v, expected, change, before, outcome, message) => {
+        const ask = askOf(before, change);
+        const commit = Promise.resolve(two.a.commit(expected, change));
+        const { others, wrong } = await watched(two, commit, v, before, null, ask);
+        await outcome(commit);
+        await stands(two.b, before, v, ask, two.old, `${message}: after it`);
+        assert.ok(others.length === 0, `${message}: nothing is written: while it runs the head keeps its token`);
+        assert.ok(wrong === null, `${message}: nothing is written: while it runs, ${String(wrong)}`);
+    };
+    /** a full commit is held to its end on one connection too, but then nothing looks at it while it runs */
+    const unwatched = (t, { a, b }) => {
+        if (a === b)
+            t?.skip?.('not checked: the driver gives one connection twice, so nothing reads while the full commit runs');
+    };
+    /** keys under `area`, padded so that their order is that of the rows */
+    const keysIn = (area, n) => Array.from({ length: n }, (_, i) => `${area}${String(i).padStart(String(n).length, '0')}`);
+    /** a value of exactly `bytes` that begins with its key; `wide`: half of it in characters of three bytes */
+    const valueOf = (key, bytes, wide) => {
+        const body = wide ? '€'.repeat(Math.floor((bytes - key.length) / 6)) : '';
+        return key + body + 'x'.repeat(bytes - key.length - 3 * body.length);
+    };
+    /**
+     * The rows of a change that, with its `texts` (head, lock, progress), measures exactly `limit`: `replace` and new
+     * rows under `area` put, further new ones added, `del` deleted. Every eighth value is wide, so that a request full in
+     * bytes has fewer UTF-16 units than bytes.
+     */
+    const fullOf = (limit, texts, area, replace, del) => {
+        // full in bytes: less than a full value each, so that there is room for the keys and for one byte more
+        const n = limit === 'bytes' ? Math.ceil(commitBytes / (valueBytes - 64)) : commitRows - texts.length - del.length;
+        const keys = [...replace, ...keysIn(area, n - replace.length)];
+        let rows = keys.map((k) => row(k, 1));
+        if (limit !== 'rows') {
+            const room = commitBytes - [...texts, ...keys, ...del].reduce((sum, x) => sum + x.length, 0);
+            const each = Math.min(valueBytes, Math.floor(room / n));
+            let spare = room - each * n; // spread over the first rows, where a value has room for it
+            rows = keys.map((key, i) => {
+                const more = Math.min(spare, valueBytes - each, Math.ceil(spare / (n - i)));
+                spare -= more;
+                return { key, value: valueOf(key, each + more, i % 8 === 0) };
+            });
+        }
+        const cut = Math.max(replace.length, Math.floor(n / 3));
+        return { put: rows.slice(0, cut), add: rows.slice(cut), del };
+    };
+    const isFull = (change, limit, message) => {
+        const { bytes, rows } = recordCommitMeasure(null, change);
+        assert.ok((limit === 'rows' || bytes === commitBytes) && (limit === 'bytes' || rows === commitRows), `${message}: the request measures its limit (${bytes} bytes, ${rows} rows)`);
+    };
+    /** the change with its last added value replaced */
+    const lastAdd = (p, value) => ({ ...p, add: p.add.map((r, i) => (i === p.add.length - 1 ? { key: r.key, value: value(r.value) } : r)) });
+    /** a records stock with rows a full commit leaves alone, replaces and deletes; and the commit's parts */
+    const REPLACED = keysIn('c/put/', 5), DELETED = keysIn('c/del/', 5);
+    const seededStock = async (message) => {
+        const { stock, a, b } = await two();
         const tokens = tokenBook();
-        const v = await create(a, tokens);
-        const add = Array.from({ length: RECORD_LIMITS.commitRows - 1 }, (_, i) => row(`c/r/${String(i).padStart(4, '0')}`));
-        tokens.fresh(await committed(a.commit(v, write('h', { add })), '19: a commit of 2,000 rows with its head'), '19: 2,000 rows');
-        const got = await everyRow(b, '19: 2,000 rows');
-        assert.equal(got.length, add.length, '19: every row of the commit of 2,000 rows');
-        assert.ok(got.every((r, i) => r.key === add[i].key && r.value === add[i].value), '19: the rows of the commit of 2,000 rows, each under its key');
-        const ask = add.slice(0, RECORD_LIMITS.getKeys).reverse();
-        const r = await b.get(ask.map((x) => x.key));
-        assert.ok(r.ok && r.rows.length === ask.length && r.rows.every((x, i) => x.key === ask[i].key && x.value === ask[i].value), '19: a get of 500 keys, in the order asked');
+        const put = ['b/0', ...REPLACED, ...DELETED, 'z/0'].map((k) => row(k));
+        const v = await create(a, tokens, 'o', put, message);
+        return { stock, two: { a, b, old: typeof stock.oldPort === 'function' ? await stock.oldPort() : null }, tokens, v, before: { head: { kind: 'records', head: 'o' }, rows: rowsWith([], { put }), old: 'lock' } };
+    };
+    /**
+     * Reads at their own limits of a stock too large for one page, with the version and without: as many keys as a `get`
+     * takes, in the reverse order and some without a row (a `get` has no bound in bytes); and ranges with both ends at
+     * the border of a page, where a page cut by its bounds meets one ended by the range.
+     */
+    const readable = async (s, stock, token, message) => {
+        const keys = stock.rows.map((r) => r.key);
+        const ask = [...DELETED, ...keys].slice(0, getKeys).reverse();
+        // the rows a page can hold from the fourth on
+        let fit = 0;
+        for (let bytes = 0; fit < RECORD_LIMITS.scanLimit; fit++) {
+            const { key, value } = stock.rows[3 + fit];
+            bytes += recordTextBytes(key) + recordTextBytes(value);
+            if (bytes > pageBytes)
+                break;
+        }
+        const limit = RECORD_LIMITS.scanLimit;
+        const ranges = [
+            ['a range of exactly one full page', { from: keys[3], to: keys[3 + fit], limit }],
+            ['a range of one row more', { from: keys[3], to: keys[4 + fit], limit }],
+            ['a range entered by after, of one full page and one row', { from: LOWEST, to: keys[4 + fit], after: keys[2], limit }],
+            ['a range that begins behind after', { from: keys[3], to: keys[4 + fit], after: keys[1], limit }],
+            ['a range that ends at after', { from: LOWEST, to: keys[3 + fit], after: keys[2 + fit], limit }],
+            ['the end of the stock', { from: LOWEST, after: keys[keys.length - 1], limit }],
+        ];
+        for (const version of versionsOf(token)) {
+            const how = `${message}: ${version === undefined ? 'without a version' : 'with the version'}`;
+            const g = await s.get([...ask], version);
+            assert.ok(g.ok && getDiffers(stock, ask, g.rows) === null, `${how}: a get of ${ask.length} keys answers every row, in the order asked`);
+            for (const [name, range] of ranges) {
+                let after = range.after;
+                for (let more = true; more;) {
+                    const page = after === undefined ? range : { ...range, after };
+                    const r = await s.scan({ ...page }, version);
+                    const difference = r.ok ? pageDiffers(stock.rows, page, r) : 'a conflict';
+                    assert.ok(difference === null, `${how}: ${name}: ${String(difference)}`);
+                    if (!r.ok)
+                        return;
+                    if (r.rows.length > 0)
+                        after = r.rows[r.rows.length - 1].key;
+                    more = r.more;
+                }
+            }
+        }
+    };
+    /** a full `write`: what is over is refused and leaves the stock, the commit goes through as one */
+    const carries = async (t, limit, over, message) => {
+        const { two, tokens, v, before } = await seededStock(message);
+        const parts = fullOf(limit, ['h'], 'c/new/', REPLACED, DELETED);
+        isFull(write('h', parts), limit, message);
+        for (const [name, more] of over(parts)) {
+            await refusedWhole(two, v, v, write('h', more), before, (c) => rejects(c, isTypeError, `${message}: ${name} is refused`), `${message}: ${name}`);
+        }
+        const after = { head: { kind: 'records', head: 'h' }, rows: rowsWith(before.rows, parts), old: 'lock' };
+        const version = tokens.fresh(await committedWhole(two, v, write('h', parts), before, after, message), message);
+        await readable(two.b, after, version, message);
+        unwatched(t, two);
+    };
+    const oneByteMore = (p) => ['one byte over', lastAdd(p, (v) => `${v}x`)];
+    T(`19b: capacity: a commit of ${sizeText(commitBytes)} in large rows is one transaction; one byte more is refused and nothing is written`, async (t) => {
+        await carries(t, 'bytes', (p) => [oneByteMore(p)], '19b: a commit full in bytes');
+    });
+    T(`19c: capacity: a commit of ${commitRows} rows is one transaction; one more is refused and nothing is written; and a get of ${getKeys} keys`, async (t) => {
+        await carries(t, 'rows', (p) => [['one row over', { ...p, add: [...p.add, row('c/s')] }]], '19c: a commit full in rows');
+    });
+    T(`19d: capacity: a commit at both limits, ${sizeText(commitBytes)} in ${commitRows} rows, is one transaction; one byte or one row more is refused`, async (t) => {
+        // one row more in the same bytes: its key taken from the last value
+        const extra = { key: 'c/s', value: '' };
+        const oneRowMore = (p) => { const less = lastAdd(p, (v) => v.slice(0, -extra.key.length)); return ['one row over', { ...less, add: [...less.add, extra] }]; };
+        await carries(t, 'both', (p) => [oneByteMore(p), oneRowMore(p)], '19d: a commit full in both');
+    });
+    T('19e: capacity: a full commit that conflicts, meets a row with its last add, or aborts after half or nearly all of its writes leaves the old stock', async (t) => {
+        const { stock, two, tokens, v, before } = await seededStock('19e');
+        if (!needs(t, stock, ['fail']))
+            return;
+        const answers = (want, message) => async (c) => { assert.equal(j(await c), j(want), message); };
+        const inRows = fullOf('rows', ['h'], 'c/new/', REPLACED, DELETED);
+        await refusedWhole(two, v, `${v}-`, write('h', inRows), before, answers({ ok: false, reason: 'conflict' }, '19e: a full commit on another token conflicts'), '19e: a conflict');
+        const met = { ...inRows, add: [...inRows.add.slice(0, -1), row('z/0', 1)] };
+        await refusedWhole(two, v, v, write('h', met), before, answers({ ok: false, reason: 'exists', key: 'z/0' }, '19e: a full commit whose last add meets a row'), '19e: an add that meets a row');
+        for (const [limit, parts] of [['bytes', fullOf('bytes', ['h'], 'c/new/', REPLACED, DELETED)], ['rows', inRows]]) {
+            const { rows: writes } = recordCommitMeasure(null, write('h', parts));
+            for (const after of [Math.ceil(writes / 2), writes - 1]) {
+                const message = `19e: a commit full in ${limit}, aborted after ${after} of ${writes} writes`;
+                stock.fail({ end: 'abort', after });
+                await refusedWhole(two, v, v, write('h', parts), before, (c) => rejects(c, isError('failed'), `${message} ends failed`), message);
+            }
+        }
+        tokens.fresh(await committed(two.a.commit(v, write('h', { put: [row('c/new/1')] })), '19e: a commit after the aborted ones'), '19e');
+        unwatched(t, two);
+    });
+    T('19f: capacity: a full create is one transaction: head, lock and rows', async (t) => {
+        const { stock, a, b } = await two();
+        if (!needs(t, stock, ['oldPort']))
+            return;
+        const all = { a, b, old: await stock.oldPort() };
+        const { put, add } = fullOf('both', ['h', LOCK], 'c/new/', [], []);
+        const change = { kind: 'create', head: 'h', lock: LOCK, put, add };
+        isFull(change, 'both', '19f');
+        await committedWhole(all, null, change, { head: { kind: 'empty' }, rows: [], old: { state: null, version: null } }, { head: { kind: 'records', head: 'h' }, rows: rowsWith([], { put, add }), old: 'lock' }, '19f: a full create');
+        unwatched(t, all);
+    });
+    T('19g: capacity: the steps of a move, each full, are one transaction each: stage, discard, stage at both limits, activate; head, progress, old value or lock, and rows', async (t) => {
+        const { stock, a, b } = await two();
+        if (!needs(t, stock, ['oldPort']))
+            return;
+        const old = await stock.oldPort();
+        const all = { a, b, old };
+        const o = await old.commit(null, LEGACY);
+        assert.ok(o.ok, '19g: the old port writes');
+        const value = { state: LEGACY, version: o.ok ? o.version : null };
+        const tokens = tokenBook();
+        let v = tokens.fresh(await tokenOf(b), '19g: the legacy token');
+        let now = { head: { kind: 'legacy', state: LEGACY }, rows: [], old: value };
+        const step = async (change, limit, head, beside) => {
+            const message = `19g: a full ${change.kind}`;
+            isFull(change, limit, message);
+            const next = { head, rows: rowsWith(now.rows, change), old: beside };
+            v = tokens.fresh(await committedWhole(all, v, change, now, next, message), message);
+            now = next;
+        };
+        const keys = (n) => now.rows.slice(0, n).map((r) => r.key);
+        await step({ kind: 'stage', progress: 'p', ...fullOf('rows', ['p'], 's/1/', [], []) }, 'rows', { kind: 'moving', state: LEGACY, progress: 'p' }, value);
+        await step({ kind: 'discard', progress: null, del: keys(commitRows) }, 'rows', { kind: 'legacy', state: LEGACY }, value);
+        await step({ kind: 'stage', progress: 'q', ...fullOf('both', ['q'], 's/2/', [], []) }, 'both', { kind: 'moving', state: LEGACY, progress: 'q' }, value);
+        // replaces a few of the staged rows, deletes a half, adds others
+        const some = keys(Math.floor(commitRows / 2));
+        await step({ kind: 'activate', head: 'h', lock: LOCK, ...fullOf('rows', ['h', LOCK], 's/3/', some.slice(0, 5), some.slice(5)) }, 'rows', { kind: 'records', head: 'h' }, 'lock');
+        unwatched(t, all);
     });
     T('19: capacity: a page cut by bytes says more, and the next page goes on', async () => {
         const { a, b } = await two();
@@ -823,23 +1182,21 @@ export function recordStoreContract(open, { test, assert }) {
         const keys = Array.from({ length: 20 }, (_, i) => `c/p/${String(i).padStart(2, '0')}`);
         for (const part of [keys.slice(0, 10), keys.slice(10)])
             v = tokens.fresh(await committed(a.commit(v, write('h', { add: part.map((key) => ({ key, value })) })), '19: the big rows'), '19');
-        const got = [];
-        let after;
-        for (let pages = 0; pages < 25; pages++) {
-            const r = await b.scan(after === undefined ? { from: 'c/p/', limit: RECORD_LIMITS.scanLimit } : { from: 'c/p/', after, limit: RECORD_LIMITS.scanLimit });
-            assert.ok(r.ok && r.rows.length > 0, '19: a page has a row');
-            if (!r.ok)
-                return;
-            const bytes = r.rows.reduce((n, x) => n + new TextEncoder().encode(x.key).length + new TextEncoder().encode(x.value).length, 0);
-            assert.ok(r.rows.length === 1 || bytes <= RECORD_LIMITS.pageBytes, `19: a page cut by bytes is no larger than 4 MiB (${bytes} bytes in ${r.rows.length} rows)`);
-            assert.ok(r.rows.every((x) => x.value === value), '19: the big rows are kept');
-            got.push(...r.rows.map((x) => x.key));
-            if (pages === 0)
-                assert.ok(r.more, '19: the first page is cut by bytes and says more');
-            if (!r.more)
-                break;
-            after = r.rows[r.rows.length - 1].key;
+        const stock = keys.map((key) => ({ key, value }));
+        for (const version of [v, undefined]) {
+            let after;
+            let pages = 0;
+            for (let more = true; more; pages++) {
+                const range = after === undefined ? { from: 'c/p/', limit: RECORD_LIMITS.scanLimit } : { from: 'c/p/', after, limit: RECORD_LIMITS.scanLimit };
+                const r = await b.scan({ ...range }, version);
+                const difference = r.ok ? pageDiffers(stock, range, r) : 'a conflict';
+                assert.ok(difference === null, `19: the big rows ${version === undefined ? 'without a version' : 'with the version'}: page ${pages + 1}: ${String(difference)}`);
+                if (!r.ok)
+                    return;
+                after = r.rows[r.rows.length - 1].key;
+                more = r.more;
+            }
+            assert.ok(pages > 1, '19: the big rows take more than one page');
         }
-        assert.equal(j(got), j(keys), '19: the pages cut by bytes together answer every row once');
     });
 }

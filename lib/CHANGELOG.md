@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **A star is padded.** Its entries are filled up with random values of the same form to the next positive multiple of
+  256 (`STAR_STEP`), sorted together and cut into chunks as before. A star goes to every contact at once, and its
+  length told whoever carries it the number of contacts, the same at every account of one person: accounts could be
+  put together by it. Every sender with up to 256 contacts now sends stars of one length. What stays visible is the
+  step, so whether somebody has more than 256, and the moment of sending. The form on the wire is the same: a
+  library without this change takes a padded star, and the view, its digest and the baseline of the sender know no
+  padding, so nothing is sent again because of it. The library departs here from RLTP-TRU-5040, by which a star is
+  exactly the deliverable set. Price: a star to every contact is 0.54 MB on the way out instead of 0.12 MB with 30
+  contacts, 1.8 MB instead of 0.8 MB with 100, 10.2 MB instead of 6.2 MB with 300, and a holder keeps at least 256
+  entries, about 12 KB, of the last star of every contact. The figures under 0.53.0 were measured before this change.
+- **Breaking** in `visibility`: `buildStarChunks` takes `pad`, the source of 32 random bytes a call, before
+  `subtle`, as `buildProbeChunks` does. The star of `vectors/visibility.json` is padded.
+
+## 0.53.0
+
 - **Codec 17**: a view of the star or of the group star is kept once in the state. `trustViews` holds each view under
   its digest, by kind; a tuple's sender side names its baseline and every salt in flight by that digest
   (`snapshotDigest`, `viewDigest`) and holds no content: `snapshot` and the `view` of a salt in flight are no members
@@ -34,19 +49,27 @@
   items out. A stock of codec 16 is not trimmed: what was delivered under it keeps its envelope until it leaves. The
   codec refuses an outbox item without its envelope anywhere else, and checks one that is there as codec 16 did. In the
   types, `envelope` of `OutboxItem` and of `OutboxItemV17` is optional.
-- **A star is padded.** Its entries are filled up with random values of the same form to the next positive multiple of
-  256 (`STAR_STEP`), sorted together and cut into chunks as before. A star goes to every contact at once, and its
-  length told whoever carries it the number of contacts, the same at every account of one person: accounts could be
-  put together by it. Every sender with up to 256 contacts now sends stars of one length. What stays visible is the
-  step, so whether somebody has more than 256, and the moment of sending. The form on the wire is the same: a
-  library without this change takes a padded star, and the view, its digest and the baseline of the sender know no
-  padding, so nothing is sent again because of it. The library departs here from RLTP-TRU-5040, by which a star is
-  exactly the deliverable set. Price: a star to every contact is 0.54 MB on the way out instead of 0.12 MB with 30
-  contacts, 1.8 MB instead of 0.8 MB with 100, 10.2 MB instead of 6.2 MB with 300, and a holder keeps at least 256
-  entries, about 12 KB, of the last star of every contact. The figures of the entries on codec 17 above were measured
-  before this change.
-- **Breaking** in `visibility`: `buildStarChunks` takes `pad`, the source of 32 random bytes a call, before
-  `subtle`, as `buildProbeChunks` does. The star of `vectors/visibility.json` is padded.
+- **What one counterpart can make a holder store through a star it never completes is bounded at 1 MiB.** Chunks of a
+  star without the last one need a relationship and nothing more, and the open assembly is part of that
+  relationship's stored state. The receiver's resource limit (Trust 5365) was 1,024 chunks, about 50 MB; it is 21
+  chunks of up to 1,024 entries, 21,504 contacts (`ASSEMBLY_LIMIT.star`, derived from `STAR_ASSEMBLY_BYTES` in
+  `trust/star.ts`, internal). Nothing else about the limit changes.
+  - For a receiver: a chunk above the limit answers `discarded` with `resource-limit`, without an acknowledgement; the
+    open assembly is dropped, later chunks under that salt are refused (5366; one acknowledged before is still answered
+    `duplicate-known` with its acknowledgement), a higher salt starts anew, and the star accepted before stays.
+  - Star data over the bound that an earlier version stored is read as before and let go, by the next chunk that
+    changes that counterpart's star or by a `tick`, like anything over: a `resume` names a time for it, and over a
+    store that bounds a commit it goes a relationship at a time, over several ticks where one commit does not carry all
+    of it. What is left of a relationship that no commit carries stands set aside (`work.oversized`, `work: 'expiry'`),
+    as below. An open assembly goes as at the limit. An accepted star of more than 21,504 entries is dropped too, by
+    this library's own policy (5365 speaks of the open assembly alone), and one returns only when the sender's view
+    changes, for the sender holds the old one as delivered. Its salt stays taken (5150). The contacts it matched leave
+    `sharedContacts` of that contact, which is absent where no other star stands; the commit is announced to
+    `subscribe` like every other, with no event of its own.
+  - For a sender: a star of up to 21,504 contacts is received whole, as before (10,000 contacts are 10 chunks, 472 kB
+    stored). A larger one, which was taken up to 1,048,576 contacts, converges with no receiver on this version: its
+    delivery is never completed, and the sender issues the star again under a new salt each time one has failed at its
+    horizon. The receiver keeps the last star it accepted within the limit; the sender is not told the reason.
 - **Breaking for a `RecordStore` adapter (experimental):** the contract of the port asks for larger commits.
   `RECORD_LIMITS`, what every adapter must carry, has `commitBytes` 32 MiB (was 4 MiB) and `commitRows` 4,096 (was
   2,000), each commit in one transaction of the adapter's database: one act is one commit, and ordinary acts of an

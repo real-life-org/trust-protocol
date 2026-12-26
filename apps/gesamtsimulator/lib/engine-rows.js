@@ -4,7 +4,7 @@
 // implementation of the persistence seam (engine-persistence.ts). Private: reachable only through the test
 // factories of testing.ts (rows-testing.ts), over an `InMemoryRecordStore` they create themselves. A real
 // stock is never opened with it: the format cuts the canonical text of the whole state into chunks, so a
-// state larger than one commit carries (4 MiB) cannot be written at all.
+// state larger than one commit carries (RECORD_LIMITS) cannot be written at all.
 //
 // What it keeps between calls, all of it keyed by the token it belongs to:
 //   - the base: token, chunks and head of the stock as this opening last loaded or wrote it; a write diffs
@@ -42,7 +42,7 @@ class Rows {
         this.#records = records;
         this.#entropy = ctx.entropy;
         this.#subtle = ctx.subtle;
-        this.#ledger = new AttemptLedger(ERRORS, rowsHeadAttempts, options.predecessorEnded === true);
+        this.#ledger = new AttemptLedger(ERRORS, options.predecessorEnded === true);
     }
     /** loadRows, its throws as `store-read`; `busy` as `store-read` too (transient), `damaged` as `store-damaged` */
     async #load(known) {
@@ -156,7 +156,7 @@ class Rows {
         };
     }
     async settle(u) {
-        return this.#ledger.settle(this.#records, u);
+        return this.#ledger.settle(this.#records, u, rowsHeadAttempts);
     }
 }
 /** The rows test format over `records` (testing.ts only). */

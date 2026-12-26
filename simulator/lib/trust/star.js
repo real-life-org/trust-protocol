@@ -24,13 +24,14 @@
 // snapshot, assigns lastSalt + 1, builds the chunks blinded under the
 // tuple's pair secret (KeyProvider.agree on the tuple's rkid), stamps one
 // fresh threadId on every chunk of the salt (entropy thread.id), and
-// commits `lastSalt`, `inflight[salt] = {view, viewDigest, digests, acked: []}` and
+// commits `lastSalt`, `inflight[salt] = {viewDigest, digests, acked: []}`, the view
+// under its digest in `state.trustViews` where it does not stand there yet, and
 // the outbox items in one transition (5090, 5110); the outbound leaves
 // only after that commit. Chunk retries are the outbox's, byte-identical
 // down to the envelope and the threadId (Delivery 4.2). Completion: the
 // verified ack of a chunk marks it acked in its inflight entry; the last
 // one runs the baseline automaton (5670): s > H sets H = s and S = the
-// view sent under s, s ≤ H changes nothing; the salt and every in-flight
+// view sent under s (its digest: the view stands in `state.trustViews`), s ≤ H changes nothing; the salt and every in-flight
 // salt at or below the new H leave `inflight`. No rollback (5680).
 //
 // Choices this file makes where note and spec leave them open:
@@ -48,11 +49,17 @@
 //     and the receiver refuses them (5150) or answers a cached duplicate
 //   - needing delivery and completing are kept apart: a delivery with a
 //     failed chunk no longer counts as in flight (the next resume issues a
-//     fresh salt), but its inflight entry (view, digests, acked) stays as
+//     fresh salt), but its inflight entry (viewDigest, digests, acked) stays as
 //     long as any of its outbox items exists, so a late ack still completes
 //     it (5660; the automaton then advances on s > H only, 5670). It leaves
 //     when the last of its items has left the outbox (tick's key-retention):
 //     at the tuple's next production and by tick (retainInflight)
+//   - a view stands once in `state.trustViews[kind]`, under its digest, for
+//     every tuple and salt that names it: a scope holds digests only. A
+//     view a scope names is there (the commit that issues a salt writes
+//     it); one that no scope names any more is left standing by the
+//     transition that dropped the last name and leaves by tick, as its last
+//     step (namedViews)
 //   - the star goes on every live relationship of the contact (2820), the
 //     active-head tuple of each, lagging ones included (6595); a contact
 //     with no entry yet is a recipient like any other (2760: every contact)
@@ -107,6 +114,7 @@ import { sha256Hex } from '../sha256.js';
 import { triasOf } from '../state.js';
 import { ADMISSION_BOUND, activeTuple, classOnToward, entryOf, entryRelationships, findContact } from './state.js';
 import { TASK_NAMESPACE } from '../task-uri.js';
+import { expiry, goes, without } from '../tick-room.js';
 /** The registered task type that carries star@2 (Delivery §4.4, 5640). */
 export const STAR_TYPE = TASK_NAMESPACE + 'star/0.2';
 /** The receiver's resource limit (5365): the highest seq an open assembly
@@ -178,7 +186,10 @@ function retainedInflight(state, o) {
 /** Every tuple's in-flight deliveries of both artifacts pruned to those
  *  whose outbox items are not all gone; tick's retention (the same state
  *  object where nothing is pruned). */
-export function retainInflight(state) {
+export const retainInflight = (state) => inflightEnded(state);
+/** The same as far as the room of a tick goes, a relationship at a time: which deliveries are over is read from the
+ *  outbox, so a later tick finds what this one left. */
+export function inflightEnded(state, room) {
     let relationships = null;
     for (const rel of Object.values(state.relationships)) {
         let changed = false;
@@ -189,10 +200,59 @@ export function retainInflight(state) {
             changed = true;
             return { ...t, starOut: { ...t.starOut, inflight: so }, groupStarOut: { ...t.groupStarOut, inflight: go } };
         });
-        if (changed)
-            (relationships ??= { ...state.relationships })[rel.id] = { ...rel, tuples };
+        if (!changed)
+            continue;
+        const next = { ...rel, tuples };
+        if (goes(room, expiry('inflight', rel.id, rel.contactId), [[['relationships', rel.id], rel, next]]))
+            (relationships ??= { ...state.relationships })[rel.id] = next;
     }
     return relationships ? { ...state, relationships } : state;
+}
+/** The digests a sender side names: its baseline's and those of its in-flight deliveries. */
+export function namedBy(o) {
+    const out = Object.values(o.inflight).map((f) => f.viewDigest);
+    if (o.snapshotDigest !== null)
+        out.push(o.snapshotDigest);
+    return out;
+}
+/** The digests the sender sides of the state name, by kind. */
+function namedDigests(state) {
+    const star = new Set(), groupStar = new Set();
+    for (const rel of Object.values(state.relationships)) {
+        for (const t of rel.tuples) {
+            for (const d of namedBy(t.starOut))
+                star.add(d);
+            for (const d of namedBy(t.groupStarOut))
+                groupStar.add(d);
+        }
+    }
+    return { star, groupStar };
+}
+/**
+ * `state.trustViews` without the views no tuple's sender side names: the last step of a tick (HolderModule.discard; the
+ * same state object where none goes). Each view is a piece, in a fixed order: the star's in the order of their digests,
+ * then the group star's. The first the room of the tick has no room for ends the step, so what goes is a prefix of the
+ * order, but for a view that stands set aside, which is passed over (tick-room.ts); a later tick takes the rest. Without a room all go. A view a sender side names never goes.
+ */
+export function namedViews(state, room) {
+    const named = namedDigests(state);
+    const kept = (kind, views) => {
+        const gone = new Set();
+        for (const d of Object.keys(views).sort()) {
+            if (!named[kind].has(d) && goes(room, expiry('view', `${kind}.${d}`), [[['trustViews', kind, d], views[d], undefined]]))
+                gone.add(d);
+        }
+        return without(views, gone);
+    };
+    const star = kept('star', state.trustViews.star), groupStar = kept('groupStar', state.trustViews.groupStar);
+    return star === state.trustViews.star && groupStar === state.trustViews.groupStar ? state : { ...state, trustViews: { star, groupStar } };
+}
+/** The state with `view` standing under `digest` among the artifact's views (the same state object where it does). */
+function withView(art, state, digest, view) {
+    const views = state.trustViews[art.kind];
+    if (Object.hasOwn(views, digest))
+        return state;
+    return { ...state, trustViews: { ...state.trustViews, [art.kind]: { ...views, [digest]: view } } };
 }
 /** Whether the artifact is owed now on this recipient (5690–5720, 5830):
  *  the class on, the scope able to issue, the view diverging from the
@@ -235,14 +295,31 @@ export async function chunkDocument(ctx, type, issuer, t, contactId, threadId, c
     const envelope = await seal(doc, t.counterpartKeyAgreement, { ephSeed: ctx.entropy.bytes('seal.eph', 32), nonce: ctx.entropy.bytes('seal.nonce', 12) }, S);
     return { digest: await digestDoc(doc, S), envelope, type, threadId, recipient: { contactId, rkid: t.rkid, keyAgreement: t.counterpartKeyAgreement } };
 }
-/** The reconciliation sweep of one artifact (5.4, 5730). */
+/** The relationship once `p` is issued on it (5110): the salt taken, the view's digest in flight. */
+function issuedOn(art, state, rel, p) {
+    return {
+        ...rel,
+        tuples: rel.tuples.map((t) => {
+            if (t.ownPairLabel !== p.tuple)
+                return t;
+            const o = art.out(t);
+            return art.withOut(t, {
+                ...o, lastSalt: p.salt, exhausted: BigInt(p.salt) >= ADMISSION_BOUND,
+                // what no ack can reach any more leaves with the next production
+                inflight: { ...retainedInflight(state, o), [p.salt]: { viewDigest: p.viewDigest, digests: p.outbound.map((d) => d.digest), acked: [] } },
+            });
+        }),
+    };
+}
+/** The reconciliation sweep of one artifact (5.4, 5730). Between two recipients it may stop: what is owed to the
+ *  others is owed to them by the state alone, and the next resume computes it anew. */
 export function sweepOf(art) {
     return {
         pending: (state) => pendingOf(art, state),
         // contacts (views, settings), relationships (scopes), groups (the group
         // star's view) and the outbox (whether a delivery can still complete)
         reads: ['contacts', 'relationships', 'groups', 'outbox'],
-        async prepare(ctx) {
+        async prepare(ctx, room) {
             const st = ctx.snapshot;
             const out = [];
             for (const r of recipients(st)) {
@@ -254,6 +331,13 @@ export function sweepOf(art) {
                 const shared = await pairShared(ctx, r.tuple);
                 if (!shared)
                     continue;
+                // (asked here, so that a recipient nothing can be issued to is none that is left)
+                const piece = { work: art.kind, ref: r.rel.id, contactId: r.contact.id };
+                if (room && !room.begin(piece)) {
+                    if (room.left)
+                        break;
+                    continue;
+                }
                 const own = (await ctx.keys.anchorOf(r.tuple.ownPairLabel)).anchor;
                 const o = art.out(r.tuple);
                 const salt = inc(o.lastSalt);
@@ -265,7 +349,13 @@ export function sweepOf(art) {
                 const outbound = [];
                 for (const chunk of chunks)
                     outbound.push(await chunkDocument(ctx, art.type, own, r.tuple, r.contact.id, threadId, chunk));
-                out.push({ relId: r.rel.id, tuple: r.tuple.ownPairLabel, contactId: r.contact.id, baseSalt: o.lastSalt, salt, view, viewDigest: digest, outbound });
+                const p = { relId: r.rel.id, tuple: r.tuple.ownPairLabel, contactId: r.contact.id, baseSalt: o.lastSalt, salt, view, viewDigest: digest, outbound };
+                // the view is a row of its own, written by the first piece of the commit that names it: the room counts a
+                // row once, whichever pieces change it, so it is named with every piece
+                const viewRow = Object.hasOwn(st.trustViews[art.kind], digest) ? [] : [[['trustViews', art.kind, digest], undefined, view]];
+                if (room && !room.take(piece, [[['relationships', r.rel.id], r.rel, issuedOn(art, st, r.rel, p)], ...viewRow, ...outbound.map((d) => [['outbox', d.digest], undefined, d])]))
+                    continue;
+                out.push(p);
             }
             return out;
         },
@@ -288,14 +378,9 @@ export function sweepOf(art) {
                         deferred = true;
                     continue;
                 }
-                const o = art.out(tuple);
-                const next = {
-                    ...o, lastSalt: p.salt, exhausted: BigInt(p.salt) >= ADMISSION_BOUND,
-                    // what no ack can reach any more leaves with the next production
-                    inflight: { ...retainedInflight(cur, o), [p.salt]: { view: p.view, viewDigest: p.viewDigest, digests: p.outbound.map((d) => d.digest), acked: [] } },
-                };
-                const tuples = rel.tuples.map((t) => (t.ownPairLabel === p.tuple ? art.withOut(t, next) : t));
-                cur = { ...cur, relationships: { ...cur.relationships, [rel.id]: { ...rel, tuples } } };
+                // the view first: what the relationship names stands (digest === p.viewDigest, checked above)
+                cur = withView(art, cur, p.viewDigest, p.view);
+                cur = { ...cur, relationships: { ...cur.relationships, [rel.id]: issuedOn(art, cur, rel, p) } };
                 outbound.push(...p.outbound);
             }
             return { state: cur, outbound, deferred };
@@ -324,7 +409,7 @@ export function ackOf(art) {
             for (const [s, x] of Object.entries(o.inflight))
                 if (s !== salt && BigInt(s) > BigInt(hwm))
                     inflight[s] = x;
-            next = { ...o, hwm, snapshot: advance ? f.view : o.snapshot, snapshotDigest: advance ? f.viewDigest : o.snapshotDigest, inflight };
+            next = { ...o, hwm, snapshotDigest: advance ? f.viewDigest : o.snapshotDigest, inflight };
         }
         else
             next = { ...o, inflight: { ...o.inflight, [salt]: { ...f, acked } } };

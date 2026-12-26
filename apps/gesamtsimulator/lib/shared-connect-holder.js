@@ -1,5 +1,6 @@
 // GENERATED from lib/dist by scripts/build-simulator-lib.mjs — DO NOT EDIT.
 // Source of truth: lib/src/*.ts. CI enforces freshness (--check).
+import { leaving } from './tick-room.js';
 import { metInEnactment, petnameOf, theirChannelOf } from './state.js';
 import { jcs, b64uOf, fromB64u } from './core.js';
 import { digestBytes } from './crypto.js';
@@ -502,16 +503,11 @@ const leavesAt = (e) =>
 e.contactId !== null ? null : e.status === 'open' ? (e.link.exp + sc.CLOCK_TOLERANCE_S) * 1000 + RETENTION
     : e.status === 'complete' ? null
         : e.closedAt === null ? null : e.closedAt + RETENTION;
-function retain(state, when) {
+function retain(state, when, room) {
     // complete enactments stay (see RETENTION); declined and failed ones leave RETENTION after they closed,
     // never answered ones RETENTION after the link expired (their prompt, if any, expires with them)
-    const gone = Object.values(state.sharedConnect.enactments).filter((e) => { const d = leavesAt(e); return d !== null && when >= d; });
-    if (!gone.length)
-        return state;
-    const enactments = { ...state.sharedConnect.enactments };
-    for (const e of gone)
-        delete enactments[e.id];
-    return { ...state, sharedConnect: { enactments } };
+    const enactments = leaving(state.sharedConnect.enactments, ['sharedConnect', 'enactments'], 'enactment', (e) => { const d = leavesAt(e); return d !== null && when >= d; }, room);
+    return enactments === state.sharedConnect.enactments ? state : { ...state, sharedConnect: { enactments } };
 }
 export function sharedConnectModule() {
     return Object.freeze({
