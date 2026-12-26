@@ -59,6 +59,7 @@
     "dist/engine-persistence.*",
     "dist/engine-rows.*",
     "dist/resume-room.*",
+    "dist/json-size.*",
     "dist/tick-room.*",
     "dist/rows-testing.*",
     "dist/rows-attempts.*",
