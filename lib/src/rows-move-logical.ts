@@ -96,7 +96,8 @@
 // read back once they are joined. The last page staged is the exception: it stays until the activation, STOCK_PAGE_BYTES at
 // the most. The work over the stock is done in pieces, the event loop turning between them
 // (util-turn.ts). A write in such a pause is found as any other: it moves the token. What is still one piece is a step of the
-// decoding (parse, canonical text, validation), the join and the validation of what it gives.
+// decoding (parse, canonical text, validation), in the cut the reading of one list and the sorting of the rows, the join
+// and the validation of what it gives.
 //
 // Bounds: MOVE_RESTARTS fresh starts, then `busy`, found on `legacy`, so nothing of the call is left. MOVE_STEPS head
 // readings, then `busy` too, which may leave rows.
