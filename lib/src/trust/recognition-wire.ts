@@ -221,8 +221,9 @@ export const NAMES_READ_BEFORE = new NamesMemo()
 
 /** The held tuples the probe on `on` names: those whose counterpart anchor it blinds (keptNames), among the
  *  tuples of the register. Without the key of `on`, none. */
-export async function namesOn (ctx: PrepareCtx, st: Readonly<HolderState>, rec: Readonly<RecognitionState>, anchors: Readonly<Record<string, string>>, on: string, blinded: readonly string[]): Promise<string[] | null> {
-  const held = tuplesByLabel(st), at = held.get(on), own = anchors[on]
+export async function namesOn (ctx: PrepareCtx, st: Readonly<HolderState>, rec: Readonly<RecognitionState>, anchors: Readonly<Record<string, string>>, on: string, blinded: readonly string[], held: ReturnType<typeof tuplesByLabel> = tuplesByLabel(st)): Promise<string[] | null> {
+  // (`held`: the tuples of `st` by label, from a caller that reads many probes on one state and builds them once)
+  const at = held.get(on), own = anchors[on]
   const shared = at ? await pairShared(ctx, at.tuple) : null
   // without the key of the tuple its probe cannot be read: null, which is not "it names nothing"
   if (!at || !shared || own === undefined) return null
@@ -436,7 +437,7 @@ export function recognitionDuty (bound: bigint): DutyHandler<DutyPrep | null> {
         const probes = keptOf(st, rec)
         const names: Record<string, string[]> = {}
         for (const on of Object.keys(probes).sort(cmp)) {
-          const listed = await namesOn(ctx, st, rec, anchors, on, held.get(on)!.tuple.probeIn.kept!.blinded)
+          const listed = await namesOn(ctx, st, rec, anchors, on, held.get(on)!.tuple.probeIn.kept!.blinded, held)
           if (listed !== null) names[on] = listed
           // the loop turns between two probes: a display draws and an input is heard while a long reading runs.
           // What changes meanwhile the commit finds (it takes the package only whole), and the next reading is short

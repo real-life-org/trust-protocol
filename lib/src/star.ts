@@ -22,7 +22,7 @@
 import { jcs, makeValidator } from './core.js'
 import { SCHEMAS } from './schemas.js'
 import { hkdf, platformSubtle } from './crypto.js'
-import { macU } from './anchor.js'
+import { macKey, macU, macUBy } from './anchor.js'
 import { paddedTo } from './padding.js'
 
 const VAL = makeValidator(SCHEMAS)
@@ -50,14 +50,16 @@ export const blindAnchor = (k: Uint8Array, anchor: string, subtle?: SubtleCrypto
  *  bytes a call, called again where a value collides), sorted once, sliced
  *  by STAR_CHUNK (5010, 5050, 5200, 5220). */
 export async function buildStarChunks (k: Uint8Array, salt: string, anchors: Iterable<string>, pad: () => Uint8Array, subtle: SubtleCrypto = platformSubtle()): Promise<StarChunk[]> {
+  // the key is imported once for the whole star: an import per anchor is an import per contact and recipient
+  const key = await macKey(k, subtle)
   const blinded: string[] = []
-  for (const anchor of new Set(anchors)) blinded.push(await blindAnchor(k, anchor, subtle))
+  for (const anchor of new Set(anchors)) blinded.push(await macUBy(key, anchor, subtle))
   const entries = paddedTo(STAR_STEP, blinded, pad)
   const n = Math.ceil(entries.length / STAR_CHUNK)
   const chunks: StarChunk[] = []
   for (let i = 0; i < n; i++) {
     const body = { type: 'star@2' as const, salt, seq: String(i + 1), last: i === n - 1, blinded: entries.slice(i * STAR_CHUNK, (i + 1) * STAR_CHUNK) }
-    chunks.push({ body, proof: { mac: await macU(k, jcs(body), subtle) } })
+    chunks.push({ body, proof: { mac: await macUBy(key, jcs(body), subtle) } })
   }
   return chunks
 }
