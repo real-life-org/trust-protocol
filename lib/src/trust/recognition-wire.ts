@@ -66,6 +66,7 @@ import { triasOf } from '../state.js'
 import { isKnownDuty } from '../codec.js'
 import { TASK_NAMESPACE } from '../task-uri.js'
 import { checkMapping, hitEntry, issueMapping, keptNames, mapping2FormOk, NamesMemo } from '../continuity-mapping.js'
+import { turn } from '../util-turn.js'
 import type { CheckTuple, Mapping2 } from '../continuity-mapping.js'
 import { checkInputOf, commit, departed, due, plan } from './pair-register.js'
 import type { Issued, Register, RegisterEvent, Terms, Want } from './pair-register.js'
@@ -437,6 +438,9 @@ export function recognitionDuty (bound: bigint): DutyHandler<DutyPrep | null> {
         for (const on of Object.keys(probes).sort(cmp)) {
           const listed = await namesOn(ctx, st, rec, anchors, on, held.get(on)!.tuple.probeIn.kept!.blinded)
           if (listed !== null) names[on] = listed
+          // the loop turns between two probes: a display draws and an input is heard while a long reading runs.
+          // What changes meanwhile the commit finds (it takes the package only whole), and the next reading is short
+          await turn()
         }
         const event: RegisterEvent = { kind: 'read', names }
         const issued = await issuedFor(ctx, st, anchors, plan(reg, event, ctx.when, terms), ctx.when)
