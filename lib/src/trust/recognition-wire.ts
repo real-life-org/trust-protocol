@@ -65,7 +65,7 @@ import type { Duty, HolderState, Millis, RecognitionState, Relationship, Tuple }
 import { triasOf } from '../state.js'
 import { isKnownDuty } from '../codec.js'
 import { TASK_NAMESPACE } from '../task-uri.js'
-import { checkMapping, hitEntry, issueMapping, keptNames, mapping2FormOk } from '../continuity-mapping.js'
+import { checkMapping, hitEntry, issueMapping, keptNames, mapping2FormOk, NamesMemo } from '../continuity-mapping.js'
 import type { CheckTuple, Mapping2 } from '../continuity-mapping.js'
 import { checkInputOf, commit, departed, due, plan } from './pair-register.js'
 import type { Issued, Register, RegisterEvent, Terms, Want } from './pair-register.js'
@@ -215,6 +215,9 @@ export async function issuedFor (ctx: PrepareCtx, st: Readonly<HolderState>, anc
   return out
 }
 
+/** What the readings of this process found (NamesMemo): a reading owed after a new tuple computes only what is new. */
+export const NAMES_READ_BEFORE = new NamesMemo()
+
 /** The held tuples the probe on `on` names: those whose counterpart anchor it blinds (keptNames), among the
  *  tuples of the register. Without the key of `on`, none. */
 export async function namesOn (ctx: PrepareCtx, st: Readonly<HolderState>, rec: Readonly<RecognitionState>, anchors: Readonly<Record<string, string>>, on: string, blinded: readonly string[]): Promise<string[] | null> {
@@ -223,7 +226,7 @@ export async function namesOn (ctx: PrepareCtx, st: Readonly<HolderState>, rec: 
   // without the key of the tuple its probe cannot be read: null, which is not "it names nothing"
   if (!at || !shared || own === undefined) return null
   const others = rec.register.facts.tuples.filter((t) => t !== on && held.has(t)).map((t) => ({ id: t, counterpart: held.get(t)!.tuple.counterpartAnchor }))
-  return keptNames(shared, { own, counterpart: at.tuple.counterpartAnchor }, others, blinded, ctx.crypto.subtle)
+  return keptNames(shared, { own, counterpart: at.tuple.counterpartAnchor }, others, blinded, ctx.crypto.subtle, NAMES_READ_BEFORE)
 }
 
 /**
