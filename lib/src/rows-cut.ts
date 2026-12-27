@@ -446,19 +446,12 @@ function textsOf (own: unknown, at: readonly string[], sorted: boolean): string[
   return own as string[]
 }
 
-/** How much a list of texts is, as work (util-turn.ts). */
-const sizeOf = (list: readonly string[]): number => list.reduce((n, x) => n + x.length, 0)
-
 /** The list at part `p` (of flags: the record of them), taken over once and judged. For rows-diff.ts too. */
-export const listOf = (p: ListPart, v: unknown, verdict: Verdict): unknown => drained(listPieces(p, v, verdict))
-/** What `listOf` does, in pieces: a list is one, whatever its length. */
-function* listPieces (p: ListPart, v: unknown, verdict: Verdict): Pieces<unknown> {
-  if (p.kind === 'flags') return record(Object.entries(yield* readMembers(v, p.at, Object.fromEntries(p.lists!.map((name) => [name, 'names'])), verdict)), p.at)
+export function listOf (p: ListPart, v: unknown, verdict: Verdict): unknown {
+  if (p.kind === 'flags') return record(Object.entries(readMembers(v, p.at, Object.fromEntries(p.lists!.map((name) => [name, 'names'])), verdict)), p.at)
   const own = owned(v, p.at)
   checkShape(p, own, show(p.at))
-  const list = textsOf(own, p.at, p.kind === 'set')
-  yield sizeOf(list)
-  return list
+  return textsOf(own, p.at, p.kind === 'set')
 }
 
 /** The entries of what `listOf` gives, by element: what each row says. For rows-diff.ts and resume-room.ts too. */
@@ -512,9 +505,8 @@ interface EntryForm { readonly flags: Readonly<Record<string, string>>, readonly
 const flagsOf = (p: ListPart): EntryForm => ({ flags: Object.fromEntries(p.lists!.map((name) => [name, name])), carried: [] })
 
 /** Such a record of a foreign state, taken over once: `form` says each member it must have. `before`: that of an
- *  admitted snapshot; what is the same object as there is not read again (rows-diff.ts). In pieces: a list of names is
- *  one, whatever its length, and so is an entry of a record. */
-function* readMembers (v: unknown, at: readonly string[], forms: Readonly<Record<string, 'names' | 'record' | 'value'>>, verdict: Verdict, before: Members | null = null): Pieces<Members> {
+ *  admitted snapshot; what is the same object as there is not read again (rows-diff.ts). */
+function readMembers (v: unknown, at: readonly string[], forms: Readonly<Record<string, 'names' | 'record' | 'value'>>, verdict: Verdict, before: Members | null = null): Members {
   const have = new Map(membersOf(v, at))
   for (const [k, x] of have) {
     if (Object.hasOwn(forms, k)) continue
@@ -527,13 +519,11 @@ function* readMembers (v: unknown, at: readonly string[], forms: Readonly<Record
     if (!have.has(name)) throw new CutError('missing', show(here), 'a member the cut requires')
     const x = have.get(name), was = before === null ? undefined : before[name]
     if (x === was && was !== undefined) { out[name] = was; continue }
-    if (form === 'names') { const list = textsOf(owned(x, here), here, true); out[name] = list; yield sizeOf(list) }
+    if (form === 'names') out[name] = textsOf(owned(x, here), here, true)
     else if (form === 'value') out[name] = owned(x, here)
     else {
       const old = (was ?? {}) as Record<string, unknown>
-      const entries: Array<[string, unknown]> = []
-      for (const [k, e] of membersOf(x, here)) { entries.push([k, Object.hasOwn(old, k) && old[k] === e ? e : owned(e, [...here, k])]); yield k.length }
-      out[name] = record(entries, here)
+      out[name] = record(membersOf(x, here).map(([k, e]): [string, unknown] => [k, Object.hasOwn(old, k) && old[k] === e ? e : owned(e, [...here, k])]), here)
     }
   }
   return out
@@ -648,10 +638,8 @@ export type FactPart = keyof typeof FACT_ENTRIES
 export const FACT_PARTS = Object.freeze(['tuples', 'pairs'] as const)
 
 /** The facts of a foreign state, taken over once (`readMembers`). */
-export const readFacts = (v: unknown, verdict: Verdict, before: Facts | null = null): Facts => drained(factPieces(v, verdict, before))
-function* factPieces (v: unknown, verdict: Verdict, before: Facts | null = null): Pieces<Facts> {
-  return (yield* readMembers(v, FACTS.split('.'), FACT_MEMBERS, verdict, before as Members | null)) as unknown as Facts
-}
+export const readFacts = (v: unknown, verdict: Verdict, before: Facts | null = null): Facts =>
+  readMembers(v, FACTS.split('.'), FACT_MEMBERS, verdict, before as Members | null) as unknown as Facts
 
 /** The facts by tuple or by pair: what is cut into rows. Shares the values the facts carry. */
 export const factsBy = (f: Facts, part: FactPart): Map<string, unknown> => entriesOf(f as unknown as Members, FACT_ENTRIES[part])
@@ -707,23 +695,22 @@ export function entryText (p: CutPart, key: readonly string[], v: unknown): stri
 }
 
 function* cutPart (p: CutPart, v: unknown, out: Array<{ pt: string, row: Row }>, verdict: Verdict): Pieces<void> {
-  if (p.kind === 'scalar' || p.kind === 'value') { const text = partText(p, v); emit(out, p.tag, [], text); yield text.length; return }
-  if (isList(p)) { yield* cutEntries(p, elementsOf(p, yield* listPieces(p, v, verdict)), out); return }
+  if (p.kind === 'scalar' || p.kind === 'value') { emit(out, p.tag, [], partText(p, v)); return }
+  if (isList(p)) { cutEntries(p, elementsOf(p, listOf(p, v, verdict)), out); return }
   const entries = membersOf(v, p.at)
   if (entries.length === 0) { emit(out, p.tag, [], '{}'); return }
   for (const [k, e] of entries) {
     if (p.kind === 'map') { const text = entryText(p, [k], e); emit(out, p.tag, [k], text); yield text.length; continue }
     const inner = membersOf(e, [...p.at, k])
-    if (inner.length === 0) { emit(out, p.tag, [k], '{}'); yield k.length; continue }
+    if (inner.length === 0) { emit(out, p.tag, [k], '{}'); continue }
     for (const [j, x] of inner) { const text = entryText(p, [k, j], x); emit(out, p.tag, [k, j], text); yield text.length }
   }
 }
 
-/** The rows of a list by its elements, or of a map of the facts: `entries` is owned data; none is the marker. The key counts as
- *  work beside the text: the text of an element may be no more than `true`. */
-function* cutEntries (p: CutPart, entries: ReadonlyMap<string, unknown>, out: Array<{ pt: string, row: Row }>): Pieces<void> {
+/** The rows of a list by its elements, or of a map of the facts: `entries` is owned data; none is the marker. */
+function cutEntries (p: CutPart, entries: ReadonlyMap<string, unknown>, out: Array<{ pt: string, row: Row }>): void {
   if (entries.size === 0) { emit(out, p.tag, [], '{}'); return }
-  for (const [k, x] of entries) { const text = textOf(x, [...p.at, k]); emit(out, p.tag, [k], text); yield k.length + text.length }
+  for (const [k, x] of entries) emit(out, p.tag, [k], textOf(x, [...p.at, k]))
 }
 
 /**
@@ -732,8 +719,7 @@ function* cutEntries (p: CutPart, entries: ReadonlyMap<string, unknown>, out: Ar
  */
 export function cut (state: unknown, version: number = CUT_VERSION): Row[] { return drained(cutPieces(state, version)) }
 
-/** What `cut` does, in pieces (util-turn.ts): an entry each, whatever kind of part it stands in; a list is read whole in
- *  one, and the rows are sorted in one at the end. `state` is the caller's own and does not change
+/** What `cut` does, in pieces (util-turn.ts): one or a few entries each. `state` is the caller's own and does not change
  *  before the end. Internal: rows-move-logical.ts. */
 export function* cutPieces (state: unknown, version: number = CUT_VERSION): Pieces<Row[]> {
   const table = tableFor(version)
@@ -741,8 +727,8 @@ export function* cutPieces (state: unknown, version: number = CUT_VERSION): Piec
   const verdict = new Verdict()
   const walk = function* (node: Node, o: unknown): Pieces<void> {
     if (node.facts) {
-      const facts = yield* factPieces(o, verdict)
-      for (const part of FACT_PARTS) yield* cutEntries(node.members.get(part) as CutPart, factsBy(facts, part), out)
+      const facts = readFacts(o, verdict)
+      for (const part of FACT_PARTS) cutEntries(node.members.get(part) as CutPart, factsBy(facts, part), out)
       yield* cutPart(node.members.get('chainHeads') as CutPart, facts.chainHeads, out, verdict)
       return
     }
