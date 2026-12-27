@@ -64,12 +64,12 @@
   failure handler that runs for a report between two of them and reads where that other document waits finds what stood
   before: what it writes of it can differ from what it writes after single reports, and nothing else of the state does.
   After `unknown-commit-outcome` the same reports are handed in again, in the same order, before any newer report about
-  the same documents. If the commit was written, the same opening answers them from memory, for `report` and
-  `reportBatch`: a newer report that came in between stands, nothing is announced a second time, and the results name
-  the `nextDueAt` they would have named the first time. The last eight such commits are kept, each until it is answered.
-  Another opening, or one beside another writer, knows nothing of them and applies the reports to what stands: what was
-  committed is said in no event, a waiting reason takes the place of a newer one, and the `resume` called after the
-  reports names the time.
+  the same documents. If the commit was written, the same opening does not apply them again, for `report` and
+  `reportBatch`: a newer report that came in between stands, nothing is announced a second time, and the results have no
+  events and no `nextDueAt`. Reports are the same where what the holder goes by is the same. The last eight such commits
+  are remembered, each until its reports are handed in again; beyond that the oldest are applied again. Another opening,
+  or one beside another writer, knows nothing of them and applies the reports to what stands: what was committed is said
+  in no event, and a waiting reason takes the place of a newer one.
   Whether a `tick` has something to do is asked once a batch: work that one report makes and a later one undoes is
   named by no `nextDueAt`. `report` commits as before, one report at a time. Measured in Node over a store in memory, 100
   `accepted` reports at 300 contacts: 0.4 to 0.5 s instead of about 10 s over one value; 0.3 to 0.4 s instead of 0.7 s
@@ -77,6 +77,13 @@
   The reports of a batch are applied without a pause, so an app that has to stay responsive hands in 10 to 25 at a
   time: in batches of 25 the same take 0.7 to 0.8 s and 0.3 to 0.4 s, the longest block 0.2 to 0.45 s and about 0.1 s,
   where that of one batch is as long as the whole.
+- After `unknown-commit-outcome`, from any call, the app takes up as after an opening: what has no answer again (reports
+  in their order and before newer ones, an act under its `actId`, a document received), then `tick` and `resume` at the
+  present, then what `pendingTransport` names and the transport does not have. The times and the documents of the lost
+  answer are repeated by no call; README.md has the rule and a sample. Two things make it hold: a `tick` that fails
+  before the day after a failure is over leaves the next try where it was named, so the `tick` of a take-up puts it off
+  no further; and what a `resume` or a `tick` set aside is entered also where its answer was lost and the commit was
+  written, so `work.oversized` names a piece once.
 - **Stricter:** `report` rejects a value that is not of the form of a `DeliveryReport` with a TypeError, before anything
   is applied and whatever document it names; `reportBatch` rejects the whole batch for one. Until now the form was
   judged only as far as the document asked for it: a status that does not exist, about a document the holder does not

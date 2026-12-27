@@ -229,10 +229,16 @@
 //     the batch with nothing committed; a refused one (unknown-digest) is an
 //     answer like any other. No document, act or listener comes between two
 //     reports of a batch
-//   - reports whose commit was written while its answer was lost are kept in
-//     memory with their answers, until they are handed in again: then they
-//     are answered and not applied (#handIn). Another opening knows nothing
-//     of them; what is handed in there is applied to what stands
+//   - reports whose commit was written while its answer was lost are
+//     remembered until they are handed in again: then they are answered and
+//     not applied (#handIn). The answer names no time and says no event.
+//     Another opening knows nothing of them; what is handed in there is
+//     applied to what stands
+//   - after 'unknown-commit-outcome', of whatever call, the caller takes up
+//     as after an opening: what has no answer again, then tick and resume at
+//     the present, then pendingTransport. No call repeats the nextDueAt or
+//     the outbound of an answer that was lost; what they were formed from
+//     stands in the state
 //   - an outbox item that turns failed (a failed report, or the holder's
 //     own give-up at the horizon inside resume) runs the failure handler
 //     registered for its type in that same transaction, once, at the
@@ -1221,15 +1227,22 @@ interface GateRun {
   open: () => void
   send?: { fresh: () => Millis, committed: () => unknown }
 }
-/** What is known of a commit before its outcome is. `reports`: of a commit of reports, what stands of them once it is
- *  found written; asked then and only then, before anything else runs, so it says what the run would have answered. */
-interface Pending extends Omit<Unsettled, 'proof'> { readonly reports?: () => LostReports }
-/** Reports that were taken by a commit whose answer was lost: each as canonical text, and what is answered to it when it
- *  is handed in again, which is its result without the events (they were announced when the commit was settled). */
-interface LostReports { readonly texts: readonly string[], readonly results: readonly ActResult[] }
+/** What is known of a commit before its outcome is. `reports`: of a commit of reports, those it took. `laid`: of a round
+ *  of a resume or a tick, enters what it set aside, as at the end of one that was answered (#within). */
+interface Pending extends Omit<Unsettled, 'proof'> { readonly reports?: TakenReports, laid?: () => void }
+/** Reports that one commit took: each as `saidBy` says it, and the code of those that were refused. No more than it
+ *  takes not to apply them a second time. */
+type TakenReports = ReadonlyArray<{ readonly said: string, readonly refused?: ActError }>
 /** As many such commits as an engine remembers. An app that hands lost reports in again before anything else has one at a
  *  time; more stand where calls were made beside each other. */
 const LOST_REPORTS_MAX = 8
+/** What of a report the holder goes by (#reportDef), as text: two that say the same are the same report. `late` is not
+ *  among it (lateness is the holder's own history), nor a member the form does not know. */
+const saidBy = (r: DeliveryReport): string => {
+  const { digest, status, resend, reason, code, held } = r as DeliveryReport & { reason?: string, code?: string, held?: true }
+  const of = status === 'accepted' ? held : status === 'failed' || status === 'awaiting-transport' ? reason : undefined
+  return JSON.stringify([digest, status, resend ?? null, of ?? null, status === 'failed' && reason === 'rejected-by-receiver' ? code ?? null : null])
+}
 /** A built-in's end without a commit, lastWhen included, carrying its answer. */
 interface Halt { halt: true, detail: unknown }
 /** One forming of a resume or a tick: the budget asked of it, where it is not the engine's (`#within`); its time and its
@@ -1336,10 +1349,10 @@ class HolderEngine implements Engine {
   readonly #listeners = new Set<CommitListener>()
   #chain: Promise<unknown> = Promise.resolve()
   /** a commit whose outcome is unknown, settled before the next operation */
-  #unsettled: (Unsettled & Pick<Pending, 'reports'>) | null = null
+  #unsettled: (Pending & Unsettled) | null = null
   /** reports whose commit was written while its answer was lost, until they are handed in again (#handIn); the oldest
    *  first, at most LOST_REPORTS_MAX of them */
-  readonly #lost: LostReports[] = []
+  readonly #lost: TakenReports[] = []
   /** the stock contradicts itself (a rows test stock, engine-rows.ts): set where the damage is found, also
    *  where a caller swallows the error; every later operation rejects `store-damaged`. `oneValue` never sets it */
   #damaged: InfraError | null = null
@@ -1657,8 +1670,9 @@ class HolderEngine implements Engine {
     // starts finds nothing unsettled)
     this.#unsettled = null
     if (!landed) return
+    u.laid?.()
     if (u.reports !== undefined) {
-      this.#lost.push(u.reports())
+      this.#lost.push(u.reports)
       if (this.#lost.length > LOST_REPORTS_MAX) this.#lost.shift()
     }
     this.#announce(u.commitSeq, u.events)
@@ -1956,25 +1970,6 @@ class HolderEngine implements Engine {
         was = r.state !== cur && cur.lastWhen === at ? is : asked()
         cur = last ? after : met
       }
-      // The answers: formed once the commit stands and before anything else runs, here or, where its answer was lost, when
-      // it is found written (#settle). Whether a tick has something to do then is asked once a batch, of the state the
-      // commit left. Only where it has is the report looked for that made it so, which names the time as it would have
-      // alone. (A state is asked of as a commit leaves it, with that commit's number)
-      const answers = (): ActResult[] => {
-        const asks = new Map<Readonly<HolderState>, boolean | 'fails'>()
-        const owed = (st: Readonly<HolderState>): boolean | 'fails' => {
-          let is = asks.get(st)
-          if (is === undefined) asks.set(st, is = this.#tickOwed(st === state ? st : { ...st, commitSeq: seq }, at))
-          return is
-        }
-        const over = cur !== state && !steps.every((s) => isRefusal(s) || s.left === undefined || (s.due !== undefined && s.due <= at)) && owed(cur) !== false
-        return steps.map((s): ActResult => {
-          if (isRefusal(s)) return s
-          const tick = over && s.met && s.left ? this.#tickAt(this.#madeOver(s.met, s.left, at, s.due, owed), at, at) : undefined
-          const due = tick === undefined ? s.due : Math.min(s.due ?? Infinity, tick)
-          return { ok: true, outbound: [], events: s.events, ...(due !== undefined ? { nextDueAt: due } : {}) }
-        })
-      }
       if (cur !== state) {
         const written: HolderState = { ...cur, commitSeq: seq }
         // (the last report changed nothing: what stands is an earlier one's)
@@ -1983,7 +1978,7 @@ class HolderEngine implements Engine {
         try {
           const res = await this.#write(version, candidate, {
             commitSeq: seq, events: freezeDeep(all),
-            reports: () => ({ texts: reports.slice(0, steps.length).map((x) => jcs(x)), results: answers().map((x) => (x.ok ? { ...x, events: [] } : x)) }),
+            reports: steps.map((x, i) => ({ said: saidBy(reports[i]), ...(isRefusal(x) ? { refused: x.code } : {}) })),
           })
           if (!res.ok) continue
         } catch (e) {
@@ -1993,7 +1988,22 @@ class HolderEngine implements Engine {
           continue
         }
       }
-      const results = answers()
+      // Whether a tick has something to do now is asked once a batch, of the state the commit left. Only where it has
+      // is the report looked for that made it so, which names the time as it would have alone. (A state is asked of as a
+      // commit leaves it, with that commit's number)
+      const asks = new Map<Readonly<HolderState>, boolean | 'fails'>()
+      const owed = (st: Readonly<HolderState>): boolean | 'fails' => {
+        let is = asks.get(st)
+        if (is === undefined) asks.set(st, is = this.#tickOwed(st === state ? st : { ...st, commitSeq: seq }, at))
+        return is
+      }
+      const over = cur !== state && !steps.every((s) => isRefusal(s) || s.left === undefined || (s.due !== undefined && s.due <= at)) && owed(cur) !== false
+      const results = steps.map((s): ActResult => {
+        if (isRefusal(s)) return s
+        const tick = over && s.met && s.left ? this.#tickAt(this.#madeOver(s.met, s.left, at, s.due, owed), at, at) : undefined
+        const due = tick === undefined ? s.due : Math.min(s.due ?? Infinity, tick)
+        return { ok: true, outbound: [], events: s.events, ...(due !== undefined ? { nextDueAt: due } : {}) }
+      })
       if (cur !== state) this.#announce(seq, all)
       return results
     }
@@ -2002,20 +2012,21 @@ class HolderEngine implements Engine {
 
   /**
    * Reports as they are handed in, by `report` and `reportBatch`. A commit whose answer was lost is settled before (#settle).
-   * Found written, what it took is kept, and the same reports in the same order, compared as canonical text, are
-   * answered from it: nothing is applied, no time is raised, and what was reported about the documents since stands. The
-   * answer covers as many as both have: of more reports the first are answered and `taken` says how many; of fewer the
-   * rest stays kept for the next call. Answered, they are kept no longer: the same again is a new hand-in, as it is
-   * where the commit was found not written.
+   * Found written, what it took is remembered, and the same reports in the same order (`saidBy`) are not applied again:
+   * no time is raised, and what was reported about the documents since stands. Each is answered `ok`, or refused as it
+   * was, with no event (they were announced when the commit was settled) and no `nextDueAt`: the time is named by the
+   * `resume` of the caller that takes up. The answer covers as many as both have: of more reports the first are answered
+   * and `taken` says how many; of fewer the rest stays for the next call. Answered, they are remembered no longer: the
+   * same again is a new hand-in, as it is where the commit was found not written.
    */
   async #handIn (reports: readonly DeliveryReport[], when: Millis): Promise<ActResult[]> {
     if (this.#lost.length > 0 && reports.length > 0) {
-      const texts = reports.map((x) => jcs(x))
-      const at = this.#lost.findIndex((l) => l.texts.every((t, i) => i >= texts.length || t === texts[i]))
+      const says = reports.map(saidBy)
+      const at = this.#lost.findIndex((l) => l.every((x, i) => i >= says.length || x.said === says[i]))
       if (at >= 0) {
-        const { texts: kept, results } = this.#lost[at], n = Math.min(kept.length, texts.length)
-        this.#lost.splice(at, 1, ...(n < kept.length ? [{ texts: kept.slice(n), results: results.slice(n) }] : []))
-        return results.slice(0, n)
+        const kept = this.#lost[at], n = Math.min(kept.length, says.length)
+        this.#lost.splice(at, 1, ...(n < kept.length ? [kept.slice(n)] : []))
+        return kept.slice(0, n).map((x): ActResult => (x.refused === undefined ? { ok: true, outbound: [], events: [] } : { ok: false, code: x.refused }))
       }
     }
     return this.#runReports(reports, when)
@@ -3048,14 +3059,28 @@ class HolderEngine implements Engine {
     const refusedNow = new Set<string>()
     // a tick that failed, and not for a store that did not answer, which the next try may find well (#tickAt)
     const stopped = (e: unknown, at: Millis): unknown => {
-      if (op.kind === 'tick' && (!(e instanceof InfraError) || e instanceof OverCapacity)) this.#failing = { until: dueAt(at, ASIDE_AGAIN), tick: true }
+      // (tried before the day was over, for whatever reason, it does not begin anew: the next try stays where it was named)
+      if (op.kind === 'tick' && (!(e instanceof InfraError) || e instanceof OverCapacity)) this.#failing = { until: this.#failing?.tick && at < this.#failing.until ? this.#failing.until : dueAt(at, ASIDE_AGAIN), tick: true }
       return e
+    }
+    /** what a round whose commit stands leaves set aside */
+    const laid = (room: ResumeRoom, at: Millis): void => {
+      for (const k of room.taken.keys()) aside.delete(k)
+      // one whose time came and that no round asked for any more is owed no longer
+      if (!room.left) for (const [k, a] of aside) if (at >= a.again && !room.asked.has(k)) aside.delete(k)
+      for (const a of aside.values()) a.told = true
+      for (const a of room.aside) aside.set(pieceKey(a.piece), { ...a, told: true })
     }
     let budget: ResumeBudget | undefined
     for (;;) {
       const round: Round = { ...(budget ? { budget } : {}), at: when }
       let r: RunResult
       try { r = await this.#run(def, op, round, when) } catch (e) {
+        // written, for all anybody knows: then the events that name what it set aside are said, and not a second time
+        if (e instanceof InfraError && e.code === 'unknown-commit-outcome' && this.#unsettled !== null && round.room !== undefined) {
+          const { room, at } = round
+          this.#unsettled.laid = () => laid(room, at)
+        }
         if (!(e instanceof OverCapacity) || round.room === undefined) throw stopped(e, round.at)
         const { taken, bytes, rows } = round.room
         if (taken.size > 1 && budget !== ONE_PIECE) {
@@ -3074,11 +3099,7 @@ class HolderEngine implements Engine {
       }
       if (isHalt(r) || !r.ok) throw new Error(`engine: ${op.kind} does not refuse`)
       const room = round.room!
-      for (const k of room.taken.keys()) aside.delete(k)
-      // one whose time came and that no round asked for any more is owed no longer
-      if (!room.left) for (const [k, a] of aside) if (round.at >= a.again && !room.asked.has(k)) aside.delete(k)
-      for (const a of aside.values()) a.told = true
-      for (const a of room.aside) aside.set(pieceKey(a.piece), { ...a, told: true })
+      laid(room, round.at)
       return { r, at: round.at, room }
     }
   }
@@ -3231,7 +3252,9 @@ class HolderEngine implements Engine {
 
   close (): Promise<void> {
     this.#closed = true
-    return this.#chain.then(() => undefined, () => undefined)
+    // (what was kept for a next operation is kept for none: the last one runs, and then nothing refers to it)
+    const over = (): void => { this.#unsettled = null; this.#lost.length = 0 }
+    return this.#chain.then(over, over)
   }
 
   get closed (): boolean { return this.#closed }

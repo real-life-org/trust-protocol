@@ -432,16 +432,20 @@ export interface Holder {
    *  what stands after them is not looked at, and rejects the call it is handed in with), where no commit carries even
    *  the first report (`store-capacity`), or where the store fails. `report`, one by one, then says which it is.
    *  After a commit of unknown outcome (`unknown-commit-outcome`), of `report` too, hand the same reports in again, in
-   *  the same order, at the same time or a later one, before any newer report about the same documents. If the commit
-   *  was written, its events are announced once, before the next call runs, and the same opening answers the reports
-   *  from what it kept: nothing is applied, so a newer report that came in between all the same stands; the results have
-   *  no events and name the `nextDueAt` they would have named the first time. The same reports are those of the same
-   *  content in the same order, handed in whole, in pieces from the front, or with others behind them, which are then not
-   *  taken yet (`taken`). Until they come, an equal report is taken for them. The holder keeps the last eight such commits
-   *  in memory, each until it is answered. If the commit was not written, and in another opening of the store or beside
-   *  another writer, where nothing is known of the first time, the reports are applied to what stands: what is there
-   *  already changes nothing and is said in no event, those a module derives included, but a waiting reason takes the
-   *  place of a newer one. There what was committed names no `nextDueAt`; the `resume` called after the reports does.
+   *  the same order, at the same time or a later one, before any newer report about the same documents; then call `tick`
+   *  and `resume` at the present, and hand over what `pendingTransport` names (so after that error from any call: the
+   *  times and the documents of a lost answer are repeated by none). If the commit was written, its events are announced
+   *  once, before the next call runs, and the same opening does not apply the reports again: a newer report that came in
+   *  between all the same stands, and each is answered `ok`, or refused as it was, with no events and no `nextDueAt`. The
+   *  same reports are those that say the same in the same order (`digest`, `status`, `resend`, the `reason` of `failed`
+   *  and `awaiting-transport`, the `code` of `rejected-by-receiver`, the `held` of `accepted`; nothing else is compared),
+   *  handed in whole, in pieces from the front, or with others behind them, which are then not taken yet (`taken`). Until
+   *  they come, an equal report is taken for them. The holder remembers the last eight such commits, each until its
+   *  reports are handed in again and none after `close`; beyond eight the reports of the oldest are applied again, and
+   *  can take the place of a newer waiting reason. If the commit was not written, and in another opening of the store or
+   *  beside another writer, where nothing is known of the first time, the reports are applied to what stands: what is
+   *  there already changes nothing and is said in no event, those a module derives included, but a waiting reason takes
+   *  the place of a newer one.
    *  Where another opening of the store commits meanwhile, the whole batch is formed again, a limited number of times
    *  (`commit-conflict` then), which is one more reason for small ones.
    *  Where the question whether a tick has something to do fails (a module's hook throws) the holder remembers it for
