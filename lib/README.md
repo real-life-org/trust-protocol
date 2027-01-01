@@ -526,6 +526,7 @@ Other entry points:
 | `./rows` | Experimental; the format has a test name. A holder over the rows of a `RecordStore` instead of the one value of a `Store`: `createHolderOnRecords`, `moveToRecords`, `clearMoveToRecords` and the types of their options and results. See [A holder over rows](#a-holder-over-rows-experimental). |
 | `./internal` | The structural `HolderState`, `encodeState` and the codec chain, the engine's module types, the pure view functions, the modules' factories and pure reads. For the library's own modules and tests; not an app contract. |
 | `./did-log` | Experimental. A did:webvh-format log of a login identifier: `create`, `rotate`, `deactivate` (signing through a `Signer`, never a private key; what they return verifies under the same profile), `verify`, `toJsonl`, `fromJsonl`, `loginKeys`, `didOf`, `didDocument`, `multikey`, `rawOfMultikey`, `keyHash`, and the profiles `vh`, `scidVh`, `webvh(host)`, `webvhSyntax`. See [A did:webvh-format log](#a-didwebvh-format-log-experimental). |
+| `./did-resolve` | Experimental. From a DID to its Ed25519 keys, without a request of its own: `resolveDid`, `keyNamed`. See [From a DID to its keys](#from-a-did-to-its-keys-experimental). |
 | `./login` | Experimental. The building blocks of the wallet side of a login, without the flow: the compact JWS (`jwsSignWith`, `jwsRead`, `jwsVerify`, `edVerify`; EdDSA only), the verified service (`locate`, `verifyService`, `serviceOf`, `isVerifiedService`) and `keyContext`, the profile (`readLink`, `checkRequestObject`, `checkWindow`, `windowHolds`, `subjectSupported`, `onOrigin` and its constants) and the transport (`limitedTransport`, `fetchSend`, `LOGIN_LIMITS`). See [The login's building blocks](#the-logins-building-blocks-experimental). |
 | `./login-service` | Experimental. Building blocks of the service's side of a login, without a flow: the window of an attempt, the signed Request Object and the outer link, each checked with the wallet side's reader (`windowFrom`, `signRequestObject`, `requestLength`, `loginLink`); the check of an ID token against the verified head of the log it came with (`checkIdToken`, `tokenWindowHolds`); the one rule for a name and a picture on both sides (`nameTaken`, `pictureTaken`, `givenOf`, `readProfileClaims`); who may read which answer across origins (`loginResponseHeaders`, `LOGIN_SERVICE_LIMITS`); the store of a service and its verifier (`LoginStore`, `createVerifier`); the service's own identifier and its attempts, from a start to the admitted login in the browser's hands (`createLoginService`). See [The service's side of a login](#the-services-side-of-a-login-experimental). |
 | `./adapters/vti-mediator/software-keys` | `connectionSeed(connection)`: the 32-byte seed of a carrier context's connection DID, for a wire over OpenVTC's packages, which take raw key bytes. Released only for a context of `seedKeys(seed, { exportConnectionSeed: true })`; any other connection throws. Goes away once OpenVTC takes signing and agreement callbacks. |
@@ -596,6 +597,44 @@ if (checked.ok) {
   // checked.did, checked.head.doc: the DID and its current document
 }
 ```
+
+## From a DID to its keys (experimental)
+
+`@real-life/trust-protocol/did-resolve` answers which Ed25519 keys a DID names
+for a login (`authentication`) and for the proof of a credential
+(`assertionMethod`), in one form for did:key, did:peer (0, 2 and 4) and
+did:webvh 1.0. It sends no request: what a DID does not carry itself, the
+result names, and the caller brings it.
+
+```ts
+import { resolveDid, keyNamed } from '@real-life/trust-protocol/did-resolve'
+
+declare const credential: { issuer: string, proof: { verificationMethod: string } }
+declare const logBesideTheCredential: string | undefined
+
+let r = await resolveDid(credential.issuer, { now: new Date() })
+if (!r.ok && r.kind === 'needs-log') {
+  const log = logBesideTheCredential ?? await (await fetch(r.logUrl)).text()
+  r = await resolveDid(credential.issuer, { now: new Date(), log })
+}
+if (r.ok && !r.deactivated) {
+  const key = keyNamed(r, credential.proof.verificationMethod, 'assertionMethod')
+}
+```
+
+- `kind` is `invalid`, `unsupported` (another method, a key that is not
+  Ed25519, a feature of did:webvh that is not built), `needs-log` or
+  `needs-long-form` (a short did:peer:4; pass long forms as `longForms`).
+- **A request tells the host of the DID that somebody looks at it.** A log
+  that travels with the credential does not.
+- **A log can be cut off.** What is left verifies, with the keys of its last
+  entry: whoever brings the log can withhold a later key change or the end of
+  the DID. `versionId` and `versionTime` say which version was read.
+- The keys are those of the last entry, not those in force when something was
+  signed. A key says nothing about the validity of a credential or about trust.
+- `logUrl` is an address the DID names, so a stranger may have chosen it. A
+  server that fetches it guards its own network and bounds time and size.
+- The caller bounds the length of a DID and of a log it takes from outside.
 
 ## The own devices' records (experimental)
 
@@ -1626,7 +1665,7 @@ This package uses its own semver; the specification uses castings.
 | delivery | Delivery 0.85 | transport adapters beyond `./adapters/vti-mediator`; the treatment of incoming documents of the Trust Layer's types under a block (Message Tasks 6240: it waits for the next casting of the Trust Layer; an outgoing introduction toward or through a blocked relationship is refused, 6410) |
 | transport adapter | VTI Mediator Adapter Profile 0.30 (§1c, the displayed card's instance, is the host's and the wire's, not the library's) | a change of the carrier nonce N (RLTP-VTI-1245; profile Open Issue 10); the TSP framing, which is the wire binding's (profile §7; `binding/` in the repository); a return from `direct` to `routed` (profile Open Issue 4); sending framework refusals (profile Open Issue 17) |
 | message | Message Tasks 0.2 | holding a message unsent until its tuple is ready (5020): `sendMessage` answers `not-ready`, and keeping the message until it can be sent is the app's task; checking `replyTo` against the relationship's history (5120), which is the app's; multi-device (§9); `failed(task-expired)` for a message: every retry horizon the engine admits (at most P90D) ends before the sender lifetime, so where the engine itself gives up an open message at the horizon, the reason is `expired-by-adapter-policy`; one the counterpart holds (`held: true`) is given up at neither |
-| did-log (experimental) | did:webvh 1.0; did:vh editor's draft (DIF) | witnesses, watchers, `portable`, resolving over the web, IDNA host names |
+| did-log, did-resolve (experimental) | did:webvh 1.0; did:vh editor's draft (DIF); did:key; did:peer 0, 2 and 4 | witnesses, watchers, the move of a portable DID, fetching a log, IDNA host names; resolving did:vh and did:scid |
 | devices | Identity §5.5 | multi-device production: one writer per holder |
 
 ## The contract: the vectors

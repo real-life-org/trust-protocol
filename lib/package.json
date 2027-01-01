@@ -132,6 +132,7 @@
     "schemas/holder-state-v17.schema.json",
     "dist/connection-seed.*",
     "dist/did-log.*",
+    "dist/did-resolve.*",
     "dist/own-log.*",
     "dist/own-log/",
     "dist/own/",
@@ -164,6 +165,10 @@
     "./did-log": {
       "types": "./dist/did-log.d.ts",
       "default": "./dist/did-log.js"
+    },
+    "./did-resolve": {
+      "types": "./dist/did-resolve.d.ts",
+      "default": "./dist/did-resolve.js"
     },
     "./own-log": {
       "types": "./dist/own-log.d.ts",

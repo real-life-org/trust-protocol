@@ -212,36 +212,55 @@ export function peer2Of (edPub: Uint8Array, xPub: Uint8Array, relays: Relay[] = 
   return did
 }
 
+/** Why a peer DID has no document here: `invalid` breaks the method's text, `unsupported` is a key this code does
+ *  not read, `needs-long-form` a did:peer:4 short form whose long form is not known. */
+export interface PeerProblem { kind: 'invalid' | 'unsupported' | 'needs-long-form', reason: string }
+const peerProblem = (kind: PeerProblem['kind'], reason: string): PeerProblem => ({ kind, reason })
+
+/** The document of a did:peer:2 (DIF numalgo 2), whatever keys it lists. Never throws. */
+export function readPeer2 (did: string): { doc: Peer2Doc } | PeerProblem {
+  if (!did.startsWith('did:peer:2.') || /[^A-Za-z0-9._:-]/.test(did)) return peerProblem('invalid', 'not a did:peer:2')
+  const doc: Peer2Doc = { id: did, verificationMethod: [], authentication: [], assertionMethod: [], keyAgreement: [], capabilityInvocation: [], capabilityDelegation: [], service: [] }
+  let serviceN = 0
+  let unread = false
+  for (const p of did.slice('did:peer:2.'.length).split('.')) {
+    const purpose = p[0], value = p.slice(1)
+    if (purpose in PURPOSE) {
+      const k = multikeyOf(value)
+      if (!k) {
+        if (value[0] !== 'z' || !fromBase58(value.slice(1))?.length) return peerProblem('invalid', 'a key of the did:peer:2 is not a base58btc multikey')
+        unread = true
+        continue
+      }
+      if ((purpose === 'E') !== (k.kind === 'x')) return peerProblem('invalid', 'a key of the did:peer:2 stands under a purpose its type cannot have')
+      const id = '#key-' + (doc.verificationMethod.length + 1)
+      doc.verificationMethod.push({ id, type: 'Multikey', controller: did, publicKeyMultibase: value })
+      doc[PURPOSE[purpose]].push(id)
+    } else if (purpose === 'S') {
+      // also where the service nests deeper than this runtime's stack
+      try {
+        const obj: unknown = JSON.parse(td.decode(fromB64u(value)))
+        for (const o of Array.isArray(obj) ? obj : [obj]) {
+          if (!o || typeof o !== 'object') return peerProblem('invalid', 'a service of the did:peer:2 is not an object')
+          doc.service.push(expandService(o as Record<string, unknown>, serviceN++))
+        }
+      } catch { return peerProblem('invalid', 'a service of the did:peer:2 cannot be read') }
+    } else return peerProblem('invalid', 'a segment of the did:peer:2 has no known purpose')
+  }
+  // keys are numbered over all segments, so one that is not read would shift the ids of the others
+  return unread ? peerProblem('unsupported', 'a key of the did:peer:2 is neither Ed25519 nor X25519') : { doc }
+}
+
 /** Parse and resolve a did:peer:2 locally, by DIF numalgo 2. Null when it is not
  *  one this ceremony can use: exactly one Ed25519 key under `authentication` and
  *  exactly one X25519 key under `keyAgreement` (further segments are read, not refused). */
 export function parsePeer2 (did: unknown): Peer2 | null {
-  if (typeof did !== 'string' || !did.startsWith('did:peer:2.') || /[^A-Za-z0-9._:-]/.test(did)) return null
-  const doc: Peer2Doc = { id: did, verificationMethod: [], authentication: [], assertionMethod: [], keyAgreement: [], capabilityInvocation: [], capabilityDelegation: [], service: [] }
-  const keys = new Map<string, { kind: 'ed' | 'x', raw: Uint8Array }>()
-  let serviceN = 0
-  for (const p of did.slice('did:peer:2.'.length).split('.')) {
-    const purpose = p[0], value = p.slice(1)
-    if (purpose in PURPOSE) {
-      const k = multikeyOf(value); if (!k) return null
-      if ((purpose === 'E') !== (k.kind === 'x')) return null
-      const id = '#key-' + (doc.verificationMethod.length + 1)
-      doc.verificationMethod.push({ id, type: 'Multikey', controller: did, publicKeyMultibase: value })
-      doc[PURPOSE[purpose]].push(id)
-      keys.set(id, k)
-    } else if (purpose === 'S') {
-      let obj: unknown
-      try { obj = JSON.parse(td.decode(fromB64u(value))) } catch { return null }
-      for (const o of Array.isArray(obj) ? obj : [obj]) {
-        if (!o || typeof o !== 'object') return null
-        doc.service.push(expandService(o as Record<string, unknown>, serviceN++))
-      }
-    } else return null
-  }
+  const read = typeof did === 'string' ? readPeer2(did) : null
+  if (!read || !('doc' in read)) return null
+  const { doc } = read
   if (doc.authentication.length !== 1 || doc.keyAgreement.length !== 1) return null
-  const ed = keys.get(doc.authentication[0])!, x = keys.get(doc.keyAgreement[0])!
-  const relays = relaysOf(doc.service)
-  return { did, ref: did, ed: ed.raw, x: x.raw, doc, relays }
+  const keyOf = (id: string) => multikeyOf(doc.verificationMethod.find((m) => m.id === id)!.publicKeyMultibase)!
+  return { did: doc.id, ref: doc.id, ed: keyOf(doc.authentication[0]).raw, x: keyOf(doc.keyAgreement[0]).raw, doc, relays: relaysOf(doc.service) }
 }
 
 /** The Ed25519 method of a peer DID listed under `purpose`, or null. */
@@ -293,31 +312,35 @@ export const peer4Short = (did: unknown): string | null => {
 export const canonicalVid = (did: string): string => peer4Short(did) ?? did
 export const sameVid = (a: unknown, b: unknown): boolean => typeof a === 'string' && typeof b === 'string' && canonicalVid(a) === canonicalVid(b)
 
+/** A method's controller as written: '' where none is named (the DID itself then), '?' for what is no name. */
+const controllerOf = (c: unknown): string => c === undefined ? '' : typeof c === 'string' && c !== '' ? c : '?'
 const relationOf = (doc: Record<string, any>, rel: Relationship, methods: Map<string, Peer2Method>): string[] | null => {
   const out: string[] = []
   if (doc[rel] !== undefined && !Array.isArray(doc[rel])) return null
   for (const r of doc[rel] ?? []) {
     if (typeof r === 'string') { if (!r.startsWith('#')) return null; out.push(r) }
     else if (r && typeof r === 'object' && typeof r.id === 'string' && r.id.startsWith('#')) {
-      methods.set(r.id, { id: r.id, type: typeof r.type === 'string' ? r.type : 'Multikey', controller: '', publicKeyMultibase: typeof r.publicKeyMultibase === 'string' ? r.publicKeyMultibase : '' }); out.push(r.id)
+      methods.set(r.id, { id: r.id, type: typeof r.type === 'string' ? r.type : 'Multikey', controller: controllerOf(r.controller), publicKeyMultibase: typeof r.publicKeyMultibase === 'string' ? r.publicKeyMultibase : '' }); out.push(r.id)
     } else return null
   }
   return out
 }
 
-/** Parse and resolve a did:peer:4 locally (long form, or a short form whose long form is in `known`).
- *  Null when the hash does not match the document, or it is not one this ceremony can use. */
-export async function parsePeer4 (did: unknown, known: Iterable<string> = []): Promise<Peer2 | null> {
-  try { return await parsePeer4Strict(did, known) } catch { return null }
-}
-async function parsePeer4Strict (did: unknown, known: Iterable<string>): Promise<Peer2 | null> {
-  const short = peer4Short(did); if (!short || typeof did !== 'string') return null
+/** The document of a did:peer:4 (long form, or a short form whose long form is in `known`), whatever keys it lists,
+ *  and `ref`, the short form, under which key ids are written. Nothing in the DID makes this throw. */
+export async function readPeer4 (did: string, known: Iterable<string> = [], subtle?: SubtleCrypto): Promise<{ doc: Peer2Doc, ref: string } | PeerProblem> {
+  const short = peer4Short(did); if (!short) return peerProblem('invalid', 'not a did:peer:4')
   let long = did
   if (long === short) { long = ''; for (const k of known) if (k !== short && peer4Short(k) === short) { long = k; break } }
-  if (!long) return null
+  if (!long) return peerProblem('needs-long-form', 'the short form of a did:peer:4 resolves only with its long form')
   const encoded = long.slice(short.length + 1)
-  const hash = short.slice('did:peer:4'.length)
-  if (encoded[0] !== 'z' || 'z' + base58(cat(Uint8Array.from([0x12, 0x20]), await sha256Of(encoded))) !== hash) return null
+  if (encoded[0] !== 'z' || 'z' + base58(cat(Uint8Array.from([0x12, 0x20]), await sha(te.encode(encoded), subtle))) !== short.slice('did:peer:4'.length)) return peerProblem('invalid', 'the hash of the did:peer:4 is not that of its document')
+  let doc: Peer2Doc | null = null
+  try { doc = peer4Doc(did, encoded) } catch { /* a document nested deeper than this runtime's stack */ }
+  return doc ? { doc, ref: short } : peerProblem('invalid', 'the document of the did:peer:4 is not of the form the method gives it')
+}
+/** The document in the encoded part of a long form, its hash checked before; null for a form the method does not have. */
+function peer4Doc (did: string, encoded: string): Peer2Doc | null {
   const bytes = fromBase58(encoded.slice(1))
   if (!bytes || bytes[0] !== 0x80 || bytes[1] !== 0x04) return null
   let input: Record<string, any>
@@ -332,28 +355,40 @@ async function parsePeer4Strict (did: unknown, known: Iterable<string>): Promise
   for (const vm of input.verificationMethod ?? []) {
     if (!vm || typeof vm !== 'object' || typeof vm.id !== 'string' || !vm.id.startsWith('#')) return null
     const mb = typeof vm.publicKeyMultibase === 'string' ? vm.publicKeyMultibase : ''
-    methods.set(vm.id, { id: vm.id, type: typeof vm.type === 'string' ? vm.type as any : 'Multikey', controller: '', publicKeyMultibase: mb })
+    methods.set(vm.id, { id: vm.id, type: typeof vm.type === 'string' ? vm.type as any : 'Multikey', controller: controllerOf(vm.controller), publicKeyMultibase: mb })
   }
   const doc: Peer2Doc = { id: did, verificationMethod: [], authentication: [], assertionMethod: [], keyAgreement: [], capabilityInvocation: [], capabilityDelegation: [], service: [] }
   for (const rel of ['authentication', 'assertionMethod', 'keyAgreement', 'capabilityInvocation', 'capabilityDelegation'] as Relationship[]) {
     const refs = relationOf(input, rel, methods); if (!refs) return null
     doc[rel] = refs
   }
-  doc.verificationMethod = [...methods.values()].map((m) => ({ ...m, controller: did }))
+  doc.verificationMethod = [...methods.values()].map((m) => ({ ...m, controller: m.controller === '' || sameVid(m.controller, did) ? did : m.controller }))
   let n = 0
   for (const s of input.service ?? []) {
     if (!s || typeof s !== 'object' || Array.isArray(s)) return null
     const e = expandService(s as Record<string, unknown>, n)
     doc.service.push({ ...e, id: typeof s.id === 'string' ? s.id : e.id }); n++
   }
+  return doc
+}
+
+/** Parse and resolve a did:peer:4 locally (long form, or a short form whose long form is in `known`).
+ *  Null when the hash does not match the document, or it is not one this ceremony can use. */
+export async function parsePeer4 (did: unknown, known: Iterable<string> = []): Promise<Peer2 | null> {
+  try { return await parsePeer4Strict(did, known) } catch { return null }
+}
+async function parsePeer4Strict (did: unknown, known: Iterable<string>): Promise<Peer2 | null> {
+  const read = typeof did === 'string' ? await readPeer4(did, known) : null
+  if (!read || !('doc' in read)) return null
+  const { doc, ref } = read
   // choose, do not count: the first Ed25519 key under authentication and the first X25519 key under
   // keyAgreement; further keys under either (a did:scid identity key, a post-quantum key) are left alone
-  const keyOf = (id: string) => { const m = methods.get(id); return m ? multikeyOf(m.publicKeyMultibase) : null }
+  const keyOf = (id: string) => { const m = doc.verificationMethod.find((v) => v.id === id); return m ? multikeyOf(m.publicKeyMultibase) : null }
   const pick = (ids: string[], kind: 'ed' | 'x') => { for (const id of ids) { const k = keyOf(id); if (k?.kind === kind) return k } return null }
   const ed = pick(doc.authentication, 'ed'), x = pick(doc.keyAgreement, 'x')
   if (!ed || !x) return null
   const relays = relaysOf(doc.service)
-  return { did, ref: short, ed: ed.raw, x: x.raw, doc, relays }
+  return { did: doc.id, ref, ed: ed.raw, x: x.raw, doc, relays }
 }
 
 /** A peer DID this ceremony can use: did:peer:2, or did:peer:4 (long form, or short with its long form in `known`). */
