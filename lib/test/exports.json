@@ -388,6 +388,8 @@
   "sharedConnect.proposeFromBackCode",
   "sharedConnect.proposeTypeOf",
   "sharedConnect.readBackCode",
+  "sharedConnect.readPeer2",
+  "sharedConnect.readPeer4",
   "sharedConnect.readSharedConnectLink",
   "sharedConnect.receipt",
   "sharedConnect.responseTypeOf",
@@ -541,6 +543,10 @@
   "vh",
   "webvh",
   "webvhSyntax"
+ ],
+ "./did-resolve": [
+  "keyNamed",
+  "resolveDid"
  ],
  "./internal": [
   "ACK_DELAY",

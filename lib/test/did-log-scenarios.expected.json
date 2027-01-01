@@ -205,7 +205,7 @@
     "the first entry with fractional seconds": "valid (1 entries)",
     "an empty host": "invalid at entry 1: state.id is not a did:webvh DID: the domain is not a dotted name",
     "a host without a dot": "invalid at entry 1: state.id is not a did:webvh DID: the domain is not a dotted name",
-    "portable true in the first entry": "unsupported at entry 1: portable true is not supported here",
+    "portable true in the first entry": "valid (1 entries)",
     "portable false in a later entry": "valid (2 entries)",
     "portable true in a later entry": "invalid at entry 2: portable true in a later entry",
     "a watcher": "unsupported at entry 2: watchers are not supported here",

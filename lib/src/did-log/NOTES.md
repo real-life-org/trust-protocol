@@ -118,8 +118,8 @@ entry is not processed further. No log makes it throw.
 - Not built, and `unsupported`: a `method` of another well-formed version
   (did:vh: `featureNotSupported`; did:webvh only says resolution
   terminates, so the same classification is ours there), a non-empty
-  `witness`, a non-empty `watchers`, `portable: true` in the first did:webvh
-  entry. A non-empty `witness` that is malformed is `invalid`: no
+  `witness`, a non-empty `watchers`, the move of a portable did:webvh. A
+  non-empty `witness` that is malformed is `invalid`: no
   `threshold` or one that is not an integer from 1 to the number of
   distinct witness ids, an empty or missing `witnesses`, an `id` that is
   not an Ed25519 did:key, or duplicate ids (did:vh, The witness Parameter;
@@ -128,6 +128,15 @@ entry is not processed further. No log makes it throw.
   verify first, else it is `invalid`; that includes `state.id`, which must
   be the DID before an unsupported answer of the profile's syntax check is
   reported. A lower `method` is invalid.
+- `portable: true` in the first did:webvh entry is taken, and the log is
+  verified like any other as long as every entry names the same DID. An
+  entry that moves the DID (another location, the same SCID) while
+  `portable` is in force is `unsupported`, also where the log is asked for
+  under the new location; its further rules (the old DID in `alsoKnownAs`)
+  are not checked. Without `portable`, or after an entry set it to false,
+  such an entry is `invalid`. The writers write no `portable` and no move;
+  they continue a log that has it. `verifyService` of `./login` refuses
+  every log whose first entry has `portable: true`.
 - `updateKeys: []` without pre-rotation ends the log under did:vh (its
   Authorized Keys: "every later entry fails verification, including one
   that sets a non-empty nextKeyHashes or new updateKeys"); under did:webvh
