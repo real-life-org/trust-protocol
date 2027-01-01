@@ -11,7 +11,8 @@
   long as the DID stays where it is; an entry that moves it is `unsupported`. OpenVTC writes its DIDs this way.
   `verifyService` of `./login` refuses a portable service DID as before.
 - A did:peer:4 whose document names another controller for a key keeps that controller in the document `parsePeer`
-  returns; it was overwritten with the DID. Which keys the ceremony uses is unchanged.
+  returns; it was overwritten with the DID. A document that defines one method id twice, differently, is refused;
+  the last definition was taken. Which keys the ceremony uses of any other document is unchanged.
 
 - **A star is padded.** Its entries are filled up with random values of the same form to the next positive multiple of
   256 (`STAR_STEP`), sorted together and cut into chunks as before. A star goes to every contact at once, and its

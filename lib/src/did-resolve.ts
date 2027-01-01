@@ -23,8 +23,8 @@
 import { fromJsonl, keysFor, verify } from './did-log/log.js'
 import { locate } from './did-log/locate.js'
 import { webvh, webvhSyntax } from './did-log/profiles.js'
-import { readMultikey } from './multikey.js'
-import { readPeer2, readPeer4, sameVid, type Peer2Doc, type PeerProblem } from './shared-connect.js'
+import { contradictsItself, readMultikey } from './multikey.js'
+import { readPeer2, readPeer4, type Peer2Doc, type PeerProblem } from './shared-connect.js'
 
 export type Relationship = 'authentication' | 'assertionMethod'
 
@@ -36,6 +36,9 @@ export interface ResolvedDid {
   /** the DID as it was asked for */
   did: string
   method: 'did:key' | 'did:peer' | 'did:webvh'
+  /** every writing of the DID that names it: itself, and for a did:peer:4 the short form and the long form that was
+   *  checked against it */
+  names: readonly string[]
   /** The keys of each relationship that are Ed25519 Multikeys controlled by the DID itself; others (an X25519 or a
    *  post-quantum key, another controller) are left out. Both are empty for a deactivated DID. */
   authentication: ResolvedKey[]
@@ -83,10 +86,10 @@ export async function resolveDid (did: unknown, options: ResolveOptions): Promis
   if (typeof did !== 'string' || !/^did:[a-z0-9]+:[^/?#\s]+$/.test(did)) return no('invalid', 'not a bare DID')
   if (did.startsWith('did:key:')) return ofOneKey(did, 'did:key', did.slice('did:key:'.length))
   if (did.startsWith('did:peer:0')) return ofOneKey(did, 'did:peer', did.slice('did:peer:0'.length))
-  if (did.startsWith('did:peer:2')) return ofPeer(did, did, readPeer2(did))
+  if (did.startsWith('did:peer:2')) return ofPeer(did, did, [did], readPeer2(did))
   if (did.startsWith('did:peer:4')) {
     const r = await readPeer4(did, known, subtle)
-    return ofPeer(did, 'ref' in r ? r.ref : did, r)
+    return 'ref' in r ? ofPeer(did, r.ref, [r.ref, r.long], r) : ofPeer(did, did, [], r)
   }
   if (did.startsWith('did:webvh:')) return ofWebvh(did, log, nowMs, subtle)
   return no('unsupported', `${did.split(':', 2).join(':')} is not a method this code resolves`)
@@ -97,7 +100,7 @@ export async function resolveDid (did: unknown, options: ResolveOptions): Promis
 export function keyNamed (resolved: ResolvedDid, verificationMethod: unknown, relationship: Relationship): Uint8Array | null {
   if (typeof verificationMethod !== 'string') return null
   const at = verificationMethod.indexOf('#')
-  if (at < 0 || !sameVid(verificationMethod.slice(0, at), resolved.did)) return null
+  if (at < 0 || !resolved.names.includes(verificationMethod.slice(0, at))) return null
   const fragment = verificationMethod.slice(at + 1)
   return resolved[relationship].find((k) => k.fragment === fragment)?.raw ?? null
 }
@@ -108,10 +111,10 @@ function ofOneKey (did: string, method: 'did:key' | 'did:peer', mk: string): Res
   if (!k) return no('invalid', `the key of the ${method} is not a base58btc multikey`)
   if (k.kind !== 'ed') return no('unsupported', `the key of the ${method} is not an Ed25519 key`)
   const key = (): ResolvedKey[] => [{ id: `${did}#${mk}`, fragment: mk, raw: new Uint8Array(k.raw) }]
-  return { ok: true, did, method, authentication: key(), assertionMethod: key(), deactivated: false, versionId: null, versionTime: null }
+  return { ok: true, did, method, names: [did], authentication: key(), assertionMethod: key(), deactivated: false, versionId: null, versionTime: null }
 }
 
-function ofPeer (did: string, ref: string, read: { doc: Peer2Doc } | PeerProblem): ResolvedDid | Unresolved {
+function ofPeer (did: string, ref: string, names: string[], read: { doc: Peer2Doc } | PeerProblem): ResolvedDid | Unresolved {
   if (!('doc' in read)) return { ok: false, kind: read.kind, reason: read.reason }
   // the document with absolute ids, so that the one rule for a key of a document (`keysFor`) reads it
   const { doc } = read
@@ -121,7 +124,7 @@ function ofPeer (did: string, ref: string, read: { doc: Peer2Doc } | PeerProblem
     authentication: doc.authentication.map((id) => ref + id),
     assertionMethod: doc.assertionMethod.map((id) => ref + id),
   }
-  return { ok: true, did, method: 'did:peer', authentication: keysFor(absolute, 'authentication'), assertionMethod: keysFor(absolute, 'assertionMethod'), deactivated: false, versionId: null, versionTime: null }
+  return { ok: true, did, method: 'did:peer', names, authentication: keysFor(absolute, 'authentication'), assertionMethod: keysFor(absolute, 'assertionMethod'), deactivated: false, versionId: null, versionTime: null }
 }
 
 async function ofWebvh (did: string, log: unknown, nowMs: number, subtle?: SubtleCrypto): Promise<ResolvedDid | Unresolved> {
@@ -135,6 +138,7 @@ async function ofWebvh (did: string, log: unknown, nowMs: number, subtle?: Subtl
   const r = await verify(entries, { profile: webvh(where.rest), now: new Date(nowMs), did, ...(subtle !== undefined ? { subtle } : {}) })
   if (!r.ok) return no(r.kind, `entry ${r.at + 1}: ${r.reason}`)
   const { head } = r
+  if (contradictsItself(head.doc)) return no('invalid', `entry ${head.versionNumber}: the document defines a verification method twice, differently`)
   const keys = (rel: Relationship): ResolvedKey[] => head.deactivated ? [] : keysFor(head.doc, rel)
-  return { ok: true, did, method: 'did:webvh', authentication: keys('authentication'), assertionMethod: keys('assertionMethod'), deactivated: head.deactivated, versionId: head.versionId, versionTime: head.versionTime }
+  return { ok: true, did, method: 'did:webvh', names: [did], authentication: keys('authentication'), assertionMethod: keys('assertionMethod'), deactivated: head.deactivated, versionId: head.versionId, versionTime: head.versionTime }
 }

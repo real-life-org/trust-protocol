@@ -625,6 +625,8 @@ if (r.ok && !r.deactivated) {
 - `kind` is `invalid`, `unsupported` (another method, a key that is not
   Ed25519, a feature of did:webvh that is not built), `needs-log` or
   `needs-long-form` (a short did:peer:4; pass long forms as `longForms`).
+- `names` lists every writing of the DID that `keyNamed` takes: the DID, and for
+  a did:peer:4 its short form and the long form that was checked.
 - **A request tells the host of the DID that somebody looks at it.** A log
   that travels with the credential does not.
 - **A log can be cut off.** What is left verifies, with the keys of its last

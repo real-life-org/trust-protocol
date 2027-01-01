@@ -48,7 +48,7 @@ import { jcs, base58, fromBase58, b64uOf, fromB64u, calOK, iso, sameDigest } fro
 export { sameDigest }
 import { sha, cat, digestDoc, anchorOfEd, mkOfX, edRawOfAnchor, xRawOfMk, diSign, diSignWith, diVerify, edFromSeed, xFromSeed, hkdf, type Signer, type KeyPair } from './crypto.js'
 import { CRED_CONTEXT, cardBody, cardOk } from './encounter.js'
-import { readMultikey } from './multikey.js'
+import { contradictsItself, readMultikey } from './multikey.js'
 
 const te = new TextEncoder()
 const td = new TextDecoder()
@@ -321,8 +321,8 @@ const relationOf = (doc: Record<string, any>, rel: Relationship, methods: Map<st
 }
 
 /** The document of a did:peer:4 (long form, or a short form whose long form is in `known`), whatever keys it lists,
- *  and `ref`, the short form, under which key ids are written. Nothing in the DID makes this throw. */
-export async function readPeer4 (did: string, known: Iterable<string> = [], subtle?: SubtleCrypto): Promise<{ doc: Peer2Doc, ref: string } | PeerProblem> {
+ *  with `ref`, the short form, under which key ids are written, and `long`, the long form whose hash was checked. Nothing in the DID makes this throw. */
+export async function readPeer4 (did: string, known: Iterable<string> = [], subtle?: SubtleCrypto): Promise<{ doc: Peer2Doc, ref: string, long: string } | PeerProblem> {
   const short = peer4Short(did); if (!short) return peerProblem('invalid', 'not a did:peer:4')
   const hash = fromBase58(short.slice('did:peer:4z'.length))
   if (!hash || hash.length !== 34 || hash[0] !== 0x12 || hash[1] !== 0x20) return peerProblem('invalid', 'the hash of the did:peer:4 is not a SHA-256 multihash')
@@ -333,7 +333,7 @@ export async function readPeer4 (did: string, known: Iterable<string> = [], subt
   if (encoded[0] !== 'z' || 'z' + base58(cat(Uint8Array.from([0x12, 0x20]), await sha(te.encode(encoded), subtle))) !== short.slice('did:peer:4'.length)) return peerProblem('invalid', 'the hash of the did:peer:4 is not that of its document')
   let doc: Peer2Doc | null = null
   try { doc = peer4Doc(did, encoded) } catch { /* a document nested deeper than this runtime's stack */ }
-  return doc ? { doc, ref: short } : peerProblem('invalid', 'the document of the did:peer:4 is not of the form the method gives it')
+  return doc ? { doc, ref: short, long } : peerProblem('invalid', 'the document of the did:peer:4 is not of the form the method gives it')
 }
 /** The document in the encoded part of a long form, its hash checked before; null for a form the method does not have. */
 function peer4Doc (did: string, encoded: string): Peer2Doc | null {
@@ -342,6 +342,7 @@ function peer4Doc (did: string, encoded: string): Peer2Doc | null {
   let input: Record<string, any>
   try { input = JSON.parse(td.decode(bytes.subarray(2))) } catch { return null }
   if (!input || typeof input !== 'object' || Array.isArray(input) || 'id' in input) return null
+  if (contradictsItself(input)) return null
   // the hash binds the bytes, not the shape: every field is untrusted JSON until checked
   if (input.verificationMethod !== undefined && !Array.isArray(input.verificationMethod)) return null
   if (input.service !== undefined && !Array.isArray(input.service)) return null
@@ -358,7 +359,8 @@ function peer4Doc (did: string, encoded: string): Peer2Doc | null {
     const refs = relationOf(input, rel, methods); if (!refs) return null
     doc[rel] = refs
   }
-  doc.verificationMethod = [...methods.values()].map((m) => ({ ...m, controller: m.controller === '' || sameVid(m.controller, did) ? did : m.controller }))
+  // a controller that is named is another one: the document cannot hold the DID, which is made from its hash
+  doc.verificationMethod = [...methods.values()].map((m) => ({ ...m, controller: m.controller === '' ? did : m.controller }))
   let n = 0
   for (const s of input.service ?? []) {
     if (!s || typeof s !== 'object' || Array.isArray(s)) return null
