@@ -48,6 +48,7 @@ import { jcs, base58, fromBase58, b64uOf, fromB64u, calOK, iso, sameDigest } fro
 export { sameDigest }
 import { sha, cat, digestDoc, anchorOfEd, mkOfX, edRawOfAnchor, xRawOfMk, diSign, diSignWith, diVerify, edFromSeed, xFromSeed, hkdf, type Signer, type KeyPair } from './crypto.js'
 import { CRED_CONTEXT, cardBody, cardOk } from './encounter.js'
+import { readMultikey } from './multikey.js'
 
 const te = new TextEncoder()
 const td = new TextDecoder()
@@ -171,12 +172,8 @@ const endpointUri = (e: unknown): string | null => {
   return null
 }
 const multikeyOf = (value: string): { kind: 'ed' | 'x', raw: Uint8Array } | null => {
-  if (value[0] !== 'z') return null
-  const raw = fromBase58(value.slice(1))
-  if (!raw || raw.length !== 34 || raw[1] !== 0x01) return null
-  if (raw[0] === 0xed) return { kind: 'ed', raw: raw.subarray(2) }
-  if (raw[0] === 0xec) return { kind: 'x', raw: raw.subarray(2) }
-  return null
+  const k = readMultikey(value)
+  return k && k.kind !== 'other' ? k : null
 }
 
 /** The relays a peer DID names, from its service entries. `TSPTransport` (or `tsp`) with a string or
@@ -226,12 +223,9 @@ export function readPeer2 (did: string): { doc: Peer2Doc } | PeerProblem {
   for (const p of did.slice('did:peer:2.'.length).split('.')) {
     const purpose = p[0], value = p.slice(1)
     if (purpose in PURPOSE) {
-      const k = multikeyOf(value)
-      if (!k) {
-        if (value[0] !== 'z' || !fromBase58(value.slice(1))?.length) return peerProblem('invalid', 'a key of the did:peer:2 is not a base58btc multikey')
-        unread = true
-        continue
-      }
+      const k = readMultikey(value)
+      if (!k) return peerProblem('invalid', 'a key of the did:peer:2 is not a base58btc multikey')
+      if (k.kind === 'other') { unread = true; continue }
       if ((purpose === 'E') !== (k.kind === 'x')) return peerProblem('invalid', 'a key of the did:peer:2 stands under a purpose its type cannot have')
       const id = '#key-' + (doc.verificationMethod.length + 1)
       doc.verificationMethod.push({ id, type: 'Multikey', controller: did, publicKeyMultibase: value })
@@ -330,6 +324,8 @@ const relationOf = (doc: Record<string, any>, rel: Relationship, methods: Map<st
  *  and `ref`, the short form, under which key ids are written. Nothing in the DID makes this throw. */
 export async function readPeer4 (did: string, known: Iterable<string> = [], subtle?: SubtleCrypto): Promise<{ doc: Peer2Doc, ref: string } | PeerProblem> {
   const short = peer4Short(did); if (!short) return peerProblem('invalid', 'not a did:peer:4')
+  const hash = fromBase58(short.slice('did:peer:4z'.length))
+  if (!hash || hash.length !== 34 || hash[0] !== 0x12 || hash[1] !== 0x20) return peerProblem('invalid', 'the hash of the did:peer:4 is not a SHA-256 multihash')
   let long = did
   if (long === short) { long = ''; for (const k of known) if (k !== short && peer4Short(k) === short) { long = k; break } }
   if (!long) return peerProblem('needs-long-form', 'the short form of a did:peer:4 resolves only with its long form')

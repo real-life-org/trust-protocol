@@ -20,12 +20,11 @@
 // - that a key was in force when something was signed: the keys are those of
 //   the last entry brought.
 // - that the DID is trusted, or that a credential is valid. It is a key.
-import { fromBase58 } from './core.js'
-import { edRawOfAnchor } from './crypto.js'
-import { fromJsonl, keysFor, multikey, verify } from './did-log/log.js'
+import { fromJsonl, keysFor, verify } from './did-log/log.js'
 import { locate } from './did-log/locate.js'
 import { webvh, webvhSyntax } from './did-log/profiles.js'
-import { pairKeyOf, readPeer2, readPeer4, sameVid, type Peer2Doc, type PeerProblem } from './shared-connect.js'
+import { readMultikey } from './multikey.js'
+import { readPeer2, readPeer4, sameVid, type Peer2Doc, type PeerProblem } from './shared-connect.js'
 
 export type Relationship = 'authentication' | 'assertionMethod'
 
@@ -82,8 +81,8 @@ export async function resolveDid (did: unknown, options: ResolveOptions): Promis
   const known = Array.isArray(longForms) ? (longForms as unknown[]).filter((x): x is string => typeof x === 'string') : []
 
   if (typeof did !== 'string' || !/^did:[a-z0-9]+:[^/?#\s]+$/.test(did)) return no('invalid', 'not a bare DID')
-  if (did.startsWith('did:key:')) return ofOneKey(did, 'did:key', did.slice('did:key:'.length), edRawOfAnchor(did))
-  if (did.startsWith('did:peer:0')) return ofOneKey(did, 'did:peer', did.slice('did:peer:0'.length), pairKeyOf(did))
+  if (did.startsWith('did:key:')) return ofOneKey(did, 'did:key', did.slice('did:key:'.length))
+  if (did.startsWith('did:peer:0')) return ofOneKey(did, 'did:peer', did.slice('did:peer:0'.length))
   if (did.startsWith('did:peer:2')) return ofPeer(did, did, readPeer2(did))
   if (did.startsWith('did:peer:4')) {
     const r = await readPeer4(did, known, subtle)
@@ -104,14 +103,11 @@ export function keyNamed (resolved: ResolvedDid, verificationMethod: unknown, re
 }
 
 /** did:key and did:peer:0: the one key is the DID, under every relationship, and its multikey is the fragment. */
-function ofOneKey (did: string, method: 'did:key' | 'did:peer', mk: string, raw: Uint8Array | null): ResolvedDid | Unresolved {
-  if (!raw) {
-    const bytes = mk[0] === 'z' ? fromBase58(mk.slice(1)) : null
-    // an Ed25519 key that is not read has another length or another writing
-    if (!bytes || bytes.length < 3 || (bytes[0] === 0xed && bytes[1] === 0x01)) return no('invalid', `the key of the ${method} is not a base58btc multikey`)
-    return no('unsupported', `the key of the ${method} is not an Ed25519 key`)
-  }
-  const key = (): ResolvedKey[] => [{ id: `${did}#${multikey(raw)}`, fragment: multikey(raw), raw: new Uint8Array(raw) }]
+function ofOneKey (did: string, method: 'did:key' | 'did:peer', mk: string): ResolvedDid | Unresolved {
+  const k = readMultikey(mk)
+  if (!k) return no('invalid', `the key of the ${method} is not a base58btc multikey`)
+  if (k.kind !== 'ed') return no('unsupported', `the key of the ${method} is not an Ed25519 key`)
+  const key = (): ResolvedKey[] => [{ id: `${did}#${mk}`, fragment: mk, raw: new Uint8Array(k.raw) }]
   return { ok: true, did, method, authentication: key(), assertionMethod: key(), deactivated: false, versionId: null, versionTime: null }
 }
 

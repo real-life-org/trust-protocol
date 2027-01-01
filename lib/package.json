@@ -133,6 +133,7 @@
     "dist/connection-seed.*",
     "dist/did-log.*",
     "dist/did-resolve.*",
+    "dist/multikey.*",
     "dist/own-log.*",
     "dist/own-log/",
     "dist/own/",
