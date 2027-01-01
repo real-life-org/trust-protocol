@@ -578,8 +578,13 @@ release.
 - `fromJsonl` reads the JSON Lines form strictly (at most one final
   newline; no line that names a member twice in one object); `toJsonl`
   writes it.
-- Not built: witnesses, watchers, `portable` (each `unsupported` when
-  the rest of the entry verifies), resolving over the web, a verifier that holds state.
+- A did:webvh log with `portable: true` verifies as long as the DID stays at
+  its location. An entry that moves it is `unsupported` while `portable` is in
+  force and `invalid` otherwise. `verifyService` of `./login` refuses every
+  portable service DID.
+- Not built: witnesses, watchers, the move of a portable DID (each
+  `unsupported`, witnesses and watchers when the rest of the entry verifies),
+  resolving over the web, a verifier that holds state.
 
 Where the module reads the method texts one way among several:
 `src/did-log/NOTES.md` (published with the package).
