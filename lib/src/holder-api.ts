@@ -421,14 +421,16 @@ export interface Holder {
    *  the batch's.
    *  A refused report (`unknown-digest`) is a result and stops nothing. `taken` says how many were taken, from the
    *  front: at most `REPORT_BATCH_MAX`, and fewer where one commit of the store does not carry them all (then the
-   *  first half, a quarter, and so on: not necessarily as many as would fit). Hand the rest in again. The size is that
+   *  first half, a quarter, and so on, and where not even the first alone fits, the numbers between: not necessarily as
+   *  many as would fit). Hand the rest in again. The size is that
    *  of the one commit: `accepted` and `delivered` of a star whose row alone is too large are taken together, where
    *  `report` refuses the `accepted`.
    *  It rejects, with nothing committed, where one of the first `REPORT_BATCH_MAX` is no report, as `report` does,
    *  whatever document it names and before anything is applied (the caller's error;
-   *  what stands after them is not looked at, and rejects the call it is handed in with), where no commit carries even
-   *  the first report (`store-capacity`), or where the store fails. `report`, one by one, then says which it is. After a
-   *  commit of unknown outcome (`unknown-commit-outcome`) the same batch is handed in again, at the same time or a
+   *  what stands after them is not looked at, and rejects the call it is handed in with), where one commit
+   *  carries no number of them from the front, neither the first alone nor any more up to all (`store-capacity`; each
+   *  number is tried before, in a time that grows with the square of the batch), or where the store fails.
+   *  `report`, one by one, then says which it is. After a commit of unknown outcome (`unknown-commit-outcome`) the same batch is handed in again, at the same time or a
    *  later one: if it was committed, its events are announced once, before the second one runs, and the
    *  second one has no events for what was committed, those a module derives included. That is said of the same reports in
    *  the same order handed in as a batch; handed in one by one instead, the reasons a batch passed over are said.

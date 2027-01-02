@@ -1887,10 +1887,18 @@ class HolderEngine implements Engine {
    *
    * What a commit cannot carry is not divided behind the caller's back: where the persistence refuses the commit as
    * too large, the batch is formed again with the first half of the reports, down to one, and the answer has as many
-   * results as reports were taken. One report refused alone throws, as `report` does.
+   * results as reports were taken. Which numbers fit has no order: a later report can make the commit smaller (a star's
+   * `delivered` takes its envelope away), so where the first alone is refused too, every number not tried yet is tried,
+   * from the largest down, and the first that fits is taken. It throws `store-capacity` only once each number from one
+   * to all was refused on one and the same stock: where another opening moved it meanwhile, what was refused before is
+   * tried again, a limited number of times (`commitAttempts`, then `commit-conflict`). So n reports of which no number
+   * fits are formed n times, which applies n(n+1)/2 reports.
    */
   async #runReports (reports: readonly DeliveryReport[], when: Millis): Promise<ActResult[]> {
     let taken = reports.length
+    /** the numbers of reports refused as too large on the stock of `refusedOn` */
+    const refused = new Set<number>()
+    let refusedOn: string | null = null, halving = true
     for (let attempt = 1; attempt <= this.#policy.commitAttempts; attempt++) {
       const { state, version } = await this.#read()
       const at = Math.max(when, state.lastWhen)
@@ -1938,11 +1946,21 @@ class HolderEngine implements Engine {
         if (this.#check && changes > 1) this.#check(state, written, { kind: 'report' })
         try {
           const res = await this.#write(version, candidate, { commitSeq: seq, events: freezeDeep(all) })
-          if (!res.ok) continue
+          if (!res.ok) { refused.clear(); continue }
         } catch (e) {
-          if (!(e instanceof OverCapacity) || taken === 1) throw e
-          taken = Math.ceil(taken / 2)
-          attempt--
+          if (!(e instanceof OverCapacity)) throw e
+          // what was refused on another stock says nothing of this one; the halving ends by itself, so that only after
+          // it a stock that moved counts as a conflict
+          const moved = refused.size > 0 && refusedOn !== version
+          if (moved) refused.clear()
+          refused.add(taken)
+          refusedOn = version
+          if (!(moved && !halving)) attempt--
+          if (taken === 1) halving = false
+          if (halving) { taken = Math.ceil(taken / 2); continue }
+          taken = reports.length
+          while (refused.has(taken)) taken--
+          if (taken === 0) throw e
           continue
         }
       }
