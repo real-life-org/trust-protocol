@@ -47,7 +47,7 @@ import { commit, plan } from './pair-register.js'
 import type { Issued } from './pair-register.js'
 import { begun, phaseOf, recognitionOf, withRecognition } from './recognition-holder.js'
 import { carriedRegister, keptToName } from './recognition-start.js'
-import { KeyMissing, RECOGNITION_DUTY, issuedFor, nextHandOver, termsFor, withDuty } from './recognition-wire.js'
+import { KeyMissing, NAMES_READ_BEFORE, RECOGNITION_DUTY, issuedFor, nextHandOver, termsFor, withDuty } from './recognition-wire.js'
 import { InfraError } from '../results.js'
 import { pairShared } from './star.js'
 
@@ -78,7 +78,7 @@ export async function prepareStart (ctx: PrepareCtx): Promise<StartPrep | null> 
     const shared = await pairShared(ctx, at.tuple)
     if (!shared) throw new StartBlocked(`recognition: the probe kept on ${k.tuple} cannot be read, the key of the tuple does not answer`, ctx.when + START_UNREAD_MS)
     const others = held.filter((x) => x.tuple.ownPairLabel !== k.tuple).map((x) => ({ id: x.tuple.ownPairLabel, counterpart: x.tuple.counterpartAnchor }))
-    names[k.tuple] = await keptNames(shared, { own: anchors[k.tuple]!, counterpart: k.counterpartAnchor }, others, k.blinded, ctx.crypto.subtle)
+    names[k.tuple] = await keptNames(shared, { own: anchors[k.tuple]!, counterpart: k.counterpartAnchor }, others, k.blinded, ctx.crypto.subtle, NAMES_READ_BEFORE)
   }
   const reg = carriedRegister(st as HolderState, names)
   if (reg === null) throw new StartBlocked('recognition: the state of the earlier rule cannot be carried over (a pair label holds a +, or two tuples share one)', null)

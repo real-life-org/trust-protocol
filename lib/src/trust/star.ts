@@ -122,7 +122,8 @@ import { iso, jcs } from '../core.js'
 import type { Json } from '../core.js'
 import { digestDoc, xRawOfMk } from '../crypto.js'
 import { seal } from '../delivery.js'
-import { PLAINTEXT_MAX, STAR_CHUNK, blindAnchor, buildStarChunks, starChunkMacOk, starChunkOk, starKeyOf, strictlyAscending } from '../star.js'
+import { macKey, macUBy } from '../anchor.js'
+import { PLAINTEXT_MAX, STAR_CHUNK, buildStarChunks, starChunkMacOk, starChunkOk, starKeyOf, strictlyAscending } from '../star.js'
 import type { StarChunk } from '../star.js'
 import { tupleByRkid } from '../receive.js'
 import { sha256Hex } from '../sha256.js'
@@ -706,8 +707,8 @@ export async function starBlinds (ctx: PrepareCtx, anchors: readonly string[]): 
       const shared = await pairShared(ctx, t)
       if (!shared) continue
       const own = (await ctx.keys.anchorOf(t.ownPairLabel)).anchor
-      const k = await starKeyOf(shared, t.counterpartAnchor, own, acc.salt, S)
-      out[`${rel.id}|${t.ownPairLabel}`] = { salt: acc.salt, blinds: await Promise.all(anchors.map((a) => blindAnchor(k, a, S))) }
+      const key = await macKey(await starKeyOf(shared, t.counterpartAnchor, own, acc.salt, S), S)
+      out[`${rel.id}|${t.ownPairLabel}`] = { salt: acc.salt, blinds: await Promise.all(anchors.map((a) => macUBy(key, a, S))) }
     }
   }
   return out
@@ -781,12 +782,13 @@ export const STAR: Artifact<StarPair, StarAccepted> = {
     const S = ctx.crypto.subtle
     const k = await starKeyOf(p.shared, p.from, p.own, p.salt, S)
     const inStar = new Set(union)
+    const key = await macKey(k, S)   // imported once for all contacts: `blindAnchor` of each, the key not imported again
     const sender = senderOf(ctx.snapshot, p.rel, p.tuple)
     const matches: string[] = []
     for (const c of Object.values(ctx.snapshot.contacts).sort((a, b) => cmp(a.id, b.id))) {
       if (c.id === sender) continue
       for (const a of heldAnchors(ctx.snapshot, c)) {
-        if (inStar.has(await blindAnchor(k, a, S))) { matches.push(c.id); break }
+        if (inStar.has(await macUBy(key, a, S))) { matches.push(c.id); break }
       }
     }
     // the whole union is kept: anchors learned later are tested against it (rematchStars)

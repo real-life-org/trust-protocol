@@ -22,6 +22,13 @@
   a time. When the acknowledgement is due is unchanged. Two more answers name what they left out: a `resume` the send
   deadline of a document its duties or sweeps issue, where that comes before the first retry, and a `receive` with the
   disposition `discarded` the time the discard set (`nextDueAt`, optional, on that member of `ReceiveResult`).
+- **The kept probes are read once.** After every opened tuple the duty read every kept probe against every tuple:
+  with 300 contacts and 300 kept probes 90,000 MACs, in one block on the thread. A reading a probe already had is now
+  remembered for the process, so a probe read again computes only the tuples that are new (about 600 MACs at the next
+  encounter), and the event loop turns between two probes. The memory is bounded (2^14 anchors, 2^12 readings) and
+  emptied whole when a bound is passed; nothing of it is stored. The first reading after a start computes everything
+  as before. The key of a star and the key of a probe are imported once for the whole list instead of once per
+  anchor and per chunk. What is read, sent and stored is unchanged.
 - **A star is padded.** Its entries are filled up with random values of the same form to the next positive multiple of
   256 (`STAR_STEP`), sorted together and cut into chunks as before. A star goes to every contact at once, and its
   length told whoever carries it the number of contacts, the same at every account of one person: accounts could be

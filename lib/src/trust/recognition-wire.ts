@@ -65,7 +65,8 @@ import type { Duty, HolderState, Millis, RecognitionState, Relationship, Tuple }
 import { triasOf } from '../state.js'
 import { isKnownDuty } from '../codec.js'
 import { TASK_NAMESPACE } from '../task-uri.js'
-import { checkMapping, hitEntry, issueMapping, keptNames, mapping2FormOk } from '../continuity-mapping.js'
+import { checkMapping, hitEntry, issueMapping, keptNames, mapping2FormOk, NamesMemo } from '../continuity-mapping.js'
+import { turn } from '../util-turn.js'
 import type { CheckTuple, Mapping2 } from '../continuity-mapping.js'
 import { checkInputOf, commit, departed, due, plan } from './pair-register.js'
 import type { Issued, Register, RegisterEvent, Terms, Want } from './pair-register.js'
@@ -215,15 +216,19 @@ export async function issuedFor (ctx: PrepareCtx, st: Readonly<HolderState>, anc
   return out
 }
 
+/** What the readings of this process found (NamesMemo): a reading owed after a new tuple computes only what is new. */
+export const NAMES_READ_BEFORE = new NamesMemo()
+
 /** The held tuples the probe on `on` names: those whose counterpart anchor it blinds (keptNames), among the
  *  tuples of the register. Without the key of `on`, none. */
-export async function namesOn (ctx: PrepareCtx, st: Readonly<HolderState>, rec: Readonly<RecognitionState>, anchors: Readonly<Record<string, string>>, on: string, blinded: readonly string[]): Promise<string[] | null> {
-  const held = tuplesByLabel(st), at = held.get(on), own = anchors[on]
+export async function namesOn (ctx: PrepareCtx, st: Readonly<HolderState>, rec: Readonly<RecognitionState>, anchors: Readonly<Record<string, string>>, on: string, blinded: readonly string[], held: ReturnType<typeof tuplesByLabel> = tuplesByLabel(st)): Promise<string[] | null> {
+  // (`held`: the tuples of `st` by label, from a caller that reads many probes on one state and builds them once)
+  const at = held.get(on), own = anchors[on]
   const shared = at ? await pairShared(ctx, at.tuple) : null
   // without the key of the tuple its probe cannot be read: null, which is not "it names nothing"
   if (!at || !shared || own === undefined) return null
   const others = rec.register.facts.tuples.filter((t) => t !== on && held.has(t)).map((t) => ({ id: t, counterpart: held.get(t)!.tuple.counterpartAnchor }))
-  return keptNames(shared, { own, counterpart: at.tuple.counterpartAnchor }, others, blinded, ctx.crypto.subtle)
+  return keptNames(shared, { own, counterpart: at.tuple.counterpartAnchor }, others, blinded, ctx.crypto.subtle, NAMES_READ_BEFORE)
 }
 
 /**
@@ -432,8 +437,11 @@ export function recognitionDuty (bound: bigint): DutyHandler<DutyPrep | null> {
         const probes = keptOf(st, rec)
         const names: Record<string, string[]> = {}
         for (const on of Object.keys(probes).sort(cmp)) {
-          const listed = await namesOn(ctx, st, rec, anchors, on, held.get(on)!.tuple.probeIn.kept!.blinded)
+          const listed = await namesOn(ctx, st, rec, anchors, on, held.get(on)!.tuple.probeIn.kept!.blinded, held)
           if (listed !== null) names[on] = listed
+          // the loop turns between two probes: a display draws and an input is heard while a long reading runs.
+          // What changes meanwhile the commit finds (it takes the package only whole), and the next reading is short
+          await turn()
         }
         const event: RegisterEvent = { kind: 'read', names }
         const issued = await issuedFor(ctx, st, anchors, plan(reg, event, ctx.when, terms), ctx.when)

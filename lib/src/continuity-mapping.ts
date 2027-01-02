@@ -99,6 +99,43 @@ export async function hitEntry (
   return kept.has(e) ? e : null
 }
 
+/** What a reading is told apart by begins with this: no anchor does, so it is never the MAC of an entry. */
+const NAMES_READ = 'rltp/probe-read\n'
+const MEMO_ANCHORS = 1 << 14, MEMO_READINGS = 1 << 12
+
+/**
+ * What `keptNames` found, kept for as long as the process lives: per reading (one probe under one key) and
+ * counterpart anchor, whether the probe names it. Whether a probe names an anchor follows from the key, the probe
+ * and the anchor alone, so an answer kept is the answer computed; a holder that reads its kept probes again
+ * after a new tuple then computes only what the new tuple adds. It holds no secret and no entry of a probe: a
+ * reading is named by a MAC under the probe key, an anchor by a number, an answer by a bit. Past its bounds it
+ * forgets everything and fills again.
+ */
+export class NamesMemo {
+  #anchors = new Map<string, number>()
+  #readings = new Map<string, { seen: Uint8Array, hit: Uint8Array }>()
+  /** true or false as read before; undefined where this was not read. */
+  get (reading: string, anchor: string): boolean | undefined {
+    const i = this.#anchors.get(anchor), r = this.#readings.get(reading)
+    if (i === undefined || r === undefined || (i >> 3) >= r.seen.length || (r.seen[i >> 3]! & (1 << (i & 7))) === 0) return undefined
+    return (r.hit[i >> 3]! & (1 << (i & 7))) !== 0
+  }
+  set (reading: string, anchor: string, hit: boolean): void {
+    if ((!this.#anchors.has(anchor) && this.#anchors.size >= MEMO_ANCHORS) || (!this.#readings.has(reading) && this.#readings.size >= MEMO_READINGS)) { this.#anchors.clear(); this.#readings.clear() }
+    let i = this.#anchors.get(anchor)
+    if (i === undefined) { i = this.#anchors.size; this.#anchors.set(anchor, i) }
+    let r = this.#readings.get(reading)
+    if (r === undefined) { r = { seen: new Uint8Array(0), hit: new Uint8Array(0) }; this.#readings.set(reading, r) }
+    if ((i >> 3) >= r.seen.length) {
+      const n = Math.max(32, 2 * ((i >> 3) + 1)), seen = new Uint8Array(n), was = new Uint8Array(n)
+      seen.set(r.seen); was.set(r.hit); r.seen = seen; r.hit = was
+    }
+    r.seen[i >> 3]! |= 1 << (i & 7)
+    if (hit) r.hit[i >> 3]! |= 1 << (i & 7)
+    else r.hit[i >> 3]! &= ~(1 << (i & 7))
+  }
+}
+
 /**
  * The held tuples a kept probe names: those whose counterpart anchor the
  * probe on the arrival tuple blinds. The same test as `hitEntry`, for every
@@ -106,7 +143,8 @@ export async function hitEntry (
  * The probe key is that of the arrival tuple alone, so it is derived and
  * imported once, and each held tuple costs one MAC, one after the other; a
  * holder that starts its register reads every kept probe against every
- * tuple it holds.
+ * tuple it holds. With `memo`, what an earlier reading under it found is taken from there, at the cost of one
+ * more MAC per probe (over the probe, which names the reading).
  * `held`: the other tuples the holder holds, each by its local identity and
  * the counterpart's anchor of it. Never throws; without a usable secret it
  * names nothing.
@@ -117,6 +155,7 @@ export async function keptNames (
   held: ReadonlyArray<{ id: string, counterpart: string }>,
   blinded: readonly string[],
   subtle?: SubtleCrypto,
+  memo?: NamesMemo,
 ): Promise<string[]> {
   // everything copied before the first await (Bauregel 6)
   const list: Array<{ id: string, counterpart: string }> = []
@@ -132,7 +171,16 @@ export async function keptNames (
   // one MAC at a time: a crypto provider that carries few operations at once must not see them all together,
   // or a start would fail on the same load at every attempt
   const out: string[] = []
-  for (const h of list) if (kept.has(await macUBy(k, h.counterpart, subtle))) out.push(h.id)
+  // what was read before is not read again: the reading is told apart by the key and the probe together
+  const read = memo ? await macUBy(k, NAMES_READ + [...kept].sort().join('\n'), subtle) : null
+  for (const h of list) {
+    let hit = read === null ? undefined : memo!.get(read, h.counterpart)
+    if (hit === undefined) {
+      hit = kept.has(await macUBy(k, h.counterpart, subtle))
+      if (read !== null) memo!.set(read, h.counterpart, hit)
+    }
+    if (hit) out.push(h.id)
+  }
   return [...new Set(out)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 }
 
