@@ -123,6 +123,7 @@ import type { Json } from '../core.js'
 import { digestDoc, xRawOfMk } from '../crypto.js'
 import { seal } from '../delivery.js'
 import { macKey, macUBy } from '../anchor.js'
+import { turn } from '../util-turn.js'
 import { PLAINTEXT_MAX, STAR_CHUNK, buildStarChunks, starChunkMacOk, starChunkOk, starKeyOf, strictlyAscending } from '../star.js'
 import type { StarChunk } from '../star.js'
 import { tupleByRkid } from '../receive.js'
@@ -432,6 +433,10 @@ export function sweepOf<V, A> (art: Artifact<V, A>): SweepHandler<Production<V>[
         const threadId = ctx.entropy.id('thread.id')
         const outbound: OutboundDraft[] = []
         for (const chunk of chunks) outbound.push(await chunkDocument(ctx, art.type, own, r.tuple, r.contact.id, threadId, chunk))
+        // the loop turns after each recipient: a display draws and an input is heard while a round to many runs.
+        // The engine runs one thing at a time, so nothing of the holder moves meanwhile, and `apply` takes a
+        // production only on the view and the salt it was prepared on
+        await turn()
         const p: Production<V> = { relId: r.rel.id, tuple: r.tuple.ownPairLabel, contactId: r.contact.id, baseSalt: o.lastSalt, salt, view, viewDigest: digest, outbound }
         // the view is a row of its own, written by the first piece of the commit that names it: the room counts a
         // row once, whichever pieces change it, so it is named with every piece
