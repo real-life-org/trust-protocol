@@ -931,6 +931,10 @@ const BUILTIN = ['tick', 'resume', 'report', 'receive'] as const
 /** As many reports as one `reportBatch` takes: a batch is one turn of the engine's queue, and its reports are applied
  *  without a pause between them. */
 export const REPORT_BATCH_MAX = 256
+/** Up to this number a `reportBatch` tries every number of reports where the store refuses them as too large; above it
+ *  only all, a half, a quarter and so on. Each try forms a commit within the one turn of the engine's queue, so this
+ *  bounds the turn. */
+export const REPORT_SEARCH_MAX = 32
 
 /** One document the holder keeps for transport (Delivery RLTP-DEL-6120):
  *  issued by one engine's pendingTransport, deep-frozen; only that engine's
@@ -1083,6 +1087,23 @@ function overtaken (state: Readonly<HolderState>, reports: readonly DeliveryRepo
     else waits.add(digest)
   }
   return past
+}
+
+/** What one report of a batch came to. `met`, `left`: the states around it, where it changed something. */
+type ReportStep = Refusal | { events: HolderEvent[], due?: Millis, met?: Readonly<HolderState>, left?: Readonly<HolderState> }
+/** The first reports of a batch applied to one stock: `candidate`, the commit, where applying the last of them
+ *  formed it. */
+interface WalkedReports { steps: ReportStep[], left: Readonly<HolderState>, events: HolderEvent[], changes: number, candidate?: Candidate | undefined }
+/** What the first k reports come to, and the state alone they leave (#reportWalk). */
+interface ReportWalk { first: (k: number) => WalkedReports, leaves: (k: number) => Readonly<HolderState> | null }
+/** `state` with the document, or the acknowledgement, waiting as it does in `as`: nothing else of an acknowledgement
+ *  is another one, since a duplicate's answer may have ended between the two. */
+function waitingAs (state: Readonly<HolderState>, as: Readonly<HolderState>, digest: string): Readonly<HolderState> {
+  if (Object.hasOwn(state.outbox, digest)) return { ...state, outbox: { ...state.outbox, [digest]: as.outbox[digest] } }
+  const eff = ackEffects(state).get(digest)
+  if (eff === undefined) return state
+  const { held: _h, nextAttemptAt: _n, ...ack } = state.effects[eff].ack!, { held, nextAttemptAt } = as.effects[eff].ack!
+  return { ...state, effects: { ...state.effects, [eff]: { ...state.effects[eff], ack: { ...ack, ...(held !== undefined ? { held } : {}), ...(nextAttemptAt !== undefined ? { nextAttemptAt } : {}) } } } }
 }
 
 /** What `receive` hands its definition: the envelope as bound, and the line the app named for it. */
@@ -1887,65 +1908,70 @@ class HolderEngine implements Engine {
    *
    * What a commit cannot carry is not divided behind the caller's back: where the persistence refuses the commit as
    * too large, the batch is formed again with the first half of the reports, down to one, and the answer has as many
-   * results as reports were taken. One report refused alone throws, as `report` does.
+   * results as reports were taken. Which numbers fit has no order: a later report can make the commit smaller (a star's
+   * `delivered` takes its envelope away), so where the first alone is refused too, the numbers up to `REPORT_SEARCH_MAX`
+   * not tried yet are tried, from the largest down, and the first that fits is taken. Where each of them and of the
+   * halves was refused on one and the same stock, it throws `store-capacity` exactly where these are all numbers from
+   * one to all, and `batch-search-limit` where a number was not tried, since that one may fit. Where another opening moved
+   * the stock meanwhile, what was refused before is tried again, the halves too, a limited number of times
+   * (`commitAttempts`, then `commit-conflict`). The numbers share one walk over the reports (#reportWalk), so n reports
+   * of which no number fits are applied a few times and not once for each number (but where a failure handler ran
+   * between two reasons: then once for each number at most, see there). What is done for each number is its commit, admitted from the stock with every document it changes; on one stock there are at most
+   * `REPORT_SEARCH_MAX` of them and the halves above it.
    */
   async #runReports (reports: readonly DeliveryReport[], when: Millis): Promise<ActResult[]> {
     let taken = reports.length
+    /** the numbers of reports refused as too large on the stock of `refusedOn` */
+    const refused = new Set<number>()
+    let refusedOn: string | null = null, halving = true
+    /** the numbers the halving tried: all, a half, … one */
+    const halves = new Set<number>()
+    /** the reports applied to the state `walked`: what one number of them needed is there for the others */
+    let walk: ReportWalk | null = null, walked: Readonly<HolderState> | null = null
     for (let attempt = 1; attempt <= this.#policy.commitAttempts; attempt++) {
       const { state, version } = await this.#read()
       const at = Math.max(when, state.lastWhen)
       const seq = inc(state.commitSeq)
-      /** `met`, `left`: the states around a step that changed something */
-      const steps: Array<Refusal | { events: HolderEvent[], due?: Millis, met?: Readonly<HolderState>, left?: Readonly<HolderState> }> = []
-      const all: HolderEvent[] = []
-      /** the state the next report meets */
-      let cur = state
-      let candidate: Candidate | null = null
-      /** what the step before asked of the state it left */
-      let was = asked()
-      const past = overtaken(state, reports, taken)
-      let changes = 0
-      for (let i = 0; i < taken; i++) {
-        const report = reports[i]
-        const r = this.#builtins.report.apply(cur, report, at)
-        if (isRefusal(r)) { steps.push({ ok: false, code: r.code }); continue }
-        if (past.has(i)) { steps.push({ events: [] }); continue }
-        const drafts = [...(r.events ?? []), ...this.#derived(cur, r.state)]
-        const is = asked()
-        const wake = this.#wake(cur, r.state, [], at, was, is)
-        const due = wake === AT_ONCE ? at : wake
-        // (a report that changes nothing commits a raised time, as every operation does)
-        if (r.state === cur && at === cur.lastWhen && !drafts.length) { steps.push({ events: [], due }); continue }
-        const next: HolderState = { ...r.state, commitSeq: seq, lastWhen: at }
-        const after: HolderState = { ...next, commitSeq: state.commitSeq }
-        // validates; an invalid next state is a programming error or a report that is none
-        const last = i === taken - 1
-        const met = last ? cur : steppedTo(cur, after).state
-        if (last) candidate = this.#persistence.admit(state, next)
-        if (this.#check) this.#check(cur, next, { kind: 'report', status: report.status })
-        changes++
-        const events = eventsOf(drafts, seq, all.length)
-        all.push(...events)
-        steps.push({ events, due, met: cur, left: last ? after : met })
-        // the next step starts from the same facts: `met` is `r.state` in canonical order, where its time was not raised
-        was = r.state !== cur && cur.lastWhen === at ? is : asked()
-        cur = last ? after : met
-      }
-      if (cur !== state) {
-        const written: HolderState = { ...cur, commitSeq: seq }
-        // (the last report changed nothing: what stands is an earlier one's)
-        candidate ??= this.#persistence.admit(state, written)
-        if (this.#check && changes > 1) this.#check(state, written, { kind: 'report' })
-        try {
-          const res = await this.#write(version, candidate, { commitSeq: seq, events: freezeDeep(all) })
-          if (!res.ok) continue
-        } catch (e) {
-          if (!(e instanceof OverCapacity) || taken === 1) throw e
-          taken = Math.ceil(taken / 2)
-          attempt--
-          continue
+      if (walk === null || walked !== state) { walk = this.#reportWalk(state, reports, at); walked = state }
+      let part: WalkedReports
+      try {
+        // after the halving, where a reason is overtaken: whether a number is too large is asked of the state it would
+        // leave first, since its steps would have to be applied again. What is not refused here is decided below
+        const left = halving ? null : walk.leaves(taken)
+        if (left !== null) {
+          try { await this.#persistence.prepareWrite(version, this.#persistence.admit(state, { ...left, commitSeq: seq })) } catch (e) { throw this.#noteDamage(e) }
         }
+        part = walk.first(taken)
+        if (part.left !== state) {
+          const written: HolderState = { ...part.left, commitSeq: seq }
+          // (formed already where the last report was applied for this number, and changed something)
+          const candidate = part.candidate ?? this.#persistence.admit(state, written)
+          if (this.#check && part.changes > 1) this.#check(state, written, { kind: 'report' })
+          const res = await this.#write(version, candidate, { commitSeq: seq, events: freezeDeep(part.events) })
+          if (!res.ok) { refused.clear(); continue }
+        }
+      } catch (e) {
+        if (!(e instanceof OverCapacity)) throw e
+        // what was refused on another stock says nothing of this one; the halving ends by itself, so that only after
+        // it a stock that moved counts as a conflict
+        const moved = refused.size > 0 && refusedOn !== version
+        if (moved) refused.clear()
+        refused.add(taken)
+        refusedOn = version
+        if (!(moved && !halving)) attempt--
+        if (halving) halves.add(taken)
+        if (taken === 1) halving = false
+        if (halving) { taken = Math.ceil(taken / 2); continue }
+        taken = reports.length
+        while (refused.has(taken) || (taken > REPORT_SEARCH_MAX && !halves.has(taken))) taken--
+        if (taken === 0) {
+          throw refused.size === reports.length
+            ? e
+            : new InfraError('batch-search-limit', `no number of reports up to ${REPORT_SEARCH_MAX} fits one commit, nor do all ${reports.length}, a half, a quarter, …; at least one other number was not tried`, { cause: e })
+        }
+        continue
       }
+      const { steps, left: cur, events: all } = part
       // Whether a tick has something to do now is asked once a batch, of the state the commit left. Only where it has
       // is the report looked for that made it so, which names the time as it would have alone. (A state is asked of as a
       // commit leaves it, with that commit's number)
@@ -1966,6 +1992,112 @@ class HolderEngine implements Engine {
       return results
     }
     throw new InfraError('commit-conflict', `no commit after ${this.#policy.commitAttempts} attempts`)
+  }
+
+  /**
+   * The reports applied in order to one stock, for any number of them from the front. `first(k)`: the steps of the
+   * first k, the state they leave and their events are those of k reports that stand alone. What the step before left
+   * is where the next begins, so a number asked for after another applies only what the other had not. One thing makes
+   * the front depend on the number: a waiting reason is passed over where a later report among the k overtakes it.
+   * Where a report was passed over and now is not, or the other way round, it and all behind it are applied again.
+   *
+   * With many such reasons that would be nearly every report for every number. So `leaves(k)` gives the state alone,
+   * every report applied once for all numbers: a reason that overtakes another is applied to the state without that
+   * one, the document (or the acknowledgement) as it was before it. That is the state of `first(k)`: between the two
+   * no report names the document, and a report changes its own document and nothing else, but where a failure handler
+   * ran. What a handler read is not known here: where one ran between two such reasons, `leaves` is null for every
+   * number that has both, and `first` walks for it. Null too where no reason is overtaken, and where the state differs
+   * from the stock in no row. The states are formed up to the largest number asked for, each once, and never by a
+   * walk of `first`: so a number asked for costs one walk of its own length at most.
+   */
+  #reportWalk (state: Readonly<HolderState>, reports: readonly DeliveryReport[], at: Millis): ReportWalk {
+    const seq = inc(state.commitSeq)
+    interface Walked {
+      readonly passed: boolean
+      readonly step: ReportStep
+      /** what stands after it: as the next report meets it (`stepped`), or as it left it */
+      state: Readonly<HolderState>
+      stepped: boolean
+      /** what has been asked of that state */
+      readonly was: Asked
+      /** the events and the changes up to it */
+      readonly said: number, readonly changes: number
+    }
+    const done: Walked[] = []
+    const all: HolderEvent[] = []
+    /** the state as a commit would have left it, which the next step meets */
+    const settle = (w: Walked): void => {
+      if (w.stepped || isRefusal(w.step) || w.step.met === undefined) return
+      w.state = w.step.left = steppedTo(w.step.met, w.state as HolderState).state
+      w.stepped = true
+    }
+    const first = (k: number): WalkedReports => {
+      const past = overtaken(state, reports, k)
+      let same = 0
+      while (same < done.length && same < k && (isRefusal(done[same].step) || done[same].passed === past.has(same))) same++
+      if (same < k) { done.length = same; all.length = done.at(-1)?.said ?? 0 }
+      let candidate: Candidate | undefined
+      for (let i = done.length; i < k; i++) {
+        const before = done.at(-1)
+        if (before) settle(before)
+        const cur = before?.state ?? state, was = before?.was ?? asked(), changes = before?.changes ?? 0
+        const report = reports[i], passed = past.has(i)
+        const r = this.#builtins.report.apply(cur, report, at)
+        if (isRefusal(r)) { done.push({ passed, step: { ok: false, code: r.code }, state: cur, stepped: true, was, said: all.length, changes }); continue }
+        if (passed) { done.push({ passed, step: { events: [] }, state: cur, stepped: true, was, said: all.length, changes }); continue }
+        const drafts = [...(r.events ?? []), ...this.#derived(cur, r.state)]
+        const is = asked()
+        const wake = this.#wake(cur, r.state, [], at, was, is)
+        const due = wake === AT_ONCE ? at : wake
+        // (a report that changes nothing commits a raised time, as every operation does)
+        if (r.state === cur && at === cur.lastWhen && !drafts.length) { done.push({ passed, step: { events: [], due }, state: cur, stepped: true, was, said: all.length, changes }); continue }
+        const next: HolderState = { ...r.state, commitSeq: seq, lastWhen: at }
+        const after: HolderState = { ...next, commitSeq: state.commitSeq }
+        // the next step starts from the same facts: what it meets is `r.state` in canonical order, where its time was not raised
+        const w: Walked = { passed, step: { events: [], due, met: cur, left: after }, state: after, stepped: false, was: r.state !== cur && cur.lastWhen === at ? is : asked(), said: all.length + drafts.length, changes: changes + 1 }
+        // validates; an invalid next state is a programming error or a report that is none. The last of the k is
+        // stepped to only where more are asked for
+        if (i === k - 1) candidate = this.#persistence.admit(state, next)
+        else settle(w)
+        if (this.#check) this.#check(cur, next, { kind: 'report', status: report.status })
+        const events = eventsOf(drafts, seq, all.length)
+        all.push(...events)
+        done.push({ ...w, step: { ...w.step as object, events } as ReportStep })
+      }
+      const last = k > 0 ? done[k - 1] : undefined
+      return { steps: done.slice(0, k).map((w) => w.step), left: last?.state ?? state, events: all.slice(0, last?.said ?? 0), changes: last?.changes ?? 0, candidate }
+    }
+
+    /** the states the first 0, 1, 2, … reports leave, as a commit would have left them: as many as were asked for */
+    const fronts = [state]
+    /** for each waiting reason up to there, the state it was applied to */
+    const met = new Map<number, Readonly<HolderState>>()
+    let past: ReadonlySet<number> = new Set()
+    /** the last failure handler up to there, and whether one stands between two reasons of which the later overtakes */
+    let ran = -1, read = false
+    const extendTo = (k: number): void => {
+      for (let i = fronts.length - 1; i < k && !read; i++) {
+        const cur = fronts[i], report = reports[i], now = overtaken(state, reports, i + 1)
+        const over = [...now].find((x) => !past.has(x))
+        past = now
+        if (over !== undefined && ran > over) { read = true; break }
+        const base = over === undefined ? cur : waitingAs(cur, met.get(over)!, report.digest)
+        met.set(i, base)
+        const r = this.#builtins.report.apply(base, report, at)
+        if (report.status === 'failed' && Object.hasOwn(cur.outbox, report.digest) && this.#failures.has(cur.outbox[report.digest].type)) ran = i
+        fronts.push(isRefusal(r) || (r.state === cur && at === cur.lastWhen) ? cur : steppedTo(cur, { ...r.state, commitSeq: state.commitSeq, lastWhen: at }).state)
+      }
+    }
+    return {
+      first,
+      leaves: (k) => {
+        if (overtaken(state, reports, reports.length).size === 0) return null
+        extendTo(k)
+        if (k >= fronts.length) return null
+        const left = fronts[k]
+        return left.lastWhen === state.lastWhen && !differ(state, left) ? null : left
+      },
+    }
   }
 
   /** The work an operation opened or unblocked: its duty work (#dutyWake),

@@ -276,7 +276,8 @@ something to every contact, reports them in one commit:
 import { type DeliveryReport, type Holder } from '@real-life/trust-protocol'
 
 /** `reports` is emptied from the front: after a throw it holds what was not taken.
- *  `wakeAt`: the app's timer, which keeps the earliest time. */
+ *  `wakeAt`: the app's timer, which keeps the earliest time. `size`: at most `REPORT_SEARCH_MAX` (32), so that a
+ *  rejection for size (`store-capacity`) says that no number of these reports fits one commit. */
 async function reportAll (holder: Holder, reports: DeliveryReport[], when: number, wakeAt: (due: number) => void, size = 25): Promise<void> {
   while (reports.length > 0) {
     const { taken, results } = await holder.reportBatch(reports.slice(0, size), when)
@@ -311,19 +312,50 @@ where `report` refuses the `accepted`. The call rejects, with nothing
 committed, where one of the first 256 is no report, whatever document it
 names (a status, a reason or a refusal's code outside their sets; single
 `report` rejects it too; what stands after the first 256 is not looked
-at, and rejects the call it is handed in with), where no commit carries
-even the first report (`store-capacity`), or where the store fails.
-`report`, one by one, then says which it is. After a commit of unknown
-outcome the app hands the same batch in again, at the same time or
-later: if it was committed, its events are announced once, before the
-second one runs, and the second one has no events for what was
+at, and rejects the call it is handed in with), where the reports are too
+large for one commit, or where the store fails.
+
+Which numbers of reports fit one commit has no order: three of four may
+fit where one, two and all do not. So where a batch does not fit, all, a
+half, a quarter and so on down to one are tried, and where none of them
+fits, the other numbers up to `REPORT_SEARCH_MAX` (32), from the largest
+down. The first that fits is taken, not necessarily the largest. A commit
+is formed for each number tried, and nothing else of the holder runs
+meanwhile; the limit bounds how many are formed. If none fits, nothing is
+committed, and the code of the `InfraError` says what is known:
+
+| Code | The batch | What it says |
+|---|---|---|
+| `store-capacity` | up to 32 reports, and 33 | every number from one to all was refused: one commit carries no number of them from the front. `report`, one by one, says which report is too large |
+| `batch-search-limit` | 34 reports or more | no number up to 32 fits, nor do all, a half, a quarter and so on. At least one other number, 40 of 256 for example, was not tried, and it may fit |
+
+For a batch of up to 32 reports the refusal is always proven. Above that
+it is only where all, the halves and the numbers up to 32 happen to be
+every number, which is 33.
+
+(Where the head of the stock would list too many attempts, no smaller
+commit helps: that is `store-capacity` at the first try, for a batch of
+any length.)
+
+After `batch-search-limit` the app hands the reports in again in order, at
+most 32 at a time. Such a call takes at least one report or proves
+`store-capacity`; while the stock is as it was it is the latter, since the
+numbers up to 32 were refused already, and the app treats it as it treats
+any `store-capacity`. The same long batch handed in again costs the same
+time and gets the same answer while the stock is as it was. In batches of
+at most 32, as in the loop above, an app never meets this code.
+
+After a commit of unknown outcome the app hands the same batch in again,
+at the same time or later: if it was committed, its events are announced
+once, before the second one runs, and the second one has no events for what was
 committed, those a module derives included. (Handed in one by one
 instead, the reasons the batch passed over are said.) Where another
 opening of the store commits meanwhile, the whole batch is formed again,
 a limited number of times (then `commit-conflict`): one more reason for
 small ones. The reports of a batch are applied without a pause, in a
 time that grows with their number and with the number of contacts. An
-app that has to stay responsive meanwhile hands in batches of 10 to 25,
+app that has to stay responsive meanwhile hands in batches of 10 to 25
+(below `REPORT_SEARCH_MAX`, so their rejection for size is always proven),
 and lets its event loop turn between them: that saves most of what a
 batch saves. Measured in Node, 100 `accepted` reports at 300 contacts
 over a store of one value in memory, the whole time and the longest
