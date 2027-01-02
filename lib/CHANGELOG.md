@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **The entry point `./did-resolve`** (experimental): `resolveDid(did, { now, log, longForms, subtle })` gives the
+  Ed25519 keys a DID names for `authentication` and `assertionMethod`, for did:key, did:peer 0, 2 and 4, and
+  did:webvh 1.0; `keyNamed(resolved, verificationMethod, relationship)` picks the one a proof names. It sends no
+  request: for a did:webvh without its log the result is `needs-log` with the address. `sharedConnect` has the two
+  readers under it, `readPeer2` and `readPeer4`.
+- **did-log: `portable: true`** in the first entry of a did:webvh log is no longer `unsupported`. The log verifies as
+  long as the DID stays where it is; an entry that moves it is `unsupported`. OpenVTC writes its DIDs this way.
+  `verifyService` of `./login` refuses a portable service DID as before.
+- A did:peer:4 whose document names another controller for a key keeps that controller in the document `parsePeer`
+  returns; it was overwritten with the DID. A document that defines one method id twice, differently, is refused;
+  the last definition was taken. Which keys the ceremony uses of any other document is unchanged.
+
+- The answer of a `receive` that takes a document for the first time (disposition `unique`) names when the
+  acknowledgement it hands out is due again, its first retry or its horizon, whichever comes first, in `nextDueAt`.
+  The answer to a document already known hands the acknowledgement out again and names no time: an app that lost the
+  first answer gets the time from `resume`. The first answer named neither time, so an app whose timer stands at the
+  times it was given offered an acknowledgement its transport had said nothing about only after another call had named
+  a time. When the acknowledgement is due is unchanged. Two more answers name what they left out: a `resume` the send
+  deadline of a document its duties or sweeps issue, where that comes before the first retry, and a `receive` with the
+  disposition `discarded` the time the discard set (`nextDueAt`, optional, on that member of `ReceiveResult`).
 - **A star is padded.** Its entries are filled up with random values of the same form to the next positive multiple of
   256 (`STAR_STEP`), sorted together and cut into chunks as before. A star goes to every contact at once, and its
   length told whoever carries it the number of contacts, the same at every account of one person: accounts could be
@@ -41,16 +61,16 @@
   and compared, as canonical text, with the decoded old value: a difference of either kind takes the rows out again and
   is a `fault` (`readback`, `join`). A result says itself what the call did (`kind`, `check`, `reason`, `why`), and in
   `stock` what stands now, from a reading of the head that is the last thing the call asks the store: what is in force
-  (`inForce`: `old-value`, `rows`, `none`, `unknown`), whether another call or an opening can help (`next`:
-  `open-rows`, `later`, `stop`, the last with a `why` of its own) and whether rows of a move may stand beside the old
-  value (`leftover`). The work over the stock is done in pieces between which the event loop turns, and of the old
-  value's canonical text only the length and a SHA-256 are kept. `onProgress` reports the phase and the stages the
-  store has accepted, of how many. A stock that is found damaged after the activation is a `fault` where that is proven
-  under the activation's own token; found at a later one the result is `moved`. `stock` speaks of the head last read
-  alone: a finding counts only at the token it was made under, so a stock that a later commit has made whole is
-  `open-rows` beside the `fault`. A move whose mover has ended is not continued:
-  `clearMoveOn(records, { expectedMovingVersion, predecessorEnded: true })` clears it at the version observed.
-  Types `LogicalMoveOptions`, `LogicalMoveProgress`, `LogicalMoveReason`, `LogicalMoveResult`,
+  (`inForce`: `old-value`, `rows`, `none`, `unknown`), whether another call or an opening can help (`next`: `open-rows`,
+  `later`, `stop`, the last with a `why` of its own) and whether rows of a move may stand beside the old value
+  (`leftover`). The work over the stock is done in pieces between which the event loop turns, each entry of a list and
+  of the facts of recognition counted as work like the entry of a map, and of the old value's canonical text only the
+  length and a SHA-256 are kept. `onProgress` reports the phase and the stages the store has accepted, of how many. A
+  stock that is found damaged after the activation is a `fault` where that is proven under the activation's own token;
+  found at a later one the result is `moved`. `stock` speaks of the head last read alone: a finding counts only at the
+  token it was made under, so a stock that a later commit has made whole is `open-rows` beside the `fault`. A move whose
+  mover has ended is not continued: `clearMoveOn(records, { expectedMovingVersion, predecessorEnded: true })` clears it
+  at the version observed. Types `LogicalMoveOptions`, `LogicalMoveProgress`, `LogicalMoveReason`, `LogicalMoveResult`,
   `LogicalMoveStock`. A stock moved is refused by an older library as newer.
 - `reportBatch(reports, when)` on the holder: several delivery reports applied in order and committed together, for an
   app whose transport reports many at once. The state, each report's answer and the events are those of the same

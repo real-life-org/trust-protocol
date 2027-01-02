@@ -526,6 +526,7 @@ Other entry points:
 | `./rows` | Experimental; the format has a test name. A holder over the rows of a `RecordStore` instead of the one value of a `Store`: `createHolderOnRecords`, `moveToRecords`, `clearMoveToRecords` and the types of their options and results. See [A holder over rows](#a-holder-over-rows-experimental). |
 | `./internal` | The structural `HolderState`, `encodeState` and the codec chain, the engine's module types, the pure view functions, the modules' factories and pure reads. For the library's own modules and tests; not an app contract. |
 | `./did-log` | Experimental. A did:webvh-format log of a login identifier: `create`, `rotate`, `deactivate` (signing through a `Signer`, never a private key; what they return verifies under the same profile), `verify`, `toJsonl`, `fromJsonl`, `loginKeys`, `didOf`, `didDocument`, `multikey`, `rawOfMultikey`, `keyHash`, and the profiles `vh`, `scidVh`, `webvh(host)`, `webvhSyntax`. See [A did:webvh-format log](#a-didwebvh-format-log-experimental). |
+| `./did-resolve` | Experimental. From a DID to its Ed25519 keys, without a request of its own: `resolveDid`, `keyNamed`. See [From a DID to its keys](#from-a-did-to-its-keys-experimental). |
 | `./login` | Experimental. The building blocks of the wallet side of a login, without the flow: the compact JWS (`jwsSignWith`, `jwsRead`, `jwsVerify`, `edVerify`; EdDSA only), the verified service (`locate`, `verifyService`, `serviceOf`, `isVerifiedService`) and `keyContext`, the profile (`readLink`, `checkRequestObject`, `checkWindow`, `windowHolds`, `subjectSupported`, `onOrigin` and its constants) and the transport (`limitedTransport`, `fetchSend`, `LOGIN_LIMITS`). See [The login's building blocks](#the-logins-building-blocks-experimental). |
 | `./login-service` | Experimental. Building blocks of the service's side of a login, without a flow: the window of an attempt, the signed Request Object and the outer link, each checked with the wallet side's reader (`windowFrom`, `signRequestObject`, `requestLength`, `loginLink`); the check of an ID token against the verified head of the log it came with (`checkIdToken`, `tokenWindowHolds`); the one rule for a name and a picture on both sides (`nameTaken`, `pictureTaken`, `givenOf`, `readProfileClaims`); who may read which answer across origins (`loginResponseHeaders`, `LOGIN_SERVICE_LIMITS`); the store of a service and its verifier (`LoginStore`, `createVerifier`); the service's own identifier and its attempts, from a start to the admitted login in the browser's hands (`createLoginService`). See [The service's side of a login](#the-services-side-of-a-login-experimental). |
 | `./adapters/vti-mediator/software-keys` | `connectionSeed(connection)`: the 32-byte seed of a carrier context's connection DID, for a wire over OpenVTC's packages, which take raw key bytes. Released only for a context of `seedKeys(seed, { exportConnectionSeed: true })`; any other connection throws. Goes away once OpenVTC takes signing and agreement callbacks. |
@@ -577,8 +578,13 @@ release.
 - `fromJsonl` reads the JSON Lines form strictly (at most one final
   newline; no line that names a member twice in one object); `toJsonl`
   writes it.
-- Not built: witnesses, watchers, `portable` (each `unsupported` when
-  the rest of the entry verifies), resolving over the web, a verifier that holds state.
+- A did:webvh log with `portable: true` verifies as long as the DID stays at
+  its location. An entry that moves it is `unsupported` while `portable` is in
+  force and `invalid` otherwise. `verifyService` of `./login` refuses every
+  portable service DID.
+- Not built: witnesses, watchers, the move of a portable DID (each
+  `unsupported`, witnesses and watchers when the rest of the entry verifies),
+  resolving over the web, a verifier that holds state.
 
 Where the module reads the method texts one way among several:
 `src/did-log/NOTES.md` (published with the package).
@@ -596,6 +602,46 @@ if (checked.ok) {
   // checked.did, checked.head.doc: the DID and its current document
 }
 ```
+
+## From a DID to its keys (experimental)
+
+`@real-life/trust-protocol/did-resolve` answers which Ed25519 keys a DID names
+for a login (`authentication`) and for the proof of a credential
+(`assertionMethod`), in one form for did:key, did:peer (0, 2 and 4) and
+did:webvh 1.0. It sends no request: what a DID does not carry itself, the
+result names, and the caller brings it.
+
+```ts
+import { resolveDid, keyNamed } from '@real-life/trust-protocol/did-resolve'
+
+declare const credential: { issuer: string, proof: { verificationMethod: string } }
+declare const logBesideTheCredential: string | undefined
+
+let r = await resolveDid(credential.issuer, { now: new Date() })
+if (!r.ok && r.kind === 'needs-log') {
+  const log = logBesideTheCredential ?? await (await fetch(r.logUrl)).text()
+  r = await resolveDid(credential.issuer, { now: new Date(), log })
+}
+if (r.ok && !r.deactivated) {
+  const key = keyNamed(r, credential.proof.verificationMethod, 'assertionMethod')
+}
+```
+
+- `kind` is `invalid`, `unsupported` (another method, a key that is not
+  Ed25519, a feature of did:webvh that is not built), `needs-log` or
+  `needs-long-form` (a short did:peer:4; pass long forms as `longForms`).
+- `names` lists every writing of the DID that `keyNamed` takes: the DID, and for
+  a did:peer:4 its short form and the long form that was checked.
+- **A request tells the host of the DID that somebody looks at it.** A log
+  that travels with the credential does not.
+- **A log can be cut off.** What is left verifies, with the keys of its last
+  entry: whoever brings the log can withhold a later key change or the end of
+  the DID. `versionId` and `versionTime` say which version was read.
+- The keys are those of the last entry, not those in force when something was
+  signed. A key says nothing about the validity of a credential or about trust.
+- `logUrl` is an address the DID names, so a stranger may have chosen it. A
+  server that fetches it guards its own network and bounds time and size.
+- The caller bounds the length of a DID and of a log it takes from outside.
 
 ## The own devices' records (experimental)
 
@@ -1527,11 +1573,16 @@ stock out meanwhile.
 import type { KeyProvider, RecordStore } from '@real-life/trust-protocol'
 import { clearMoveToRecords, createHolderOnRecords, moveToRecords } from '@real-life/trust-protocol/rows'
 
-/** The holder over rows, or null: the one value stays in force and is opened with `createHolder` as before. */
-export async function openOverRows (records: RecordStore, rowKey: CryptoKey, keys: KeyProvider) {
+/**
+ * The holder over rows, or null: the one value stays in force and is opened with `createHolder` as before.
+ * `earlierEnded` is the host's knowledge, not the library's: true where this process holds the exclusive lock of the
+ * stock, which every opening and every move of it holds until it has ended.
+ */
+export async function openOverRows (records: RecordStore, rowKey: CryptoKey, keys: KeyProvider, earlierEnded: boolean) {
   const head = await records.readHead()
   if (head.kind === 'moving') {
-    // rows of an earlier move beside the one value; its mover has ended: the app holds the lock of the stock
+    // rows of an earlier move beside the one value: cleared only where its mover has ended
+    if (!earlierEnded) return null
     const cleared = await clearMoveToRecords(records, { expectedMovingVersion: head.version, predecessorEnded: true })
     if (cleared.kind !== 'cleared') return null
   }
@@ -1540,7 +1591,8 @@ export async function openOverRows (records: RecordStore, rowKey: CryptoKey, key
     if (stock.inForce === 'old-value') return null
     if (stock.next !== 'open-rows') throw new Error(stock.why ?? 'the stock could not be read: ask again later')
   }
-  return createHolderOnRecords(records, { rowKey }, { keys })
+  // never told so, the stock stops taking writes once its head lists 64 entries (see `predecessorEnded` below)
+  return createHolderOnRecords(records, { rowKey, predecessorEnded: earlierEnded }, { keys })
 }
 ```
 
@@ -1573,9 +1625,37 @@ export async function openOverRows (records: RecordStore, rowKey: CryptoKey, key
   nothing else: any write in between makes it `refused` or `stopped`, and the
   host observes again. That the mover has ended is the host's statement
   (`predecessorEnded: true`); the version cannot establish it.
-- **`predecessorEnded: true`** of an opening says that the opening before it on
-  this stock has ended, so what that one left of its attempts is taken out by
-  the first write. By default it is carried on.
+- **`predecessorEnded: true`** of an opening says that every earlier opening of
+  this stock, and a move of it, has ended. **Pass it whenever you know that:
+  without it a stock stops taking writes.**
+  - Why: every opening that writes leaves one entry in the head of the stock,
+    however often it writes; so does the opening that creates the stock, and
+    the commit that activates a move. By its entry an opening finds out whether
+    a commit whose answer was lost has landed. `close()` does not take the
+    entry out, and an opening without the statement carries the entries of the
+    others on.
+  - The limit: the head lists at most 64 entries. At 64, every write of an
+    opening that has no entry yet rejects with `InfraError('store-capacity')`
+    ("the head would list 65 attempts"). Nothing is written, reading goes on,
+    and neither a restart nor another try helps. An opening that has its entry
+    writes on.
+  - The way out is an opening with `predecessorEnded: true`, also at the limit:
+    its first write takes out all entries it found when it opened. Opening and
+    reading alone take out nothing.
+  - You know it if you hold an exclusive lock for the stock that every opening
+    takes before it opens and keeps until its `close()` has resolved or its
+    process is gone; or if your process is the only one that ever opens the
+    stock, and its earlier opening was closed (`close()` has resolved) or ended
+    with the process before. One opening per store is what the holder asks of an
+    app anyway.
+  - If you cannot know it, leave it out, and expect that the stock takes writes
+    until 64 entries are listed (64 openings that wrote, a move counted as
+    one) and then only reads, until an opening can say it.
+  - Said while an earlier opening still runs, it does no damage to the stock,
+    but takes that opening's entry away. If the answer to a commit of that
+    opening was lost, it then takes the commit for not written although it
+    stands: its subscribers are not told of it. `replay` still finds an act
+    that was committed.
 
 An older library refuses a stock in rows as newer than itself. What an opening
 does not notice: an earlier state of the whole stock put back, a row's text
@@ -1626,7 +1706,7 @@ This package uses its own semver; the specification uses castings.
 | delivery | Delivery 0.85 | transport adapters beyond `./adapters/vti-mediator`; the treatment of incoming documents of the Trust Layer's types under a block (Message Tasks 6240: it waits for the next casting of the Trust Layer; an outgoing introduction toward or through a blocked relationship is refused, 6410) |
 | transport adapter | VTI Mediator Adapter Profile 0.30 (§1c, the displayed card's instance, is the host's and the wire's, not the library's) | a change of the carrier nonce N (RLTP-VTI-1245; profile Open Issue 10); the TSP framing, which is the wire binding's (profile §7; `binding/` in the repository); a return from `direct` to `routed` (profile Open Issue 4); sending framework refusals (profile Open Issue 17) |
 | message | Message Tasks 0.2 | holding a message unsent until its tuple is ready (5020): `sendMessage` answers `not-ready`, and keeping the message until it can be sent is the app's task; checking `replyTo` against the relationship's history (5120), which is the app's; multi-device (§9); `failed(task-expired)` for a message: every retry horizon the engine admits (at most P90D) ends before the sender lifetime, so where the engine itself gives up an open message at the horizon, the reason is `expired-by-adapter-policy`; one the counterpart holds (`held: true`) is given up at neither |
-| did-log (experimental) | did:webvh 1.0; did:vh editor's draft (DIF) | witnesses, watchers, `portable`, resolving over the web, IDNA host names |
+| did-log, did-resolve (experimental) | did:webvh 1.0; did:vh editor's draft (DIF); did:key; did:peer 0, 2 and 4 | witnesses, watchers, the move of a portable DID, fetching a log, IDNA host names; resolving did:vh and did:scid |
 | devices | Identity §5.5 | multi-device production: one writer per holder |
 
 ## The contract: the vectors

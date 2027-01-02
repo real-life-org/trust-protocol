@@ -247,9 +247,15 @@ export function didDocument (did: string, authKey: Uint8Array): Record<string, u
  */
 export interface LoginKey { fragment: string, id: string, raw: Uint8Array }
 export function loginKeys (doc: Record<string, unknown>): LoginKey[] {
+  return keysFor(doc, 'authentication')
+}
+/** The same rule for either relationship of a document: `authentication` for
+ *  a login, `assertionMethod` for the proof of a credential. */
+export function keysFor (doc: Record<string, unknown>, relationship: 'authentication' | 'assertionMethod'): LoginKey[] {
+  const listed = doc[relationship]
   const methods = Array.isArray(doc.verificationMethod) ? doc.verificationMethod as unknown[] : []
   const out: LoginKey[] = []
-  for (const entry of Array.isArray(doc.authentication) ? doc.authentication as unknown[] : []) {
+  for (const entry of Array.isArray(listed) ? listed as unknown[] : []) {
     const vm: any = typeof entry === 'string' ? methods.find((v) => v && typeof v === 'object' && (v as any).id === entry) : entry
     if (!vm || typeof vm.id !== 'string' || typeof doc.id !== 'string' || vm.type !== 'Multikey' || vm.controller !== doc.id) continue
     const m = /^([^?#/]+)#([^?#]+)$/.exec(vm.id)
@@ -708,6 +714,8 @@ async function check (raw: unknown, o: CheckOptions, memo: SyntaxMemo): Promise<
   let prevTime: Instant | null = null
   let deactivated = false
   let noKeys = false
+  // did:webvh: set in the first entry, kept until an entry turns it off; only then may a later entry move the DID
+  let portable = false
 
   for (let i = 0; i < log.length; i++) {
     const e = log[i]
@@ -746,7 +754,7 @@ async function check (raw: unknown, o: CheckOptions, memo: SyntaxMemo): Promise<
       if ('portable' in p) {
         if (typeof p.portable !== 'boolean') return fail(i, 'portable is not a boolean')
         if (p.portable && i > 0) return fail(i, 'portable true in a later entry')
-        if (p.portable) notBuilt = 'portable true is not supported here'
+        portable = p.portable
       }
       if ('witness' in p) {
         if (!isObj(p.witness)) return fail(i, 'witness is not an object')
@@ -814,7 +822,11 @@ async function check (raw: unknown, o: CheckOptions, memo: SyntaxMemo): Promise<
       const methodName = profile.method.split(':').slice(0, 2).join(':')
       if (syn === 'failed') return fail(i, `state.id: the syntax check of the profile failed`)
       if (syn && syn.kind === 'invalid') return fail(i, `state.id is not a ${methodName} DID: ${syn.reason}`)
-      if (state.id !== did) return fail(i, 'state.id is not the DID')
+      if (state.id !== did) {
+        // a DID that moved keeps its SCID and has another location; the move itself (alsoKnownAs, the old location) is not built
+        if (portable && typeof state.id === 'string' && state.id.startsWith(`${methodName}:${scid}:`)) return unsupported(i, 'the DID has moved to another location (portable), which is not supported here')
+        return fail(i, 'state.id is not the DID')
+      }
       if (syn) return unsupported(i, syn.reason)
 
       if (notBuilt) return unsupported(i, notBuilt)
