@@ -150,7 +150,7 @@ export type ActError =
 export type ActResult =
   /** nextDueAt: duty work this act opened or unblocked, or the first retry
    *  or send deadline of a document it issued (a repeat: of its live
-   *  documents), is due then (`when`: now) — call resume at that time
+   *  documents), or of the acknowledgement a receipt hands out, is due then (`when`: now) — call resume at that time
    *  (engine.ts). Of a tick `when` also where something over is left for
    *  want of room in one commit: call tick again at once, then resume */
   | { ok: true, outbound: Outbound[], events: HolderEvent[], nextDueAt?: number,
@@ -229,7 +229,7 @@ export type ReceiveStageNo = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
 export type ReceiveResult =
   | { disposition: 'unique', digest: string, type: string, outbound: Outbound[], events: HolderEvent[], /** as on ActResult */ nextDueAt?: number }
   | { disposition: 'duplicate-known', digest: string, outbound: Outbound[] }
-  | { disposition: 'discarded', digest: string, type: string, reason: 'resource-limit' | 'rejected', ref?: string }
+  | { disposition: 'discarded', digest: string, type: string, reason: 'resource-limit' | 'rejected', ref?: string, /** as on ActResult, where the state left behind set a time */ nextDueAt?: number }
   | {
     disposition: 'failed', reason: ReceiveFailure, stage: ReceiveStageNo, digest?: string,
     /** local diagnosis of a key failure, never a disposition of its own

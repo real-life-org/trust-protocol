@@ -14,6 +14,14 @@
   returns; it was overwritten with the DID. A document that defines one method id twice, differently, is refused;
   the last definition was taken. Which keys the ceremony uses of any other document is unchanged.
 
+- The answer of a `receive` that takes a document for the first time (disposition `unique`) names when the
+  acknowledgement it hands out is due again, its first retry or its horizon, whichever comes first, in `nextDueAt`.
+  The answer to a document already known hands the acknowledgement out again and names no time: an app that lost the
+  first answer gets the time from `resume`. The first answer named neither time, so an app whose timer stands at the
+  times it was given offered an acknowledgement its transport had said nothing about only after another call had named
+  a time. When the acknowledgement is due is unchanged. Two more answers name what they left out: a `resume` the send
+  deadline of a document its duties or sweeps issue, where that comes before the first retry, and a `receive` with the
+  disposition `discarded` the time the discard set (`nextDueAt`, optional, on that member of `ReceiveResult`).
 - **A star is padded.** Its entries are filled up with random values of the same form to the next positive multiple of
   256 (`STAR_STEP`), sorted together and cut into chunks as before. A star goes to every contact at once, and its
   length told whoever carries it the number of contacts, the same at every account of one person: accounts could be
