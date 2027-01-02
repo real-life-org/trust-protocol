@@ -1,7 +1,7 @@
 # vti-push-gateway at a fixed commit, unchanged, for the wake test bench
 # (binding/README.md, "Waking, part 2: the gateway"). The source and the crates
 # are fetched while the image is built; the run needs neither.
-FROM rust:1.95-bookworm@sha256:6258907abe69656e41cd992e0b705cdcfabcbbe3db374f92ed2d47121282d4a1 AS build
+FROM rust:1.101-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19 AS build
 ARG GATEWAY_COMMIT=a29632ade0a5467ee46479e56d9ff2964d869e61
 # libdbus-sys (pulled in by the keyring backend) builds against the D-Bus headers, as in the gateway's CI
 RUN apt-get update && apt-get install -y --no-install-recommends libdbus-1-dev pkg-config && rm -rf /var/lib/apt/lists/*
