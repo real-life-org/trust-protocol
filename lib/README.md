@@ -1573,11 +1573,16 @@ stock out meanwhile.
 import type { KeyProvider, RecordStore } from '@real-life/trust-protocol'
 import { clearMoveToRecords, createHolderOnRecords, moveToRecords } from '@real-life/trust-protocol/rows'
 
-/** The holder over rows, or null: the one value stays in force and is opened with `createHolder` as before. */
-export async function openOverRows (records: RecordStore, rowKey: CryptoKey, keys: KeyProvider) {
+/**
+ * The holder over rows, or null: the one value stays in force and is opened with `createHolder` as before.
+ * `earlierEnded` is the host's knowledge, not the library's: true where this process holds the exclusive lock of the
+ * stock, which every opening and every move of it holds until it has ended.
+ */
+export async function openOverRows (records: RecordStore, rowKey: CryptoKey, keys: KeyProvider, earlierEnded: boolean) {
   const head = await records.readHead()
   if (head.kind === 'moving') {
-    // rows of an earlier move beside the one value; its mover has ended: the app holds the lock of the stock
+    // rows of an earlier move beside the one value: cleared only where its mover has ended
+    if (!earlierEnded) return null
     const cleared = await clearMoveToRecords(records, { expectedMovingVersion: head.version, predecessorEnded: true })
     if (cleared.kind !== 'cleared') return null
   }
@@ -1586,7 +1591,8 @@ export async function openOverRows (records: RecordStore, rowKey: CryptoKey, key
     if (stock.inForce === 'old-value') return null
     if (stock.next !== 'open-rows') throw new Error(stock.why ?? 'the stock could not be read: ask again later')
   }
-  return createHolderOnRecords(records, { rowKey }, { keys })
+  // never told so, the stock stops taking writes once its head lists 64 entries (see `predecessorEnded` below)
+  return createHolderOnRecords(records, { rowKey, predecessorEnded: earlierEnded }, { keys })
 }
 ```
 
@@ -1619,9 +1625,37 @@ export async function openOverRows (records: RecordStore, rowKey: CryptoKey, key
   nothing else: any write in between makes it `refused` or `stopped`, and the
   host observes again. That the mover has ended is the host's statement
   (`predecessorEnded: true`); the version cannot establish it.
-- **`predecessorEnded: true`** of an opening says that the opening before it on
-  this stock has ended, so what that one left of its attempts is taken out by
-  the first write. By default it is carried on.
+- **`predecessorEnded: true`** of an opening says that every earlier opening of
+  this stock, and a move of it, has ended. **Pass it whenever you know that:
+  without it a stock stops taking writes.**
+  - Why: every opening that writes leaves one entry in the head of the stock,
+    however often it writes; so does the opening that creates the stock, and
+    the commit that activates a move. By its entry an opening finds out whether
+    a commit whose answer was lost has landed. `close()` does not take the
+    entry out, and an opening without the statement carries the entries of the
+    others on.
+  - The limit: the head lists at most 64 entries. At 64, every write of an
+    opening that has no entry yet rejects with `InfraError('store-capacity')`
+    ("the head would list 65 attempts"). Nothing is written, reading goes on,
+    and neither a restart nor another try helps. An opening that has its entry
+    writes on.
+  - The way out is an opening with `predecessorEnded: true`, also at the limit:
+    its first write takes out all entries it found when it opened. Opening and
+    reading alone take out nothing.
+  - You know it if you hold an exclusive lock for the stock that every opening
+    takes before it opens and keeps until its `close()` has resolved or its
+    process is gone; or if your process is the only one that ever opens the
+    stock, and its earlier opening was closed (`close()` has resolved) or ended
+    with the process before. One opening per store is what the holder asks of an
+    app anyway.
+  - If you cannot know it, leave it out, and expect that the stock takes writes
+    until 64 entries are listed (64 openings that wrote, a move counted as
+    one) and then only reads, until an opening can say it.
+  - Said while an earlier opening still runs, it does no damage to the stock,
+    but takes that opening's entry away. If the answer to a commit of that
+    opening was lost, it then takes the commit for not written although it
+    stands: its subscribers are not told of it. `replay` still finds an act
+    that was committed.
 
 An older library refuses a stock in rows as newer than itself. What an opening
 does not notice: an earlier state of the whole stock put back, a row's text
