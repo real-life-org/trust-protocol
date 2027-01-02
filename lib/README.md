@@ -314,10 +314,10 @@ names (a status, a reason or a refusal's code outside their sets; single
 at, and rejects the call it is handed in with), where one commit carries
 no number of them from the front, neither the first alone nor any more up
 to all (`store-capacity`), or where the store fails. `report`, one by
-one, then says which it is. Before it rejects for their size, each of
-these numbers was tried, in a time that grows with the square of the
-batch: a reason for small ones. After a commit of unknown outcome the
-app hands the same batch in again, at the same time or
+one, then says which it is. Before it rejects for their size, a
+commit was formed for each of these numbers, in a time that grows with
+the square of the batch: a reason for small ones. After a commit of
+unknown outcome the app hands the same batch in again, at the same time or
 later: if it was committed, its events are announced once, before the
 second one runs, and the second one has no events for what was
 committed, those a module derives included. (Handed in one by one
