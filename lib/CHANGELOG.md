@@ -22,6 +22,11 @@
   a time. When the acknowledgement is due is unchanged. Two more answers name what they left out: a `resume` the send
   deadline of a document its duties or sweeps issue, where that comes before the first retry, and a `receive` with the
   disposition `discarded` the time the discard set (`nextDueAt`, optional, on that member of `ReceiveResult`).
+- **A round that issues stars lets the event loop turn after each recipient.** The sweep of the star and of the group
+  star built the documents for every recipient it owed one in a single block on the thread (about 200 ms with 300
+  contacts after one contact is admitted, measured in an app on a laptop). What is issued, its order and the commit
+  are unchanged: the holder runs one thing at a time, and a production is taken only on the view and the salt it was
+  prepared on.
 - **The kept probes are read once.** After every opened tuple the duty read every kept probe against every tuple:
   with 300 contacts and 300 kept probes 90,000 MACs, in one block on the thread. A reading a probe already had is now
   remembered for the process, so a probe read again computes only the tuples that are new (about 600 MACs at the next
