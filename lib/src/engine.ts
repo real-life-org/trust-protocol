@@ -1205,6 +1205,8 @@ interface InternalApplied extends Applied {
   /** outbound handed out without an outbox item: acks (receive.ts). It
    *  forces no commit; with nothing else to commit it is released as is */
   release?: Outbound[]
+  /** the effect whose acknowledgement this transition makes: its times count into the answer's (#run) */
+  acked?: string
   nextDueAt?: Millis
   /** passed through to the caller of #run */
   detail?: unknown
@@ -1836,15 +1838,13 @@ class HolderEngine implements Engine {
         : r.state.acts
       const next: HolderState = { ...r.state, effects, commitSeq: seq, lastWhen: at, outbox, duties, acts }
       const candidate = this.#persistence.admit(state, next)   // validates; an invalid next state is a programming error
-      // the timer for the documents this commit issues: each one's first
-      // retry or its send deadline, whichever comes first, beside the duty
-      // work the module's state opened
+      // the timer for what this commit issues, whichever operation it is of (a resume's duties and sweeps issue
+      // documents too): each document's first retry or its send deadline, whichever comes first, and the same of the
+      // acknowledgement, beside the duty work the module's state opened
       let full = wake
-      if (r.nextDueAt === undefined && def !== this.#builtins.resume) {
-        const soon = (t: Millis | null | undefined): void => { if (t !== undefined && t !== null) full = full === undefined ? t : Math.min(full, t) }
-        // each document's first retry or its send deadline, whichever comes first
-        for (const o of outbound) { soon(outbox[o.digest].nextAttemptAt); soon(notAfterOf(outbox[o.digest], this.#policy.horizonMs)) }
-      }
+      const soon = (t: Millis | null | undefined): void => { if (t !== undefined && t !== null) full = full === undefined ? t : Math.min(full, t) }
+      for (const o of outbound) { soon(outbox[o.digest].nextAttemptAt); soon(notAfterOf(outbox[o.digest], this.#policy.horizonMs)) }
+      if (r.acked !== undefined) { const a = effects[r.acked].ack!; soon(a.nextAttemptAt); soon(ackNotAfterOf(a, this.#policy.horizonMs)) }
       // (a tick and a resume ask that of what they left when they end; an opening step is part of a resume)
       const owed = def !== this.#builtins.resume && def !== this.#builtins.tick && def.still !== true && this.#madeOver(state, next, at, full)
       if (this.#check) {
@@ -2565,8 +2565,7 @@ class HolderEngine implements Engine {
           // it stands set aside
           else if (dutyRunnable(d, h, cur, when) && !room.stands({ work: 'duty', ref: d.id })) room.left = true
         }
-        // the duties' new documents enter the outbox in #run, due at backoff(1)
-        if (drafts.length) due(dueAt(when, p.backoff(1)))
+        // (the new documents of the duties and the sweeps enter the outbox in #run, which counts their times)
         // 3 — acks still unsent (a restart between the receive commit and the
         // send, or no report yet): re-offered byte-identical on the retry
         // policy, by effect digest; at the horizon marked sent by it. The
@@ -2579,7 +2578,7 @@ class HolderEngine implements Engine {
         for (const d of Object.keys(cur.effects).sort()) {
           const a = cur.effects[d].ack
           if (!a || a.sent) continue
-          const expiry = Math.min(a.at + p.horizonMs, Number.MAX_SAFE_INTEGER)
+          const expiry = ackNotAfterOf(a, p.horizonMs)
           const piece: WorkPiece = { work: 'ack', ref: d, ...toward(cur, [a.recipient.contactId]) }
           if (when >= expiry) {
             if (!room.begin(piece)) continue
@@ -2873,6 +2872,7 @@ class HolderEngine implements Engine {
               ...(r.duties ? { duties: r.duties } : {}),
               ...(r.renames ? { renames: r.renames } : {}),
               release: [ackOutbound(plan.ack, 1, via)],
+              acked: plan.digest,
               detail: { disposition: 'unique', digest: plan.digest, type: plan.type, rkid: plan.arrival.rkid },
             }
           }
@@ -3179,7 +3179,7 @@ class HolderEngine implements Engine {
       // a latch committed, or a sign of life beside a refusal: the refusal, and the time to come back where the commit set one
       if ((r.detail as { disposition?: string } | undefined)?.disposition === 'failed') return { ...(r.detail as object), ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}) } as ReceiveResult
       const d = r.detail as { disposition: 'unique' | 'duplicate-known' | 'discarded', digest: string, type?: string, reason?: 'resource-limit' | 'rejected', ref?: string }
-      if (d.disposition === 'discarded') return { disposition: 'discarded', digest: d.digest, type: d.type!, reason: d.reason!, ...(d.ref !== undefined ? { ref: d.ref } : {}) }
+      if (d.disposition === 'discarded') return { disposition: 'discarded', digest: d.digest, type: d.type!, reason: d.reason!, ...(d.ref !== undefined ? { ref: d.ref } : {}), ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}) }
       return d.disposition === 'unique'
         ? { disposition: 'unique', digest: d.digest, type: d.type!, outbound: r.outbound, events: r.events, ...(r.nextDueAt !== undefined ? { nextDueAt: r.nextDueAt } : {}) }
         : { disposition: 'duplicate-known', digest: d.digest, outbound: r.outbound }
@@ -3328,6 +3328,9 @@ const notAfterOf = (it: Readonly<OutboxItem>, horizonMs: number): Millis | null 
   return it.expiresAt !== undefined ? Math.min(it.expiresAt, expiry) : expiry
 }
 
+/** The same of an acknowledgement: the horizon from the commit that took the document. */
+const ackNotAfterOf = (a: Readonly<StoredAck>, horizonMs: number): Millis => Math.min(a.at + horizonMs, Number.MAX_SAFE_INTEGER)
+
 /** ackEffects of a committed state, kept while the state is: a frozen state never changes (the engine's
  *  snapshots are deep-frozen), and a commit makes a new one, so nothing is kept across commits. */
 const ackEffectsKept = new WeakMap<object, ReadonlyMap<string, string>>()
@@ -3386,7 +3389,7 @@ function transportEntryOf (state: Readonly<HolderState>, kind: 'document' | 'ack
       notAfter: state.effects[d].expiresAt, resend, ...(owed.via !== undefined ? { via: owed.via } : {}),
     })
   }
-  const notAfter = Math.min(a.at + horizonMs, Number.MAX_SAFE_INTEGER)
+  const notAfter = ackNotAfterOf(a, horizonMs)
   if (a.sent || when >= notAfter) return null
   return structuredClone({
     digest, kind, envelope: a.envelope, type: ACK_TYPE, threadId: a.threadId, recipient: a.recipient, attempt: a.attempt, since: a.at, notAfter,
