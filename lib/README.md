@@ -326,8 +326,12 @@ committed, and the code of the `InfraError` says what is known:
 
 | Code | The batch | What it says |
 |---|---|---|
-| `store-capacity` | at most 32 reports | every number from one to all was refused: one commit carries no number of them from the front. `report`, one by one, says which report is too large |
-| `batch-search-limit` | more than 32 reports | no number up to 32 fits, nor do all, a half, a quarter and so on. Any other number, 40 of 256 for example, was not tried, and it may fit |
+| `store-capacity` | up to 32 reports, and 33 | every number from one to all was refused: one commit carries no number of them from the front. `report`, one by one, says which report is too large |
+| `batch-search-limit` | 34 reports or more | no number up to 32 fits, nor do all, a half, a quarter and so on. At least one other number, 40 of 256 for example, was not tried, and it may fit |
+
+For a batch of up to 32 reports the refusal is always proven. Above that
+it is only where all, the halves and the numbers up to 32 happen to be
+every number, which is 33.
 
 (Where the head of the stock would list too many attempts, no smaller
 commit helps: that is `store-capacity` at the first try, for a batch of

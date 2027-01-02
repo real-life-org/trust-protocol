@@ -428,12 +428,13 @@ export interface Holder {
    *  It rejects, with nothing committed, where one of the first `REPORT_BATCH_MAX` is no report, as `report` does,
    *  whatever document it names and before anything is applied (the caller's error;
    *  what stands after them is not looked at, and rejects the call it is handed in with), where the reports are too
-   *  large for one commit, or where the store fails. Too large is said in two ways. `store-capacity`, of a batch of at
-   *  most `REPORT_SEARCH_MAX` (32) reports: one commit carries no number of them from the front, neither the first
-   *  alone nor any more up to all (at the first try, for a batch of any length, where the head of the stock would
-   *  list too many attempts: no smaller commit helps). `batch-search-limit`, of a longer one: no number up to 32 fits, nor do all, a half,
-   *  a quarter and so on; any other number was not tried, and one of them may fit. Hand the reports in again at most
-   *  32 at a time, in order: such a call takes at least one or proves `store-capacity`. The same long batch again costs
+   *  large for one commit, or where the store fails. Too large is said in two ways. `store-capacity`: every number
+   *  was tried, and one commit carries none of them from the front, neither the first alone nor any more up to all
+   *  (at the first try, for a batch of any length, where the head of the stock would list too many attempts: no
+   *  smaller commit helps). `batch-search-limit`: no number up to `REPORT_SEARCH_MAX`
+   *  (32) fits, nor do all, a half, a quarter and so on; at least one other number was not tried, and it may fit. Of up
+   *  to 32 reports every number is tried, above that only where these happen to be all, which is 33. Hand
+   *  the reports in again at most 32 at a time, in order: such a call takes at least one or proves `store-capacity`. The same long batch again costs
    *  the same and is answered the same while the stock is the same. `report`, one by one, says which report is too
    *  large. After a commit of unknown outcome (`unknown-commit-outcome`) the same batch is handed in again, at the same time or a
    *  later one: if it was committed, its events are announced once, before the second one runs, and the

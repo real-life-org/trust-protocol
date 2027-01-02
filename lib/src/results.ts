@@ -252,10 +252,10 @@ export type InfraErrorCode =
    *  (RECORD_LIMITS); refused before the store was called, nothing was written. A resume answers it by doing less
    *  (engine.ts) and throws it only where nothing smaller helps */
   | 'store-capacity'
-  /** `reportBatch` with more than REPORT_SEARCH_MAX (32) reports, where commits have a bound: too large for one commit
-   *  were all of them, a half, a quarter and so on, and every number up to 32; any other number was not tried and may
-   *  fit, so this is no `store-capacity`. Nothing was written. Hand the reports in again at most 32 at a time, in
-   *  order; the same batch again costs the same and is answered the same on the same stock */
+  /** `reportBatch`, where commits have a bound: too large for one commit were all of the reports, a half, a quarter and
+   *  so on, and every number up to REPORT_SEARCH_MAX (32); at least one number was not tried and may fit, so this is
+   *  no `store-capacity`. That takes 34 reports or more: of fewer every number is tried. Nothing was
+   *  written. Hand the reports in again at most 32 at a time, in order; the same batch again costs the same and is answered the same on the same stock */
   | 'batch-search-limit'
   /** experimental, rows test stocks only (testing.ts): the stock contradicts itself; the engine is locked and
    *  rejects every later call with this code */

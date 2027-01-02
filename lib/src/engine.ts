@@ -933,7 +933,7 @@ const BUILTIN = ['tick', 'resume', 'report', 'receive'] as const
 export const REPORT_BATCH_MAX = 256
 /** Up to this number a `reportBatch` tries every number of reports where the store refuses them as too large; above it
  *  only all, a half, a quarter and so on. Each try forms a commit within the one turn of the engine's queue, so this
- *  bounds the turn. A batch of no more than this many is refused with `store-capacity` only where no number fits. */
+ *  bounds the turn. */
 export const REPORT_SEARCH_MAX = 32
 
 /** One document the holder keeps for transport (Delivery RLTP-DEL-6120):
@@ -1911,14 +1911,13 @@ class HolderEngine implements Engine {
    * results as reports were taken. Which numbers fit has no order: a later report can make the commit smaller (a star's
    * `delivered` takes its envelope away), so where the first alone is refused too, the numbers up to `REPORT_SEARCH_MAX`
    * not tried yet are tried, from the largest down, and the first that fits is taken. Where each of them and of the
-   * halves was refused on one and the same stock, the answer depends on the batch: one of at most `REPORT_SEARCH_MAX`
-   * reports throws `store-capacity`, since every number from one to all was refused; a longer one
-   * `batch-search-limit`, since the other numbers were not tried and one of them may fit. Where another opening moved
+   * halves was refused on one and the same stock, it throws `store-capacity` exactly where these are all numbers from
+   * one to all, and `batch-search-limit` where a number was not tried, since that one may fit. Where another opening moved
    * the stock meanwhile, what was refused before is tried again, the halves too, a limited number of times
    * (`commitAttempts`, then `commit-conflict`). The numbers share one walk over the reports (#reportWalk), so n reports
-   * of which no number fits are applied a few times and not once for each number (but where a failure handler ran between two reasons, see there). What is done for each number is its commit,
-   * admitted from the stock with every document it changes; on one stock there are at most `REPORT_SEARCH_MAX` of them
-   * and the halves above it.
+   * of which no number fits are applied a few times and not once for each number (but where a failure handler ran
+   * between two reasons: then once for each number at most, see there). What is done for each number is its commit, admitted from the stock with every document it changes; on one stock there are at most
+   * `REPORT_SEARCH_MAX` of them and the halves above it.
    */
   async #runReports (reports: readonly DeliveryReport[], when: Millis): Promise<ActResult[]> {
     let taken = reports.length
@@ -1966,9 +1965,9 @@ class HolderEngine implements Engine {
         taken = reports.length
         while (refused.has(taken) || (taken > REPORT_SEARCH_MAX && !halves.has(taken))) taken--
         if (taken === 0) {
-          throw reports.length <= REPORT_SEARCH_MAX
+          throw refused.size === reports.length
             ? e
-            : new InfraError('batch-search-limit', `no number of reports up to ${REPORT_SEARCH_MAX} fits one commit, nor do all ${reports.length}, a half, a quarter, …; other numbers were not tried`, { cause: e })
+            : new InfraError('batch-search-limit', `no number of reports up to ${REPORT_SEARCH_MAX} fits one commit, nor do all ${reports.length}, a half, a quarter, …; at least one other number was not tried`, { cause: e })
         }
         continue
       }
@@ -2006,8 +2005,10 @@ class HolderEngine implements Engine {
    * every report applied once for all numbers: a reason that overtakes another is applied to the state without that
    * one, the document (or the acknowledgement) as it was before it. That is the state of `first(k)`: between the two
    * no report names the document, and a report changes its own document and nothing else, but where a failure handler
-   * ran. What a handler read is not known here, so behind one the state is that of `first`. Null where no reason is
-   * overtaken, and where the state differs from the stock in no row: `first` has it then.
+   * ran. What a handler read is not known here: where one ran between two such reasons, `leaves` is null for every
+   * number that has both, and `first` walks for it. Null too where no reason is overtaken, and where the state differs
+   * from the stock in no row. The states are formed up to the largest number asked for, each once, and never by a
+   * walk of `first`: so a number asked for costs one walk of its own length at most.
    */
   #reportWalk (state: Readonly<HolderState>, reports: readonly DeliveryReport[], at: Millis): ReportWalk {
     const seq = inc(state.commitSeq)
@@ -2067,31 +2068,33 @@ class HolderEngine implements Engine {
       return { steps: done.slice(0, k).map((w) => w.step), left: last?.state ?? state, events: all.slice(0, last?.said ?? 0), changes: last?.changes ?? 0, candidate }
     }
 
-    /** the states the first 0, 1, 2, … reports leave, as a commit would have left them */
-    let fronts: Array<Readonly<HolderState>> | undefined
-    const frontsOf = (): Array<Readonly<HolderState>> => {
-      const out = [state]
-      /** for each waiting reason, the state it was applied to */
-      const met = new Map<number, Readonly<HolderState>>()
-      let past: ReadonlySet<number> = new Set(), ran = -1
-      for (const [i, report] of reports.entries()) {
-        const cur = out[i], now = overtaken(state, reports, i + 1)
+    /** the states the first 0, 1, 2, … reports leave, as a commit would have left them: as many as were asked for */
+    const fronts = [state]
+    /** for each waiting reason up to there, the state it was applied to */
+    const met = new Map<number, Readonly<HolderState>>()
+    let past: ReadonlySet<number> = new Set()
+    /** the last failure handler up to there, and whether one stands between two reasons of which the later overtakes */
+    let ran = -1, read = false
+    const extendTo = (k: number): void => {
+      for (let i = fronts.length - 1; i < k && !read; i++) {
+        const cur = fronts[i], report = reports[i], now = overtaken(state, reports, i + 1)
         const over = [...now].find((x) => !past.has(x))
         past = now
-        if (over !== undefined && ran > over) { out.push(steppedTo(cur, first(i + 1).left as HolderState).state); met.set(i, met.get(over)!); continue }
+        if (over !== undefined && ran > over) { read = true; break }
         const base = over === undefined ? cur : waitingAs(cur, met.get(over)!, report.digest)
         met.set(i, base)
         const r = this.#builtins.report.apply(base, report, at)
         if (report.status === 'failed' && Object.hasOwn(cur.outbox, report.digest) && this.#failures.has(cur.outbox[report.digest].type)) ran = i
-        out.push(isRefusal(r) || (r.state === cur && at === cur.lastWhen) ? cur : steppedTo(cur, { ...r.state, commitSeq: state.commitSeq, lastWhen: at }).state)
+        fronts.push(isRefusal(r) || (r.state === cur && at === cur.lastWhen) ? cur : steppedTo(cur, { ...r.state, commitSeq: state.commitSeq, lastWhen: at }).state)
       }
-      return out
     }
     return {
       first,
       leaves: (k) => {
         if (overtaken(state, reports, reports.length).size === 0) return null
-        const left = (fronts ??= frontsOf())[k]
+        extendTo(k)
+        if (k >= fronts.length) return null
+        const left = fronts[k]
         return left.lastWhen === state.lastWhen && !differ(state, left) ? null : left
       },
     }

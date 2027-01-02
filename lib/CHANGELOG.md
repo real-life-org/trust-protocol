@@ -79,12 +79,12 @@
   and `taken`, their number: at most `REPORT_BATCH_MAX` (256), and fewer where one commit of the store does not carry
   them all, then the rest is handed in again. A later report can make the commit smaller, so three of four may fit
   where one, two and all do not. All, a half, a quarter and so on are tried first, then the other numbers up to
-  `REPORT_SEARCH_MAX` (32); a commit is formed for each, the reports are not applied again for each. Where none fits, a
-  batch of at most 32 reports rejects with `store-capacity`: one commit carries no number of them from the front. A
-  longer one rejects with the new `InfraErrorCode` `batch-search-limit`: the other numbers were not tried. The price
-  of the limit: a batch of more than 32 may get this answer though a number between would have fitted. The app then
-  hands the reports in again at most 32 at a time; in batches of that size it never meets the code. A value among the first 256 that is no report rejects the whole batch with
-  nothing committed.
+  `REPORT_SEARCH_MAX` (32); a commit is formed for each, the reports are not applied again for each. Where every
+  number was refused, as it is of at most 33 reports, the batch rejects with `store-capacity`: one commit carries no
+  number of them from the front. Where a number was not tried it rejects with the new `InfraErrorCode`
+  `batch-search-limit`. The price of the limit: a batch of more than 33 may get this answer though a number between
+  would have fitted. The app then hands the reports in again at most 32 at a time; in batches of that size it never
+  meets the code. A value among the first 256 that is no report rejects the whole batch with nothing committed.
   Of several waiting reasons (`awaiting-transport`) that follow each other about one document in a batch the last
   counts; the rest is as if the others had not been reported, so a module derives no event from them. A batch handed in again
   after a commit of unknown outcome therefore announces nothing a second time, derived events included.
