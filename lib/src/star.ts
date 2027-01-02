@@ -51,9 +51,10 @@ export const blindAnchor = (k: Uint8Array, anchor: string, subtle?: SubtleCrypto
  *  by STAR_CHUNK (5010, 5050, 5200, 5220). */
 export async function buildStarChunks (k: Uint8Array, salt: string, anchors: Iterable<string>, pad: () => Uint8Array, subtle: SubtleCrypto = platformSubtle()): Promise<StarChunk[]> {
   // the key is imported once for the whole star: an import per anchor is an import per contact and recipient
+  const own = new Set(anchors)   // the list as it is at the call, copied before the first await
   const key = await macKey(k, subtle)
   const blinded: string[] = []
-  for (const anchor of new Set(anchors)) blinded.push(await macUBy(key, anchor, subtle))
+  for (const anchor of own) blinded.push(await macUBy(key, anchor, subtle))
   const entries = paddedTo(STAR_STEP, blinded, pad)
   const n = Math.ceil(entries.length / STAR_CHUNK)
   const chunks: StarChunk[] = []

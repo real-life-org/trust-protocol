@@ -60,9 +60,10 @@ export const blindPrior = (k: Uint8Array, anchor: string, subtle?: SubtleCrypto)
  * 6760–6780). `probe` is the probe sequence in its wire form (6680).
  */
 export async function buildProbeChunks (k: Uint8Array, probe: string, priors: Iterable<string>, pad: () => Uint8Array, subtle: SubtleCrypto = platformSubtle()): Promise<ProbeChunk[]> {
+  const own = new Set(priors)   // the list as it is at the call, copied before the first await
   const key = await macKey(k, subtle)   // imported once for the whole probe: `blindPrior` of each anchor
   const blinded: string[] = []
-  for (const anchor of new Set(priors)) blinded.push(await macUBy(key, anchor, subtle))
+  for (const anchor of own) blinded.push(await macUBy(key, anchor, subtle))
   const entries = paddedTo(PROBE_CHUNK, blinded, pad)
   const chunks: ProbeChunk[] = []
   for (let i = 0; i * PROBE_CHUNK < entries.length; i++) {
