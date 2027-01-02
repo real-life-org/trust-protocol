@@ -237,7 +237,10 @@ while the holder was closed. Where a `tick` fails, or the question whether one
 has something to do, no other operation is touched by it: the `nextDueAt` they
 return asks for one `tick`, which then says what is wrong, and for the next a
 day later. That time reaches the app by its calls alone, so the `resume` after
-a failed `tick` is what keeps the timer.
+a failed `tick` is what keeps the timer. A `tick` that is called before that
+day is over and fails again leaves the time where it stands. Where any call
+throws `unknown-commit-outcome`, its times are lost: see "After a commit of
+unknown outcome" below.
 
 Over a `Store` one `resume` is one commit, whatever is owed. Over a store that
 bounds a commit (the rows of `./rows` and of `./testing`, experimental) one
@@ -273,39 +276,88 @@ A transport that has many outcomes at once, as after a `resume` that owed
 something to every contact, reports them in one commit:
 
 ```ts
-import { type DeliveryReport, type Holder } from '@real-life/trust-protocol'
+import { type DeliveryReport, type Holder, InfraError, type Outbound, type TransportEntry } from '@real-life/trust-protocol'
 
-/** `reports` is emptied from the front: after a throw it holds what was not taken.
- *  `wakeAt`: the app's timer, which keeps the earliest time. */
-async function reportAll (holder: Holder, reports: DeliveryReport[], when: number, wakeAt: (due: number) => void, size = 25): Promise<void> {
-  while (reports.length > 0) {
-    const { taken, results } = await holder.reportBatch(reports.slice(0, size), when)
-    reports.splice(0, taken)                                // taken is at least 1
-    for (const r of results) if (r.ok && r.nextDueAt !== undefined) wakeAt(r.nextDueAt)   // now: a later batch may throw
+/** What an app keeps beside its holder. `reports`: the one queue of reports, in the order they came; newer ones are put
+ *  at its end, also while one of these functions runs, and one of them runs at a time. `timer`: the time it is set to,
+ *  the earliest one named. `send` gives to the transport what it does not have yet, by digest, attempt and resend. */
+interface App {
+  holder: Holder
+  reports: DeliveryReport[]
+  timer: number | undefined
+  send (item: Outbound | TransportEntry): void
+  failed (error: unknown): void
+}
+const wakeAt = (app: App, due: number | undefined): void => {
+  if (due !== undefined) app.timer = Math.min(app.timer ?? Infinity, due)
+}
+const outcomeUnknown = (e: unknown): boolean => e instanceof InfraError && e.code === 'unknown-commit-outcome'
+
+/** Whenever the transport reported. What it throws leaves the queue with what was not taken, or may have been. */
+async function reportAll (app: App, when: number, size = 25): Promise<void> {
+  while (app.reports.length > 0) {
+    const { taken, results } = await app.holder.reportBatch(app.reports.slice(0, size), when)
+    app.reports.splice(0, taken)                            // taken is at least 1
+    for (const r of results) if (r.ok) wakeAt(app, r.nextDueAt)   // now: a later batch may throw
     await new Promise((resolve) => setTimeout(resolve, 0))  // the event loop turns
   }
+}
+
+/** When the timer fires. A `tick` that fails does not keep the `resume` from running. */
+async function round (app: App, when: number): Promise<void> {
+  app.timer = undefined
+  let unknown: unknown
+  try {
+    for (let again = true; again;) {
+      const r = await app.holder.tick(when)
+      again = r.ok && r.nextDueAt === when
+      if (r.ok && !again) wakeAt(app, r.nextDueAt)
+    }
+  } catch (e) { if (outcomeUnknown(e)) unknown = e; else app.failed(e) }
+  for (let again = true; again;) {
+    const r = await app.holder.resume(when)
+    for (const o of r.outbound) app.send(o)
+    again = r.nextDueAt === when
+    if (!again) wakeAt(app, r.nextDueAt)
+  }
+  if (unknown !== undefined) throw unknown
+}
+
+/** After an opening, and after any call that threw `unknown-commit-outcome`: what has no answer again, then what is due,
+ *  then what the transport does not have. Where it throws, it is called again after a pause. */
+async function takeUp (app: App, when: number): Promise<void> {
+  await reportAll(app, when)
+  // here an act without an answer is repeated under its actId, and a document without one is received again
+  await round(app, when)
+  const view = await app.holder.pendingTransport(when)
+  if (view.ok) for (const entry of view.entries) await app.holder.handOver(entry, when, () => { app.send(entry); return true })
 }
 ```
 
 `reportBatch(reports, when)` applies the reports in order, all at
-`when`, and commits them together. The state is that of the same reports
-made one by one with `report` at that time, each entry of `results` says
-what `report` would have answered in that place, and the events are the
-same in the same order. Two things that only stood between two reports
-are not said. A waiting reason (`awaiting-transport`) whose next report
-in the batch about the same document is a waiting reason again is
-answered `ok`, and the rest is as if it had not been reported: the last
-one counts, and a module derives no event from the others. And work for
-a `tick` that one report of the batch makes and a later one undoes is
-named by no `nextDueAt`. What differs: the batch is one commit with one
-`commitSeq`, so the numbers in `eventId` and `commitSeq` of the events
-are others; subscribers are called once, with the events of all; and no
-act, document or read of the holder comes between two reports of a
-batch. A report the holder refuses (`unknown-digest`) is an entry of
-`results` and stops nothing. `taken` says how many were taken, from the
-front: at most `REPORT_BATCH_MAX` (256), and fewer where the store's one
-commit does not carry them all. The rest is not applied; the app hands
-it in again. What counts is the size of the one commit: `accepted` and
+`when`, and commits them together. But for the two things named next,
+the state is that of the same reports made one by one with `report` at
+that time, each entry of `results` says what `report` would have
+answered in that place, and the events are the same in the same order.
+The two only stood between two reports, and are not said. A waiting
+reason (`awaiting-transport`) whose next report in the batch about the
+same document is a waiting reason again is answered `ok`, and the rest
+is as if it had not been reported: the last one counts, and a module
+derives no event from the others. A module's hook that runs for a report
+between the two (a failure handler) and reads where that other document
+waits finds what stood before: what it writes of it can differ from what
+it writes after single reports, and nothing else of the state does. No
+module of the library reads it there. And work for a `tick` that one
+report of the batch makes and a later one undoes is named by no
+`nextDueAt`. What differs: the batch is one commit with one `commitSeq`,
+so the numbers in `eventId` and `commitSeq` of the events are others;
+subscribers are called once, with the events of all; and no act,
+document or read of the holder comes between two reports of a batch. A
+report the holder refuses (`unknown-digest`) is an entry of `results`
+and stops nothing. `taken` says how many were taken, from the front: at
+most `REPORT_BATCH_MAX` (256), and fewer where the store's one commit
+does not carry them all. The rest is not applied; the app hands it in
+again. What counts is the size of the one commit: `accepted` and
 `delivered` of a star whose row alone is too large are taken together,
 where `report` refuses the `accepted`. The call rejects, with nothing
 committed, where one of the first 256 is no report, whatever document it
@@ -313,12 +365,56 @@ names (a status, a reason or a refusal's code outside their sets; single
 `report` rejects it too; what stands after the first 256 is not looked
 at, and rejects the call it is handed in with), where no commit carries
 even the first report (`store-capacity`), or where the store fails.
-`report`, one by one, then says which it is. After a commit of unknown
-outcome the app hands the same batch in again, at the same time or
-later: if it was committed, its events are announced once, before the
-second one runs, and the second one has no events for what was
-committed, those a module derives included. (Handed in one by one
-instead, the reasons the batch passed over are said.) Where another
+`report`, one by one, then says which it is.
+
+**After a commit of unknown outcome.** Any call that commits can throw
+`InfraError('unknown-commit-outcome')`: the store's answer was lost, and
+the commit was written or not. With the answer the app loses the
+`nextDueAt` and the `outbound` in it, and no later call repeats them. It
+takes up as after an opening:
+
+1. The reports that have no answer are handed in again, in the same
+   order, before any newer report about the same documents. An act is
+   repeated under its `actId`, a document received again.
+2. `tick(now)` and `resume(now)` are called at the present, without
+   waiting for a time, as when the timer fires; the timer is set to the
+   times they name.
+3. What `pendingTransport` names and the transport does not have is handed
+   over.
+
+Whatever the lost answer named is due then, or is named by the `resume`,
+or stands in `pendingTransport`. Until it has taken up, the app has no
+time for what the lost commit made due.
+
+What becomes of the reports handed in again depends on what the holder
+knows:
+
+- **The commit was written, and the opening is the same.** Its events are
+  announced once, before the next call runs. The reports are not applied
+  again, so a newer report that came in between all the same stands. Each
+  is answered as `ok`, or refused as it was, with no events and no
+  `nextDueAt`. The same reports are those that say the same in the same
+  order, handed in whole, in pieces from the front, or with others behind
+  them, which are then not taken yet (`taken`). Compared is what the holder
+  goes by: `digest`, `status`, `resend`, the `reason` of `failed` and
+  `awaiting-transport`, the `code` of a refusal by the receiver, and the
+  `held` of `accepted`; `late` and members the form does not know are not.
+  Until they come, an equal report is taken for them. The last eight such
+  commits are remembered, each until its reports are handed in again, and
+  none after `close`. Of more than eight the reports of the oldest are
+  applied again when they come, and can take the place of a newer waiting
+  reason.
+- **It was not written.** The reports are applied as if for the first
+  time.
+- **The store was opened again, or has another writer.** Nothing is known
+  of the first time, and the reports are applied to what stands. What is
+  there already changes nothing and is said in no event, those a module
+  derives included; the events of the lost commit are announced by nobody.
+
+In the last two cases a waiting reason takes the place of a newer one:
+hence the order.
+
+Where another
 opening of the store commits meanwhile, the whole batch is formed again,
 a limited number of times (then `commit-conflict`): one more reason for
 small ones. The reports of a batch are applied without a pause, in a
