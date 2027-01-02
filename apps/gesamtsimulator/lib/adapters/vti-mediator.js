@@ -111,6 +111,7 @@
 import { jcs, iso, makeValidator } from '../core.js';
 import { anchorOfEd, edRawOfAnchor, sha, cat, base58, fromBase58, b64uOf, fromB64u, platformSubtle } from '../crypto.js';
 import { carrierPrincipal, carrierScopedIdentity, validCarrierIdentifier } from '../carrier-identity.js';
+import { RECEIVER_REFUSAL_CODES } from '../ports.js';
 import { SCHEMAS } from '../schemas.js';
 import { SEALED_ENVELOPE_TYPE } from '../task-uri.js';
 export { SEALED_ENVELOPE_TYPE } from '../task-uri.js';
@@ -642,13 +643,6 @@ export class WireError extends Error {
         this.kind = kind;
     }
 }
-// ── Sender states (§6.1 — the closed sets, nothing else) ────────────
-// ReceiverRefusalCode is the ports' (one closed set, one place)
-const RECEIVER_REFUSAL_CODES = new Set([
-    'malformedRequest', 'unsupportedType', 'unsupportedVersion', 'unsupportedExtension',
-    'proofRequired', 'proofInvalid', 'permissionDenied',
-    'wrongRecipient', 'identityMismatch', 'cancelled', 'taskFailed',
-]);
 /** The ports' DeliveryReport for a document `digest` in adapter state `st`
  *  (Delivery §6.1): one-to-one, `late` and the refusal code carried over. */
 export function deliveryReportOf(digest, st) {
@@ -1689,7 +1683,7 @@ export class MediatorCarrierAdapter {
     receiverRefused(id, code) {
         if (this.#closed)
             return;
-        if (!RECEIVER_REFUSAL_CODES.has(code)) {
+        if (!RECEIVER_REFUSAL_CODES.includes(code)) {
             throw new Error('not a terminal receiver refusal code — retryable conditions are transport outcomes');
         }
         const sub = this.#subs.get(id);

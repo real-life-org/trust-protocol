@@ -68,6 +68,8 @@
 //                     emptyState, stateBuilder, freezeDeep, sampleState,
 //                     openPromptModule, the invariants, forgeMapping, SCHEMAS
 //                     and the generated wire types
+//   ./rows            experimental: a holder over the rows of a RecordStore, the
+//                     move of a one-value stock into them and its clearing
 //   ./internal        the structural state, encodeState and the codec chain,
 //                     the engine's module types, the pure view functions, the
 //                     modules' factories and pure reads — for the library's
@@ -109,9 +111,10 @@ export { ENTROPY_PURPOSES, EntropyError, randomEntropy } from './entropy.js';
 export { storeContract } from './store-contract.js';
 export { seedKeys, CONTENT_KEY_STAGE1_PREFIX, SERVICE_IDENTITY_STAGE1_PREFIX } from './keys-seed.js';
 export { createHolder } from './holder-api.js';
+export { REPORT_BATCH_MAX } from './engine.js';
 // experimental (the own devices' stock, own/holder.ts): its limits and the types of takeOwn's detail and of ownSent
 export { ACK_LIMITS, OWN_LIMITS } from './own/holder.js';
-// experimental: the record store, the port the engine will write through (record-store.ts)
+// experimental: the record store, the port of a holder over rows (record-store.ts; `./rows` opens it)
 export { RecordStoreError, RECORD_LIMITS, recordCommitRequest, recordGetRequest, recordScanRequest, recordKindFits, recordTextBytes } from './record-store.js';
 // the group log (Access 3.1, 3.3–3.5), stage 1
 export * as access from './access/index.js';

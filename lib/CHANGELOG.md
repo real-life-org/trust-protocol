@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.54.0
 
 - **The entry point `./did-resolve`** (experimental): `resolveDid(did, { now, log, longForms, subtle })` gives the
   Ed25519 keys a DID names for `authentication` and `assertionMethod`, for did:key, did:peer 0, 2 and 4, and

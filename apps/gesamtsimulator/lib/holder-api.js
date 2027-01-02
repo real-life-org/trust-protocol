@@ -84,7 +84,7 @@
 // dispatches through the task register (receive.ts); `report` takes the
 // adapter's reports (on an ack's digest: accepted or delivered marks it
 // sent, failed gives it up, awaiting-transport records that the adapter
-// holds it); `resume` re-emits, runs due duties and re-emits unsent acks;
+// holds it), `reportBatch` several of them in one commit; `resume` re-emits, runs due duties and re-emits unsent acks;
 // `tick` expires and retains (engine.ts), and names its own time as
 // nextDueAt while it left something for want of room in one commit.
 //
@@ -180,8 +180,8 @@ const withOffer = (input) => {
 export async function createHolder(ports, opts = {}) {
     return holderOver((m, o) => createEngine(ports, m, o), ports, opts);
 }
-/** Internal, in no entry point: a holder over a persistence of this library other than the store port (the
- *  rows test factories of testing.ts). `resumeBudget`, `tickBudget`: another budget of one resume, of one
+/** Internal, in no entry point: a holder over a persistence of this library other than the store port
+ *  (rows.ts, and the rows test factories of testing.ts). `resumeBudget`, `tickBudget`: another budget of one resume, of one
  *  tick, for tests. */
 export async function createHolderOn(persistence, ports, opts = {}, engine = {}) {
     return holderOver((m, o) => createEngineOn(persistence, ports, m, { ...o, ...engine }), ports, opts);
@@ -271,6 +271,7 @@ async function holderOver(engineOf, ports, opts) {
         tick: (when) => engine.tick(when),
         resume: (when) => engine.resume(when),
         report: (report, when) => engine.report(report, when),
+        reportBatch: (reports, when) => engine.reportBatch(reports, when),
         receive: (env, when, opts) => engine.receive(env, when, opts),
         subscribe: (listener) => engine.subscribe(listener),
         snapshot: async () => {

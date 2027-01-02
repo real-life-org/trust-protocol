@@ -19,8 +19,9 @@ export { recordStoreContract } from './record-store-contract.js';
 // createHolder and createEngine refuse a record store
 export { rowsStock, createRowsHolder, createRowsEngine, moveToRows, clearMove } from './rows-testing.js';
 // experimental, test stocks only: holders and engines over the logical rows test format (a row of the store per
-// row of the cut; a commit writes the rows the act changed), in an InMemoryRecordStore the factory creates itself
-export { logicalStock, logicalStockFrom, createLogicalHolder, createLogicalEngine, createLogicalHolderOn, writeLogicalStockFrom } from './rows-logical-testing.js';
+// row of the cut; a commit writes the rows the act changed), in an InMemoryRecordStore the factory creates itself, and,
+// over a record store the caller gives, the move of its one value into that format and the clearing of such a move
+export { logicalStock, logicalStockFrom, createLogicalHolder, createLogicalEngine, createLogicalHolderOn, writeLogicalStockFrom, moveToLogicalRows, clearMoveOn } from './rows-logical-testing.js';
 export { emptyState } from './state.js';
 export { stateBuilder, emptyTuple } from './state-builder.js';
 export { freezeDeep } from './util-freeze.js';
