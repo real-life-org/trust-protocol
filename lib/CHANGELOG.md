@@ -77,10 +77,13 @@
   reports made one by one with `report` at that time; the batch has one `commitSeq`, under which its events are
   numbered on, and one announcement to subscribers. The result (`ReportBatchResult`) has one entry per report taken
   and `taken`, their number: at most `REPORT_BATCH_MAX` (256), and fewer where one commit of the store does not carry
-  them all, then the rest is handed in again. It rejects with `store-capacity` only where one commit carries no number
-  of them from the front: a later report can make the commit smaller, so three of four may fit where one, two and all
-  do not. All, a half, a quarter and so on are tried first, then the numbers between; a commit is formed for each, the
-  reports are not applied again for each. A value among the first 256 that is no report rejects the whole batch with
+  them all, then the rest is handed in again. A later report can make the commit smaller, so three of four may fit
+  where one, two and all do not. All, a half, a quarter and so on are tried first, then the other numbers up to
+  `REPORT_SEARCH_MAX` (32); a commit is formed for each, the reports are not applied again for each. Where none fits, a
+  batch of at most 32 reports rejects with `store-capacity`: one commit carries no number of them from the front. A
+  longer one rejects with the new `InfraErrorCode` `batch-search-limit`: the other numbers were not tried. The price
+  of the limit: a batch of more than 32 may get this answer though a number between would have fitted. The app then
+  hands the reports in again at most 32 at a time; in batches of that size it never meets the code. A value among the first 256 that is no report rejects the whole batch with
   nothing committed.
   Of several waiting reasons (`awaiting-transport`) that follow each other about one document in a batch the last
   counts; the rest is as if the others had not been reported, so a module derives no event from them. A batch handed in again

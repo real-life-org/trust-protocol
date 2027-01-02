@@ -123,7 +123,7 @@ export type { Entropy, EntropyPurpose, EntropyErrorCode, PlatformRandom } from '
 export { storeContract } from './store-contract.js'
 export { seedKeys, type SeedKeysOptions, CONTENT_KEY_STAGE1_PREFIX, SERVICE_IDENTITY_STAGE1_PREFIX } from './keys-seed.js'
 export { createHolder } from './holder-api.js'
-export { REPORT_BATCH_MAX } from './engine.js'
+export { REPORT_BATCH_MAX, REPORT_SEARCH_MAX } from './engine.js'
 export type { CarrierOffer, ContactActOptions, Holder, HolderOptions, HolderSnapshot, HolderViews, HumanActOptions } from './holder-api.js'
 // experimental (the own devices' stock, own/holder.ts): its limits and the types of takeOwn's detail and of ownSent
 export { ACK_LIMITS, OWN_LIMITS } from './own/holder.js'

@@ -931,6 +931,10 @@ const BUILTIN = ['tick', 'resume', 'report', 'receive'] as const
 /** As many reports as one `reportBatch` takes: a batch is one turn of the engine's queue, and its reports are applied
  *  without a pause between them. */
 export const REPORT_BATCH_MAX = 256
+/** Up to this number a `reportBatch` tries every number of reports where the store refuses them as too large; above it
+ *  only all, a half, a quarter and so on. Each try forms a commit within the one turn of the engine's queue, so this
+ *  bounds the turn. A batch of no more than this many is refused with `store-capacity` only where no number fits. */
+export const REPORT_SEARCH_MAX = 32
 
 /** One document the holder keeps for transport (Delivery RLTP-DEL-6120):
  *  issued by one engine's pendingTransport, deep-frozen; only that engine's
@@ -1905,19 +1909,24 @@ class HolderEngine implements Engine {
    * What a commit cannot carry is not divided behind the caller's back: where the persistence refuses the commit as
    * too large, the batch is formed again with the first half of the reports, down to one, and the answer has as many
    * results as reports were taken. Which numbers fit has no order: a later report can make the commit smaller (a star's
-   * `delivered` takes its envelope away), so where the first alone is refused too, every number not tried yet is tried,
-   * from the largest down, and the first that fits is taken. It throws `store-capacity` only once each number from one
-   * to all was refused on one and the same stock: where another opening moved it meanwhile, what was refused before is
-   * tried again, a limited number of times (`commitAttempts`, then `commit-conflict`). The numbers share one walk over
-   * the reports (#reportWalk), so n reports of which no number fits are applied a few times and not once for each
-   * number (but where a failure handler ran between two reasons, see there). What is done for each number is its commit, admitted from the
-   * stock with every document it changes: that grows with n².
+   * `delivered` takes its envelope away), so where the first alone is refused too, the numbers up to `REPORT_SEARCH_MAX`
+   * not tried yet are tried, from the largest down, and the first that fits is taken. Where each of them and of the
+   * halves was refused on one and the same stock, the answer depends on the batch: one of at most `REPORT_SEARCH_MAX`
+   * reports throws `store-capacity`, since every number from one to all was refused; a longer one
+   * `batch-search-limit`, since the other numbers were not tried and one of them may fit. Where another opening moved
+   * the stock meanwhile, what was refused before is tried again, the halves too, a limited number of times
+   * (`commitAttempts`, then `commit-conflict`). The numbers share one walk over the reports (#reportWalk), so n reports
+   * of which no number fits are applied a few times and not once for each number (but where a failure handler ran between two reasons, see there). What is done for each number is its commit,
+   * admitted from the stock with every document it changes; on one stock there are at most `REPORT_SEARCH_MAX` of them
+   * and the halves above it.
    */
   async #runReports (reports: readonly DeliveryReport[], when: Millis): Promise<ActResult[]> {
     let taken = reports.length
     /** the numbers of reports refused as too large on the stock of `refusedOn` */
     const refused = new Set<number>()
     let refusedOn: string | null = null, halving = true
+    /** the numbers the halving tried: all, a half, … one */
+    const halves = new Set<number>()
     /** the reports applied to the state `walked`: what one number of them needed is there for the others */
     let walk: ReportWalk | null = null, walked: Readonly<HolderState> | null = null
     for (let attempt = 1; attempt <= this.#policy.commitAttempts; attempt++) {
@@ -1951,11 +1960,16 @@ class HolderEngine implements Engine {
         refused.add(taken)
         refusedOn = version
         if (!(moved && !halving)) attempt--
+        if (halving) halves.add(taken)
         if (taken === 1) halving = false
         if (halving) { taken = Math.ceil(taken / 2); continue }
         taken = reports.length
-        while (refused.has(taken)) taken--
-        if (taken === 0) throw e
+        while (refused.has(taken) || (taken > REPORT_SEARCH_MAX && !halves.has(taken))) taken--
+        if (taken === 0) {
+          throw reports.length <= REPORT_SEARCH_MAX
+            ? e
+            : new InfraError('batch-search-limit', `no number of reports up to ${REPORT_SEARCH_MAX} fits one commit, nor do all ${reports.length}, a half, a quarter, …; other numbers were not tried`, { cause: e })
+        }
         continue
       }
       const { steps, left: cur, events: all } = part

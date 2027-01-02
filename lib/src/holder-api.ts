@@ -421,16 +421,21 @@ export interface Holder {
    *  the batch's.
    *  A refused report (`unknown-digest`) is a result and stops nothing. `taken` says how many were taken, from the
    *  front: at most `REPORT_BATCH_MAX`, and fewer where one commit of the store does not carry them all (then the
-   *  first half, a quarter, and so on, and where not even the first alone fits, the numbers between: not necessarily as
-   *  many as would fit). Hand the rest in again. The size is that
+   *  first half, a quarter, and so on, and where not even the first alone fits, the other numbers up to
+   *  `REPORT_SEARCH_MAX`: not necessarily as many as would fit). Hand the rest in again. The size is that
    *  of the one commit: `accepted` and `delivered` of a star whose row alone is too large are taken together, where
    *  `report` refuses the `accepted`.
    *  It rejects, with nothing committed, where one of the first `REPORT_BATCH_MAX` is no report, as `report` does,
    *  whatever document it names and before anything is applied (the caller's error;
-   *  what stands after them is not looked at, and rejects the call it is handed in with), where one commit
-   *  carries no number of them from the front, neither the first alone nor any more up to all (`store-capacity`; a
-   *  commit is formed for each number before, in a time that grows with the square of the batch), or where the
-   *  store fails. `report`, one by one, then says which it is. After a commit of unknown outcome (`unknown-commit-outcome`) the same batch is handed in again, at the same time or a
+   *  what stands after them is not looked at, and rejects the call it is handed in with), where the reports are too
+   *  large for one commit, or where the store fails. Too large is said in two ways. `store-capacity`, of a batch of at
+   *  most `REPORT_SEARCH_MAX` (32) reports: one commit carries no number of them from the front, neither the first
+   *  alone nor any more up to all (at the first try, for a batch of any length, where the head of the stock would
+   *  list too many attempts: no smaller commit helps). `batch-search-limit`, of a longer one: no number up to 32 fits, nor do all, a half,
+   *  a quarter and so on; any other number was not tried, and one of them may fit. Hand the reports in again at most
+   *  32 at a time, in order: such a call takes at least one or proves `store-capacity`. The same long batch again costs
+   *  the same and is answered the same while the stock is the same. `report`, one by one, says which report is too
+   *  large. After a commit of unknown outcome (`unknown-commit-outcome`) the same batch is handed in again, at the same time or a
    *  later one: if it was committed, its events are announced once, before the second one runs, and the
    *  second one has no events for what was committed, those a module derives included. That is said of the same reports in
    *  the same order handed in as a batch; handed in one by one instead, the reasons a batch passed over are said.
