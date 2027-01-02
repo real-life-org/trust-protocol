@@ -221,13 +221,14 @@ export const NAMES_READ_BEFORE = new NamesMemo()
 
 /** The held tuples the probe on `on` names: those whose counterpart anchor it blinds (keptNames), among the
  *  tuples of the register. Without the key of `on`, none. */
-export async function namesOn (ctx: PrepareCtx, st: Readonly<HolderState>, rec: Readonly<RecognitionState>, anchors: Readonly<Record<string, string>>, on: string, blinded: readonly string[], held: ReturnType<typeof tuplesByLabel> = tuplesByLabel(st)): Promise<string[] | null> {
-  // (`held`: the tuples of `st` by label, from a caller that reads many probes on one state and builds them once)
+export async function namesOn (ctx: PrepareCtx, st: Readonly<HolderState>, rec: Readonly<RecognitionState>, anchors: Readonly<Record<string, string>>, on: string, blinded: readonly string[], held: ReturnType<typeof tuplesByLabel> = tuplesByLabel(st), only: readonly string[] | null = null): Promise<string[] | null> {
+  // (`held`: the tuples of `st` by label, from a caller that reads many probes on one state and builds them once;
+  // `only`: the tuples to read the probe against, where not all of the register)
   const at = held.get(on), own = anchors[on]
   const shared = at ? await pairShared(ctx, at.tuple) : null
   // without the key of the tuple its probe cannot be read: null, which is not "it names nothing"
   if (!at || !shared || own === undefined) return null
-  const others = rec.register.facts.tuples.filter((t) => t !== on && held.has(t)).map((t) => ({ id: t, counterpart: held.get(t)!.tuple.counterpartAnchor }))
+  const others = rec.register.facts.tuples.filter((t) => t !== on && held.has(t) && (only === null || only.includes(t))).map((t) => ({ id: t, counterpart: held.get(t)!.tuple.counterpartAnchor }))
   return keptNames(shared, { own, counterpart: at.tuple.counterpartAnchor }, others, blinded, ctx.crypto.subtle, NAMES_READ_BEFORE)
 }
 
@@ -261,7 +262,8 @@ export function writtenWithoutKeys (state: Readonly<HolderState>, rec: Readonly<
   const out = commit(rec.register, event, when, terms, wants.map((w) => ({ ...w, artifact: null })))
   if (!out.ok) throw new Error('recognition: the register did not take its own plan')
   const next = withRecognition(state, { ...rec, register: out.register })
-  return { state: withDuty(wants.length ? readOwed(next) : next, when), register: out.register, effect: out.effect }
+  // (no tuple is new by it: the names the register holds stand, the reading issues what they ask for)
+  return { state: withDuty(wants.length ? readOwed(next, []) : next, when), register: out.register, effect: out.effect }
 }
 
 /** The state after the tuple `label`, just opened in it, is entered into the register (`opened`, R1), or the
@@ -281,7 +283,7 @@ export function withOpened (state: Readonly<HolderState>, before: Readonly<Holde
   const tuple = tuplesByLabel(state).get(label)?.tuple
   const ruled = heads(rec.register.facts, termsFor(before, rec.anchors).above)
   if (!tuple || JSON.stringify(candidatesOf(state, tuple)) !== JSON.stringify(ruled)) throw new Error(`recognition: the tuple ${label} was opened with other candidates than the heads the register has`)
-  return readOwed(out.state)
+  return readOwed(out.state, [label])
 }
 
 /** R15: the state's register without the tuples `left`, the tuples of whole relationships that leave the holder
@@ -329,10 +331,26 @@ export function withForgotten (state: Readonly<HolderState>, labels: readonly st
 // ── the duty: reading and handing over ─────────────────────────────────
 
 /** The one duty of a holder with the register (trust-protocol#271). A kind the codec does not know and keeps as
- *  it finds it; only its handler ends it. `read`: the kept probes are to be read again with the keys. It stands
- *  while a reading is owed or the register has a mapping to hand over, now or at a time it names (`dueAt`). */
+ *  it finds it; only its handler ends it. `read`: the kept probes are to be read again with the keys. `for`, beside
+ *  `read`: the tuples opened since the names in the register were read; a kept probe the register has names for is
+ *  read against these alone, and its other names stand. Without `for` every kept probe is read against every tuple
+ *  (so reads a library that does not know `for`: more work, the same names). It stands while a reading is owed or
+ *  the register has a mapping to hand over, now or at a time it names (`dueAt`); a reading with `dueAt` waits: a
+ *  kept probe could not be read, its key was not given out. */
 export const RECOGNITION_DUTY = 'recognition'
-type RecognitionDuty = Duty & { kind: 'recognition', read?: true, dueAt?: Millis }
+type RecognitionDuty = Duty & { kind: 'recognition', read?: true, for?: readonly string[], dueAt?: Millis }
+/** What a reading is owed for: the tuples opened since (`for`), or null for everything. */
+type Owed = readonly string[] | null
+const labelsOf = (xs: Iterable<string>): string[] => [...new Set(xs)].sort(cmp)
+/** The reading the duty `d` owes, or undefined where it owes none. A `for` that is no list of names is none. */
+const owedOf = (d: RecognitionDuty | undefined): Owed | undefined => {
+  if (d?.read !== true) return undefined
+  const f: unknown = d.for
+  return Array.isArray(f) && f.every((x) => typeof x === 'string') ? labelsOf(f as string[]) : null
+}
+/** The duty with a reading owed: at once, or waiting until `dueAt`. */
+const readDuty = (owed: Owed, dueAt?: Millis): Duty =>
+  ({ kind: RECOGNITION_DUTY, v: 1, id: RECOGNITION_DUTY, read: true, ...(owed === null ? {} : { for: [...owed] }), ...(dueAt === undefined ? {} : { dueAt }) }) as unknown as Duty
 const dutyOfState = (state: Readonly<HolderState>): RecognitionDuty | undefined =>
   (Object.hasOwn(state.duties, RECOGNITION_DUTY) ? state.duties[RECOGNITION_DUTY] as RecognitionDuty : undefined)
 /** A duty of another kind or version stands under the id: it is another library's, and no writer here replaces it. */
@@ -342,12 +360,15 @@ const foreignDuty = (state: Readonly<HolderState>): boolean => {
 }
 
 /** The state with a reading owed, due at once: written by every place that leaves a hit unissued or opens a
- *  tuple a kept probe may name. An owed reading is never taken back here; the handler ends it. */
-export function readOwed (state: Readonly<HolderState>): HolderState {
+ *  tuple a kept probe may name. `opened`: the tuples opened by it (none where only a hit was left unissued), or
+ *  null for a reading of everything. They join what a reading was owed for before, and a reading of everything
+ *  stays one. An owed reading is never taken back here; the handler ends it. */
+export function readOwed (state: Readonly<HolderState>, opened: Owed = null): HolderState {
   if (recognitionOf(state) === null || foreignDuty(state)) return state as HolderState
-  const cur = dutyOfState(state)
-  if (cur?.read === true && cur.dueAt === undefined) return state as HolderState
-  return { ...state, duties: { ...state.duties, [RECOGNITION_DUTY]: { kind: RECOGNITION_DUTY, v: 1, id: RECOGNITION_DUTY, read: true } as unknown as Duty } }
+  const cur = dutyOfState(state), was = owedOf(cur)
+  const want = readDuty(was === undefined ? (opened === null ? null : labelsOf(opened)) : (was === null || opened === null ? null : labelsOf([...was, ...opened])))
+  if (cur !== undefined && jcs(cur as unknown as Json) === jcs(want as unknown as Json)) return state as HolderState
+  return { ...state, duties: { ...state.duties, [RECOGNITION_DUTY]: want } }
 }
 
 /**
@@ -372,11 +393,14 @@ export function nextHandOver (state: Readonly<HolderState>, when: Millis): Milli
   return at
 }
 
-/** The duty the state asks for at `when`, or null: a reading owed (kept), or a hand-over now or later. */
-function dutyFor (state: Readonly<HolderState>, when: Millis, read: boolean): Duty | null {
+/** The duty the state asks for at `when`, or null: a reading owed (kept, with what it is owed for), or a
+ *  hand-over now or later. `wait`: the time an owed reading waits for; it runs earlier with a hand-over that is
+ *  due before. */
+function dutyFor (state: Readonly<HolderState>, when: Millis, read: Owed | undefined, wait?: Millis): Duty | null {
   const at = nextHandOver(state, when)
-  if (!read && at === null) return null
-  return { kind: RECOGNITION_DUTY, v: 1, id: RECOGNITION_DUTY, ...(read ? { read: true } : {}), ...(!read && at !== null && at > when ? { dueAt: at } : {}) } as unknown as Duty
+  if (read !== undefined) return wait === undefined || (at !== null && at <= when) ? readDuty(read) : readDuty(read, at === null ? wait : Math.min(wait, at))
+  if (at === null) return null
+  return { kind: RECOGNITION_DUTY, v: 1, id: RECOGNITION_DUTY, ...(at > when ? { dueAt: at } : {}) } as unknown as Duty
 }
 
 /** The state with the duty it asks for after a write of the register. A duty that stands is never removed here
@@ -384,7 +408,7 @@ function dutyFor (state: Readonly<HolderState>, when: Millis, read: boolean): Du
 export function withDuty (state: Readonly<HolderState>, when: Millis): HolderState {
   if (recognitionOf(state) === null || foreignDuty(state)) return state as HolderState
   const cur = dutyOfState(state)
-  const want = dutyFor(state, when, cur?.read === true)
+  const want = dutyFor(state, when, owedOf(cur), cur?.read === true ? cur.dueAt : undefined)
   if (want === null || (cur !== undefined && jcs(cur as unknown as Json) === jcs(want as unknown as Json))) return state as HolderState
   return { ...state, duties: { ...state.duties, [RECOGNITION_DUTY]: want } }
 }
@@ -392,8 +416,10 @@ export function withDuty (state: Readonly<HolderState>, when: Millis): HolderSta
 /** A mapping prepared for its hand-over: the pair, the bytes it carries, and the sealed document on the tuple
  *  the mapping travels on. */
 interface Send { pair: string, artifact: string, outbound: OutboundDraft }
-/** What the duty's preparation read, issued and sealed, against the kept probes by tuple with their sequence. */
-interface DutyPrep { anchors: Record<string, string>, read: { event: RegisterEvent, issued: Issued[], probes: Record<string, string> } | null, sends: Send[] }
+/** What the duty's preparation read, issued and sealed, against the kept probes by tuple with their sequence.
+ *  `basis`: the names the register held for each probe that was read against the opened tuples alone, and
+ *  `against` those tuples; `unread`: a probe the register has names for could not be read. */
+interface DutyPrep { anchors: Record<string, string>, read: { event: RegisterEvent, issued: Issued[], probes: Record<string, string>, basis?: Record<string, readonly string[]>, against?: readonly string[] | null, unread?: boolean } | null, sends: Send[] }
 
 /** The clock acting on the register by `when`, with nothing else (`time`): what rests, rests. */
 const settled = (reg: Register, when: Millis, terms: Terms): Register => {
@@ -415,6 +441,14 @@ const settled = (reg: Register, when: Millis, terms: Terms): Register => {
  * and nothing sent, and the duty is owed again at once. It answers Applied in every case, with the duty again
  * where work is left: `not-due` would leave a due duty standing without a timer.
  */
+/** The tuples a reading owed for `owed` reads a probe with names against: those of them the register and the
+ *  state hold; null where it is owed for everything. */
+const againstOf = (owed: Owed, st: Readonly<HolderState>, rec: Readonly<RecognitionState>): string[] | null => {
+  if (owed === null) return null
+  const held = tuplesByLabel(st)
+  return owed.filter((t) => rec.register.facts.tuples.includes(t) && held.has(t))
+}
+
 export function recognitionDuty (bound: bigint): DutyHandler<DutyPrep | null> {
   const keptOf = (st: Readonly<HolderState>, rec: Readonly<RecognitionState>): Record<string, string> => {
     const out: Record<string, string> = {}
@@ -433,12 +467,30 @@ export function recognitionDuty (bound: bigint): DutyHandler<DutyPrep | null> {
       const terms = termsFor(st, anchors), held = tuplesByLabel(st), S = ctx.crypto.subtle
       let reg = settled(rec.register, ctx.when, terms)
       let read: NonNullable<DutyPrep['read']> | null = null
-      if ((duty as RecognitionDuty).read === true) {
+      const owed = owedOf(duty as RecognitionDuty)
+      if (owed !== undefined) {
         const probes = keptOf(st, rec)
         const names: Record<string, string[]> = {}
+        const facts = rec.register.facts
+        const against = againstOf(owed, st, rec)
+        const basis: Record<string, readonly string[]> = {}
+        let unread = false
         for (const on of Object.keys(probes).sort(cmp)) {
-          const listed = await namesOn(ctx, st, rec, anchors, on, held.get(on)!.tuple.probeIn.kept!.blinded, held)
-          if (listed !== null) names[on] = listed
+          const had = Object.hasOwn(facts.probes, on) ? facts.probes[on]! : null
+          if (against === null || had === null) {
+            // everything, or a probe the register has no names for yet: against every tuple
+            const listed = await namesOn(ctx, st, rec, anchors, on, held.get(on)!.tuple.probeIn.kept!.blinded, held)
+            if (listed !== null) names[on] = listed
+            else if (had !== null) unread = true
+          } else {
+            // the names the register holds stand; the probe is read against the tuples opened since
+            basis[on] = [...had]
+            const only = against.filter((t) => t !== on)
+            if (only.length === 0) continue
+            const listed = await namesOn(ctx, st, rec, anchors, on, held.get(on)!.tuple.probeIn.kept!.blinded, held, only)
+            if (listed === null) unread = true
+            else names[on] = labelsOf([...had.filter((t) => !only.includes(t) && held.has(t) && facts.tuples.includes(t)), ...listed])
+          }
           // the loop turns between two probes: a display draws and an input is heard while a long reading runs.
           // What changes meanwhile the commit finds (it takes the package only whole), and the next reading is short
           await turn()
@@ -448,7 +500,7 @@ export function recognitionDuty (bound: bigint): DutyHandler<DutyPrep | null> {
         const out = commit(reg, event, ctx.when, terms, issued)
         if (!out.ok) throw new Error('recognition: the register did not take the reading it planned')
         reg = out.register
-        read = { event, issued, probes }
+        read = { event, issued, probes, basis, against, unread }
       }
       const sends: Send[] = []
       for (const d of due(reg, ctx.when, terms)) {
@@ -470,14 +522,18 @@ export function recognitionDuty (bound: bigint): DutyHandler<DutyPrep | null> {
       const rec = recognitionOf(state), p = ctx.prepared.value
       // a holder without the register: the duty ends
       if (rec === null) return { state: state as HolderState }
-      const owes = (duty as RecognitionDuty).read === true
-      const again = (): Applied => ({ state: state as HolderState, duties: [{ kind: RECOGNITION_DUTY, v: 1, id: RECOGNITION_DUTY, ...(owes ? { read: true } : {}) } as unknown as Duty] })
+      const owed = owedOf(duty as RecognitionDuty), owes = owed !== undefined
+      // (what the reading is owed for stays with it)
+      const again = (): Applied => ({ state: state as HolderState, duties: [owes ? readDuty(owed) : { kind: RECOGNITION_DUTY, v: 1, id: RECOGNITION_DUTY } as unknown as Duty] })
       if (p === null || (p.read !== null) !== owes) return again()
       const anchors = withAnchors(rec, p.anchors)
       const terms = termsFor(state, anchors)
       let reg = settled(rec.register, when, terms)
       if (p.read !== null) {
         if (jcs(keptOf(state, rec)) !== jcs(p.read.probes)) return again()
+        // a probe read against the opened tuples alone: the names it was added to, and the tuples, are those of now
+        if (jcs((p.read.against ?? null) as Json) !== jcs(againstOf(owed!, state, rec) as Json)) return again()
+        for (const [on, had] of Object.entries(p.read.basis ?? {})) if (!Object.hasOwn(rec.register.facts.probes, on) || jcs(rec.register.facts.probes[on] as unknown as Json) !== jcs(had as unknown as Json)) return again()
         if (jcs(plan(reg, p.read.event, when, terms).map(wantKey).sort()) !== jcs(p.read.issued.map(wantKey).sort())) return again()
         const out = commit(reg, p.read.event, when, terms, p.read.issued)
         if (!out.ok) return again()
@@ -499,7 +555,9 @@ export function recognitionDuty (bound: bigint): DutyHandler<DutyPrep | null> {
       // what is left: a mapping due that this run did not prepare, or one due later. The engine takes this duty
       // out of the state it gets back, and the successor stands in `duties`
       const { [RECOGNITION_DUTY]: _, ...others } = next.state.duties
-      const rest = dutyFor({ ...next.state, duties: others }, when, false)
+      // and a reading that left a probe unread (its key was not given out): owed still, for what it was owed, and
+      // waiting, so that a key that stays away turns no wheel
+      const rest = dutyFor({ ...next.state, duties: others }, when, p.read?.unread === true ? owed : undefined, when + RECOGNITION_GAP)
       return { state: { ...next.state, duties: others }, events: next.events, renames: next.renames, outbound, duties: rest ? [rest] : [] }
     },
   }
