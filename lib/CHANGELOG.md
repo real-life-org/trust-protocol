@@ -22,6 +22,16 @@
   a time. When the acknowledgement is due is unchanged. Two more answers name what they left out: a `resume` the send
   deadline of a document its duties or sweeps issue, where that comes before the first retry, and a `receive` with the
   disposition `discarded` the time the discard set (`nextDueAt`, optional, on that member of `ReceiveResult`).
+- **A reading of the kept probes names the tuples it is owed for.** The duty of the recognition register carries,
+  beside `read`, the tuples opened since the names in the register were read (`for`). A kept probe the register has
+  names for is read against these tuples alone, and its other names stand; a probe it has no names for, and a duty
+  without `for`, is read against every tuple as before. What a process remembers of earlier readings is gone after a
+  restart, so the first encounter after a start read every probe against every tuple again (90,000 MACs with 300
+  contacts, about 1.5 s in an app on a laptop); it now reads each probe against the one tuple opened. The duty keeps
+  kind and version: a library before this one that finds `for` reads everything and ends the duty, with the same
+  names. A kept probe whose key the key provider does not give out leaves the reading owed for what it was owed,
+  waiting a day (`dueAt`); before, its reading ended and was made up by the next reading of everything. The register, the codec and the
+  rows are unchanged.
 - **The kept probes are read once.** After every opened tuple the duty read every kept probe against every tuple:
   with 300 contacts and 300 kept probes 90,000 MACs, in one block on the thread. A reading a probe already had is now
   remembered for the process, so a probe read again computes only the tuples that are new (about 600 MACs at the next
